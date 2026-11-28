@@ -130,6 +130,26 @@ A Kafka output configured with `exactly_once: true` SHALL require a non-empty `t
 - **WHEN** 一个声明 `transactional_offsets` 的 Kafka 输入被图构建期分区指派
 - **THEN** assign_partition 以明确的配置错误失败，指明 L3 需要 subscribe 模式的单读者输入
 
+### Requirement: Iceberg output effectively-once boundary is scoped to source position
+With `exactly_once: true` the `iceberg` output SHALL eliminate the duplicates caused by a crash between a successful table commit and the source acknowledgement, whether the records return through WAL replay or Kafka redelivery, by dropping replayed rows below a per-`(topic, partition)` offset watermark that is committed atomically with the data (see `iceberg-output`). The guarantee SHALL hold only under four preconditions: every row reaches the output with its Kafka source position columns; the path from the Kafka input to the output is an ordered single chain per partition; the `writer_id` identifies exactly one consumer group; and every row a Kafka record expands into reaches the same `write_batch` call — a processor that holds some expanded rows and emits them in a later call places the later rows below the already-advanced watermark, and the output MUST document that such topologies have NO delivery guarantee (rows are dropped), which is distinct from the at-least-once behavior of `exactly_once: false`. Outside these preconditions the output MUST NOT promise any delivery guarantee. With `exactly_once` set to `false` the output delivers at-least-once. The documentation SHALL state this boundary.
+
+#### Scenario: Crash after commit before acknowledgement
+- **WHEN** the output has committed a range and the process crashes before the source acknowledgement
+- **THEN** the replayed range produces no duplicate row in the table
+
+#### Scenario: Position columns missing fails closed
+- **WHEN** `exactly_once` is `true` and the rows reaching the output lack a source position column
+- **THEN** the output fails with an explicit error instead of writing at-least-once
+
+#### Scenario: A processor splits one record across calls
+- **WHEN** a processor holds some rows expanded from one Kafka record and emits them in a later `write_batch` than the rows committed first
+- **WHEN** `exactly_once` is `true`
+- **THEN** the later rows fall below the advanced watermark and are dropped as already committed — a row LOSS, not at-least-once — which is why emitting every row of a record into the same call is a precondition rather than a recommendation
+
+#### Scenario: Unordered topology is outside the guarantee
+- **WHEN** rows of one partition reach the output out of offset order and the watermark has already passed a lower offset
+- **THEN** the output drops those rows as already committed, which is why an ordered single chain is a precondition rather than a recommendation
+
 ### Requirement: L3 事务配对 SHALL 声明放置亲和并拒绝跨进程拆分
 声明 `transactional_offsets: true` 的 Kafka 输入 SHALL 通过其 builder 的放置亲和钩子返回以 `kafka-txn:<consumer_group>` 为 key 的亲和标识；配置了 `offset_commit_group` 的 Kafka 输出 SHALL 对指名组返回同一 key。亲和推导只读组件配置（不构建连接）。注册表中无该 `input_type` / `output_type` 的类型不贡献亲和——该类型在任何节点都无法构建，fail-closed 由既有构建路径承担。Agent 建图期 SHALL 校验亲和组共位：跨节点的亲和组以指名组 key 与两端任务/节点的配置错误拒绝，不进入运行。运行期兜底不变：写入期组无活输入（`no live input frontier in this process`）与启动期配对校验照旧 fail-closed，其错误信息 SHALL 提示分布式部署下该错误意味着 assignment 未经亲和校验。
 

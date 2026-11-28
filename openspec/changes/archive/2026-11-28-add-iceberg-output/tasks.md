@@ -73,4 +73,4 @@
 - [x] 7.1 `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings` are clean
 - [x] 7.2 `cargo test --workspace --all-targets --locked` passes under default features
 - [x] 7.3 `openspec validate add-iceberg-output` passes
-- [ ] 7.4 At archive time, compare both modified requirements of `build-feature-gating` in the delta with the archived main spec, requirement by requirement
+- [x] 7.4 At archive time, compare both modified requirements of `build-feature-gating` in the delta with the archived main spec, requirement by requirement
