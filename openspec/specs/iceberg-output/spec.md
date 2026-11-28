@@ -6,16 +6,15 @@ Define the `iceberg` output connector: one `write_batch` call commits one atomic
 
 ## Requirements
 
-
 ### Requirement: One `write_batch` SHALL be one atomic Iceberg append
-The `iceberg` output SHALL treat one `write_batch(&[MessageBatchRef])` call as a single Iceberg transaction: every input batch of the call is concatenated, encoded into Parquet data files, and committed to the table as one fast-append snapshot. The call SHALL return `Ok` only after the catalog has accepted the commit. Any failure SHALL return `Err` without a partial commit, so the source acknowledgement is withheld and the acknowledgement range is replayed. The single-message `write` path SHALL commit exactly one transaction for that message.
+The `iceberg` output SHALL treat one `write_batch(&[MessageBatchRef])` call as a single Iceberg transaction: every input batch of the call is concatenated, encoded into Parquet data files, and committed to the table as one fast-append snapshot. The call SHALL return `Ok` only after the catalog has accepted the commit. Any failure SHALL return `Err` without a partial commit. A commit request that times out MAY already have been accepted by the catalog, so an `Err` return MAY follow a committed snapshot. The source acknowledgement is withheld and the acknowledgement range is replayed in both cases; when `exactly_once` is `false`, such a replay MAY duplicate the rows of the accepted snapshot. The single-message `write` path SHALL commit exactly one transaction for that message.
 
 #### Scenario: Multiple input batches commit together
 - **WHEN** `write_batch` receives three input batches and the second one fails to encode
 - **THEN** no data file from the call is committed, the call returns `Err`, and the table contains no row from any of the three batches
 
 #### Scenario: Commit completes before acknowledgement
-- **WHEN** a `write_batch` call returns `Ok`
+- **WHEN** a `write_batch` call that commits rows returns `Ok`
 - **THEN** the rows of the call are visible in a new snapshot of the table before the kernel settles the source acknowledgement
 
 #### Scenario: Empty call does not commit
