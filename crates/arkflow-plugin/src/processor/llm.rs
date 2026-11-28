@@ -20,6 +20,7 @@
 //! secret references (`${env:...}`), resolved at configuration load time.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use arkflow_core::component::{register_processor_metadata, ComponentMetadata};
@@ -27,14 +28,17 @@ use arkflow_core::error_helpers::parse_config;
 use arkflow_core::processor::{register_processor_builder, Processor, ProcessorBuilder};
 use arkflow_core::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource};
 use async_trait::async_trait;
-use datafusion::arrow::array::{Array, ArrayRef, StringArray};
+use datafusion::arrow::array::{Array, ArrayRef, BooleanArray, StringArray};
+use datafusion::arrow::compute::filter_record_batch;
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
+use datafusion::arrow::util::display::{ArrayFormatter, FormatOptions};
 use futures_util::StreamExt;
 use futures_util::TryStreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tracing::warn;
 
 pub fn init() -> Result<(), Error> {
     register_processor_builder("llm", Arc::new(LlmProcessorBuilder))?;
@@ -48,10 +52,10 @@ pub fn init() -> Result<(), Error> {
                 "api_base": {"type": "string", "description": "Base URL of the API, e.g. https://api.openai.com/v1 (the request path is {api_base}/chat/completions)."},
                 "model": {"type": "string", "description": "Chat model name, e.g. gpt-4o-mini."},
                 "api_key": {"type": "string", "description": "API key sent as 'Authorization: Bearer'; supports secret references. Omit for unauthenticated endpoints."},
-                "field": {"type": "string", "description": "Name of the input UTF-8 column to send."},
+                "field": {"type": "string", "description": "Name of the input UTF-8 column to send. Required unless 'prompt_template' references at least one column via '{{column_name}}'."},
                 "target_field": {"type": "string", "description": "Name of the appended completion column. Defaults to 'response'."},
                 "system_prompt": {"type": "string", "description": "Optional system message prepended to each request."},
-                "prompt_template": {"type": "string", "description": "Optional user-message template; '{{value}}' is replaced with the row text. When omitted the row text is the user message."},
+                "prompt_template": {"type": "string", "description": "Optional user-message template supporting '{{value}}' (resolved to 'field') and '{{column_name}}' placeholders for any column in the batch. Non-string columns are formatted as text and NULLs render as empty string. When omitted, the raw 'field' column text is the user message."},
                 "temperature": {"type": "number", "description": "Sampling temperature; omitted from the request when unset."},
                 "max_tokens": {"type": "integer", "description": "Completion token cap; omitted from the request when unset."},
                 "concurrency": {"type": "integer", "description": "Maximum in-flight requests. Defaults to 4."},
@@ -60,9 +64,12 @@ pub fn init() -> Result<(), Error> {
                 "stream": {"type": "boolean", "description": "Request SSE streaming (`stream: true`) and assemble the deltas into the row's final completion text. Useful behind providers or gateways that time out non-streaming long completions."},
                 "retry_count": {"type": "integer", "description": "Retries for transient failures (429/5xx/transport). Defaults to 3; 0 disables retrying."},
                 "tools": {"description": "OpenAI tools definition passed through verbatim to the request body for function calling."},
-                "tool_calls_column": {"type": "string", "description": "When set, appends this column with the response's tool_calls as JSON text (empty string when the response has none). Streamed tool_call deltas are merged by index."}
+                "tool_calls_column": {"type": "string", "description": "When set, appends this column with the response's tool_calls as JSON text (empty string when the response has none). Streamed tool_call deltas are merged by index."},
+                "response_format": {"description": "OpenAI response_format specification passed through verbatim to the request body for structured output."},
+                "on_error": {"type": "string", "enum": ["fail", "skip", "error_column"], "default": "fail", "description": "Row-level error policy applied after retries are exhausted or on non-retryable 4xx: 'fail' fails the whole batch (default), 'skip' drops failed rows, 'error_column' keeps failed rows with NULL outputs and writes the error to 'error_field'."},
+                "error_field": {"type": "string", "default": "llm_error", "description": "Name of the appended Utf8 error column when 'on_error' is 'error_column'. Defaults to 'llm_error'."}
             },
-            "required": ["api_base", "model", "field"]
+            "required": ["api_base", "model"]
         }),
     )
     .with_example(serde_json::json!({
@@ -76,11 +83,23 @@ pub fn init() -> Result<(), Error> {
     Ok(())
 }
 
+/// Row-level error handling policy applied once retries are exhausted or on
+/// non-retryable 4xx / response errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OnErrorMode {
+    #[default]
+    Fail,
+    Skip,
+    ErrorColumn,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LlmProcessorConfig {
     api_base: String,
     model: String,
-    field: String,
+    #[serde(default)]
+    field: Option<String>,
     #[serde(default = "default_target_field")]
     target_field: String,
     #[serde(default)]
@@ -109,6 +128,12 @@ struct LlmProcessorConfig {
     tools: Option<Value>,
     #[serde(default)]
     tool_calls_column: Option<String>,
+    #[serde(default)]
+    response_format: Option<Value>,
+    #[serde(default)]
+    on_error: OnErrorMode,
+    #[serde(default = "default_error_field")]
+    error_field: String,
 }
 
 fn default_retry_count() -> u32 {
@@ -123,10 +148,26 @@ fn default_concurrency() -> usize {
 fn default_timeout_ms() -> u64 {
     30000
 }
+fn default_error_field() -> String {
+    "llm_error".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TemplateSegment {
+    Literal(String),
+    Column(usize),
+}
+
+#[derive(Debug, Clone)]
+struct ParsedTemplate {
+    segments: Vec<TemplateSegment>,
+    columns: Vec<String>,
+}
 
 struct LlmProcessor {
     config: LlmProcessorConfig,
     client: Client,
+    template: Option<ParsedTemplate>,
 }
 
 #[derive(serde::Deserialize)]
@@ -154,27 +195,117 @@ impl Processor for LlmProcessor {
             return Ok(ProcessResult::None);
         }
 
-        let texts = extract_string_column(&msg_batch, &self.config.field)?;
-        let completions = self.complete_all(&texts).await?;
-        let response_texts: Vec<String> = completions
-            .iter()
-            .map(|completion| completion.text.clone())
-            .collect();
-        let batch = append_column(&msg_batch, &self.config.target_field, &response_texts)?;
-        let batch = match &self.config.tool_calls_column {
-            None => batch,
-            Some(column) => {
-                let tool_call_texts: Vec<String> = completions
+        self.reject_column_collisions(&msg_batch)?;
+        let prompts = self.build_prompts(&msg_batch)?;
+
+        match self.config.on_error {
+            OnErrorMode::Fail => {
+                let completions = self.complete_all_fail_fast(prompts).await?;
+                let response_texts: Vec<Option<String>> = completions
                     .iter()
-                    .map(|completion| match &completion.tool_calls {
-                        Some(tool_calls) => tool_calls.to_string(),
-                        None => String::new(),
-                    })
+                    .map(|completion| Some(completion.text.clone()))
                     .collect();
-                append_column(&batch, column, &tool_call_texts)?
+                let batch =
+                    append_nullable_column(&msg_batch, &self.config.target_field, &response_texts)?;
+                let batch = match &self.config.tool_calls_column {
+                    None => batch,
+                    Some(column) => {
+                        let tool_call_texts: Vec<Option<String>> = completions
+                            .iter()
+                            .map(|completion| {
+                                Some(match &completion.tool_calls {
+                                    Some(tool_calls) => tool_calls.to_string(),
+                                    None => String::new(),
+                                })
+                            })
+                            .collect();
+                        append_nullable_column(&batch, column, &tool_call_texts)?
+                    }
+                };
+                Ok(ProcessResult::Single(Arc::new(batch)))
             }
-        };
-        Ok(ProcessResult::Single(Arc::new(batch)))
+            OnErrorMode::Skip => {
+                let outcomes = self.complete_all_collect(prompts).await;
+                let mut keep_mask = Vec::with_capacity(rows);
+                let mut response_texts = Vec::with_capacity(rows);
+                let mut tool_call_texts = Vec::with_capacity(rows);
+
+                for (row_idx, outcome) in outcomes.into_iter().enumerate() {
+                    match outcome {
+                        Ok(completion) => {
+                            keep_mask.push(true);
+                            response_texts.push(Some(completion.text));
+                            if self.config.tool_calls_column.is_some() {
+                                tool_call_texts.push(Some(match completion.tool_calls {
+                                    Some(tool_calls) => tool_calls.to_string(),
+                                    None => String::new(),
+                                }));
+                            }
+                        }
+                        Err(err) => {
+                            warn!("llm processor: skipping failed row {row_idx}: {err}");
+                            keep_mask.push(false);
+                        }
+                    }
+                }
+
+                let filtered_record_batch = if keep_mask.iter().all(|&keep| keep) {
+                    msg_batch.record_batch().clone()
+                } else {
+                    filter_record_batch(msg_batch.record_batch(), &BooleanArray::from(keep_mask))
+                        .map_err(|e| {
+                            Error::Process(format!("llm processor: row filtering failed: {e}"))
+                        })?
+                };
+                let batch = MessageBatch::new_arrow(filtered_record_batch);
+                let batch =
+                    append_nullable_column(&batch, &self.config.target_field, &response_texts)?;
+                let batch = match &self.config.tool_calls_column {
+                    None => batch,
+                    Some(column) => append_nullable_column(&batch, column, &tool_call_texts)?,
+                };
+                Ok(ProcessResult::Single(Arc::new(batch)))
+            }
+            OnErrorMode::ErrorColumn => {
+                let outcomes = self.complete_all_collect(prompts).await;
+                let mut response_texts = Vec::with_capacity(rows);
+                let mut tool_call_texts = Vec::with_capacity(rows);
+                let mut error_texts = Vec::with_capacity(rows);
+
+                for (row_idx, outcome) in outcomes.into_iter().enumerate() {
+                    match outcome {
+                        Ok(completion) => {
+                            response_texts.push(Some(completion.text));
+                            if self.config.tool_calls_column.is_some() {
+                                tool_call_texts.push(Some(match completion.tool_calls {
+                                    Some(tool_calls) => tool_calls.to_string(),
+                                    None => String::new(),
+                                }));
+                            }
+                            error_texts.push(None);
+                        }
+                        Err(err) => {
+                            warn!("llm processor: row {row_idx} failed: {err}");
+                            response_texts.push(None);
+                            if self.config.tool_calls_column.is_some() {
+                                tool_call_texts.push(None);
+                            }
+                            error_texts.push(Some(err.to_string()));
+                        }
+                    }
+                }
+
+                let batch =
+                    append_nullable_column(&msg_batch, &self.config.target_field, &response_texts)?;
+                let batch = match &self.config.tool_calls_column {
+                    None => batch,
+                    Some(column) => append_nullable_column(&batch, column, &tool_call_texts)?,
+                };
+                let batch =
+                    append_nullable_column(&batch, &self.config.error_field, &error_texts)?;
+                Ok(ProcessResult::Single(Arc::new(batch)))
+            }
+        }
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -183,26 +314,91 @@ impl Processor for LlmProcessor {
 }
 
 impl LlmProcessor {
+    fn reject_column_collisions(&self, batch: &MessageBatch) -> Result<(), Error> {
+        let schema = batch.schema();
+        if schema.column_with_name(&self.config.target_field).is_some() {
+            return Err(Error::Process(format!(
+                "llm processor: target field '{}' already exists",
+                self.config.target_field
+            )));
+        }
+        if let Some(column) = &self.config.tool_calls_column {
+            if column == &self.config.target_field {
+                return Err(Error::Process(format!(
+                    "llm processor: tool_calls_column '{}' must differ from target_field",
+                    column
+                )));
+            }
+            if schema.column_with_name(column).is_some() {
+                return Err(Error::Process(format!(
+                    "llm processor: target field '{}' already exists",
+                    column
+                )));
+            }
+        }
+        if self.config.on_error == OnErrorMode::ErrorColumn {
+            if self.config.error_field == self.config.target_field {
+                return Err(Error::Process(format!(
+                    "llm processor: error_field '{}' must differ from target_field",
+                    self.config.error_field
+                )));
+            }
+            if self.config.tool_calls_column.as_deref() == Some(self.config.error_field.as_str()) {
+                return Err(Error::Process(format!(
+                    "llm processor: error_field '{}' must differ from tool_calls_column",
+                    self.config.error_field
+                )));
+            }
+            if schema.column_with_name(&self.config.error_field).is_some() {
+                return Err(Error::Process(format!(
+                    "llm processor: target field '{}' already exists",
+                    self.config.error_field
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn build_prompts(&self, batch: &MessageBatch) -> Result<Vec<String>, Error> {
+        if let Some(parsed) = &self.template {
+            render_template_rows(batch, parsed)
+        } else {
+            let field = self.config.field.as_deref().ok_or_else(|| {
+                Error::Process(
+                    "llm processor: 'field' is required when 'prompt_template' is unset"
+                        .to_string(),
+                )
+            })?;
+            let texts = extract_string_column(batch, field)?;
+            Ok(texts.into_iter().map(str::to_string).collect())
+        }
+    }
+
     /// One request per row; results are collected in row order while at
     /// most `concurrency` requests are in flight. The first row failure
     /// short-circuits: in-flight requests are dropped rather than awaited.
-    async fn complete_all(&self, texts: &[&str]) -> Result<Vec<Completion>, Error> {
-        let owned: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
-        futures_util::stream::iter(owned.into_iter().map(|text| self.complete(text)))
+    async fn complete_all_fail_fast(&self, prompts: Vec<String>) -> Result<Vec<Completion>, Error> {
+        futures_util::stream::iter(prompts.into_iter().map(|prompt| self.complete(prompt)))
             .buffered(self.config.concurrency)
             .try_collect()
             .await
     }
 
-    async fn complete(&self, text: String) -> Result<Completion, Error> {
+    /// One request per row; results are collected in row order while at
+    /// most `concurrency` requests are in flight. Individual row failures are
+    /// preserved so callers can apply `skip` or `error_column` handling.
+    async fn complete_all_collect(&self, prompts: Vec<String>) -> Vec<Result<Completion, Error>> {
+        futures_util::stream::iter(prompts.into_iter().map(|prompt| self.complete(prompt)))
+            .buffered(self.config.concurrency)
+            .collect()
+            .await
+    }
+
+    async fn complete(&self, user_content: String) -> Result<Completion, Error> {
         let mut messages = Vec::new();
         if let Some(system_prompt) = &self.config.system_prompt {
             messages.push(json!({"role": "system", "content": system_prompt}));
         }
-        let user_content = match &self.config.prompt_template {
-            Some(template) => template.replace("{{value}}", &text),
-            None => text,
-        };
         messages.push(json!({"role": "user", "content": user_content}));
 
         let mut body = json!({"model": self.config.model, "messages": messages});
@@ -217,6 +413,9 @@ impl LlmProcessor {
         }
         if let Some(tools) = &self.config.tools {
             body["tools"] = tools.clone();
+        }
+        if let Some(response_format) = &self.config.response_format {
+            body["response_format"] = response_format.clone();
         }
 
         let url = format!(
@@ -379,19 +578,179 @@ impl ProcessorBuilder for LlmProcessorBuilder {
                 "llm processor: 'model' must not be empty".to_string(),
             ));
         }
-        if config.field.trim().is_empty() {
-            return Err(Error::Config(
-                "llm processor: 'field' must not be empty".to_string(),
-            ));
+        if let Some(field) = &config.field {
+            if field.trim().is_empty() {
+                return Err(Error::Config(
+                    "llm processor: 'field' must not be empty".to_string(),
+                ));
+            }
         }
         if config.concurrency == 0 {
             return Err(Error::Config(
                 "llm processor: 'concurrency' must be at least 1".to_string(),
             ));
         }
+        if config.on_error == OnErrorMode::ErrorColumn && config.error_field.trim().is_empty() {
+            return Err(Error::Config(
+                "llm processor: 'error_field' must not be empty when 'on_error' is 'error_column'"
+                    .to_string(),
+            ));
+        }
+
+        let template = match &config.prompt_template {
+            Some(raw) => Some(parse_prompt_template(raw, config.field.as_deref())?),
+            None => None,
+        };
+
+        match (&config.field, &template) {
+            (None, None) => {
+                return Err(Error::Config(
+                    "llm processor: 'field' is required when 'prompt_template' is not set"
+                        .to_string(),
+                ));
+            }
+            (None, Some(parsed)) if parsed.columns.is_empty() => {
+                return Err(Error::Config(
+                    "llm processor: 'field' is required unless 'prompt_template' references at least one column via '{{column_name}}'"
+                        .to_string(),
+                ));
+            }
+            _ => {}
+        }
+
         let client = crate::http_util::build_http_client(config.timeout_ms, &config.api_base)?;
-        Ok(Arc::new(LlmProcessor { config, client }))
+        Ok(Arc::new(LlmProcessor {
+            config,
+            client,
+            template,
+        }))
     }
+}
+
+fn parse_prompt_template(template: &str, field: Option<&str>) -> Result<ParsedTemplate, Error> {
+    let mut segments = Vec::new();
+    let mut columns = Vec::new();
+    let mut col_indices: HashMap<String, usize> = HashMap::new();
+    let mut pos = 0usize;
+
+    while pos < template.len() {
+        let Some(rel_open) = template[pos..].find("{{") else {
+            push_literal(&mut segments, &template[pos..]);
+            break;
+        };
+        let open_idx = pos + rel_open;
+        let after_open = open_idx + 2;
+        let Some(rel_close) = template[after_open..].find("}}") else {
+            push_literal(&mut segments, &template[pos..]);
+            break;
+        };
+        let close_idx = after_open + rel_close;
+
+        // If another `{{` appears before `}}`, treat up to that `{{` as literal.
+        if let Some(nested) = template[after_open..close_idx].find("{{") {
+            let next_open = after_open + nested;
+            push_literal(&mut segments, &template[pos..next_open]);
+            pos = next_open;
+            continue;
+        }
+
+        if open_idx > pos {
+            push_literal(&mut segments, &template[pos..open_idx]);
+        }
+
+        let raw_name = template[after_open..close_idx].trim();
+        if raw_name.is_empty() {
+            return Err(Error::Config(
+                "llm processor: empty placeholder '{{}}' in 'prompt_template'".to_string(),
+            ));
+        }
+
+        let col_name = if raw_name == "value" {
+            match field {
+                Some(f) => f.to_string(),
+                None => "value".to_string(),
+            }
+        } else {
+            raw_name.to_string()
+        };
+
+        let col_idx = match col_indices.get(&col_name) {
+            Some(&idx) => idx,
+            None => {
+                let idx = columns.len();
+                columns.push(col_name.clone());
+                col_indices.insert(col_name, idx);
+                idx
+            }
+        };
+        segments.push(TemplateSegment::Column(col_idx));
+        pos = close_idx + 2;
+    }
+
+    Ok(ParsedTemplate { segments, columns })
+}
+
+fn push_literal(segments: &mut Vec<TemplateSegment>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(TemplateSegment::Literal(prev)) = segments.last_mut() {
+        prev.push_str(text);
+    } else {
+        segments.push(TemplateSegment::Literal(text.to_string()));
+    }
+}
+
+fn render_template_rows(
+    batch: &MessageBatch,
+    parsed: &ParsedTemplate,
+) -> Result<Vec<String>, Error> {
+    let schema = batch.schema();
+    let format_options = FormatOptions::default();
+    let mut resolved: Vec<(&Arc<dyn Array>, ArrayFormatter<'_>)> =
+        Vec::with_capacity(parsed.columns.len());
+
+    for col_name in &parsed.columns {
+        let col_idx = schema
+            .fields()
+            .iter()
+            .position(|f| f.name() == col_name)
+            .ok_or_else(|| {
+                Error::Process(format!(
+                    "llm processor: input column '{}' not found",
+                    col_name
+                ))
+            })?;
+        let column = batch.column(col_idx);
+        let formatter = ArrayFormatter::try_new(column.as_ref(), &format_options).map_err(|e| {
+            Error::Process(format!(
+                "llm processor: failed to format column '{}': {e}",
+                col_name
+            ))
+        })?;
+        resolved.push((column, formatter));
+    }
+
+    let rows = batch.num_rows();
+    let mut prompts = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let mut prompt = String::new();
+        for segment in &parsed.segments {
+            match segment {
+                TemplateSegment::Literal(lit) => prompt.push_str(lit),
+                TemplateSegment::Column(idx) => {
+                    let (array, formatter) = &resolved[*idx];
+                    if !array.is_null(row) {
+                        write!(&mut prompt, "{}", formatter.value(row)).map_err(|e| {
+                            Error::Process(format!("llm processor: template render failed: {e}"))
+                        })?;
+                    }
+                }
+            }
+        }
+        prompts.push(prompt);
+    }
+    Ok(prompts)
 }
 
 fn extract_string_column<'a>(batch: &'a MessageBatch, field: &str) -> Result<Vec<&'a str>, Error> {
@@ -441,10 +800,10 @@ fn downcast_value(column: &Arc<dyn Array>, row: usize) -> Result<&str, Error> {
     }
 }
 
-fn append_column(
+fn append_nullable_column(
     batch: &MessageBatch,
     target_field: &str,
-    completions: &[String],
+    values: &[Option<String>],
 ) -> Result<MessageBatch, Error> {
     let schema = batch.schema();
     if schema.column_with_name(target_field).is_some() {
@@ -457,7 +816,8 @@ fn append_column(
     let mut columns: Vec<ArrayRef> = (0..batch.num_columns())
         .map(|index| batch.column(index).clone())
         .collect();
-    columns.push(Arc::new(StringArray::from(completions.to_vec())));
+    let array_values: Vec<Option<&str>> = values.iter().map(|v| v.as_deref()).collect();
+    columns.push(Arc::new(StringArray::from(array_values)));
 
     let record_batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
         .map_err(|e| Error::Process(format!("llm processor: batch rebuild failed: {e}")))?;
@@ -1165,5 +1525,471 @@ mod streaming_tests {
             panic!("expected a single batch");
         };
         assert_eq!(batch.num_columns(), 2, "no calls column without config");
+    }
+}
+
+#[cfg(test)]
+mod enhanced_tests {
+    use super::tests::test_resource;
+    use super::*;
+    use datafusion::arrow::array::{BooleanArray, Int64Array};
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+    fn build_from_json(config: Value) -> Result<Arc<dyn Processor>, Error> {
+        LlmProcessorBuilder.build(None, &Some(config), &test_resource())
+    }
+
+    fn completion_json(text: &str) -> Value {
+        json!({
+            "choices": [{"message": {"role": "assistant", "content": text}}]
+        })
+    }
+
+    struct DynamicResponder<F>(F);
+
+    impl<F> Respond for DynamicResponder<F>
+    where
+        F: Fn(&Request) -> ResponseTemplate + Send + Sync,
+    {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            (self.0)(request)
+        }
+    }
+
+    #[test]
+    fn field_optional_iff_prompt_template_references_columns() {
+        // Missing field and missing prompt_template -> error
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+        }))
+        .is_err());
+
+        // Missing field with literal-only prompt_template -> error
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+            "prompt_template": "Static prompt with no column references",
+        }))
+        .is_err());
+
+        // Empty placeholder {{}} -> error
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+            "prompt_template": "Hello {{}}",
+        }))
+        .is_err());
+
+        // Empty field -> error
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+            "field": "   ",
+            "prompt_template": "{{context}}",
+        }))
+        .is_err());
+
+        // error_column with empty error_field -> error
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+            "field": "text",
+            "on_error": "error_column",
+            "error_field": "",
+        }))
+        .is_err());
+
+        // Missing field with column placeholders -> ok
+        assert!(build_from_json(json!({
+            "api_base": "http://127.0.0.1:8080",
+            "model": "m",
+            "prompt_template": "Context:\n{{context}}\n\nQuestion: {{question}}",
+        }))
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn multi_column_template_rendering_handles_non_string_and_nulls() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                ResponseTemplate::new(200).set_body_json(completion_json(&format!("ans:{prompt}")))
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "prompt_template": "Context:{{context}}|Q:{{question}}|Score:{{score}}|Flag:{{flag}}",
+            "concurrency": 2,
+        }))
+        .unwrap();
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("context", DataType::Utf8, true),
+            Field::new("question", DataType::Utf8, true),
+            Field::new("score", DataType::Int64, true),
+            Field::new("flag", DataType::Boolean, true),
+        ]));
+        let batch = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(StringArray::from(vec![Some("ctx1"), None])),
+                    Arc::new(StringArray::from(vec![Some("q1"), Some("q2")])),
+                    Arc::new(Int64Array::from(vec![Some(42), None])),
+                    Arc::new(BooleanArray::from(vec![Some(true), Some(false)])),
+                ],
+            )
+            .unwrap(),
+        ));
+
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+        let responses = output
+            .column(4)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(
+            responses.value(0),
+            "ans:Context:ctx1|Q:q1|Score:42|Flag:true"
+        );
+        assert_eq!(responses.value(1), "ans:Context:|Q:q2|Score:|Flag:false");
+    }
+
+    #[tokio::test]
+    async fn response_format_is_passed_verbatim_in_request_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(completion_json("{\"ok\":true}")))
+            .mount(&server)
+            .await;
+
+        let response_format = json!({
+            "type": "json_schema",
+            "json_schema": {
+                "name": "extraction",
+                "strict": true,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "ok": {"type": "boolean"}
+                    },
+                    "required": ["ok"]
+                }
+            }
+        });
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "text",
+            "response_format": response_format,
+        }))
+        .unwrap();
+
+        let batch = super::tests::text_batch(vec![Some("extract")]);
+        processor.process(batch).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let body: Value = requests[0].body_json().unwrap();
+        assert_eq!(body["response_format"], response_format);
+    }
+
+    #[tokio::test]
+    async fn on_error_error_column_handles_partial_batch_http_400() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let content = body["messages"][0]["content"].as_str().unwrap();
+                if content == "bad" {
+                    ResponseTemplate::new(400)
+                        .set_body_string(r#"{"error":{"message":"content filter triggered"}}"#)
+                } else {
+                    ResponseTemplate::new(200).set_body_json(json!({
+                        "choices": [{
+                            "message": {
+                                "role": "assistant",
+                                "content": format!("ok-{content}"),
+                                "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "fn", "arguments": "{}"}}]
+                            }
+                        }]
+                    }))
+                }
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "text",
+            "tool_calls_column": "calls",
+            "on_error": "error_column",
+            "retry_count": 3,
+        }))
+        .unwrap();
+
+        let batch = super::tests::text_batch(vec![Some("good1"), Some("bad"), Some("good2")]);
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+
+        // Non-retryable 400 must not trigger retries: 3 rows -> 3 requests.
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+        assert_eq!(output.num_rows(), 3);
+
+        let response_col = output
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let calls_col = output
+            .column_by_name("calls")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let error_col = output
+            .column_by_name("llm_error")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+
+        assert_eq!(response_col.value(0), "ok-good1");
+        assert!(response_col.is_null(1), "failed row response must be NULL");
+        assert_eq!(response_col.value(2), "ok-good2");
+
+        assert!(!calls_col.is_null(0));
+        assert!(calls_col.is_null(1), "failed row tool_calls must be NULL");
+        assert!(!calls_col.is_null(2));
+
+        assert!(error_col.is_null(0), "succeeded row error must be NULL");
+        assert!(!error_col.is_null(1));
+        assert!(
+            error_col.value(1).contains("400") && error_col.value(1).contains("content filter"),
+            "unexpected error column text: {}",
+            error_col.value(1)
+        );
+        assert!(error_col.is_null(2), "succeeded row error must be NULL");
+    }
+
+    #[tokio::test]
+    async fn on_error_skip_drops_failed_rows_and_handles_all_failed() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let content = body["messages"][0]["content"].as_str().unwrap();
+                if content.starts_with("fail") {
+                    ResponseTemplate::new(400).set_body_string(r#"{"error":"rejected"}"#)
+                } else {
+                    ResponseTemplate::new(200).set_body_json(completion_json(&format!("ok-{content}")))
+                }
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "text",
+            "on_error": "skip",
+        }))
+        .unwrap();
+
+        // Partial failure: keep only succeeded rows in order.
+        let batch = super::tests::text_batch(vec![Some("a"), Some("fail1"), Some("b")]);
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+        assert_eq!(output.num_rows(), 2);
+        let text_col = output
+            .column_by_name("text")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let resp_col = output
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(text_col.value(0), "a");
+        assert_eq!(resp_col.value(0), "ok-a");
+        assert_eq!(text_col.value(1), "b");
+        assert_eq!(resp_col.value(1), "ok-b");
+
+        // All rows fail -> empty batch with output schema.
+        let all_fail = super::tests::text_batch(vec![Some("fail1"), Some("fail2")]);
+        let result = processor.process(all_fail).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single empty batch");
+        };
+        assert_eq!(output.num_rows(), 0);
+        assert!(output.schema().column_with_name("response").is_some());
+    }
+
+    #[tokio::test]
+    async fn backward_compatible_value_placeholder_with_wiremock() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                ResponseTemplate::new(200).set_body_json(completion_json(&format!("done:{prompt}")))
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "text",
+            "prompt_template": "Summarize: {{value}}",
+        }))
+        .unwrap();
+
+        let batch = super::tests::text_batch(vec![Some("hello world")]);
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+        let resp_col = output
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(resp_col.value(0), "done:Summarize: hello world");
+
+        let requests = server.received_requests().await.unwrap();
+        let body: Value = requests[0].body_json().unwrap();
+        assert!(body.get("response_format").is_none());
+    }
+
+    #[tokio::test]
+    async fn on_error_error_column_applies_after_retries_exhausted_with_custom_field() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let content = body["messages"][0]["content"].as_str().unwrap();
+                if content == "flaky" {
+                    ResponseTemplate::new(500).set_body_string(r#"{"error":"server error"}"#)
+                } else {
+                    ResponseTemplate::new(200).set_body_json(completion_json("ok"))
+                }
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "text",
+            "on_error": "error_column",
+            "error_field": "custom_err",
+            "retry_count": 1,
+        }))
+        .unwrap();
+
+        let batch = super::tests::text_batch(vec![Some("healthy"), Some("flaky")]);
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+
+        // 1 request for "healthy" + 2 attempts (initial + 1 retry) for "flaky" = 3 requests.
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+
+        let response_col = output
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        let err_col = output
+            .column_by_name("custom_err")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+
+        assert_eq!(response_col.value(0), "ok");
+        assert!(err_col.is_null(0));
+        assert!(response_col.is_null(1));
+        assert!(err_col.value(1).contains("500"));
+    }
+
+    #[tokio::test]
+    async fn template_combines_value_placeholder_and_named_column() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(DynamicResponder(|req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                ResponseTemplate::new(200).set_body_json(completion_json(prompt))
+            }))
+            .mount(&server)
+            .await;
+
+        let processor = build_from_json(json!({
+            "api_base": server.uri(),
+            "model": "gpt-4o-mini",
+            "field": "question",
+            "prompt_template": "Role={{role}} Q={{value}}",
+        }))
+        .unwrap();
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("role", DataType::Utf8, true),
+            Field::new("question", DataType::Utf8, true),
+        ]));
+        let batch = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(StringArray::from(vec![Some("admin")])),
+                    Arc::new(StringArray::from(vec![Some("status?")])),
+                ],
+            )
+            .unwrap(),
+        ));
+
+        let result = processor.process(batch).await.unwrap();
+        let ProcessResult::Single(output) = result else {
+            panic!("expected single result");
+        };
+        let resp_col = output
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(resp_col.value(0), "Role=admin Q=status?");
     }
 }
