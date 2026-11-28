@@ -7,7 +7,7 @@ Define the `iceberg` output connector: one `write_batch` call commits one atomic
 ## Requirements
 
 ### Requirement: One `write_batch` SHALL be one atomic Iceberg append
-The `iceberg` output SHALL treat one `write_batch(&[MessageBatchRef])` call as a single Iceberg transaction: every input batch of the call is concatenated, encoded into Parquet data files, and committed to the table as one fast-append snapshot. The call SHALL return `Ok` only after the catalog has accepted the commit. Any failure SHALL return `Err` without a partial commit. A commit request that times out MAY already have been accepted by the catalog, so an `Err` return MAY follow a committed snapshot. The source acknowledgement is withheld and the acknowledgement range is replayed in both cases; when `exactly_once` is `false`, such a replay MAY duplicate the rows of the accepted snapshot. The single-message `write` path SHALL commit exactly one transaction for that message.
+The `iceberg` output SHALL treat one `write_batch(&[MessageBatchRef])` call as a single Iceberg transaction: every input batch of the call is concatenated, encoded into Parquet data files, and committed to the table as one fast-append snapshot. The call SHALL return `Ok` only after the catalog has accepted the commit. Any failure SHALL return `Err` without a partial commit. A commit request that times out MAY already have been accepted by the catalog, so an `Err` return MAY follow a committed snapshot. The source acknowledgement is withheld and the acknowledgement range is replayed in both cases. The same ambiguity applies inside one call: a transient-failure retry re-evaluates the rows against the reloaded table state, so with `exactly_once` set to `true` the recovered watermark covers the rows of an accepted attempt and the retry appends nothing new, while with `exactly_once` set to `false` there is no watermark and the retry MAY append the same rows again — one acknowledged call MAY then cover two snapshots with duplicate rows, which at-least-once delivery permits. When `exactly_once` is `false`, an `Err` followed by a replayed range MAY likewise duplicate the rows of the accepted snapshot. The single-message `write` path SHALL commit exactly one transaction for that message.
 
 #### Scenario: Multiple input batches commit together
 - **WHEN** `write_batch` receives three input batches and the second one fails to encode
@@ -166,8 +166,16 @@ Failures SHALL be mapped as follows: upload or catalog transport failures, timeo
 Transient failures SHALL be retried with the shared connector retry implementation and a total retry budget below the kernel's sink write timeout. Deterministic failures SHALL NOT be retried. A retried commit SHALL follow the failed-commit rule and reload table metadata first.
 
 #### Scenario: Transient failure then success
-- **WHEN** the first commit attempt fails with a transport error and the second succeeds
+- **WHEN** the first commit attempt fails without being accepted — for example a transport error before the catalog processed the request — and the second attempt succeeds
 - **THEN** `write_batch` returns `Ok` and the table contains exactly one snapshot for the call
+
+#### Scenario: Ambiguous outcome under exactly-once
+- **WHEN** `exactly_once` is `true`, the first attempt's commit was accepted but reported as failed, and the retry runs after the reload
+- **THEN** the recovered watermark covers every row of the call, the retry writes nothing, and the call returns `Ok` with no new snapshot and no duplicate row
+
+#### Scenario: Ambiguous outcome under at-least-once
+- **WHEN** `exactly_once` is `false` and a retry follows a commit attempt whose outcome was unknown
+- **THEN** the retry MAY append the same rows again as a second snapshot, and the call returns `Ok` with duplicate rows — which at-least-once delivery permits
 
 #### Scenario: Deterministic failure is not retried
 - **WHEN** a commit attempt fails with a deterministic error

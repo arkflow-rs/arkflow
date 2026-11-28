@@ -1481,8 +1481,13 @@ impl IcebergOutput {
         }
         // Attempt loop: attempt 1 uses the connected state; every transient
         // failure reloads table + watermark from the catalog before the next
-        // attempt, so the filter runs against catalog truth — a commit whose
-        // outcome was unknown cannot produce duplicates on retry.
+        // attempt, so the filter runs against catalog truth. With
+        // `exactly_once: true` the recovered watermark drops the rows an
+        // unknown-outcome attempt may have committed, so the retry cannot
+        // duplicate them. With `exactly_once: false` no watermark exists and
+        // the retry re-appends every row — an accepted-but-reported-failed
+        // commit yields a second snapshot with duplicates under one `Ok`,
+        // which at-least-once delivery permits.
         let mut attempt = 0usize;
         loop {
             attempt += 1;
