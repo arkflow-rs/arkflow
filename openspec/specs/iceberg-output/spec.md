@@ -162,8 +162,12 @@ Failures SHALL be mapped as follows: upload or catalog transport failures, timeo
 - **WHEN** `write_batch` is called before `connect()` has succeeded
 - **THEN** it returns `Error::Connection` with a message stating that the output is not connected
 
-### Requirement: Transient failures SHALL retry through the shared implementation
-Transient failures SHALL be retried with the shared connector retry implementation and a total retry budget below the kernel's sink write timeout. Deterministic failures SHALL NOT be retried. A retried commit SHALL follow the failed-commit rule and reload table metadata first. A transient failure of the reload itself is not retried in-call: `write_batch` returns `Err`, the acknowledgement is withheld, and the acknowledgement range replays on recovery.
+### Requirement: Transient failures SHALL be retried with bounded attempts
+Transient failures SHALL be retried in-call with a bounded attempt loop: after a transient failure the output reloads table metadata (and, under `exactly_once`, the watermark) and reattempts, up to three attempts total, with no backoff between attempts. Deterministic failures SHALL NOT be retried. A retried commit SHALL follow the failed-commit rule and reload table metadata first. A transient failure of the reload itself is not retried in-call: `write_batch` returns `Err`, the acknowledgement is withheld, and the acknowledgement range replays on recovery.
+
+#### Scenario: Attempts exhausted under a sustained outage
+- **WHEN** the catalog is unavailable long enough that all three attempts fail transiently
+- **THEN** `write_batch` returns `Err`, and delivery guarantees are unaffected because the unacknowledged acknowledgement range replays on recovery
 
 #### Scenario: Transient failure then success
 - **WHEN** the first commit attempt fails without being accepted — for example a transport error before the catalog processed the request — and the second attempt succeeds
