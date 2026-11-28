@@ -6,21 +6,20 @@ Define the `iceberg` output connector: one `write_batch` call commits one atomic
 
 ## Requirements
 
-
-### Requirement: One `write_batch` SHALL be one atomic Iceberg append
-The `iceberg` output SHALL treat one `write_batch(&[MessageBatchRef])` call as a single Iceberg transaction: every input batch of the call is concatenated, encoded into Parquet data files, and committed to the table as one fast-append snapshot. The call SHALL return `Ok` only after the catalog has accepted the commit. Any failure SHALL return `Err` without a partial commit, so the source acknowledgement is withheld and the acknowledgement range is replayed. The single-message `write` path SHALL commit exactly one transaction for that message.
+### Requirement: One `write_batch` attempt SHALL be one atomic Iceberg append
+The `iceberg` output SHALL treat each `write_batch(&[MessageBatchRef])` attempt as one atomic Iceberg transaction: every input batch of the call is concatenated, the rows remaining after replay filtering are encoded into Parquet data files, and committed to the table as one fast-append snapshot. Normally a call performs exactly one attempt and commits exactly one snapshot; the ambiguous-outcome scenarios under the retry requirement describe the exceptions. A call that commits rows SHALL return `Ok` only after an attempt's commit has been accepted by the catalog; a call whose input is empty SHALL return `Ok` without any commit, and a retry attempt that filters out every row SHALL return `Ok` without an additional commit, even though an earlier attempt of the same call may have committed a snapshot (see the empty-call scenario). A failed attempt SHALL leave no partial commit of its own, and the call returns `Err` only when no attempt succeeds — transient failures are retried first. A commit request that times out MAY already have been accepted by the catalog, so an `Err` return MAY follow a committed snapshot. The source acknowledgement is withheld and the acknowledgement range is replayed in both cases. The same ambiguity applies inside one call: a transient-failure retry re-evaluates the rows against the reloaded table state. With `exactly_once` set to `true`, when the reload recovers this writer's watermark the recovered offsets cover the rows of an accepted attempt and the retry appends nothing new; if the bounded lookback is exhausted before the reload (see `exactly-once-output`), recovery starts empty and the retry MAY append those rows again. With `exactly_once` set to `false` there is no watermark and a retry after an unknown-outcome attempt MAY append the same rows again — one acknowledged call MAY then cover two snapshots with duplicate rows, which at-least-once delivery permits. When `exactly_once` is `false`, an `Err` followed by a replayed range MAY likewise duplicate the rows of the accepted snapshot. The single-message `write` path follows the same per-attempt semantics.
 
 #### Scenario: Multiple input batches commit together
 - **WHEN** `write_batch` receives three input batches and the second one fails to encode
 - **THEN** no data file from the call is committed, the call returns `Err`, and the table contains no row from any of the three batches
 
 #### Scenario: Commit completes before acknowledgement
-- **WHEN** a `write_batch` call returns `Ok`
+- **WHEN** a `write_batch` call that commits rows returns `Ok`
 - **THEN** the rows of the call are visible in a new snapshot of the table before the kernel settles the source acknowledgement
 
 #### Scenario: Empty call does not commit
-- **WHEN** `write_batch` receives only empty batches, or every row is removed by replay filtering
-- **THEN** the call returns `Ok` without creating a data file or a snapshot
+- **WHEN** `write_batch` receives only empty batches, or an attempt filters out every row of the call
+- **THEN** the empty call creates no data file or snapshot, and the fully filtered attempt returns `Ok` without an additional data file or snapshot — even when an earlier attempt of the same call committed one
 
 ### Requirement: The output SHALL hold no uncommitted state across calls
 The output SHALL NOT buffer rows, keep data files open, or run commit timers across `write_batch` calls. After a call returns, the output SHALL hold no row that is not committed to the table. Commit cadence and file size SHALL follow the batches the upstream pipeline delivers. `close()` SHALL have nothing to flush.
@@ -163,12 +162,28 @@ Failures SHALL be mapped as follows: upload or catalog transport failures, timeo
 - **WHEN** `write_batch` is called before `connect()` has succeeded
 - **THEN** it returns `Error::Connection` with a message stating that the output is not connected
 
-### Requirement: Transient failures SHALL retry through the shared implementation
-Transient failures SHALL be retried with the shared connector retry implementation and a total retry budget below the kernel's sink write timeout. Deterministic failures SHALL NOT be retried. A retried commit SHALL follow the failed-commit rule and reload table metadata first.
+### Requirement: Transient failures SHALL be retried with bounded attempts
+Transient failures SHALL be retried in-call with a bounded attempt loop: after a transient failure the output reloads table metadata (and, under `exactly_once`, the watermark) and reattempts, up to three attempts total, with no backoff between attempts. Deterministic failures SHALL NOT be retried. A retried commit SHALL follow the failed-commit rule and reload table metadata first. A transient failure of the reload itself is not retried in-call: `write_batch` returns `Err`, the acknowledgement is withheld, and the acknowledgement range replays on recovery.
+
+#### Scenario: Attempts exhausted under a sustained outage
+- **WHEN** the catalog is unavailable long enough that all three attempts fail transiently
+- **THEN** `write_batch` returns `Err`, and delivery guarantees are unaffected because the unacknowledged acknowledgement range replays on recovery
 
 #### Scenario: Transient failure then success
-- **WHEN** the first commit attempt fails with a transport error and the second succeeds
+- **WHEN** the first commit attempt fails without being accepted — for example a transport error before the catalog processed the request — and the second attempt succeeds
 - **THEN** `write_batch` returns `Ok` and the table contains exactly one snapshot for the call
+
+#### Scenario: Ambiguous outcome under exactly-once
+- **WHEN** `exactly_once` is `true`, the first attempt's commit was accepted but reported as failed, and the reload recovers this writer's watermark
+- **THEN** the recovered watermark covers every row of the call, the retry writes nothing, and the call returns `Ok` with no new snapshot and no duplicate row
+
+#### Scenario: Ambiguous outcome when the lookback is exhausted
+- **WHEN** `exactly_once` is `true`, the first attempt's commit was accepted but reported as failed, and other writers committed more snapshots than the 1000-snapshot lookback before the reload
+- **THEN** recovery returns no watermark, the retry MAY append the same rows again, and duplicates remain possible — the bounded-lookback exception of `exactly-once-output` applies to the retry path
+
+#### Scenario: Ambiguous outcome under at-least-once
+- **WHEN** `exactly_once` is `false`, the first attempt's commit was accepted but reported as failed, and the retry succeeds
+- **THEN** the retry appends the same rows again as a second snapshot, and the call returns `Ok` with duplicate rows — which at-least-once delivery permits; when the first attempt was never accepted the successful retry is the call's only snapshot, and a failing retry returns `Err`
 
 #### Scenario: Deterministic failure is not retried
 - **WHEN** a commit attempt fails with a deterministic error
