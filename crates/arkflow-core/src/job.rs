@@ -797,12 +797,28 @@ impl JobSpec {
                     operator.id
                 )));
             }
-            if policy == "dlq" && !has_error_sink {
-                return Err(Error::Config(format!(
-                    "operator '{}' sets on_error: dlq but the Job has no error sink; configure \
-                     error_output (streams) or declare an error-sink operator (jobs)",
-                    operator.id
-                )));
+            if policy == "dlq" {
+                if !has_error_sink {
+                    return Err(Error::Config(format!(
+                        "operator '{}' sets on_error: dlq but the Job has no error sink; configure \
+                         error_output (streams) or declare an error-sink operator (jobs)",
+                        operator.id
+                    )));
+                }
+                // The dead-letter route leaves the DECLARING operator: an
+                // error edge from a different task would strand this one's
+                // failures at dispatch.
+                let has_own_edge = self
+                    .edges
+                    .iter()
+                    .any(|edge| edge.from == operator.id && self.is_error_sink_operator(&edge.to));
+                if !has_own_edge {
+                    return Err(Error::Config(format!(
+                        "operator '{}' sets on_error: dlq but has no edge to the error-sink \
+                         operator; connect '{}' to the error sink",
+                        operator.id, operator.id
+                    )));
+                }
             }
         }
         for source in &self.sources {
@@ -813,6 +829,17 @@ impl JobSpec {
                     "source '{}' sets on_error: dlq on its codec but the Job has no error sink; \
                      configure error_output (streams) or declare an error-sink operator (jobs)",
                     source.operator_id
+                )));
+            }
+            if codec_dlq
+                && !self.edges.iter().any(|edge| {
+                    edge.from == source.operator_id && self.is_error_sink_operator(&edge.to)
+                })
+            {
+                return Err(Error::Config(format!(
+                    "source '{}' sets on_error: dlq on its codec but has no edge to the error-sink \
+                     operator; connect '{}' to the error sink",
+                    source.operator_id, source.operator_id
                 )));
             }
         }

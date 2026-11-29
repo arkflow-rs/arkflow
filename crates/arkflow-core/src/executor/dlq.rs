@@ -104,21 +104,22 @@ impl ConsecutiveBreaker {
     /// dispose of NOTHING from this delivery (abort the acknowledgements
     /// and fail the operator).
     pub(crate) fn fold(&self, outcomes: &[bool]) -> bool {
-        let mut streak = *self.streak.lock().expect("breaker lock");
+        // One guard for the whole fold: two pool workers folding
+        // concurrently must not lose each other's increments.
+        let mut guard = self.streak.lock().expect("breaker lock");
         for &disposed in outcomes {
             if disposed {
-                streak += 1;
-                if streak >= self.threshold {
+                *guard += 1;
+                if *guard >= self.threshold {
                     // Trip: the delivery is not routed; the job fails. Reset
                     // so a restart-adjacent delivery starts clean.
-                    *self.streak.lock().expect("breaker lock") = 0;
+                    *guard = 0;
                     return true;
                 }
             } else {
-                streak = 0;
+                *guard = 0;
             }
         }
-        *self.streak.lock().expect("breaker lock") = streak;
         false
     }
 }
@@ -155,6 +156,14 @@ impl DlqContext {
             .get(operator_id)
             .cloned()
             .unwrap_or_else(|| format!("operator:{operator_id}"))
+    }
+
+    /// Whether the input codec's decode-error policy is `dlq` (the compiler
+    /// sets `codec_operator` exactly then). Gates the source-loop split so
+    /// user data columns that happen to be named `__arkflow_row_error` are
+    /// never mistaken for codec failures.
+    pub(crate) fn codec_split_enabled(&self) -> bool {
+        self.settings.codec_operator.is_some()
     }
 
     /// The envelope label at the codec stage (`codec:<name or type>`).

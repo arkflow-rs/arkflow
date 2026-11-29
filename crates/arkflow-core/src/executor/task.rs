@@ -911,15 +911,16 @@ async fn run_source_chain(
         // chain sees the batch. The two parts share one fan-out
         // acknowledgement, so the source cursor advances only after both the
         // main path and the DLQ sink confirm.
-        let (maybe_batch, ack) = match split_codec_marker_rows(chain, batch, ack).await {
-            Ok(split) => split,
-            Err(error) => {
-                // split_codec_marker_rows aborted what it could; the
-                // delivery's acknowledgement was not committed, so replay
-                // covers the data under at-least-once.
-                return Err(error);
-            }
-        };
+        let (maybe_batch, ack) =
+            match split_codec_marker_rows(chain, batch, ack, hook.chain_metrics.as_ref()).await {
+                Ok(split) => split,
+                Err(error) => {
+                    // split_codec_marker_rows aborted what it could; the
+                    // delivery's acknowledgement was not committed, so replay
+                    // covers the data under at-least-once.
+                    return Err(error);
+                }
+            };
         let Some(batch) = maybe_batch else {
             // Every message of the delivery was dead-lettered; the main
             // branch is already settled.
@@ -2483,27 +2484,75 @@ async fn flush_pool_result(
     chain_metrics: Option<&Arc<super::metrics::ChainMetrics>>,
 ) -> Result<(), Error> {
     match result {
-        PoolResult::Outputs(ChainOutput { outputs, dlq }) => {
-            for DlqDelivery {
+        PoolResult::Outputs(ChainOutput { outputs, mut dlq }) => {
+            while let Some(DlqDelivery {
                 batch,
                 ack,
                 task_id,
-            } in dlq
+            }) = dlq.first()
             {
+                let task_id = task_id.clone();
                 let rows = batch.len() as u64;
-                send_to_targets(
-                    chain.error_outputs.get(task_id.as_str()),
-                    Envelope::Data(batch, ack),
+                let Some(targets) = chain.error_outputs.get(task_id.as_str()) else {
+                    let mut acknowledgements = outputs
+                        .iter()
+                        .map(|output| output.ack.clone())
+                        .collect::<Vec<_>>();
+                    acknowledgements.extend(dlq.iter().map(|delivery| delivery.ack.clone()));
+                    let abort_error = abort_acknowledgements(acknowledgements).await;
+                    dlq.clear();
+                    return Err(match abort_error {
+                        Some(abort_error) => Error::Process(format!(
+                            "dead-letter routing failed for task '{task_id}': no error_output \
+                             edge; acknowledgement abort also failed: {abort_error}"
+                        )),
+                        None => Error::Process(format!(
+                            "dead-letter routing failed for task '{task_id}': no error_output edge"
+                        )),
+                    });
+                };
+                if let Err(route_error) = send_to_targets(
+                    Some(targets),
+                    Envelope::Data(batch.clone(), ack.clone()),
                     false,
                 )
-                .await?;
+                .await
+                {
+                    let mut acknowledgements = outputs
+                        .iter()
+                        .map(|output| output.ack.clone())
+                        .collect::<Vec<_>>();
+                    acknowledgements.extend(dlq.iter().map(|delivery| delivery.ack.clone()));
+                    let abort_error = abort_acknowledgements(acknowledgements).await;
+                    dlq.clear();
+                    return Err(match abort_error {
+                        Some(abort_error) => Error::Process(format!(
+                            "dead-letter routing failed for task '{task_id}': {route_error}; \
+                             acknowledgement abort also failed: {abort_error}"
+                        )),
+                        None => Error::Process(format!(
+                            "dead-letter routing failed for task '{task_id}': {route_error}"
+                        )),
+                    });
+                }
+                dlq.remove(0);
                 if let Some(chain_metrics) = chain_metrics {
                     chain_metrics
                         .dlq_routed
                         .fetch_add(rows, std::sync::atomic::Ordering::Relaxed);
                 }
             }
-            flush_outputs(chain, outputs).await
+            if flush_outputs(chain, outputs).await.is_err() {
+                let acks = dlq
+                    .iter()
+                    .map(|delivery| delivery.ack.clone())
+                    .collect::<Vec<_>>();
+                let _ = abort_acknowledgements(acks).await;
+                return Err(Error::Process(
+                    "main output publication failed after dead-letter routing".into(),
+                ));
+            }
+            Ok(())
         }
         PoolResult::ProcessorFailure(failure) => {
             // The pooled path applies the SAME policy handling as the serial
@@ -2939,8 +2988,9 @@ async fn split_codec_marker_rows(
     chain: &Chain,
     batch: crate::MessageBatchRef,
     ack: Arc<dyn crate::input::Ack>,
+    chain_metrics: Option<&Arc<super::metrics::ChainMetrics>>,
 ) -> Result<(Option<crate::MessageBatchRef>, Arc<dyn crate::input::Ack>), Error> {
-    let Some(context) = chain.dlq.as_ref() else {
+    let Some(context) = chain.dlq.as_ref().filter(|c| c.codec_split_enabled()) else {
         return Ok((Some(batch), ack));
     };
     let record = batch.record_batch();
@@ -3000,6 +3050,38 @@ async fn split_codec_marker_rows(
         context.settings().max_payload_bytes,
     )?;
     let dlq_batch: crate::MessageBatchRef = Arc::new(crate::MessageBatch::new_arrow(envelope));
+
+    // Breaker fold (design D8): outcomes in row order — good rows reset,
+    // dead-lettered rows extend. The trip check runs BEFORE anything is
+    // routed; a trip aborts the delivery and fails the source.
+    if let Some(threshold) = context.settings().max_consecutive_errors {
+        let breaker = context.breaker_for(chain.entry_task_id());
+        let mut outcomes = vec![false; record.num_rows()];
+        for &row in &bad_indices {
+            outcomes[row as usize] = true;
+        }
+        if breaker.fold(&outcomes) {
+            if let Some(chain_metrics) = chain_metrics {
+                chain_metrics
+                    .circuit_breaker_trips
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            tracing::error!(
+                operator = %chain.entry_task_id(),
+                ?threshold,
+                "consecutive-error circuit breaker tripped on codec failures; \
+                 falling back to fail"
+            );
+            let abort_error = abort_acknowledgements(vec![ack]).await;
+            return Err(match abort_error {
+                Some(abort_error) => Error::Process(format!(
+                    "codec dead-letter breaker tripped; acknowledgement abort also failed: \
+                     {abort_error}"
+                )),
+                None => Error::Process("codec dead-letter breaker tripped".into()),
+            });
+        }
+    }
 
     // Dual barrier: main part and DLQ part settle the delivery together.
     let mut children = crate::input::fanout_ack(ack, 2);
@@ -3167,32 +3249,82 @@ async fn dispatch_data(
     let rows = batch.len();
     let result = async {
         match process_chain(chain, batch, ack, metrics, chain_metrics).await {
-            Ok(ChainOutput { outputs, dlq }) => {
+            Ok(ChainOutput { outputs, mut dlq }) => {
                 // Design D6: the DLQ part is published BEFORE the main
                 // outputs, so a DLQ route failure leaves nothing at the main
                 // sink and the replay is clean. A slow DLQ sink
                 // backpressures through the bounded error edge.
-                for delivery in dlq {
-                    let DlqDelivery { batch, ack, task_id } = delivery;
+                let pending_dlq = &mut dlq;
+                while let Some(DlqDelivery { batch, ack, task_id }) = pending_dlq.first() {
+                    let task_id = task_id.clone();
                     let rows = batch.len() as u64;
-                    if let Err(route_error) = send_to_targets(
-                        chain.error_outputs.get(task_id.as_str()),
-                        Envelope::Data(batch, ack),
-                        false,
-                    )
-                    .await
+                    // Fail closed when the declaring task has no error edge:
+                    // send_to_targets(None) would silently drop the row AND
+                    // its acknowledgement, wedging the fan-out parent.
+                    let Some(targets) = chain.error_outputs.get(task_id.as_str()) else {
+                        let mut acknowledgements =
+                            outputs.iter().map(|output| output.ack.clone()).collect::<Vec<_>>();
+                        acknowledgements.extend(
+                            pending_dlq.iter().map(|delivery| delivery.ack.clone()),
+                        );
+                        let abort_error = abort_acknowledgements(acknowledgements).await;
+                        pending_dlq.clear();
+                        return Err(match abort_error {
+                            Some(abort_error) => Error::Process(format!(
+                                "dead-letter routing failed for task '{task_id}': no error_output \
+                                 edge; acknowledgement abort also failed: {abort_error}"
+                            )),
+                            None => Error::Process(format!(
+                                "dead-letter routing failed for task '{task_id}': no error_output \
+                                 edge"
+                            )),
+                        });
+                    };
+                    // Retain the ack clone so a later main-publication
+                    // failure can abort this queued delivery too.
+                    if let Err(route_error) =
+                        send_to_targets(Some(targets), Envelope::Data(batch.clone(), ack.clone()), false)
+                            .await
                     {
-                        return Err(Error::Process(format!(
-                            "dead-letter routing failed for task '{task_id}': {route_error}"
-                        )));
+                        let mut acknowledgements =
+                            outputs.iter().map(|output| output.ack.clone()).collect::<Vec<_>>();
+                        acknowledgements.extend(
+                            pending_dlq.iter().map(|delivery| delivery.ack.clone()),
+                        );
+                        let abort_error = abort_acknowledgements(acknowledgements).await;
+                        pending_dlq.clear();
+                        return Err(match abort_error {
+                            Some(abort_error) => Error::Process(format!(
+                                "dead-letter routing failed for task '{task_id}': {route_error}; \
+                                 acknowledgement abort also failed: {abort_error}"
+                            )),
+                            None => Error::Process(format!(
+                                "dead-letter routing failed for task '{task_id}': {route_error}"
+                            )),
+                        });
                     }
+                    pending_dlq.remove(0);
                     if let Some(chain_metrics) = chain_metrics {
                         chain_metrics
                             .dlq_routed
                             .fetch_add(rows, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
-                flush_outputs(chain, outputs).await
+                if flush_outputs(chain, outputs).await.is_err() {
+                    // The main publication failed; the routed DLQ deliveries
+                    // are queued in the error channel — abort them so their
+                    // fan-out parents never commit (flush_outputs already
+                    // aborted the main acks).
+                    let mut acks = Vec::new();
+                    for delivery in &dlq {
+                        acks.push(delivery.ack.clone());
+                    }
+                    let _ = abort_acknowledgements(acks).await;
+                    return Err(Error::Process(
+                        "main output publication failed after dead-letter routing".into(),
+                    ));
+                }
+                Ok(())
             }
             Err(ProcessChainError::Processor(failure)) => {
                 tracing::info!(
@@ -3252,14 +3384,14 @@ async fn dispatch_data(
                     .get(sink_task)
                     .copied()
                     .unwrap_or(super::dlq::OperatorDisposition::Legacy);
-                let policy_active = chain.dlq.is_some()
-                    && matches!(
-                        disposition,
-                        super::dlq::OperatorDisposition::Dlq
-                            | super::dlq::OperatorDisposition::Drop
-                    )
-                    && super::dlq::classify_sink_error(&error, kernel_timed_out)
-                        == super::dlq::SinkErrorClass::Routable;
+                // Drop needs no error sink and no DLQ context; Dlq requires
+                // both (validation + graph derivation guarantee them).
+                let policy_active = matches!(
+                    disposition,
+                    super::dlq::OperatorDisposition::Dlq
+                        | super::dlq::OperatorDisposition::Drop
+                ) && super::dlq::classify_sink_error(&error, kernel_timed_out)
+                    == super::dlq::SinkErrorClass::Routable;
                 if !policy_active {
                     // Omitted policy, explicit fail, or an outage-class
                     // error: the operator fails exactly as it would without
@@ -3275,14 +3407,27 @@ async fn dispatch_data(
                         None => error,
                     });
                 }
-                let context = chain
-                    .dlq
-                    .as_ref()
-                    .expect("policy_active implies a DLQ context");
+                // Drop needs no context; Dlq requires it (validation
+                // guarantees an error sink whenever the policy is dlq).
+                let context = chain.dlq.as_ref();
+                if disposition == super::dlq::OperatorDisposition::Dlq && context.is_none() {
+                    let acknowledgements =
+                        batches.into_iter().map(|(_, ack)| ack).collect::<Vec<_>>();
+                    let abort_error = abort_acknowledgements(acknowledgements).await;
+                    return Err(match abort_error {
+                        Some(abort_error) => Error::Process(format!(
+                            "sink on_error: dlq but no DLQ context; acknowledgement abort also \
+                             failed: {abort_error}"
+                        )),
+                        None => Error::Process("sink on_error: dlq but no DLQ context".into()),
+                    });
+                }
                 // Breaker fold: every row of the delivery is disposed.
                 let total_rows: usize = batches.iter().map(|(batch, _)| batch.len()).sum();
-                if let Some(threshold) = context.settings().max_consecutive_errors {
-                    let breaker = context.breaker_for(sink_task);
+                let threshold = context.and_then(|c| c.settings().max_consecutive_errors);
+                if let Some(threshold) = threshold {
+                    let breaker =
+                        context.expect("threshold implies a DLQ context").breaker_for(sink_task);
                     let outcomes = vec![true; total_rows];
                     if breaker.fold(&outcomes) {
                         if let Some(chain_metrics) = chain_metrics {
@@ -3313,53 +3458,69 @@ async fn dispatch_data(
                     }
                 }
                 // Envelope: one row per failed record, payload = the row as
-                // JSON (the rows the sink was given).
-                let rows: Vec<RecordBatch> = batches
-                    .iter()
-                    .map(|(batch, _)| batch.record_batch().clone())
-                    .collect();
-                let rows = crate::batch_merge::normalize_and_concat(&rows)?;
-                let total = rows.num_rows();
+                // JSON (the rows the sink was given). Drop settles the
+                // acknowledgements directly from the batches — no
+                // normalization, so a merge-hostile batch cannot fail a drop.
+                let total: usize = batches.iter().map(|(batch, _)| batch.len()).sum();
                 let kind = super::dlq::dlq_error_kind(
                     super::dlq::DlqStage::Output,
                     &error,
                     kernel_timed_out,
                 );
-                let envelope = if disposition == super::dlq::OperatorDisposition::Drop {
-                    None
-                } else {
-                    Some(super::dlq::build_envelope_batch(
-                        context.job_id(),
-                        &context.label_for(sink_task),
-                        kind,
-                        &vec![error.to_string(); total],
-                        Some(&rows),
-                        None,
-                        context.settings().max_payload_bytes,
-                    )?)
-                };
-                // Settle or route: drop discards the delivery's
-                // acknowledgements; dlq routes the envelope through the
-                // sink's error edge and settles only after that write.
+                let rows: Vec<RecordBatch> = batches
+                    .iter()
+                    .map(|(batch, _)| batch.record_batch().clone())
+                    .collect();
                 let mut acknowledgements =
                     batches.into_iter().map(|(_, ack)| ack).collect::<Vec<_>>();
-                match envelope {
-                    None => {
-                        for ack in acknowledgements.drain(..) {
-                            ack.ack().await?;
-                        }
-                        if let Some(chain_metrics) = chain_metrics {
-                            chain_metrics
-                                .dlq_dropped
-                                .fetch_add(total as u64, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        tracing::warn!(
-                            operator = %sink_task,
-                            rows = total,
-                            %error,
-                            "sink write failed; delivery dropped (on_error: drop)"
-                        );
+                let envelope = if disposition == super::dlq::OperatorDisposition::Drop {
+                    for ack in acknowledgements.drain(..) {
+                        ack.ack().await?;
                     }
+                    if let Some(chain_metrics) = chain_metrics {
+                        chain_metrics
+                            .dlq_dropped
+                            .fetch_add(total as u64, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    tracing::warn!(
+                        operator = %sink_task,
+                        rows = total,
+                        %error,
+                        "sink write failed; delivery dropped (on_error: drop)"
+                    );
+                    None
+                } else {
+                    let rows = match crate::batch_merge::normalize_and_concat(&rows) {
+                        Ok(rows) => rows,
+                        Err(e) => {
+                            let abort_error =
+                                abort_acknowledgements(acknowledgements.clone()).await;
+                            return Err(Error::Process(match abort_error {
+                                Some(abort_error) => format!(
+                                    "structured dlq wrap: {e}; acknowledgement abort also \
+                                     failed: {abort_error}"
+                                ),
+                                None => format!("structured dlq wrap: {e}"),
+                            }));
+                        }
+                    };
+                    Some(super::dlq::build_envelope_batch(
+                        context.expect("dlq disposition implies a DLQ context").job_id(),
+                        &context
+                            .expect("dlq disposition implies a DLQ context")
+                            .label_for(sink_task),
+                        kind,
+                        &vec![error.to_string(); rows.num_rows()],
+                        Some(&rows),
+                        None,
+                        context
+                            .expect("dlq disposition implies a DLQ context")
+                            .settings()
+                            .max_payload_bytes,
+                    )?)
+                };
+                match envelope {
+                    None => {}
                     Some(envelope) => {
                         let rows_routed = envelope.num_rows() as u64;
                         let delivery_ack = Arc::new(ConcurrentAck(acknowledgements));
@@ -3463,7 +3624,6 @@ async fn process_chain(
                         super::dlq::OperatorDisposition::Legacy
                     };
                     let absorbed = absorb_processor_result(
-                        chain,
                         task_id.as_str(),
                         effective_disposition,
                         &failed_batch,
@@ -3473,6 +3633,46 @@ async fn process_chain(
                         chain_metrics,
                     )
                     .await?;
+                    // Breaker fold BEFORE any row is routed downstream
+                    // (design D8): succeeded rows reset, disposed rows
+                    // extend; error_column rows are not disposed.
+                    if let Some(context) = chain.dlq.as_ref() {
+                        if let Some(threshold) = context.settings().max_consecutive_errors {
+                            let breaker = context.breaker_for(&task_id);
+                            if breaker.fold(&absorbed.outcomes) {
+                                if let Some(chain_metrics) = &chain_metrics {
+                                    chain_metrics
+                                        .circuit_breaker_trips
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                tracing::error!(
+                                    operator = %task_id,
+                                    ?threshold,
+                                    "consecutive-error circuit breaker tripped on protocol-\
+                                     marked rows; falling back to fail"
+                                );
+                                let mut acknowledgements = absorbed
+                                    .outputs
+                                    .iter()
+                                    .map(|output| output.ack.clone())
+                                    .collect::<Vec<_>>();
+                                acknowledgements.extend(
+                                    absorbed
+                                        .error_column
+                                        .as_ref()
+                                        .map(|(_, acks)| acks.clone())
+                                        .unwrap_or_default(),
+                                );
+                                return Err(ProcessChainError::Fatal(FatalFailure {
+                                    error: Error::Process(format!(
+                                        "operator '{task_id}' hit the consecutive-error circuit \
+                                         breaker ({threshold:?} disposed records)"
+                                    )),
+                                    acknowledgements,
+                                }));
+                            }
+                        }
+                    }
                     match absorbed.error_column {
                         None => next.extend(
                             absorbed
@@ -3538,86 +3738,75 @@ async fn process_chain(
                             for (index, ..) in outcome.bad.iter() {
                                 outcomes[*index] = true;
                             }
-                            if let Some(context) = chain.dlq.as_ref() {
-                                let threshold = context.settings().max_consecutive_errors;
-                                if threshold.is_some() {
-                                    let breaker = context.breaker_for(&task_id);
-                                    if breaker.fold(&outcomes) {
-                                        if let Some(chain_metrics) = &chain_metrics {
-                                            chain_metrics
-                                                .circuit_breaker_trips
-                                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                        }
-                                        tracing::error!(
-                                            operator = %task_id,
-                                            threshold = ?threshold,
-                                            "consecutive-error circuit breaker tripped;                                              falling back to fail"
-                                        );
-                                        let mut acknowledgements: Vec<Arc<dyn Ack>> =
-                                            next.into_iter().map(|(_, ack)| ack).collect();
-                                        acknowledgements.extend(remaining.map(|(_, ack)| ack));
-                                        acknowledgements.extend(
-                                            outcome.good.into_iter().map(|output| output.ack),
-                                        );
-                                        acknowledgements.extend(
-                                            outcome.bad.into_iter().map(|(_, _, ack, _)| ack),
-                                        );
-                                        return Err(ProcessChainError::Fatal(FatalFailure {
-                                            error: Error::Process(format!(
-                                                "operator '{task_id}' hit the consecutive-error \
+                            if let Some(threshold) = chain
+                                .dlq
+                                .as_ref()
+                                .and_then(|c| c.settings().max_consecutive_errors)
+                            {
+                                let breaker = chain
+                                    .dlq
+                                    .as_ref()
+                                    .expect("threshold implies a DLQ context")
+                                    .breaker_for(&task_id);
+                                if breaker.fold(&outcomes) {
+                                    if let Some(chain_metrics) = &chain_metrics {
+                                        chain_metrics
+                                            .circuit_breaker_trips
+                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    tracing::error!(
+                                        operator = %task_id,
+                                        threshold = ?threshold,
+                                        "consecutive-error circuit breaker tripped;                                              falling back to fail"
+                                    );
+                                    let mut acknowledgements: Vec<Arc<dyn Ack>> =
+                                        next.into_iter().map(|(_, ack)| ack).collect();
+                                    acknowledgements.extend(remaining.map(|(_, ack)| ack));
+                                    acknowledgements
+                                        .extend(outcome.good.into_iter().map(|output| output.ack));
+                                    acknowledgements
+                                        .extend(outcome.bad.into_iter().map(|(_, _, ack, _)| ack));
+                                    return Err(ProcessChainError::Fatal(FatalFailure {
+                                        error: Error::Process(format!(
+                                            "operator '{task_id}' hit the consecutive-error \
                                                  circuit breaker ({threshold:?} disposed records); \
                                                  last error: {error}"
-                                            )),
-                                            acknowledgements,
-                                        }));
-                                    }
+                                        )),
+                                        acknowledgements,
+                                    }));
                                 }
-                                for (index, row, row_ack, row_error) in outcome.bad {
-                                    match effective_disposition {
-                                        super::dlq::OperatorDisposition::Drop => {
-                                            row_ack.ack().await?;
-                                            if let Some(chain_metrics) = &chain_metrics {
-                                                chain_metrics.dlq_dropped.fetch_add(
-                                                    1,
-                                                    std::sync::atomic::Ordering::Relaxed,
-                                                );
-                                            }
-                                            tracing::warn!(
-                                                operator = %task_id,
-                                                row = index,
-                                                %row_error,
-                                                "processor row failed; dropped (on_error: drop)"
-                                            );
-                                        }
-                                        _ => {
-                                            dlq_stage.push(
-                                                row.record_batch().clone(),
-                                                row_ack,
-                                                row_error.to_string(),
-                                            );
-                                        }
-                                    }
-                                }
-                                next.extend(
-                                    outcome
-                                        .good
-                                        .into_iter()
-                                        .map(|output| (output.batch, output.ack)),
-                                );
-                            } else {
-                                // No DLQ context cannot happen for Dlq/Drop
-                                // (validation requires an error sink), but
-                                // fail closed rather than dropping silently.
-                                let mut acknowledgements: Vec<Arc<dyn Ack>> =
-                                    next.into_iter().map(|(_, ack)| ack).collect();
-                                acknowledgements.extend(remaining.map(|(_, ack)| ack));
-                                acknowledgements
-                                    .extend(outcome.bad.into_iter().map(|(_, _, ack, _)| ack));
-                                return Err(ProcessChainError::Fatal(FatalFailure {
-                                    error,
-                                    acknowledgements,
-                                }));
                             }
+                            for (index, row, row_ack, row_error) in outcome.bad {
+                                match effective_disposition {
+                                    super::dlq::OperatorDisposition::Drop => {
+                                        row_ack.ack().await?;
+                                        if let Some(chain_metrics) = &chain_metrics {
+                                            chain_metrics
+                                                .dlq_dropped
+                                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                        }
+                                        tracing::warn!(
+                                            operator = %task_id,
+                                            row = index,
+                                            %row_error,
+                                            "processor row failed; dropped (on_error: drop)"
+                                        );
+                                    }
+                                    _ => {
+                                        dlq_stage.push(
+                                            row.record_batch().clone(),
+                                            row_ack,
+                                            row_error.to_string(),
+                                        );
+                                    }
+                                }
+                            }
+                            next.extend(
+                                outcome
+                                    .good
+                                    .into_iter()
+                                    .map(|output| (output.batch, output.ack)),
+                            );
                         }
                         _ => {
                             let mut siblings = next
@@ -3939,9 +4128,14 @@ fn bisect_recursion<'a>(
         }
         match processor.process_with_ack(batch.clone(), ack.clone()).await {
             Ok(result) => {
-                // The half succeeded wholesale: its outputs continue with
-                // this half's acknowledgement branch.
+                // The retry succeeded: process the result through the SAME
+                // arms the main loop uses, so transformed Single values,
+                // filtered None results, retained Deferred acknowledgements
+                // and replacement acknowledgements are honored at any size.
                 match result {
+                    ProcessResult::Single(output) => {
+                        outcome.good.push(ProcessedBatch { batch: output, ack })
+                    }
                     ProcessResult::Multiple(outputs) if !outputs.is_empty() => {
                         let acks = fanout_ack(ack, outputs.len());
                         outcome.pending_children.extend(acks.iter().cloned());
@@ -3952,8 +4146,26 @@ fn bisect_recursion<'a>(
                                 .map(|(batch, ack)| ProcessedBatch { batch, ack }),
                         );
                     }
+                    ProcessResult::Multiple(_) => {
+                        // An empty Multiple consumed the input; settle it.
+                        ack.ack().await?;
+                    }
+                    ProcessResult::SingleWithAck(output, replacement) => {
+                        outcome.good.push(ProcessedBatch {
+                            batch: output,
+                            ack: replacement,
+                        })
+                    }
+                    ProcessResult::MultipleWithAck(outputs) => outcome.good.extend(
+                        outputs
+                            .into_iter()
+                            .map(|(batch, ack)| ProcessedBatch { batch, ack }),
+                    ),
+                    ProcessResult::None => {
+                        // A filter consumed the whole half.
+                        ack.ack().await?;
+                    }
                     ProcessResult::Deferred => outcome.good.push(ProcessedBatch { batch, ack }),
-                    _ => outcome.good.push(ProcessedBatch { batch, ack }),
                 }
             }
             Err(_) => {
@@ -3986,6 +4198,10 @@ fn bisect_recursion<'a>(
 struct Absorbed {
     outputs: Vec<ProcessedBatch>,
     error_column: Option<(RecordBatch, Vec<Arc<dyn Ack>>)>,
+    /// Per-row outcomes of this stage in input-row order (true = disposed
+    /// by dlq or drop; false = succeeded or passed through). The caller
+    /// folds the breaker BEFORE any row is routed downstream.
+    outcomes: Vec<bool>,
 }
 
 /// Handle one successful `process_with_ack` outcome under the operator's
@@ -3993,7 +4209,6 @@ struct Absorbed {
 /// marked through the row-error protocol follow the policy (design D5).
 #[allow(clippy::too_many_arguments)]
 async fn absorb_processor_result(
-    chain: &Chain,
     task_id: &str,
     disposition: super::dlq::OperatorDisposition,
     input: &crate::MessageBatchRef,
@@ -4039,6 +4254,7 @@ async fn absorb_processor_result(
             return Ok(Absorbed {
                 outputs: Vec::new(),
                 error_column: None,
+                outcomes: vec![false; input.num_rows()],
             })
         }
     }
@@ -4048,6 +4264,7 @@ async fn absorb_processor_result(
     let mut outputs: Vec<ProcessedBatch> = Vec::new();
     let mut error_column_parts: Vec<RecordBatch> = Vec::new();
     let mut error_column_acks: Vec<Arc<dyn Ack>> = Vec::new();
+    let mut split_indices: Vec<usize> = Vec::new();
     for (output, output_ack) in pending {
         let marked = output
             .record_batch()
@@ -4056,6 +4273,24 @@ async fn absorb_processor_result(
         if !marked {
             outputs.push(ProcessedBatch {
                 batch: output,
+                ack: output_ack,
+            });
+            continue;
+        }
+        if matches!(
+            disposition,
+            super::dlq::OperatorDisposition::Legacy | super::dlq::OperatorDisposition::Fail
+        ) {
+            // Defensive: a marked row under legacy/fail has no kernel
+            // disposition — strip the marker and pass through.
+            let cleaned = project_out_marker_columns(output.record_batch()).map_err(|error| {
+                ProcessChainError::Fatal(FatalFailure {
+                    error,
+                    acknowledgements: vec![output_ack.clone()],
+                })
+            })?;
+            outputs.push(ProcessedBatch {
+                batch: Arc::new(crate::MessageBatch::new_arrow(cleaned)),
                 ack: output_ack,
             });
             continue;
@@ -4091,6 +4326,7 @@ async fn absorb_processor_result(
             continue;
         };
         let bad_count = split.indices.len();
+        split_indices.extend(split.indices.iter().copied());
         let mut branches = fanout_ack(output_ack, 1 + bad_count);
         let good_ack = branches.remove(0);
         if split.good.num_rows() > 0 {
@@ -4122,12 +4358,6 @@ async fn absorb_processor_result(
                 acknowledgements: branches.clone(),
             })
         })?;
-        let Some(context) = chain.dlq.as_ref() else {
-            return Err(ProcessChainError::Fatal(FatalFailure {
-                error: Error::Process("row-error protocol markers without a DLQ context".into()),
-                acknowledgements: branches.clone(),
-            }));
-        };
         match disposition {
             super::dlq::OperatorDisposition::Drop => {
                 for (row_ack, reason) in branches.into_iter().zip(split.reasons.iter()) {
@@ -4162,9 +4392,12 @@ async fn absorb_processor_result(
                 error_column_parts.push(annotated);
                 error_column_acks.extend(branches);
             }
-            _ => {
+            // Legacy/Fail never reach here (stripped pre-fanout above).
+            super::dlq::OperatorDisposition::Legacy | super::dlq::OperatorDisposition::Fail => {}
+            super::dlq::OperatorDisposition::Dlq => {
                 // Dlq: one envelope row per failed record, payload = the
-                // input row.
+                // input row. Requires the DLQ context (validation guarantees
+                // an error sink whenever the policy is dlq).
                 for (chunk_index, row_ack) in branches.into_iter().enumerate() {
                     let single = datafusion::arrow::compute::take_record_batch(
                         &input_rows,
@@ -4179,13 +4412,15 @@ async fn absorb_processor_result(
                     let reason = split.reasons.get(chunk_index).cloned().unwrap_or_default();
                     dlq_stage.push(single, row_ack, reason);
                 }
-                let _ = context;
             }
         }
     }
     // 3. ErrorColumn: the annotated failing rows are returned to the caller,
     //    which merges them with the good outputs into one downstream
     //    delivery whose acknowledgement covers both.
+    // Outcomes: input rows — marked-failed rows (under dlq/drop) are
+    // disposed; error_column rows are NOT disposed (visible in data).
+    // Unmarked rows succeeded.
     let error_column = if error_column_parts.is_empty() {
         None
     } else {
@@ -4203,9 +4438,18 @@ async fn absorb_processor_result(
             error_column_acks,
         ))
     };
+    let mut outcomes = vec![false; input.num_rows()];
+    if disposition == super::dlq::OperatorDisposition::Dlq
+        || disposition == super::dlq::OperatorDisposition::Drop
+    {
+        for &index in &split_indices {
+            outcomes[index] = true;
+        }
+    }
     Ok(Absorbed {
         outputs,
         error_column,
+        outcomes,
     })
 }
 

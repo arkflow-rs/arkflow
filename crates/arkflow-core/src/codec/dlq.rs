@@ -59,19 +59,13 @@ impl Decoder for ErrorIsolatingCodec {
 
 impl ErrorIsolatingCodec {
     async fn decode_isolating(&self, payloads: Vec<Bytes>) -> Result<MessageBatch, Error> {
-        let mut good: Vec<RecordBatch> = Vec::with_capacity(payloads.len());
         let mut bad: Vec<(&Bytes, String)> = Vec::new();
         let mut first_error = None;
+        // Classify: try each message individually to find the bad ones.
+        let mut survivor_indices: Vec<usize> = Vec::new();
         for (index, payload) in payloads.iter().enumerate() {
             match self.inner.decode(vec![payload.clone()]).await {
-                Ok(batch) => {
-                    let batch: RecordBatch = batch.into();
-                    // A message that decodes to zero rows contributes no
-                    // rows and is not an error (the skip contract).
-                    if batch.num_rows() > 0 {
-                        good.push(batch);
-                    }
-                }
+                Ok(_) => survivor_indices.push(index),
                 Err(error) => {
                     tracing::warn!(
                         index,
@@ -81,6 +75,48 @@ impl ErrorIsolatingCodec {
                     );
                     bad.push((payload, error.to_string()));
                     first_error.get_or_insert(error);
+                }
+            }
+        }
+        let survivors: Vec<Bytes> = survivor_indices
+            .iter()
+            .map(|&index| payloads[index].clone())
+            .collect();
+
+        // Decode the survivors TOGETHER in one call: shared schema inference
+        // means Int64+Float64 widen to Float64 exactly like the fail path,
+        // instead of colliding as separately inferred schemas (the old skip
+        // behavior). Fall back to per-message merge only when the group
+        // decode also fails.
+        let mut good: Vec<RecordBatch> = Vec::new();
+        if !survivors.is_empty() {
+            match self.inner.decode(survivors.clone()).await {
+                Ok(batch) => {
+                    let batch: RecordBatch = batch.into();
+                    if batch.num_rows() > 0 {
+                        good.push(batch);
+                    }
+                }
+                Err(_) => {
+                    // The group decode still fails: decode each survivor
+                    // individually and merge via the union projection.
+                    for payload in &survivors {
+                        match self.inner.decode(vec![payload.clone()]).await {
+                            Ok(batch) => {
+                                let batch: RecordBatch = batch.into();
+                                if batch.num_rows() > 0 {
+                                    good.push(batch);
+                                }
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    bytes = payload.len(),
+                                    %error,
+                                    "codec isolation: survivor group-decode fallback failed"
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -113,11 +149,14 @@ impl ErrorIsolatingCodec {
         let count = bad.len();
         let marker_batch = match &base {
             Some(base) => {
+                // Data fields MUST be nullable here: the marker carries
+                // all-null data columns and Arrow rejects nulls in a
+                // non-nullable field.
                 let schema = marker_schema(
                     base.schema()
                         .fields()
                         .iter()
-                        .map(|field| field.as_ref().clone())
+                        .map(|field| field.as_ref().clone().with_nullable(true))
                         .collect(),
                 );
                 let mut columns: Vec<Arc<dyn datafusion::arrow::array::Array>> = base

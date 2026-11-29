@@ -1165,40 +1165,64 @@ impl ExecutionGraphBuilder {
         // Structured-DLQ context: parsed once from the error-sink operator's
         // config (settings + per-task breakers) and shared by every chain of
         // the graph. `None` when the Job has no error sink.
+        let any_dlq_policy = plan.spec.operators.iter().any(|operator| {
+            operator
+                .config
+                .get("__arkflow_on_error")
+                .and_then(serde_json::Value::as_str)
+                == Some("dlq")
+        });
         let dlq_context = plan.spec.operators.iter().find_map(|operator| {
-            super::dlq::DlqSettings::from_operator_config(&operator.config).map(|settings| {
-                // Envelope labels: the compiler writes
-                // `__arkflow_operator_label` on the operators it wants
-                // named in the envelope (`processor:llm-1`,
-                // `output:clickhouse`). Keyed by TASK id so the runtime
-                // lookup (which only knows task ids) resolves them.
-                let operator_labels: std::collections::HashMap<&str, &str> = plan
-                    .spec
-                    .operators
-                    .iter()
-                    .filter_map(|operator| {
-                        operator
-                            .config
-                            .get("__arkflow_operator_label")
-                            .and_then(serde_json::Value::as_str)
-                            .map(|label| (operator.id.as_str(), label))
-                    })
-                    .collect();
-                let labels = plan
-                    .tasks
-                    .iter()
-                    .filter_map(|task| {
-                        operator_labels
-                            .get(task.operator_id.as_str())
-                            .map(|label| (task.id.clone(), (*label).to_string()))
-                    })
-                    .collect();
-                Arc::new(super::dlq::DlqContext::new(
-                    plan.spec.id.as_str().to_string(),
-                    settings,
-                    labels,
-                ))
-            })
+            // A validated Job may declare an error sink without the
+            // __arkflow_dlq marker (hand-written Job with plain
+            // __arkflow_error_sink): derive default settings so the context
+            // exists — the per-operator dispositions decide whether anything
+            // is actually routed.
+            super::dlq::DlqSettings::from_operator_config(&operator.config)
+                .or_else(|| {
+                    operator
+                        .config
+                        .get("__arkflow_error_sink")
+                        .and_then(serde_json::Value::as_bool)
+                        .filter(|marked| *marked)
+                        .map(|_| super::dlq::DlqSettings {
+                            structured: any_dlq_policy,
+                            ..Default::default()
+                        })
+                })
+                .map(|settings| {
+                    // Envelope labels: the compiler writes
+                    // `__arkflow_operator_label` on the operators it wants
+                    // named in the envelope (`processor:llm-1`,
+                    // `output:clickhouse`). Keyed by TASK id so the runtime
+                    // lookup (which only knows task ids) resolves them.
+                    let operator_labels: std::collections::HashMap<&str, &str> = plan
+                        .spec
+                        .operators
+                        .iter()
+                        .filter_map(|operator| {
+                            operator
+                                .config
+                                .get("__arkflow_operator_label")
+                                .and_then(serde_json::Value::as_str)
+                                .map(|label| (operator.id.as_str(), label))
+                        })
+                        .collect();
+                    let labels = plan
+                        .tasks
+                        .iter()
+                        .filter_map(|task| {
+                            operator_labels
+                                .get(task.operator_id.as_str())
+                                .map(|label| (task.id.clone(), (*label).to_string()))
+                        })
+                        .collect();
+                    Arc::new(super::dlq::DlqContext::new(
+                        plan.spec.id.as_str().to_string(),
+                        settings,
+                        labels,
+                    ))
+                })
         });
         for run in &runs {
             let first = run.first().unwrap();
