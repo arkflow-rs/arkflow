@@ -34,7 +34,7 @@ env:
 jobs:
   fmt:
     name: Rustfmt (check)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
 
   clippy:
     name: Clippy (deny warnings)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -99,8 +99,8 @@ jobs:
   # broker integration tests link gated crates directly and only exist in
   # the default build.
   feature-matrix:
-    name: Feature Matrix (${{ matrix.features }})
-    runs-on: ubuntu-latest
+    name: Feature Matrix (${ matrix.features })
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     strategy:
       fail-fast: false
       matrix:
@@ -162,7 +162,7 @@ jobs:
 
   build-and-test:
     name: Build and Test (fast)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # Keep PR builds fast by default (debug). Add a separate release job for pushes/tags if needed.
     strategy:
       matrix:
