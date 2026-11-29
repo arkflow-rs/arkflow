@@ -20,13 +20,21 @@
 
 use arkflow_core::Error;
 
+pub(crate) mod py_collect;
+pub(crate) mod py_iter;
+pub(crate) mod py_udf;
+
 /// Register the SDK-internal component builders into the process-local
 /// component registry. Called once from the native module initializer after
 /// `arkflow_plugin::initialize()`.
 ///
-/// Populated by the `py_iter` / `py_collect` / `py_udf` implementation tasks;
-/// registration order is deterministic and names are SDK-namespaced so they
-/// can never collide with the binary's component types.
+/// Names are SDK-namespaced (`py_iter` / `py_collect` / `py_udf`) so they can
+/// never collide with the binary's component types, and the standalone binary
+/// never sees them (this registration runs only when the native module
+/// loads) — the component inventory and registry gates are unaffected.
 pub(crate) fn register_sdk_builders() -> Result<(), Error> {
+    py_iter::register()?;
+    py_collect::register()?;
+    py_udf::register()?;
     Ok(())
 }

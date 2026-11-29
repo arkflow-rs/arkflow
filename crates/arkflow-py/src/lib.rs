@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -94,6 +94,42 @@ pub(crate) fn handle_remove(id: u64) {
         .lock()
         .expect("handle registry mutex poisoned")
         .remove(&id);
+}
+
+// --- Rust-object handles --------------------------------------------------
+//
+// The same JSON-config problem applies to pure-Rust side-channel objects the
+// SDK must hand to its components (e.g. the bounded channel sender a
+// `py_collect` output forwards batches into). They live in a parallel
+// registry under the `_rust_handle` config key.
+
+#[allow(dead_code)] // wired by the py_collect component task
+static RUST_OBJECTS: OnceLock<Mutex<HashMap<u64, Arc<dyn std::any::Any + Send + Sync>>>> =
+    OnceLock::new();
+#[allow(dead_code)]
+static RUST_OBJECT_NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[allow(dead_code)]
+fn rust_objects() -> &'static Mutex<HashMap<u64, Arc<dyn std::any::Any + Send + Sync>>> {
+    RUST_OBJECTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[allow(dead_code)] // wired by the py_collect component task
+pub(crate) fn rust_insert(obj: Arc<dyn std::any::Any + Send + Sync>) -> u64 {
+    let id = RUST_OBJECT_NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    rust_objects()
+        .lock()
+        .expect("rust object registry mutex poisoned")
+        .insert(id, obj);
+    id
+}
+
+#[allow(dead_code)] // wired by the py_collect component task
+pub(crate) fn rust_take(id: u64) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+    rust_objects()
+        .lock()
+        .expect("rust object registry mutex poisoned")
+        .remove(&id)
 }
 
 /// Python API entry points defined across the SDK tasks (builder primitives,

@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use arkflow_core::{Error, MessageBatch};
 use arrow_array::ffi::{from_ffi, to_ffi};
-use arrow_array::ffi_stream::FFI_ArrowArrayStream;
+use arrow_array::ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream};
 use arrow_array::{Array, RecordBatch, RecordBatchReader, StructArray};
 use arrow_data::ArrayData;
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
@@ -127,6 +127,10 @@ impl PyArrowBatch {
         Self {
             batch: batch.record_batch().clone(),
         }
+    }
+
+    pub(crate) fn batch(&self) -> &RecordBatch {
+        &self.batch
     }
 
     pub(crate) fn from_record_batch(batch: RecordBatch) -> Self {
@@ -540,4 +544,100 @@ pub(crate) fn py_batch_capsules<'py>(
     batch: &PyArrowBatch,
 ) -> PyResult<(Bound<'py, PyCapsule>, Bound<'py, PyCapsule>)> {
     PyArrowBatch::__arrow_c_array__(batch, py, &pyo3::types::PyTuple::empty(py), None)
+}
+
+// ---------------------------------------------------------------------------
+// Item conversion (shared by `py_iter` source and `py_udf` processor)
+// ---------------------------------------------------------------------------
+
+/// Import a RecordBatch from a stream capsule (an object's
+/// `__arrow_c_stream__()` return value). The capsule may be owned by the
+/// producer; we move the FFI stream out the same way as the array path.
+pub(crate) fn batch_from_stream_capsule(
+    stream_capsule: &Bound<'_, PyAny>,
+) -> PyResult<RecordBatch> {
+    let cap = stream_capsule.cast::<PyCapsule>().map_err(|_| {
+        PyValueError::new_err("expected a stream PyCapsule from __arrow_c_stream__")
+    })?;
+    let name = cap
+        .name()
+        .map_err(arrow_err)?
+        .map(|name| unsafe { name.as_cstr() }.to_string_lossy().to_string());
+    match name {
+        Some(name) if name.starts_with("arrow_") => {}
+        _ => {
+            return Err(PyValueError::new_err(
+                "stream capsule must be named 'arrow_*' per the Arrow PyCapsule Interface",
+            ))
+        }
+    }
+    let ptr = cap
+        .pointer_checked(Some(CString::new(STREAM_CAPSULE_NAME).unwrap().as_c_str()))
+        .map_err(arrow_err)?
+        .as_ptr() as *mut FFI_ArrowArrayStream;
+    if ptr.is_null() {
+        return Err(arrow_err("stream capsule pointer is null"));
+    }
+    // Take ownership; the producer capsule's destructor then sees the
+    // moved-out (empty) stream.
+    let ffi_stream = unsafe { FFI_ArrowArrayStream::from_raw(ptr) };
+    let reader = ArrowArrayStreamReader::try_new(ffi_stream).map_err(arrow_err)?;
+    let mut batches = Vec::new();
+    for batch in reader {
+        batches.push(batch.map_err(arrow_err)?);
+    }
+    match batches.len() {
+        // A single-item conversion must yield one batch; multi-batch streams
+        // arrive through `from_iter` item-by-item, so a longer stream
+        // indicates a producer yielding concatenated batches per item.
+        1 => Ok(batches.pop().expect("checked single batch")),
+        0 => Err(arrow_err("stream produced no batches")),
+        count => Err(arrow_err(format!(
+            "expected one batch from the stream capsule, got {count}"
+        ))),
+    }
+}
+
+/// Convert ONE Python object into a RecordBatch: capsule-protocol objects
+/// (pyarrow / SDK batches) go through their stream/array interface; dicts
+/// become single-row batches; lists of dicts become multi-row batches.
+pub(crate) fn convert_item(py: Python<'_>, item: &Bound<'_, PyAny>) -> PyResult<RecordBatch> {
+    if item.cast::<PyDict>().is_ok() {
+        let list = PyList::new(py, [item])?;
+        return batch_from_dicts(py, &list);
+    }
+    if item.cast::<PyList>().is_ok() || item.cast::<pyo3::types::PyTuple>().is_ok() {
+        let list = match item.cast::<PyList>() {
+            Ok(list) => list.clone(),
+            Err(_) => {
+                let tuple = item.cast::<pyo3::types::PyTuple>().expect("checked");
+                let elements: Vec<Bound<'_, PyAny>> = tuple
+                    .iter()
+                    .map(|element| element.clone().into_any())
+                    .collect();
+                PyList::new(py, elements)?
+            }
+        };
+        return batch_from_dicts(py, &list);
+    }
+    if item.cast::<PyArrowBatch>().is_ok() {
+        let wrapper = item.cast::<PyArrowBatch>().expect("checked").borrow();
+        return Ok(wrapper.batch().clone());
+    }
+    if item.call_method0("__arrow_c_stream__").is_ok() {
+        let capsule = item.call_method0("__arrow_c_stream__")?;
+        return batch_from_stream_capsule(&capsule);
+    }
+    if item.call_method0("__arrow_c_array__").is_ok() {
+        let pair = item.call_method0("__arrow_c_array__")?;
+        let tuple = pair.cast::<pyo3::types::PyTuple>().map_err(|_| {
+            PyValueError::new_err("__arrow_c_array__ must return a (schema, array) tuple")
+        })?;
+        let (schema, array) = (tuple.get_item(0)?, tuple.get_item(1)?);
+        return batch_from_capsules(&schema, &array);
+    }
+    Err(PyValueError::new_err(format!(
+        "unsupported iterator item type: {} (expected Arrow PyCapsule objects, dicts, or lists of dicts)",
+        item.get_type().name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    )))
 }

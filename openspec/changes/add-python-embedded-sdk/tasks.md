@@ -20,10 +20,10 @@
 
 ## 4. SDK-internal components (`py_iter`, `py_collect`, `py_udf`)
 
-- [ ] 4.1 Implement `PyIterInput` (input): resolves its iterator through the handle registry, pulls under the GIL (chunked pull per D6 risk note), converts to `MessageBatch` (PyCapsule import or the D1 mapping-inference rules), emits EOS on iterator exhaustion; register builder as `py_iter` at native-module init only
-- [ ] 4.2 Implement `PyCollectOutput` (output): bounded flume channel (1024) forwarding batches to Python; **acks on enqueue** (D14 sampling semantics); register builder as `py_collect`
-- [ ] 4.3 Implement `py_udf` processor (resolves its callable through the handle registry; reuses the python processor's conversion/timeout/semaphore discipline and `Error::Process` mapping with traceback text); powers `map_batches` and `run_yaml` injection
-- [ ] 4.4 Verify registry isolation: `cargo test -p arkflow-plugin --test registry_consistency` and `cargo test -p arkflow-plugin --test metadata_conformance` pass; generated artifacts byte-identical (`ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot` reports no drift)
+- [x] 4.1 Implement `PyIterInput` (input): resolves its iterator through the handle registry, pulls under the GIL (chunked pull per D6 risk note), converts to `MessageBatch` (PyCapsule import or the D1 mapping-inference rules), emits EOS on iterator exhaustion; register builder as `py_iter` at native-module init only
+- [x] 4.2 Implement `PyCollectOutput` (output): bounded flume channel (1024) forwarding batches to Python; **acks on enqueue** (D14 sampling semantics); register builder as `py_collect`
+- [x] 4.3 Implement `py_udf` processor (resolves its callable through the handle registry; reuses the python processor's conversion/timeout/semaphore discipline and `Error::Process` mapping with traceback text); powers `map_batches` and `run_yaml` injection
+- [x] 4.4 Verify registry isolation: `cargo test -p arkflow-plugin --test registry_consistency` and `cargo test -p arkflow-plugin --test metadata_conformance` pass; generated artifacts byte-identical (`ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot` reports no drift)
 
 ## 5. Pipeline builder & state mapping
 
