@@ -2714,8 +2714,8 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
         output: output.clone(),
     };
     let plan = JobPlan::compile(parallel_job_spec(4)).unwrap();
-    // Capacity-1 edge keeps the allowed backlog small: queue(32) + done(8) +
-    // workers(4) + edge(1) = 45, comfortably inside the assertion below.
+    // Capacity-1 edge keeps the allowed backlog small: the pool submit gate
+    // (64 unpublished) dominates, comfortably inside the assertion below.
     let graph = ExecutionGraphBuilder::new(1)
         .build(&plan, &adapter, &resource())
         .unwrap();
@@ -2730,14 +2730,16 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
 
     let reads = reads.load(Ordering::SeqCst);
     let writes = output.written.load(Ordering::SeqCst);
-    // The predicted pipeline backlog is queue(32) + done(8) + workers(4) +
-    // edge(1) = 45, but CI-load scheduling skews the reads/writes counters
-    // (reads increment on read() return, writes after the 100ms sink sleep),
-    // so the bound carries headroom. The regression this guards against — an
-    // UNBOUNDED result channel letting reads race ahead without limit —
-    // produces a gap in the hundreds over the 2s window, far past 96.
+    // The real backlog bound is the pool's submit gate:
+    // MAX_UNPUBLISHED_DELIVERIES = 64 (submitted - flushed downstream), plus
+    // the pipeline tail (workers, done channel, edge, one write in flight) —
+    // roughly 70 with the reads/writes counters skewed by CI scheduling
+    // (reads increment at read()-return, writes after the 100ms sink sleep).
+    // The regression this guards against — an UNBOUNDED result channel
+    // letting reads race ahead without limit — produces a gap in the
+    // hundreds over the 2s window, far past 128.
     assert!(
-        reads.saturating_sub(writes) <= 96,
+        reads.saturating_sub(writes) <= 128,
         "pooled backlog must stay bounded: reads={reads}, writes={writes}"
     );
     assert!(
