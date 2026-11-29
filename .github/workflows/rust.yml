@@ -201,6 +201,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
 
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y mold clang
+
+      # Link the dozens of integration-test binaries with mold instead of the
+      # single-threaded GNU ld. Note: changing RUSTFLAGS invalidates every
+      # cargo fingerprint, so the first run after this change is a full cold
+      # rebuild (rust-cache keys on it from then on).
+      - name: Configure mold
+        run: |
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> $GITHUB_ENV
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> $GITHUB_ENV
+
       - name: Set PROTOC Environment Variable
         run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
 
