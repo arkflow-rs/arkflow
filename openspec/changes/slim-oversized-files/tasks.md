@@ -11,7 +11,7 @@
 - [x] 2.3 `arkflow-server/src/storage/mod.rs`: `tests` → `storage/tests.rs`, `job_storage_tests` → `storage/job_storage_tests.rs`
 - [x] 2.4 `arkflow-plugin/src/wal/s3.rs`: `tests` → `wal/s3/tests.rs`
 - [x] 2.5 `arkflow-core/src/executor/job_runner_adapter.rs`: `validation_tests`, `runner_tests`, `metrics_registry_tests` → `executor/job_runner_adapter/*_tests.rs`
-- [ ] 2.6 `arkflow-core/src/wal/mod.rs`: `tests` → `wal/tests.rs`
+- [x] 2.6 `arkflow-core/src/wal/mod.rs`: `tests` → `wal/tests.rs`
 - [ ] 2.7 `arkflow-plugin/src/input/kafka.rs`: `tests` → `input/kafka/tests.rs`
 - [ ] 2.8 `arkflow-core/src/executor/event_time_gate.rs`: `tests` → `executor/event_time_gate/tests.rs`, `cut_consistency_tests` → `executor/event_time_gate/cut_consistency_tests.rs`
 - [ ] 2.9 `arkflow-core/src/runtime.rs`: `durability_tests`, `startup_failure_tests`, `validation_lifecycle_tests`, `race_tests`, `coverage_tests` → `runtime/*_tests.rs`
