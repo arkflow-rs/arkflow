@@ -17,14 +17,6 @@ pub(crate) fn normalize_and_concat(batches: &[RecordBatch]) -> Result<RecordBatc
     arkflow_core::batch_merge::normalize_and_concat(batches)
 }
 
-pub(crate) fn normalize_to_union(
-    batches: &[RecordBatch],
-) -> Result<(std::sync::Arc<Schema>, Vec<RecordBatch>), Error> {
-    arkflow_core::batch_merge::normalize_to_union(batches)
-}
-
-use datafusion::arrow::datatypes::Schema;
-
 #[cfg(test)]
 mod tests {
     use super::*;
