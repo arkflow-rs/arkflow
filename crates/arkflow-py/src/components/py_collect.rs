@@ -76,7 +76,7 @@ fn sender_from_config(config: &Option<Value>) -> Result<Sender<MessageBatchRef>,
             ))
         }
     };
-    let object = crate::rust_take(id).ok_or_else(|| {
+    let object = crate::rust_get(id).ok_or_else(|| {
         Error::Config(
             "py_collect: the bound channel handle is gone (was the Pipeline dropped?)".to_string(),
         )

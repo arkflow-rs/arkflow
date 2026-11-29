@@ -36,6 +36,8 @@ use pyo3::types::PyModule;
 pub(crate) mod arrow_bridge;
 pub(crate) mod components;
 pub(crate) mod errors;
+pub(crate) mod execution;
+pub(crate) mod pipeline;
 pub(crate) mod pipelines;
 pub(crate) mod runtime;
 
@@ -78,6 +80,19 @@ pub(crate) fn handle_insert(obj: Py<PyAny>) -> u64 {
         .expect("handle registry mutex poisoned")
         .insert(id, obj);
     id
+}
+
+/// Borrow (clone under the GIL) a registered Python object WITHOUT
+/// consuming it: pipelines can execute repeatedly, so components must not
+/// take ownership out of the registry.
+#[allow(dead_code)] // wired by the py_iter/py_udf component tasks
+pub(crate) fn handle_get(id: u64) -> Option<Py<PyAny>> {
+    let guard = handle_registry()
+        .lock()
+        .expect("handle registry mutex poisoned");
+    guard
+        .get(&id)
+        .map(|object| Python::attach(|py| object.clone_ref(py)))
 }
 
 #[allow(dead_code)] // wired by the py_iter/py_udf component tasks
@@ -124,12 +139,30 @@ pub(crate) fn rust_insert(obj: Arc<dyn std::any::Any + Send + Sync>) -> u64 {
     id
 }
 
+/// Borrow (clone the Arc) a registered Rust object WITHOUT consuming it:
+/// validation deep-builds and real starts both construct the component.
+#[allow(dead_code)] // wired by the py_collect component task
+pub(crate) fn rust_get(id: u64) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+    let guard = rust_objects()
+        .lock()
+        .expect("rust object registry mutex poisoned");
+    guard.get(&id).cloned()
+}
+
 #[allow(dead_code)] // wired by the py_collect component task
 pub(crate) fn rust_take(id: u64) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
     rust_objects()
         .lock()
         .expect("rust object registry mutex poisoned")
         .remove(&id)
+}
+
+#[allow(dead_code)] // wired by the pipeline Drop cleanup
+pub(crate) fn rust_remove(id: u64) {
+    rust_objects()
+        .lock()
+        .expect("rust object registry mutex poisoned")
+        .remove(&id);
 }
 
 /// Python API entry points defined across the SDK tasks (builder primitives,
@@ -154,6 +187,9 @@ fn _arkflow(module: &Bound<'_, PyModule>) -> PyResult<()> {
         wrap_pyfunction!(crate::runtime::py_shutdown_runtime, module)?,
     )?;
     module.add_class::<crate::arrow_bridge::PyArrowBatch>()?;
+    module.add_class::<crate::pipeline::Pipeline>()?;
+    module.add_class::<crate::execution::PipelineHandle>()?;
+    module.add_class::<crate::execution::BatchIterator>()?;
     module.add(
         "_dicts_to_batch",
         wrap_pyfunction!(crate::arrow_bridge::py_dicts_to_batch, module)?,
@@ -165,6 +201,10 @@ fn _arkflow(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add(
         "_batch_capsules",
         wrap_pyfunction!(crate::arrow_bridge::py_batch_capsules, module)?,
+    )?;
+    module.add(
+        "run_yaml",
+        wrap_pyfunction!(crate::pipeline::py_run_yaml, module)?,
     )?;
     module.add("__experimental__", true)?;
     Ok(())

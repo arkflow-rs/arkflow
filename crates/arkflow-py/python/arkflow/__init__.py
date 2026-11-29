@@ -18,20 +18,28 @@ import warnings as _warnings
 # per process.
 from arkflow import _arkflow as _native
 
-# Re-export the error hierarchy onto the package namespace.
+# Re-export the public surface onto the package namespace.
 from arkflow._arkflow import (
     ArkFlowError,
+    BatchIterator,
     ConfigError,
     ConnectorError,
     ExecutionError,
+    Pipeline,
+    PipelineHandle,
+    run_yaml,
 )
 
 __all__ = [
     "_native",
     "ArkFlowError",
+    "BatchIterator",
     "ConfigError",
     "ConnectorError",
     "ExecutionError",
+    "Pipeline",
+    "PipelineHandle",
+    "run_yaml",
 ]
 
 _warnings.warn(

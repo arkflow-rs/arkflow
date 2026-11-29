@@ -36,7 +36,7 @@ use pyo3::prelude::*;
 use serde_json::Value;
 
 use crate::arrow_bridge::convert_item;
-use crate::{handle_take, runtime};
+use crate::runtime;
 
 /// One pulled batch (or terminal outcome) parked in the cancellation buffer.
 type PullOutcome = Result<(MessageBatch, Arc<dyn Ack>), Error>;
@@ -64,7 +64,7 @@ pub(crate) struct PyIterInputBuilder;
 impl Input for PyIterInput {
     async fn connect(&self) -> Result<(), Error> {
         // Take the iterator out of the registry: the pipeline owns it now.
-        let iterator = handle_take(self.state.handle_id()).ok_or_else(|| {
+        let iterator = crate::handle_get(self.state.handle_id()).ok_or_else(|| {
             Error::Config(
                 "py_iter: the bound Python iterator handle is gone (was the Pipeline dropped?)"
                     .to_string(),
@@ -185,6 +185,7 @@ impl InputBuilder for PyIterInputBuilder {
         _codec: Option<Arc<dyn arkflow_core::codec::Codec>>,
         _resource: &arkflow_core::Resource,
     ) -> Result<Arc<dyn Input>, Error> {
+        eprintln!("py_iter build config = {:?}", config);
         let handle_id = handle_id_from_config(config, "py_iter")?;
         Ok(Arc::new(PyIterInput {
             state: Arc::new(PullState {

@@ -98,6 +98,11 @@ pub(crate) fn classify(error: &arkflow_core::Error) -> ErrorClass {
     }
 }
 
+/// Config-classed error from a plain message (builder validation).
+pub(crate) fn config_err_from(message: impl Into<String>) -> PyErr {
+    raise(&arkflow_core::Error::Config(message.into()))
+}
+
 /// Build the `PyErr` for an engine error (message preserved verbatim).
 pub(crate) fn raise(error: &arkflow_core::Error) -> PyErr {
     Python::attach(|py| {

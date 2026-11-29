@@ -58,7 +58,7 @@ impl Processor for PyUdfProcessor {
                     // trait has no connect phase).
                     let mut guard = state.callable.lock().expect("py_udf callable mutex poisoned");
                     if guard.is_none() {
-                        let callable = crate::handle_take(state.handle_id).ok_or_else(|| {
+                        let callable = crate::handle_get(state.handle_id).ok_or_else(|| {
                             Error::Config(
                                 "py_udf: the bound Python callable handle is gone (was the Pipeline dropped?)"
                                     .to_string(),
