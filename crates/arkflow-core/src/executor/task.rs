@@ -4324,10 +4324,18 @@ async fn wrap_legacy_failure(
             );
             let mut acknowledgements = vec![ack];
             acknowledgements.extend(siblings.into_iter().map(|sibling| sibling.ack));
-            return Err(Error::Process(format!(
-                "operator '{failed_task_id}' hit the consecutive-error circuit breaker \
-                 ({threshold:?} disposed records); last error: {error}"
-            )));
+            let abort_error = abort_acknowledgements(acknowledgements).await;
+            return Err(match abort_error {
+                Some(abort_error) => Error::Process(format!(
+                    "operator '{failed_task_id}' hit the consecutive-error circuit breaker \
+                     ({threshold:?} disposed records); last error: {error}; acknowledgement \
+                     abort also failed: {abort_error}"
+                )),
+                None => Error::Process(format!(
+                    "operator '{failed_task_id}' hit the consecutive-error circuit breaker \
+                     ({threshold:?} disposed records); last error: {error}"
+                )),
+            });
         }
     }
     let targets = chain.error_outputs.get(failed_task_id.as_str());
@@ -4353,8 +4361,20 @@ async fn wrap_legacy_failure(
     for sibling in &siblings {
         rows.push(sibling.batch.record_batch().clone());
     }
-    let rows = crate::batch_merge::normalize_and_concat(&rows)
-        .map_err(|e| Error::Process(format!("structured dlq wrap: {e}")))?;
+    let rows = match crate::batch_merge::normalize_and_concat(&rows) {
+        Ok(rows) => rows,
+        Err(e) => {
+            let mut acknowledgements = vec![ack.clone()];
+            acknowledgements.extend(siblings.iter().map(|sibling| sibling.ack.clone()));
+            let abort_error = abort_acknowledgements(acknowledgements).await;
+            return Err(Error::Process(match abort_error {
+                Some(abort_error) => format!(
+                    "structured dlq wrap: {e}; acknowledgement abort also failed: {abort_error}"
+                ),
+                None => format!("structured dlq wrap: {e}"),
+            }));
+        }
+    };
     if rows.num_rows() == 0 {
         // Nothing to dead-letter: settle the delivery directly.
         let mut acknowledgements = vec![ack];
@@ -4363,7 +4383,7 @@ async fn wrap_legacy_failure(
         return Ok(());
     }
     let reasons = vec![error.to_string(); rows.num_rows()];
-    let envelope = super::dlq::build_envelope_batch(
+    let envelope = match super::dlq::build_envelope_batch(
         context.job_id(),
         &context.label_for(&failed_task_id),
         super::dlq::dlq_error_kind(super::dlq::DlqStage::Processor, &error, false),
@@ -4371,7 +4391,20 @@ async fn wrap_legacy_failure(
         Some(&rows),
         None,
         context.settings().max_payload_bytes,
-    )?;
+    ) {
+        Ok(envelope) => envelope,
+        Err(e) => {
+            let mut acknowledgements = vec![ack.clone()];
+            acknowledgements.extend(siblings.iter().map(|sibling| sibling.ack.clone()));
+            let abort_error = abort_acknowledgements(acknowledgements).await;
+            return Err(Error::Process(match abort_error {
+                Some(abort_error) => format!(
+                    "structured dlq wrap: {e}; acknowledgement abort also failed: {abort_error}"
+                ),
+                None => format!("structured dlq wrap: {e}"),
+            }));
+        }
+    };
     let mut acknowledgements = vec![ack];
     acknowledgements.extend(siblings.into_iter().map(|sibling| sibling.ack));
     let delivery_ack = Arc::new(ConcurrentAck(acknowledgements));
