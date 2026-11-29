@@ -64,6 +64,7 @@ CI requires the protobuf compiler (`protoc` on PATH). Rust 1.97+ (`rust-version`
 - `flume` is pinned to `=0.11`.
 - Prefer surgical changes over rewrites (openspec design rule).
 - Large behavioral changes go through the openspec workflow (`openspec/config.yaml`: proposals need a Non-goals section; specs need WHEN/THEN scenarios).
+- File-size budget: production `.rs` files are capped at 2000 lines, test files at 3500 (`crates/arkflow/tests/file_size_budget.rs`, runs with the workspace tests). Over-budget files must be grandfathered in `crates/arkflow/tests/file_size_budget_manifest.json` with a one-line reason; shrink a file and delete its entry; the gate fails on stale entries (renamed/deleted paths) and prints a ready-to-paste entry for new violations.
 
 ## Gotchas
 
