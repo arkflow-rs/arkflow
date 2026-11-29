@@ -439,6 +439,33 @@ pub struct RuntimeManager {
     /// de-registration, so derived job IDs / state namespaces / checkpoint
     /// paths cannot collide across the registry's lifetime.
     next_index: Arc<AtomicU64>,
+    /// Settlement bookkeeping for EOS-bounded termination: how many
+    /// supervised stream tasks are alive right now, plus a notifier fired
+    /// each time one finishes. The engine's embedded mode awaits
+    /// `outstanding == 0` instead of joining task handles — joining would
+    /// either abort a healthy stream at the shutdown timeout
+    /// (`wait_all`/`await_task`) or take the handles out of the registry,
+    /// breaking the subsequent stop/`wait_all` teardown.
+    settlement: Arc<StreamSettlement>,
+}
+
+/// Completion counter + notifier shared with every supervised task wrapper.
+/// The decrement fires from a `Drop` guard inside the wrapper so a panicking
+/// stream task still unblocks `wait_streams_settled`.
+#[derive(Default)]
+struct StreamSettlement {
+    outstanding: std::sync::atomic::AtomicUsize,
+    notify: tokio::sync::Notify,
+}
+
+struct SettlementGuard(Arc<StreamSettlement>);
+
+impl Drop for SettlementGuard {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.0.outstanding.fetch_sub(1, Ordering::SeqCst);
+        self.0.notify.notify_one();
+    }
 }
 
 impl Default for RuntimeManager {
@@ -449,6 +476,7 @@ impl Default for RuntimeManager {
             observed_config_version: Arc::new(RwLock::new(None)),
             job_metrics: JobMetricsRegistry::default(),
             next_index: Arc::new(AtomicU64::new(0)),
+            settlement: Arc::new(StreamSettlement::default()),
         }
     }
 }
@@ -859,7 +887,15 @@ impl RuntimeManager {
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
         let events = self.events.clone();
+        // Balance: +1 here, -1 from the guard when the wrapper task finishes
+        // (normally or by unwinding). `wait_streams_settled` never counts a
+        // task that was never spawned.
+        let settlement = self.settlement.clone();
+        settlement
+            .outstanding
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         tokio::spawn(async move {
+            let _settlement_guard = SettlementGuard(settlement);
             let result = future.await;
             let event = {
                 let mut runtime = entry.lock().await;
@@ -890,6 +926,50 @@ impl RuntimeManager {
                 .await;
             result
         })
+    }
+
+    /// Resolves once every supervised stream task spawned by this registry
+    /// has finished (success or failure). EOS-bounded termination waits here
+    /// instead of joining handles: joining would either abort a healthy
+    /// stream at the shutdown timeout (`wait_all`/`await_task`) or take the
+    /// handles out of the registry, breaking the subsequent stop/`wait_all`
+    /// teardown. Re-checks the outstanding count under the notify permit to
+    /// avoid missed-notification races.
+    pub async fn wait_streams_settled(&self) {
+        loop {
+            let notified = self.settlement.notify.notified();
+            if self
+                .settlement
+                .outstanding
+                .load(std::sync::atomic::Ordering::SeqCst)
+                == 0
+            {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// The recorded failure of the first stream whose supervised task
+    /// settled in `Failed`, if any. Used by EOS-bounded termination to
+    /// surface a stream error that completed the run.
+    pub async fn first_failed_stream_error(&self) -> Option<Error> {
+        let entries = self.entries.read().await;
+        for entry in entries.values() {
+            let runtime = entry.lock().await;
+            if runtime.state == StreamState::Failed {
+                let message = runtime
+                    .recent_errors
+                    .back()
+                    .map(|event| event.message.clone())
+                    .unwrap_or_else(|| "unknown error".to_string());
+                return Some(Error::Process(format!(
+                    "stream '{}' failed: {message}",
+                    runtime.id
+                )));
+            }
+        }
+        None
     }
 
     pub async fn start_all(&self) -> Result<(), Error> {
@@ -1643,6 +1723,9 @@ mod tests {
 
 #[cfg(test)]
 mod durability_tests;
+
+#[cfg(test)]
+mod settlement_tests;
 
 #[cfg(test)]
 mod startup_failure_tests;
