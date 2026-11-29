@@ -348,6 +348,7 @@ dependencies = [
  "arkflow-server",
  "opentelemetry",
  "opentelemetry_sdk",
+ "serde",
  "serde_json",
  "serde_yaml",
  "tempfile",
