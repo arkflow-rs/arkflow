@@ -175,8 +175,11 @@ connectors-websocket = ["dep:tokio-tungstenite"]
 # Modbus input
 connectors-modbus = ["dep:tokio-modbus"]
 # AI/vector processors (embedding/llm/vector_search/milvus_search/pgvector_search)
-# and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector
-ai-vector = ["dep:sqlx"]
+# and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector.
+ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls"]
+# rustls twin for embedded hosts whose build graph has no OpenSSL (the Python
+# SDK wheel); never enabled together with `ai-vector` by any default set.
+ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls"]
 # VRL processor
 processors-vrl = ["dep:vrl"]
 # Protobuf & schema_registry codecs + arrow<->protobuf processors

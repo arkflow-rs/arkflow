@@ -6,7 +6,7 @@ An embedded `pip install arkflow` SDK positions ArkFlow as "the DuckDB of stream
 
 ## What Changes
 
-- **New crate `crates/arkflow-py`** (`crate-type = ["cdylib", "rlib"]`) exposing a native extension module built with maturin (`pyproject.toml`, `module-name = arkflow._arkflow`, `python-source = python`). It consumes `arkflow-plugin` with `default-features = false` plus a selected lightweight feature set (`engine-minimal`, `ai-vector`, `processors-vrl`, optional `connectors-kafka`) to keep the wheel at a 15–25 MB target.
+- **New crate `crates/arkflow-py`** (`crate-type = ["cdylib", "rlib"]`) exposing a native extension module built with maturin (`pyproject.toml`, `module-name = arkflow._arkflow`, `python-source = python`). It consumes `arkflow-plugin` with `default-features = false` plus a selected lightweight feature set (`engine-minimal`, `ai-vector-rustls` (the rustls TLS twin — manylinux has no OpenSSL), `processors-vrl`, optional `connectors-kafka`) to keep the wheel at a 15–25 MB target.
 - **Workspace safety**: `extension-module = ["pyo3/extension-module"]` is an optional feature disabled by default, so `cargo test --workspace` / `cargo clippy --workspace --all-targets` keep linking cleanly (only the maturin wheel build enables it).
 - **Ergonomic Python API** (`python/arkflow/`): thin wrapper + complete `.pyi` stubs. `Pipeline` builder — sources `from_iter` / `from_kafka` / `from_http`, transforms `sql` / `map_batches` / `embedding` / `llm`, sinks `to_qdrant` / `to_kafka` / `to_stdout`.
 - **Four execution primitives**: `run()` (blocking until EOS or Ctrl-C), `take(n)` / `collect(duration=…)` (bounded sampling), `iter_batches()` (zero-copy batch iterator), `start_background()` (non-blocking `PipelineHandle` with `metrics()` / `stop()`).
@@ -32,6 +32,7 @@ An embedded `pip install arkflow` SDK positions ArkFlow as "the DuckDB of stream
 
 ### Modified Capabilities
 
+- `build-feature-gating`: gains one **ADDED** requirement — the `ai-vector-rustls` TLS twin feature for embedded hosts (default sets unchanged).
 - `stream-runtime-control`: gains two **ADDED** requirements with default-preserving behavior — (a) an opt-in EOS-bounded termination mode for `Engine::run_with_cancellation`, and (b) a suppressible engine signal-watcher option. Both are builder-level (no YAML key; the generated config schema is unchanged). Neither changes any existing requirement: with defaults, the binary keeps its daemon semantics and process-global signal handling exactly as today.
 
 Unchanged otherwise: default workspace builds continue to register every component (asserted inside `python-sdk-packaging` as a scenario rather than by modifying `build-feature-gating`), and the registered `python` UDF processor contract (`python-processor-contract`) is untouched; the SDK's `map_batches` is a new in-process path that reuses its conversion and `Error::Process` conventions.

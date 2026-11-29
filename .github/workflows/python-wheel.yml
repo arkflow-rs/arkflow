@@ -35,11 +35,6 @@ jobs:
           working-directory: crates/arkflow-py
           args: --release --out dist --find-interpreter
           manylinux: auto
-          before-script-linux: |
-            # Vendored rdkafka (opt-in `kafka` feature) needs cmake + SASL;
-            # keep the deps installed even though the default wheel skips
-            # the feature, so the opt-in resolve check can run.
-            (apt-get update && apt-get install -y cmake libssl-dev libsasl2-dev) || true
       - name: Install wheel and run the SDK test suite (pyarrow-free)
         run: |
           python3 -m pip install --find-links dist --force-reinstall arkflow

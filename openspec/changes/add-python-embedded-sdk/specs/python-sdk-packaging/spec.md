@@ -38,7 +38,15 @@ The repository SHALL add `crates/arkflow-py` as a workspace member with `crate-t
 - **THEN** the build enables `extension-module` and the produced wheel's extension does not link the host libpython
 
 ### Requirement: Wheel builds SHALL pin a lightweight feature set
-`arkflow-py` SHALL depend on `arkflow-plugin` with `default-features = false`, enabling only `engine-minimal`, `ai-vector`, `processors-vrl`, and optionally `connectors-kafka` (enabled on Linux/macOS wheel targets). The dependency graph of the wheel build SHALL NOT contain `duckdb`, `ballista`, `hdfs-native-object-store`, `pulsar`, `mongodb`, or `rdkafka` when `connectors-kafka` is disabled. The measured wheel size SHALL be recorded with the implementing PR against a 15–25 MB target; the structural exclusion (dependency graph) SHALL be machine-checked, the size figure recorded as a baseline, not a hard gate.
+`arkflow-py` SHALL depend on `arkflow-plugin` with `default-features = false`, enabling only `engine-minimal`, `ai-vector-rustls` (the rustls TLS twin of the `ai-vector` family — the manylinux wheel build has no OpenSSL headers, and dynamic OpenSSL linkage would break wheel portability), `processors-vrl`, and optionally `connectors-kafka` (enabled on Linux/macOS wheel targets). The dependency graph of the wheel build SHALL NOT contain `duckdb`, `ballista`, `hdfs-native-object-store`, `pulsar`, `mongodb`, `rdkafka`, or `openssl-sys` when `connectors-kafka` is disabled. The measured wheel size SHALL be recorded with the implementing PR against a 15–25 MB target; the structural exclusion (dependency graph) SHALL be machine-checked, the size figure recorded as a baseline, not a hard gate.
+
+#### Scenario: ai-vector-rustls avoids OpenSSL in the wheel graph
+- **WHEN** `cargo tree -p arkflow-py` is resolved for the default wheel feature set
+- **THEN** neither `openssl-sys` nor `native-tls` appears (sqlx TLS resolves through rustls)
+
+#### Scenario: The binary keeps native-tls behavior
+- **WHEN** the standalone binary builds with default features
+- **THEN** the `ai-vector` family still selects `tls-native-tls` (sqlx prefers native when both TLS features are unified, so binary behavior is unchanged)
 
 #### Scenario: Wheel dependency graph excludes heavy families
 - **WHEN** `cargo tree` is resolved for the wheel feature set of `arkflow-py` (without `connectors-kafka`)
