@@ -2187,6 +2187,87 @@ async fn dlq_sink_persistent_failure_fails_without_acknowledging() {
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
 }
 
+/// CodeRabbit #1414 (Major): the pooled collector applies the same policy
+/// handling as the serial path — in structured mode a LEGACY failure wraps
+/// into the envelope instead of sending the raw batch.
+#[tokio::test]
+async fn pooled_structured_mode_wraps_legacy_failure() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone() as Arc<dyn Output>),
+            ("error-sink".into(), errors.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(FailingProcessor),
+    };
+    let job = dlq_job(map_operator("test"), false, true, 4);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1);
+    let envelope = &error_written[0];
+    assert_eq!(envelope.num_rows(), 2, "both rows wrapped");
+    assert!(
+        envelope
+            .column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+            .is_some(),
+        "pooled legacy failures must arrive as envelope rows, not raw batches"
+    );
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// The pooled collector honors an explicit `fail`: the job fails and
+/// nothing is routed, even though an error edge exists.
+#[tokio::test]
+async fn pooled_explicit_fail_ignores_error_output() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone() as Arc<dyn Output>),
+            ("error-sink".into(), errors.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(FailingProcessor),
+    };
+    let mut job = dlq_job(map_operator("test"), false, true, 4);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("fail");
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    let error = run_graph(graph, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("injected processor failure"),
+        "{error}"
+    );
+    assert!(errors.written.lock().unwrap().is_empty());
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
+}
+
 /// Pooled (parallelism > 1) variant of the job above: source -> fail -> sink,
 /// with the processor chain carrying a bounded worker pool.
 fn pooled_failure_job_spec(parallelism: u64, with_error_sink: bool) -> JobSpec {

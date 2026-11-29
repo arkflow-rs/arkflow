@@ -2506,6 +2506,37 @@ async fn flush_pool_result(
             flush_outputs(chain, outputs).await
         }
         PoolResult::ProcessorFailure(failure) => {
+            // The pooled path applies the SAME policy handling as the serial
+            // path (CodeRabbit #1414): explicit `fail` fails without
+            // routing; structured mode wraps legacy failures into the
+            // envelope; only a legacy failure outside structured mode keeps
+            // the raw-batch routing.
+            let disposition = chain
+                .error_dispositions
+                .get(&failure.failed_task_id)
+                .copied()
+                .unwrap_or(super::dlq::OperatorDisposition::Legacy);
+            if disposition == super::dlq::OperatorDisposition::Fail {
+                let ProcessorFailure {
+                    error,
+                    ack,
+                    siblings,
+                    ..
+                } = failure;
+                let mut acknowledgements = vec![ack];
+                acknowledgements.extend(siblings.into_iter().map(|s| s.ack));
+                let abort_error = abort_acknowledgements(acknowledgements).await;
+                return Err(match abort_error {
+                    Some(abort_error) => Error::Process(format!(
+                        "processor failed: {error}; acknowledgement abort also failed: \
+                         {abort_error}"
+                    )),
+                    None => error,
+                });
+            }
+            if let Some(context) = chain.dlq.as_ref().filter(|c| c.structured()) {
+                return wrap_legacy_failure(chain, context, failure, chain_metrics).await;
+            }
             let targets = error_targets.get(&failure.failed_task_id);
             let Some(targets) = targets else {
                 return Err(abort_processor_failure(failure).await);
