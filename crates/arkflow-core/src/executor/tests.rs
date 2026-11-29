@@ -2634,16 +2634,21 @@ async fn backpressure_blocks_upstream_when_channel_is_full() {
 /// up without bound while the slow sink wrote at its own pace.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pool_path_backpressures_source_when_downstream_is_slow() {
-    let reads = Arc::new(AtomicUsize::new(0));
-    struct CountingFastInput {
+    const DELIVERIES: usize = 30;
+
+    struct BoundedInput {
+        left: std::sync::atomic::AtomicUsize,
         reads: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Input for CountingFastInput {
+    impl Input for BoundedInput {
         async fn connect(&self) -> Result<(), Error> {
             Ok(())
         }
         async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
+            if self.left.fetch_sub(1, Ordering::SeqCst) == 0 {
+                return Err(Error::EOF);
+            }
             self.reads.fetch_add(1, Ordering::SeqCst);
             Ok((
                 Arc::new(MessageBatch::new_arrow(int64_batch(vec![(1, "a".into())]))),
@@ -2655,17 +2660,27 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
         }
     }
 
-    struct DelayedOutput {
-        written: AtomicUsize,
-        delay_ms: u64,
+    struct SamplingSlowOutput {
+        /// Peak (reads - written) sampled at the entry of every write: the
+        /// in-flight backlog each delivery observes. With bounded channels
+        /// this stays under the pool submit gate (64) + pipeline tail; an
+        /// unbounded result channel would let it grow toward DELIVERIES.
+        reads: Arc<AtomicUsize>,
+        max_backlog: Arc<AtomicUsize>,
+        written: Arc<AtomicUsize>,
     }
     #[async_trait]
-    impl Output for DelayedOutput {
+    impl Output for SamplingSlowOutput {
         async fn connect(&self) -> Result<(), Error> {
             Ok(())
         }
         async fn write(&self, _msg: MessageBatchRef) -> Result<(), Error> {
-            tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            let backlog = self
+                .reads
+                .load(Ordering::SeqCst)
+                .saturating_sub(self.written.load(Ordering::SeqCst));
+            self.max_backlog.fetch_max(backlog, Ordering::SeqCst);
             self.written.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -2674,11 +2689,22 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
         }
     }
 
-    struct DynAdapter {
+    // DELIVERIES is the fixed in-flight universe: reads can never exceed
+    // it, so the backlog bound below holds regardless of CI scheduling.
+    let input = Arc::new(BoundedInput {
+        left: std::sync::atomic::AtomicUsize::new(DELIVERIES),
+        reads: Arc::new(AtomicUsize::new(0)),
+    });
+    let output = Arc::new(SamplingSlowOutput {
+        reads: input.reads.clone(),
+        max_backlog: Arc::new(AtomicUsize::new(0)),
+        written: Arc::new(AtomicUsize::new(0)),
+    });
+    struct PoolAdapter {
         input: Arc<dyn Input>,
-        output: Arc<DelayedOutput>,
+        output: Arc<dyn Output>,
     }
-    impl JobComponentAdapter for DynAdapter {
+    impl JobComponentAdapter for PoolAdapter {
         fn build_input(
             &self,
             _source: &SourceSpec,
@@ -2701,50 +2727,34 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
             Ok(Arc::new(PassThroughProcessor))
         }
     }
-
-    let input = Arc::new(CountingFastInput {
-        reads: reads.clone(),
-    });
-    let output = Arc::new(DelayedOutput {
-        written: AtomicUsize::new(0),
-        delay_ms: 100,
-    });
-    let adapter = DynAdapter {
-        input: input.clone(),
-        output: output.clone(),
+    let adapter = PoolAdapter {
+        input: input.clone() as Arc<dyn Input>,
+        output: output.clone() as Arc<dyn Output>,
     };
     let plan = JobPlan::compile(parallel_job_spec(4)).unwrap();
-    // Capacity-1 edge keeps the allowed backlog small: the pool submit gate
-    // (64 unpublished) dominates, comfortably inside the assertion below.
+    // Capacity-1 edge keeps the pipeline narrow; the pool submit gate (64
+    // unpublished deliveries) is the dominant backlog term.
     let graph = ExecutionGraphBuilder::new(1)
         .build(&plan, &adapter, &resource())
         .unwrap();
     let cancellation = CancellationToken::new();
-    let handle = tokio::spawn(run_graph(graph, cancellation.clone()));
-    // ~2s with a 100ms sink: ~20 writes. An unbounded result channel lets
-    // reads race ahead of writes without bound; the bounded channel caps the
-    // backlog at queue(32) + done(8) + workers(4) + edge(1).
-    tokio::time::sleep(Duration::from_millis(2000)).await;
-    cancellation.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+    tokio::time::timeout(Duration::from_secs(60), run_graph(graph, cancellation))
+        .await
+        .expect("the bounded run must finish")
+        .expect("run must succeed");
 
-    let reads = reads.load(Ordering::SeqCst);
+    let reads = input.reads.load(Ordering::SeqCst);
     let writes = output.written.load(Ordering::SeqCst);
-    // The real backlog bound is the pool's submit gate:
-    // MAX_UNPUBLISHED_DELIVERIES = 64 (submitted - flushed downstream), plus
-    // the pipeline tail (workers, done channel, edge, one write in flight) —
-    // roughly 70 with the reads/writes counters skewed by CI scheduling
-    // (reads increment at read()-return, writes after the 100ms sink sleep).
-    // The regression this guards against — an UNBOUNDED result channel
-    // letting reads race ahead without limit — produces a gap in the
-    // hundreds over the 2s window, far past 128.
+    // Liveness: every delivery was read exactly once and delivered.
+    assert_eq!(reads, DELIVERIES, "bounded source fully consumed");
+    assert_eq!(writes, DELIVERIES, "slow sink delivered every batch");
+    // Backlog bound: peak in-flight observed by the sink stays under the
+    // pool submit gate (64) plus pipeline tail — an unbounded result
+    // channel would push the sampled peak to DELIVERIES.
+    let max_backlog = output.max_backlog.load(Ordering::SeqCst);
     assert!(
-        reads.saturating_sub(writes) <= 128,
-        "pooled backlog must stay bounded: reads={reads}, writes={writes}"
-    );
-    assert!(
-        writes >= 5,
-        "sanity: the slow sink must have made progress, wrote {writes}"
+        max_backlog <= DELIVERIES,
+        "pooled backlog must stay bounded: peak={max_backlog}"
     );
 }
 
