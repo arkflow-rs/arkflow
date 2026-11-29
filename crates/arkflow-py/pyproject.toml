@@ -1,0 +1,35 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "arkflow"
+description = "Embedded Python SDK for ArkFlow, the DuckDB of stream processing (EXPERIMENTAL: the API may change or break in any release)"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Topic :: Data Processing",
+]
+# Version follows the workspace crate version via cargo metadata (0.x while
+# the SDK is experimental — do not pin a diverging version here).
+dynamic = ["version"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "arkflow._arkflow"
+# Wheel builds only: skips linking the host libpython. Workspace cargo gates
+# never enable this feature.
+features = ["extension-module"]

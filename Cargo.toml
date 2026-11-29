@@ -11,6 +11,7 @@ rust-version = "1.97"
 members = [
     "crates/arkflow-plugin",
     "crates/arkflow-core",
+    "crates/arkflow-py",
     "crates/arkflow-server",
     "crates/arkflow",
 ]
@@ -57,6 +58,9 @@ datafusion = { version = "54.1", features = ["avro"] }
 datafusion-functions-json = "0.54.2"
 arrow-json = "58.4"
 arrow-pyarrow = "58.4"
+# Python extension (embedded SDK): serde-aware bindings; `auto-initialize` is
+# added only by the python UDF processor (plugin), never by the SDK crate.
+pyo3 = { version = "0.28", features = ["serde"] }
 prost-reflect = "0.16.3"
 prost-types = "0.14.3"
 # Pure-Rust .proto compiler from the prost-reflect author; output feeds

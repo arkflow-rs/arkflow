@@ -111,7 +111,7 @@ zstd = "0.13"
 lz4_flex = "0.14"
 
 # python
-pyo3 = { version = "0.28", optional = true, features = ["auto-initialize", "serde"] }
+pyo3 = { workspace = true, optional = true, features = ["auto-initialize"] }
 
 once_cell = "1.19.0"
 futures = { workspace = true }

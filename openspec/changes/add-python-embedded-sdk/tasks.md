@@ -6,11 +6,11 @@
 
 ## 2. Crate scaffold & workspace integration
 
-- [ ] 2.1 Hoist `pyo3 = "0.28"` to `[workspace.dependencies]` in the root `Cargo.toml` and switch `crates/arkflow-plugin/Cargo.toml` to `workspace = true`; confirm `cargo check -p arkflow-plugin` is unchanged
-- [ ] 2.2 Create `crates/arkflow-py` (`crate-type = ["cdylib", "rlib"]`, `version.workspace = true`) as a workspace member: `Cargo.toml` with `arkflow-plugin` (`default-features = false`, features `engine-minimal`, `ai-vector`, `processors-vrl`), `pyo3` (workspace), `arrow-pyarrow`, `tokio-util`, `flume =0.11`, `serde`, `serde_json`, `serde_yaml`, `arrow`; empty `lib.rs` compiling via `cargo check -p arkflow-py`
-- [ ] 2.3 Define `extension-module = ["pyo3/extension-module"]` as optional (default-off) and verify `cargo test --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` still pass (CI already links libpython for the python-processor tests — `rust.yml:224-231`)
-- [ ] 2.4 Add `pyproject.toml` (maturin, `python-source = "python"`, `module-name = "arkflow._arkflow"`, `features = ["extension-module"]`, `dynamic = ["version"]`) and the `python/arkflow/` package skeleton (`__init__.py` importing from `_arkflow`); `maturin develop` imports successfully
-- [ ] 2.5 Native module init: call `arkflow_plugin::initialize()` exactly once per process (`OnceLock`), then register the SDK-internal builders; implement the process-local handle registry (D16: `OnceLock<Mutex<HashMap<u64, Py<PyAny>>>>`, insert/resolve/remove, `ConfigError` on a missing or closed handle); pytest: a resolved handle returns the bound object, a removed handle fails cleanly
+- [x] 2.1 Hoist `pyo3 = "0.28"` to `[workspace.dependencies]` in the root `Cargo.toml` and switch `crates/arkflow-plugin/Cargo.toml` to `workspace = true`; confirm `cargo check -p arkflow-plugin` is unchanged
+- [x] 2.2 Create `crates/arkflow-py` (`crate-type = ["cdylib", "rlib"]`, `version.workspace = true`) as a workspace member: `Cargo.toml` with `arkflow-plugin` (`default-features = false`, features `engine-minimal`, `ai-vector`, `processors-vrl`), `pyo3` (workspace), `arrow-pyarrow`, `tokio-util`, `flume =0.11`, `serde`, `serde_json`, `serde_yaml`, `arrow`; empty `lib.rs` compiling via `cargo check -p arkflow-py`
+- [x] 2.3 Define `extension-module = ["pyo3/extension-module"]` as optional (default-off) and verify `cargo test --workspace --all-targets` and `cargo clippy --workspace --all-targets -- -D warnings` still pass (CI already links libpython for the python-processor tests — `rust.yml:224-231`)
+- [x] 2.4 Add `pyproject.toml` (maturin, `python-source = "python"`, `module-name = "arkflow._arkflow"`, `features = ["extension-module"]`, `dynamic = ["version"]`) and the `python/arkflow/` package skeleton (`__init__.py` importing from `_arkflow`); `maturin develop` imports successfully
+- [x] 2.5 Native module init: call `arkflow_plugin::initialize()` exactly once per process (`OnceLock`), then register the SDK-internal builders; implement the process-local handle registry (D16: `OnceLock<Mutex<HashMap<u64, Py<PyAny>>>>`, insert/resolve/remove, `ConfigError` on a missing or closed handle); pytest: a resolved handle returns the bound object, a removed handle fails cleanly
 
 ## 3. Native core: runtime, errors, Arrow bridge
 
