@@ -135,14 +135,19 @@ jobs:
       - name: Set PROTOC Environment Variable
         run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
 
-      - name: Check and lint (libs + bins)
+      - name: Lint (libs + bins)
+        # clippy subsumes cargo check's semantics, so there is no separate
+        # check pass here.
         run: |
           for pkg in arkflow-plugin arkflow-server arkflow; do
-            cargo check --locked -p "$pkg" --no-default-features --features "${{ matrix.features }}"
             cargo clippy --locked -p "$pkg" --no-default-features --features "${{ matrix.features }}" -- -D warnings
           done
 
+      # Behavioral coverage for the reduced-feature build lives on the
+      # connectors-kafka entry (the feature superset); running the suite on
+      # both matrix entries would duplicate it.
       - name: Core engine tests
+        if: contains(matrix.features, 'connectors-kafka')
         run: cargo test --locked -p arkflow-core
 
       # Structural guard for the minimal build: none of the gated dependency
