@@ -34,12 +34,17 @@ fn workspace_root() -> PathBuf {
 /// Deterministic path-only classification: a file is a test file when its stem
 /// is `tests` or ends with `_tests`, or when any directory component between
 /// the source root and the file is named `tests`.
+///
+/// Takes a workspace-relative path so checkout ancestors (e.g. a checkout
+/// under `/tmp/tests/arkflow`) cannot influence the classification.
 fn is_test_file(path: &Path) -> bool {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     if stem == "tests" || stem.ends_with("_tests") {
         return true;
     }
-    path.components().any(|c| c.as_os_str() == "tests")
+    path.parent()
+        .map(|dir| dir.components().any(|c| c.as_os_str() == "tests"))
+        .unwrap_or(false)
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -119,7 +124,7 @@ fn file_size_budgets_are_respected() {
             .expect("collected files live under the workspace root")
             .to_string_lossy()
             .replace('\\', "/");
-        let budget = if is_test_file(file) {
+        let budget = if is_test_file(Path::new(rel.as_str())) {
             TEST_BUDGET
         } else {
             PRODUCTION_BUDGET
