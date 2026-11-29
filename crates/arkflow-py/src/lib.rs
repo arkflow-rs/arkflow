@@ -33,7 +33,11 @@ use std::sync::{Mutex, OnceLock};
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
+pub(crate) mod arrow_bridge;
 pub(crate) mod components;
+pub(crate) mod errors;
+pub(crate) mod pipelines;
+pub(crate) mod runtime;
 
 /// Latches a successful `arkflow_plugin::initialize()`. A failed step stays
 /// retryable (matching the plugin crate's own latch semantics).
@@ -41,10 +45,14 @@ static PLUGIN_INIT: OnceLock<()> = OnceLock::new();
 
 /// Process-local registry binding Python objects (iterators, UDF callables)
 /// to numeric handles embeddable in the JSON-assembled component config
-/// (design D16 of `add-python-embedded-sdk`).
+/// (design D16 of `add-python-embedded-sdk`). Wired into `py_iter`/`py_udf`
+/// in the component tasks.
+#[allow(dead_code)]
 static HANDLE_REGISTRY: OnceLock<Mutex<HashMap<u64, Py<PyAny>>>> = OnceLock::new();
+#[allow(dead_code)]
 static HANDLE_NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+#[allow(dead_code)]
 fn handle_registry() -> &'static Mutex<HashMap<u64, Py<PyAny>>> {
     HANDLE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -62,6 +70,7 @@ pub(crate) fn ensure_initialized() -> Result<(), arkflow_core::Error> {
     result
 }
 
+#[allow(dead_code)] // wired by the py_iter/py_udf component tasks
 pub(crate) fn handle_insert(obj: Py<PyAny>) -> u64 {
     let id = HANDLE_NEXT_ID.fetch_add(1, Ordering::Relaxed);
     handle_registry()
@@ -71,6 +80,7 @@ pub(crate) fn handle_insert(obj: Py<PyAny>) -> u64 {
     id
 }
 
+#[allow(dead_code)] // wired by the py_iter/py_udf component tasks
 pub(crate) fn handle_take(id: u64) -> Option<Py<PyAny>> {
     handle_registry()
         .lock()
@@ -78,6 +88,7 @@ pub(crate) fn handle_take(id: u64) -> Option<Py<PyAny>> {
         .remove(&id)
 }
 
+#[allow(dead_code)] // wired by the py_iter/py_udf component tasks
 pub(crate) fn handle_remove(id: u64) {
     handle_registry()
         .lock()
@@ -89,16 +100,36 @@ pub(crate) fn handle_remove(id: u64) {
 /// error classes, `run_yaml`) are added to the module here as they land.
 #[pymodule]
 fn _arkflow(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    ensure_initialized().map_err(|error| {
-        pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "arkflow component initialization failed: {error}"
-        ))
-    })?;
-    crate::components::register_sdk_builders().map_err(|error| {
-        pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "arkflow SDK component registration failed: {error}"
-        ))
-    })?;
+    let py = module.py();
+    ensure_initialized().map_err(|error| crate::errors::raise(&error))?;
+    crate::components::register_sdk_builders().map_err(|error| crate::errors::raise(&error))?;
+    crate::errors::init(py)?;
+    let exceptions = crate::errors::exceptions();
+    module.add("ArkFlowError", exceptions.base.clone_ref(py))?;
+    module.add("ConfigError", exceptions.config.clone_ref(py))?;
+    module.add("ExecutionError", exceptions.execution.clone_ref(py))?;
+    module.add("ConnectorError", exceptions.connector.clone_ref(py))?;
+    module.add(
+        "_debug_panic",
+        wrap_pyfunction!(crate::errors::py_debug_panic, module)?,
+    )?;
+    module.add(
+        "_shutdown_runtime",
+        wrap_pyfunction!(crate::runtime::py_shutdown_runtime, module)?,
+    )?;
+    module.add_class::<crate::arrow_bridge::PyArrowBatch>()?;
+    module.add(
+        "_dicts_to_batch",
+        wrap_pyfunction!(crate::arrow_bridge::py_dicts_to_batch, module)?,
+    )?;
+    module.add(
+        "_capsules_to_batch",
+        wrap_pyfunction!(crate::arrow_bridge::py_capsules_to_batch, module)?,
+    )?;
+    module.add(
+        "_batch_capsules",
+        wrap_pyfunction!(crate::arrow_bridge::py_batch_capsules, module)?,
+    )?;
     module.add("__experimental__", true)?;
     Ok(())
 }

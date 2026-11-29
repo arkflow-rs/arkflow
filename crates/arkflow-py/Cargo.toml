@@ -25,6 +25,7 @@ arkflow-plugin = { workspace = true, default-features = false, features = [
     "processors-vrl",
 ] }
 arrow-array = "58.4"
+arrow-data = "58.4"
 arrow-schema = "58.4"
 arrow-pyarrow = { workspace = true }
 async-trait = { workspace = true }
@@ -44,3 +45,6 @@ default = []
 # (`cargo test --workspace`) never enable this, so they keep linking a normal
 # rlib against the host libpython and stay green.
 extension-module = ["pyo3/extension-module"]
+
+[lints]
+workspace = true

@@ -18,7 +18,21 @@ import warnings as _warnings
 # per process.
 from arkflow import _arkflow as _native
 
-__all__ = ["_native"]
+# Re-export the error hierarchy onto the package namespace.
+from arkflow._arkflow import (
+    ArkFlowError,
+    ConfigError,
+    ConnectorError,
+    ExecutionError,
+)
+
+__all__ = [
+    "_native",
+    "ArkFlowError",
+    "ConfigError",
+    "ConnectorError",
+    "ExecutionError",
+]
 
 _warnings.warn(
     "arkflow is experimental: the API may change or break in any release. "

@@ -14,9 +14,9 @@
 
 ## 3. Native core: runtime, errors, Arrow bridge
 
-- [ ] 3.1 `runtime.rs`: process-wide `OnceLock<tokio::Runtime>` (multi-threaded) with accessor + `block_on_allowed` helper that wraps waits in `py.allow_threads`; bounded `shutdown_timeout` at process exit; smoke test of a tokio sleep through Python
-- [ ] 3.2 `errors.rs`: create `ArkFlowError`/`ConfigError`/`ExecutionError`/`ConnectorError` at module init (`PyErr::new_type`); map engine `Error` variants per D10 (`Config`/`Serialization` → ConfigError; `Connection`/`Disconnection`/`Authentication` → ConnectorError; rest → ExecutionError); catch `PanicException` → `ExecutionError`; pytest asserts a synthetic panic surfaces as `ExecutionError` without dying
-- [ ] 3.3 `arrow_bridge.rs`: `PyArrowBatch` implementing **both** `__arrow_c_stream__` (single-batch stream) and `__arrow_c_array__` (Arrow PyCapsule, engine Arrow version) over `MessageBatch`/`RecordBatch` with capsule-owned lifetimes; input side imports capsules from `from_iter` objects; **strip `__meta_*` columns by default via projection** (`include_meta` opt-in); pytest: pyarrow round-trip (when present), stream yields exactly one batch, internal columns hidden unless requested
+- [x] 3.1 `runtime.rs`: process-wide `OnceLock<tokio::Runtime>` (multi-threaded) with accessor + `block_on_allowed` helper that wraps waits in `py.allow_threads`; bounded `shutdown_timeout` at process exit; smoke test of a tokio sleep through Python
+- [x] 3.2 `errors.rs`: create `ArkFlowError`/`ConfigError`/`ExecutionError`/`ConnectorError` at module init (`PyErr::new_type`); map engine `Error` variants per D10 (`Config`/`Serialization` → ConfigError; `Connection`/`Disconnection`/`Authentication` → ConnectorError; rest → ExecutionError); catch `PanicException` → `ExecutionError`; pytest asserts a synthetic panic surfaces as `ExecutionError` without dying
+- [x] 3.3 `arrow_bridge.rs`: `PyArrowBatch` implementing **both** `__arrow_c_stream__` (single-batch stream) and `__arrow_c_array__` (Arrow PyCapsule, engine Arrow version) over `MessageBatch`/`RecordBatch` with capsule-owned lifetimes; input side imports capsules from `from_iter` objects; **strip `__meta_*` columns by default via projection** (`include_meta` opt-in); pytest: pyarrow round-trip (when present), stream yields exactly one batch, internal columns hidden unless requested
 
 ## 4. SDK-internal components (`py_iter`, `py_collect`, `py_udf`)
 
@@ -55,7 +55,7 @@
 ## 9. Full pytest suite & workspace gates
 
 - [ ] 9.1 pytest suite complete under `crates/arkflow-py/tests/`: all four execution modes, PyCapsule interop without pyarrow installed (venv without pyarrow), state persistence modes, round-trips, export rejection, UDF errors, SIGINT, reentrancy guard, exit lifecycle, handle registry; green locally via `maturin develop && pytest crates/arkflow-py/tests/`
-- [ ] 9.2 Zero-copy interop verification: `polars.from_arrow(batch)` and `duckdb.sql("... FROM batch")` pass in a pyarrow-free environment (pin the minimum DuckDB version that honors `__arrow_c_stream__` capsules in the test requirements and docs); buffer-address identity tests (pass-through and repeated export) run where `pyarrow` is present
+- [ ] 9.2 Zero-copy interop verification: `polars.DataFrame(batch)` and `duckdb.sql("... FROM batch")` pass in a pyarrow-free environment (stream capsule named `arrow_array_stream`; polars.from_arrow yields a struct Series — documented); buffer-address identity tests (pass-through and repeated export) run where `pyarrow` is present
 - [ ] 9.3 Full workspace gates: `cargo test --workspace --all-targets --locked`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, `pnpm docs:check`, `openspec validate --strict` all green
 - [ ] 9.4 File-size budget: no new production file exceeds 2000 lines (gate passes without new grandfather entries)
 

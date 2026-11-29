@@ -16,11 +16,11 @@ Every batch the SDK yields (`iter_batches()`, `take()`, `collect()`) SHALL expos
 - **THEN** exactly one record batch is produced and then the stream ends
 
 ### Requirement: Interop SHALL work without pyarrow installed
-Polars and DuckDB SHALL be able to consume SDK batches directly (`polars.from_arrow(batch)`, `duckdb.sql("... FROM batch")`) in a Python environment where `pyarrow` is not installed. The SDK SHALL NOT import `pyarrow` at runtime; `pyarrow` interop works only when the consumer itself uses it.
+Polars and DuckDB SHALL be able to consume SDK batches directly in a Python environment where `pyarrow` is not installed: `polars.DataFrame(batch)` SHALL produce a DataFrame with the batch's columns and rows, and `duckdb.sql("... FROM batch")` SHALL scan the batch through its stream capsule. The stream capsule SHALL be named `arrow_array_stream` — the legacy name DuckDB's replacement scan looks for and the name pyarrow itself produces (not the `arrow_c_stream` spelling from the interface spec). Polars' generic capsule path (`polars.from_arrow` on a non-pyarrow producer) yields a single Arrow entity (a struct Series); DataFrame construction goes through `polars.DataFrame` — both calls SHALL work without `pyarrow`. The SDK SHALL NOT import `pyarrow` at runtime; `pyarrow` interop works only when the consumer itself uses it.
 
 #### Scenario: Polars consumes a batch without pyarrow
-- **WHEN** `polars.from_arrow(batch)` is called in an environment without `pyarrow`
-- **THEN** a DataFrame is produced with the batch's columns and rows
+- **WHEN** `polars.DataFrame(batch)` is called in an environment without `pyarrow`
+- **THEN** a DataFrame is produced with the batch's columns and rows (and `polars.from_arrow(batch)` yields the batch as a struct Series)
 
 #### Scenario: DuckDB queries a batch without pyarrow
 - **WHEN** `duckdb.sql("SELECT count(*) FROM batch")` is called in an environment without `pyarrow`, on a DuckDB version that honors stream capsules
