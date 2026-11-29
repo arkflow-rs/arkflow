@@ -261,10 +261,22 @@ impl JobComponentAdapter for MultiInputAdapter {
 
     fn build_processor(
         &self,
-        _operator: &OperatorSpec,
+        operator: &OperatorSpec,
         _resource: &Resource,
     ) -> Result<Arc<dyn Processor>, Error> {
-        Ok(self.processor.clone())
+        // Mirror the real adapter's policy injection. The fixtures use
+        // interior mutability, so a shared instance is fine here.
+        let processor = self.processor.clone();
+        if let Some(policy_value) = operator
+            .config
+            .get("__arkflow_on_error")
+            .and_then(serde_json::Value::as_str)
+        {
+            let policy = crate::processor::ProcessorOnError::parse(Some(policy_value));
+            let shared = processor.clone();
+            shared.set_error_policy(policy)?;
+        }
+        Ok(processor)
     }
 }
 
@@ -1034,6 +1046,1145 @@ async fn processor_failure_uses_error_output_without_receiving_successes() {
     assert!(primary.written.lock().unwrap().is_empty());
     assert_eq!(errors.written.lock().unwrap().len(), 1);
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// Structured-DLQ codec isolation (structured-dlq): an `on_error: dlq`
+/// codec returns marker rows for bad messages. The source loop splits them
+/// off, routes the DLQ envelope through the source→error-sink edge, strips
+/// the marker columns from the main rows, and commits the source
+/// acknowledgement exactly once — only after both branches complete.
+#[tokio::test]
+async fn codec_marker_rows_split_and_routed() {
+    use datafusion::arrow::array::{BinaryArray, Int64Array, StringArray};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("v", DataType::Int64, true),
+        Field::new(crate::codec::ROW_PAYLOAD_COLUMN, DataType::Binary, true),
+        Field::new(crate::codec::ROW_ERROR_COLUMN, DataType::Utf8, true),
+    ]));
+    let marker_batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Int64Array::from(vec![Some(1), Some(2), None])),
+            Arc::new(BinaryArray::from_iter([
+                None::<&[u8]>,
+                None,
+                Some(b"{bad".as_slice()),
+            ])),
+            Arc::new(StringArray::from(vec![
+                None,
+                None,
+                Some("malformed json at message #2"),
+            ])),
+        ],
+    )
+    .unwrap();
+
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(marker_batch),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(PassThroughProcessor),
+    };
+    let job = JobSpec {
+        resources: Default::default(),
+        rescale: false,
+        rebalance: None,
+        id: JobId::new("codec-split-job").unwrap(),
+        version: JobVersion(1),
+        max_parallelism: 1,
+        parallelism: 1,
+        operators: vec![
+            OperatorSpec {
+                id: "source".into(),
+                kind: OperatorKind::Source,
+                stateful: false,
+                key_field: None,
+                config: serde_json::json!({}),
+            },
+            sink_operator("sink", false),
+            OperatorSpec {
+                id: "error-sink".into(),
+                kind: OperatorKind::Sink,
+                stateful: false,
+                key_field: None,
+                config: serde_json::json!({
+                    "__arkflow_error_sink": true,
+                    "__arkflow_dlq": {
+                        "structured": true,
+                        "max_payload_bytes": 65536,
+                        "max_consecutive_errors": null,
+                        "codec_operator": "codec:json"
+                    }
+                }),
+            },
+        ],
+        edges: vec![edge("source", "sink"), edge("source", "error-sink")],
+        sources: vec![source_spec("source")],
+        sinks: vec![
+            SinkSpec {
+                codec: None,
+                operator_id: "sink".into(),
+                output_type: "collect".into(),
+                config: serde_json::json!({}),
+            },
+            SinkSpec {
+                codec: None,
+                operator_id: "error-sink".into(),
+                output_type: "collect".into(),
+                config: serde_json::json!({}),
+            },
+        ],
+        state: None,
+        checkpoint: None,
+        placement: crate::job::PlacementStrategy::Colocated,
+        recovery: Default::default(),
+    };
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    // Main output: exactly the two good rows, marker columns stripped.
+    let written = primary.written.lock().unwrap();
+    assert_eq!(written.len(), 1, "one merged main batch");
+    let main = &written[0];
+    assert_eq!(main.num_rows(), 2);
+    assert!(main
+        .column_by_name(crate::codec::ROW_PAYLOAD_COLUMN)
+        .is_none());
+    assert!(main
+        .column_by_name(crate::codec::ROW_ERROR_COLUMN)
+        .is_none());
+    drop(written);
+
+    // Error output: one envelope row with the fixed schema.
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1, "one envelope batch");
+    let envelope = &error_written[0];
+    assert_eq!(envelope.num_rows(), 1);
+    let schema = envelope.schema();
+    let names: Vec<&str> = schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            crate::executor::dlq::DLQ_JOB_ID_COLUMN,
+            crate::executor::dlq::DLQ_OPERATOR_COLUMN,
+            crate::executor::dlq::DLQ_ERROR_KIND_COLUMN,
+            crate::executor::dlq::DLQ_ERROR_MSG_COLUMN,
+            crate::executor::dlq::DLQ_TIMESTAMP_COLUMN,
+            crate::executor::dlq::DLQ_PAYLOAD_COLUMN,
+            crate::executor::dlq::DLQ_TRUNCATED_COLUMN,
+        ]
+    );
+    use datafusion::arrow::array::Array;
+    let operator_col = envelope
+        .column_by_name(crate::executor::dlq::DLQ_OPERATOR_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(operator_col.value(0), "codec:json");
+    let kind_col = envelope
+        .column_by_name(crate::executor::dlq::DLQ_ERROR_KIND_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(kind_col.value(0), "parse_error");
+    let payload_col = envelope
+        .column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<BinaryArray>()
+        .unwrap();
+    assert_eq!(payload_col.value(0), b"{bad");
+    let msg_col = envelope
+        .column_by_name(crate::executor::dlq::DLQ_ERROR_MSG_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert!(msg_col.value(0).contains("malformed json"));
+    drop(error_written);
+
+    // The source acknowledgement settles exactly once, after both branches.
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+// ---------- structured-DLQ processor routing (tasks 4.3–4.8) ----------
+
+/// A processor that fails whenever the batch contains the sentinel row
+/// (value == -1). Healthy batches pass through untouched.
+struct RowSentinelFailingProcessor;
+
+#[async_trait]
+impl Processor for RowSentinelFailingProcessor {
+    async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
+        let column = batch
+            .record_batch()
+            .column_by_name("v")
+            .and_then(|column| column.as_any().downcast_ref::<Int64Array>())
+            .ok_or_else(|| Error::Process("missing v column".into()))?;
+        if (0..column.len()).any(|row| column.value(row) == -1) {
+            return Err(Error::Process("sentinel row".into()));
+        }
+        Ok(ProcessResult::Single(batch))
+    }
+    async fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// A row-error protocol processor: passes rows through and marks the row
+/// whose value == -1 in `__arkflow_row_error` (result column nulled).
+struct MarkingProcessor {
+    policy: std::sync::atomic::AtomicU8,
+    /// Fixture flag: when set, `set_error_policy` rejects `error_column`.
+    rejects_error_column: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl Processor for MarkingProcessor {
+    async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
+        use datafusion::arrow::array::{BinaryArray, StringArray};
+        let record = batch.record_batch().clone();
+        let column = record
+            .column_by_name("v")
+            .and_then(|column| column.as_any().downcast_ref::<Int64Array>())
+            .ok_or_else(|| Error::Process("missing v column".into()))?;
+        let mut values: Vec<Option<i64>> = Vec::new();
+        let mut reasons: Vec<Option<String>> = Vec::new();
+        let mut payloads: Vec<Option<&[u8]>> = Vec::new();
+        for row in 0..record.num_rows() {
+            if column.value(row) == -1 {
+                values.push(None);
+                reasons.push(Some(format!("row {row} rejected")));
+                payloads.push(Some(b"raw".as_slice()));
+            } else {
+                values.push(Some(column.value(row)));
+                reasons.push(None);
+                payloads.push(None);
+            }
+        }
+        let fields: Vec<Field> = vec![
+            Field::new("v", DataType::Int64, true),
+            Field::new(crate::codec::ROW_PAYLOAD_COLUMN, DataType::Binary, true),
+            Field::new(crate::codec::ROW_ERROR_COLUMN, DataType::Utf8, true),
+        ];
+        let marked = RecordBatch::try_new(
+            Arc::new(Schema::new(fields)),
+            vec![
+                Arc::new(values.into_iter().collect::<Int64Array>()),
+                Arc::new(BinaryArray::from_iter(payloads)),
+                Arc::new(StringArray::from_iter(reasons)),
+            ],
+        )
+        .map_err(|error| Error::Process(format!("marking processor: {error}")))?;
+        Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
+            marked,
+        ))))
+    }
+    async fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn set_error_policy(&self, policy: crate::processor::ProcessorOnError) -> Result<(), Error> {
+        if policy == crate::processor::ProcessorOnError::ErrorColumn
+            && self.rejects_error_column.load(Ordering::SeqCst)
+        {
+            return Err(Error::Config("no row-error protocol".into()));
+        }
+        let value = match policy {
+            crate::processor::ProcessorOnError::Fail => 0u8,
+            crate::processor::ProcessorOnError::Dlq => 1,
+            crate::processor::ProcessorOnError::Drop => 2,
+            crate::processor::ProcessorOnError::ErrorColumn => 3,
+        };
+        self.policy.store(value, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+fn int64_rows(values: Vec<i64>) -> RecordBatch {
+    let schema = Arc::new(Schema::new(vec![Field::new("v", DataType::Int64, true)]));
+    RecordBatch::try_new(
+        schema,
+        vec![Arc::new(values.into_iter().collect::<Int64Array>())],
+    )
+    .unwrap()
+}
+
+fn dlq_error_sink_operator(settings: serde_json::Value) -> OperatorSpec {
+    OperatorSpec {
+        id: "error-sink".into(),
+        kind: OperatorKind::Sink,
+        stateful: false,
+        key_field: None,
+        config: {
+            let mut config = serde_json::json!({"__arkflow_error_sink": true});
+            config["__arkflow_dlq"] = settings;
+            config
+        },
+    }
+}
+
+fn dlq_job(
+    processor: OperatorSpec,
+    with_policy: bool,
+    structured: bool,
+    parallelism: u64,
+) -> JobSpec {
+    let mut processor = processor;
+    if with_policy {
+        processor.config["__arkflow_on_error"] = serde_json::json!("dlq");
+    }
+    // Structured mode writes the compiler's envelope label marker.
+    if structured {
+        processor.config["__arkflow_operator_label"] = serde_json::json!("processor:test");
+    }
+    let mut operators = vec![
+        OperatorSpec {
+            id: "source".into(),
+            kind: OperatorKind::Source,
+            stateful: false,
+            key_field: None,
+            config: serde_json::json!({
+                "__arkflow_processor_parallelism": parallelism,
+            }),
+        },
+        processor,
+        sink_operator("sink", false),
+    ];
+    let mut edges = vec![edge("source", "test")];
+    let dlq_settings = serde_json::json!({
+        "structured": structured,
+        "max_payload_bytes": 65536,
+        "max_consecutive_errors": null,
+        "codec_operator": null
+    });
+    operators.push(dlq_error_sink_operator(dlq_settings));
+    edges.push(edge("source", "error-sink"));
+    edges.push(edge("test", "sink"));
+    edges.push(edge("test", "error-sink"));
+    let mut job = spec(operators, edges, 1);
+    job.sinks.push(SinkSpec {
+        codec: None,
+        operator_id: "error-sink".into(),
+        output_type: "collect".into(),
+        config: serde_json::json!({}),
+    });
+    job
+}
+
+/// Bisection isolates the failing row: three good rows reach the main sink,
+/// the failing row reaches the error sink as one envelope row, and the
+/// source acknowledgement commits exactly once — only after BOTH branches.
+#[tokio::test]
+async fn processor_row_split_settles_after_both_branches() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![7, 8, -1, 9])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let job = dlq_job(map_operator("test"), true, true, 1);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let written = primary.written.lock().unwrap();
+    let rows: usize = written.iter().map(|batch| batch.num_rows()).sum();
+    assert_eq!(rows, 3, "three good rows continue");
+    drop(written);
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1);
+    let envelope = &error_written[0];
+    assert_eq!(envelope.num_rows(), 1);
+    assert!(
+        envelope
+            .column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+            .is_some(),
+        "the failing row arrives as an envelope row"
+    );
+    use datafusion::arrow::array::Array;
+    let operator = envelope
+        .column_by_name(crate::executor::dlq::DLQ_OPERATOR_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(operator.value(0), "processor:test");
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// The pooled worker path isolates the same rows (task 4.8 pooled twin).
+#[tokio::test]
+async fn pooled_processor_row_split_matches_the_serial_path() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![7, 8, -1, 9])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let job = dlq_job(map_operator("test"), true, true, 4);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let written = primary.written.lock().unwrap();
+    let rows: usize = written.iter().map(|batch| batch.num_rows()).sum();
+    assert_eq!(rows, 3, "three good rows continue downstream");
+    drop(written);
+    let error_written = errors.written.lock().unwrap();
+    let envelope_rows: usize = error_written.iter().map(|batch| batch.num_rows()).sum();
+    assert_eq!(envelope_rows, 1, "exactly one failing row dead-lettered");
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// The row-error protocol processor marks failing rows; the kernel splits
+/// them for `error_column` into ONE downstream batch where only the failing
+/// row carries `__error`, and nothing reaches the error sink.
+#[tokio::test]
+async fn processor_error_column_annotates_only_failing_rows() {
+    use datafusion::arrow::array::Array;
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, -1, 3])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(MarkingProcessor {
+            policy: std::sync::atomic::AtomicU8::new(3),
+            rejects_error_column: std::sync::atomic::AtomicBool::new(false),
+        }),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("error_column");
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    assert!(errors.written.lock().unwrap().is_empty());
+    let written = primary.written.lock().unwrap();
+    assert_eq!(written.len(), 1, "one merged downstream batch");
+    let batch = &written[0];
+    assert_eq!(batch.num_rows(), 3);
+    let error_column = batch
+        .column_by_name("__error")
+        .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+        .expect("__error column present");
+    // Exactly one row (the failed one) carries the reason; the good rows
+    // are null. Row order across the union merge is not asserted.
+    let values = batch
+        .column_by_name("v")
+        .and_then(|column| column.as_any().downcast_ref::<Int64Array>())
+        .expect("v column");
+    let marked: Vec<usize> = (0..error_column.len())
+        .filter(|&row| !error_column.is_null(row))
+        .collect();
+    assert_eq!(marked.len(), 1, "exactly the failed row is annotated");
+    assert_eq!(
+        values.value(marked[0]),
+        -1,
+        "the annotated row is the failed input row"
+    );
+    assert!(error_column.value(marked[0]).contains("row 1 rejected"));
+    drop(written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// `error_column` on a processor without the row-error protocol is rejected
+/// at build time via `set_error_policy`.
+#[tokio::test]
+async fn error_column_without_the_protocol_is_a_build_error() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::new()),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), Arc::new(CollectOutput::default())),
+            ("error-sink".into(), Arc::new(CollectOutput::default())),
+        ]),
+        processor: Arc::new(MarkingProcessor {
+            policy: std::sync::atomic::AtomicU8::new(3),
+            rejects_error_column: std::sync::atomic::AtomicBool::new(true),
+        }),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("error_column");
+    let plan = JobPlan::compile(job).unwrap();
+    let build = ExecutionGraphBuilder::default().build(&plan, &adapter, &resource());
+    let error = build.err().expect("expected a build error");
+    assert!(error.to_string().contains("row-error protocol"), "{error}");
+}
+
+/// `on_error: drop` discards the failing rows without routing anything.
+#[tokio::test]
+async fn processor_drop_discards_without_routing() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![7, -1, 9])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("drop");
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let written = primary.written.lock().unwrap();
+    let rows: usize = written.iter().map(|batch| batch.num_rows()).sum();
+    assert_eq!(rows, 2);
+    drop(written);
+    assert!(errors.written.lock().unwrap().is_empty());
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// The consecutive-error breaker trips BEFORE routing: the delivery that
+/// would cross the threshold is not routed, the job fails with the breaker
+/// error, and nothing from that delivery reaches the error sink.
+#[tokio::test]
+async fn processor_breaker_trips_before_routing() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([
+            Arc::new(MessageBatch::new_arrow(int64_rows(vec![-1, -1]))),
+            Arc::new(MessageBatch::new_arrow(int64_rows(vec![-1]))),
+        ])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    // Threshold 3: the first delivery disposes exactly 2 (routed); the
+    // second would reach 3 and must trip before routing. The error sink is
+    // operators[3].
+    job.operators[3].config["__arkflow_dlq"]["max_consecutive_errors"] = serde_json::json!(3);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    let error = run_graph(graph, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("circuit breaker"), "{error}");
+    // Only the first delivery's rows were routed.
+    let error_written = errors.written.lock().unwrap();
+    let envelope_rows: usize = error_written.iter().map(|batch| batch.num_rows()).sum();
+    assert_eq!(envelope_rows, 2);
+    drop(error_written);
+    // Exactly ONE acknowledgement committed: the first delivery (routed and
+    // confirmed). The tripping delivery's acknowledgement was never
+    // committed — the job failed with it unacknowledged.
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// An explicit `on_error: fail` makes the operator fail even though an
+/// error sink is configured; nothing is routed.
+#[tokio::test]
+async fn explicit_fail_ignores_error_output() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![-1])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("fail");
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    let error = run_graph(graph, CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("sentinel row"), "{error}");
+    assert!(errors.written.lock().unwrap().is_empty());
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
+}
+
+/// In structured mode a LEGACY-policy failure (no `__arkflow_on_error`)
+/// reaches the error sink as envelope rows instead of the raw batch, and
+/// the breaker guards it.
+#[tokio::test]
+async fn structured_mode_wraps_legacy_failure() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(FailingProcessor),
+    };
+    // The processor has NO policy (legacy), but the stream is structured.
+    let job = dlq_job(map_operator("test"), false, true, 1);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1);
+    let envelope = &error_written[0];
+    assert_eq!(envelope.num_rows(), 2, "both rows wrapped");
+    let schema = envelope.schema();
+    let names: Vec<&str> = schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect();
+    assert!(names.contains(&crate::executor::dlq::DLQ_PAYLOAD_COLUMN));
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// Outside structured mode a legacy failure keeps the raw-batch routing
+/// (regression pin for the compatibility contract).
+#[tokio::test]
+async fn non_structured_mode_keeps_raw_routing() {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(FailingProcessor),
+    };
+    let job = dlq_job(map_operator("test"), false, false, 1);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1);
+    let raw = &error_written[0];
+    assert_eq!(raw.num_rows(), 2);
+    assert!(
+        raw.column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+            .is_none(),
+        "raw batches carry no envelope columns"
+    );
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// Speed up the DLQ-sink retry backoff for the routing tests.
+fn dlq_override_for_tests() {
+    crate::executor::dlq_override_sleep_for_tests(1);
+}
+
+// ---------- structured-DLQ output routing (tasks 5.1–5.5) ----------
+
+/// An output whose write always fails with the given error.
+struct FailingWriteOutput {
+    error: Error,
+}
+
+#[async_trait]
+impl Output for FailingWriteOutput {
+    async fn connect(&self) -> Result<(), Error> {
+        Ok(())
+    }
+    async fn write(&self, _msg: MessageBatchRef) -> Result<(), Error> {
+        Err(match &self.error {
+            Error::Disconnection => Error::Disconnection,
+            Error::Timeout => Error::Timeout,
+            Error::EOF => Error::EOF,
+            Error::InputChannelClosed => Error::InputChannelClosed,
+            Error::Connection(message) => Error::Connection(message.clone()),
+            Error::Authentication(message) => Error::Authentication(message.clone()),
+            other => Error::Process(other.to_string()),
+        })
+    }
+    async fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// An output that fails the first `remaining` writes with `error`, then
+/// records writes like `CollectOutput`.
+struct FlakyOutput {
+    remaining: std::sync::atomic::AtomicUsize,
+    error: Error,
+    written: Mutex<Vec<RecordBatch>>,
+}
+
+#[async_trait]
+impl Output for FlakyOutput {
+    async fn connect(&self) -> Result<(), Error> {
+        Ok(())
+    }
+    async fn write(&self, msg: MessageBatchRef) -> Result<(), Error> {
+        if self.remaining.load(Ordering::SeqCst) > 0 {
+            self.remaining.fetch_sub(1, Ordering::SeqCst);
+            return Err(match &self.error {
+                Error::Disconnection => Error::Disconnection,
+                other => Error::Process(other.to_string()),
+            });
+        }
+        self.written
+            .lock()
+            .unwrap()
+            .push(msg.record_batch().clone());
+        Ok(())
+    }
+    async fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Like `MultiInputAdapter` but with dynamic outputs, so the output-routing
+/// tests can install failing/flaky sinks.
+struct OutputDlqAdapter {
+    input: Arc<dyn Input>,
+    outputs: HashMap<String, Arc<dyn Output>>,
+    processor: Arc<dyn Processor>,
+}
+
+impl JobComponentAdapter for OutputDlqAdapter {
+    fn build_input(
+        &self,
+        _source: &SourceSpec,
+        _resource: &Resource,
+    ) -> Result<Arc<dyn Input>, Error> {
+        Ok(self.input.clone())
+    }
+    fn build_output(
+        &self,
+        sink: &SinkSpec,
+        _resource: &Resource,
+    ) -> Result<Arc<dyn Output>, Error> {
+        self.outputs
+            .get(&sink.operator_id)
+            .cloned()
+            .ok_or_else(|| Error::Config(format!("missing test output {}", sink.operator_id)))
+    }
+    fn build_processor(
+        &self,
+        _operator: &OperatorSpec,
+        _resource: &Resource,
+    ) -> Result<Arc<dyn Processor>, Error> {
+        Ok(self.processor.clone())
+    }
+}
+
+fn output_policy_job(
+    policy: &str,
+) -> (
+    JobSpec,
+    Arc<CollectOutput>,
+    Arc<CollectOutput>,
+    Arc<AtomicUsize>,
+) {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let errors = Arc::new(CollectOutput::default());
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone()),
+            ("error-sink".into(), errors.clone()),
+        ]),
+        processor: Arc::new(PassThroughProcessor),
+    };
+    let job = JobSpec {
+        resources: Default::default(),
+        rescale: false,
+        rebalance: None,
+        id: JobId::new("output-dlq-job").unwrap(),
+        version: JobVersion(1),
+        max_parallelism: 1,
+        parallelism: 1,
+        operators: vec![
+            OperatorSpec {
+                id: "source".into(),
+                kind: OperatorKind::Source,
+                stateful: false,
+                key_field: None,
+                config: serde_json::json!({}),
+            },
+            OperatorSpec {
+                id: "sink".into(),
+                kind: OperatorKind::Sink,
+                stateful: false,
+                key_field: None,
+                config: serde_json::json!({
+                    "__arkflow_on_error": policy,
+                    "__arkflow_operator_label": "output:collect",
+                }),
+            },
+            OperatorSpec {
+                id: "error-sink".into(),
+                kind: OperatorKind::Sink,
+                stateful: false,
+                key_field: None,
+                config: serde_json::json!({
+                    "__arkflow_error_sink": true,
+                    "__arkflow_dlq": {
+                        "structured": true,
+                        "max_payload_bytes": 65536,
+                        "max_consecutive_errors": null,
+                        "codec_operator": null
+                    }
+                }),
+            },
+        ],
+        edges: vec![edge("source", "sink"), edge("sink", "error-sink")],
+        sources: vec![source_spec("source")],
+        sinks: vec![
+            SinkSpec {
+                codec: None,
+                operator_id: "sink".into(),
+                output_type: "collect".into(),
+                config: serde_json::json!({}),
+            },
+            SinkSpec {
+                codec: None,
+                operator_id: "error-sink".into(),
+                output_type: "collect".into(),
+                config: serde_json::json!({}),
+            },
+        ],
+        state: None,
+        checkpoint: None,
+        placement: crate::job::PlacementStrategy::Colocated,
+        recovery: Default::default(),
+    };
+    let _ = adapter; // adapters are constructed per-test below
+    (job, primary, errors, acknowledgements)
+}
+
+#[tokio::test]
+async fn sink_deterministic_failure_is_dead_lettered() {
+    let (job, primary, errors, acknowledgements) = output_policy_job("dlq");
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let failing = Arc::new(FailingWriteOutput {
+        error: Error::Process("constraint violation".into()),
+    });
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), failing as Arc<dyn Output>),
+            ("error-sink".into(), errors.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(PassThroughProcessor),
+    };
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    assert!(primary.written.lock().unwrap().is_empty());
+    let error_written = errors.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1);
+    let envelope = &error_written[0];
+    assert_eq!(envelope.num_rows(), 2, "both rows dead-lettered");
+    let kind = envelope
+        .column_by_name(crate::executor::dlq::DLQ_ERROR_KIND_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(kind.value(0), "sink_error");
+    let operator = envelope
+        .column_by_name(crate::executor::dlq::DLQ_OPERATOR_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(operator.value(0), "output:collect");
+    drop(error_written);
+    // Acknowledgement committed after the DLQ write.
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// Outage-class write errors stay fatal: nothing routed, acks aborted.
+#[tokio::test]
+async fn sink_outage_errors_stay_fatal() {
+    for error in [
+        Error::Disconnection,
+        Error::Connection("unreachable".into()),
+        Error::Authentication("denied".into()),
+    ] {
+        let (job, _primary, errors, acknowledgements) = output_policy_job("dlq");
+        let input = Arc::new(CountingInput {
+            batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+                MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+            )])),
+            acknowledgements: acknowledgements.clone(),
+        });
+        let failing = Arc::new(FailingWriteOutput { error });
+        let adapter = OutputDlqAdapter {
+            input: input as Arc<dyn Input>,
+            outputs: HashMap::from([
+                ("sink".into(), failing as Arc<dyn Output>),
+                ("error-sink".into(), errors.clone() as Arc<dyn Output>),
+            ]),
+            processor: Arc::new(PassThroughProcessor),
+        };
+        let plan = JobPlan::compile(job).unwrap();
+        let graph = ExecutionGraphBuilder::default()
+            .build(&plan, &adapter, &resource())
+            .unwrap();
+        assert!(
+            run_graph(graph, CancellationToken::new()).await.is_err(),
+            "outage-class errors must fail the job"
+        );
+        assert!(errors.written.lock().unwrap().is_empty());
+        assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
+    }
+}
+
+/// The kernel's own sink-write timeout stays fatal under every policy.
+#[tokio::test]
+async fn sink_write_timeout_stays_fatal() {
+    struct SlowOutput;
+    #[async_trait]
+    impl Output for SlowOutput {
+        async fn connect(&self) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn write(&self, _msg: MessageBatchRef) -> Result<(), Error> {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            Ok(())
+        }
+        async fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    let (job, _primary, errors, acknowledgements) = output_policy_job("dlq");
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, 2])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), Arc::new(SlowOutput) as Arc<dyn Output>),
+            ("error-sink".into(), errors.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(PassThroughProcessor),
+    };
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    super::task::override_sink_write_timeout_for_tests(std::time::Duration::from_millis(50));
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        run_graph(graph, CancellationToken::new()),
+    )
+    .await
+    .unwrap();
+    super::task::override_sink_write_timeout_for_tests(std::time::Duration::ZERO);
+    assert!(result.is_err(), "the sink-write timeout must fail the job");
+    assert!(errors.written.lock().unwrap().is_empty());
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
+}
+
+/// The error-sink chain retries a transient write failure and settles the
+/// delivery after the successful retry (task 5.4).
+#[tokio::test]
+async fn dlq_sink_transient_failure_then_success() {
+    dlq_override_for_tests();
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, -1])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let flaky = Arc::new(FlakyOutput {
+        remaining: std::sync::atomic::AtomicUsize::new(2),
+        error: Error::Disconnection,
+        written: Mutex::new(Vec::new()),
+    });
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone() as Arc<dyn Output>),
+            ("error-sink".into(), flaky.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let mut job = dlq_job(map_operator("test"), true, true, 1);
+    // Retry budget: two failures, then the write succeeds.
+    let _ = &mut job;
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    run_graph(graph, CancellationToken::new()).await.unwrap();
+
+    let error_written = flaky.written.lock().unwrap();
+    assert_eq!(error_written.len(), 1, "the envelope landed after retries");
+    drop(error_written);
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+/// A persistently failing DLQ sink fails the job without acknowledging.
+#[tokio::test]
+async fn dlq_sink_persistent_failure_fails_without_acknowledging() {
+    dlq_override_for_tests();
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(int64_rows(vec![1, -1])),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    let flaky = Arc::new(FlakyOutput {
+        remaining: std::sync::atomic::AtomicUsize::new(usize::MAX),
+        error: Error::Disconnection,
+        written: Mutex::new(Vec::new()),
+    });
+    let adapter = OutputDlqAdapter {
+        input: input as Arc<dyn Input>,
+        outputs: HashMap::from([
+            ("sink".into(), primary.clone() as Arc<dyn Output>),
+            ("error-sink".into(), flaky.clone() as Arc<dyn Output>),
+        ]),
+        processor: Arc::new(RowSentinelFailingProcessor),
+    };
+    let job = dlq_job(map_operator("test"), true, true, 1);
+    let plan = JobPlan::compile(job).unwrap();
+    let graph = ExecutionGraphBuilder::default()
+        .build(&plan, &adapter, &resource())
+        .unwrap();
+    assert!(
+        run_graph(graph, CancellationToken::new()).await.is_err(),
+        "the exhausted DLQ retry budget must fail the job"
+    );
+    assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
 }
 
 /// Pooled (parallelism > 1) variant of the job above: source -> fail -> sink,
@@ -3984,6 +5135,7 @@ fn thread_num_does_not_change_source_partition_topology() {
 /// A stream with a tumbling-window buffer and the given pipeline thread_num.
 fn window_stream_config(id: &str, thread_num: u32) -> crate::stream::StreamConfig {
     crate::stream::StreamConfig {
+        dlq: None,
         id: Some(id.into()),
         input: crate::input::InputConfig {
             input_type: "vec".into(),
@@ -3996,6 +5148,7 @@ fn window_stream_config(id: &str, thread_num: u32) -> crate::stream::StreamConfi
             processors: vec![],
         },
         output: crate::output::OutputConfig {
+            on_error: None,
             output_type: "collect".into(),
             name: None,
             codec: None,

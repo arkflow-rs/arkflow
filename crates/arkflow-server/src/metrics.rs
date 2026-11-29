@@ -85,6 +85,9 @@ pub fn kernel_job_families(
     let mut batches_out = Vec::new();
     let mut rows = Vec::new();
     let mut errors = Vec::new();
+    let mut dlq_routed = Vec::new();
+    let mut dlq_dropped = Vec::new();
+    let mut circuit_breaker_trips = Vec::new();
     let mut in_flight = Vec::new();
     let mut mean_latency_us = Vec::new();
     for (chain_id, chain) in &snapshot.chains {
@@ -92,6 +95,9 @@ pub fn kernel_job_families(
         batches_out.push((with_chain(chain_id), chain.batches_out));
         rows.push((with_chain(chain_id), chain.rows));
         errors.push((with_chain(chain_id), chain.errors));
+        dlq_routed.push((with_chain(chain_id), chain.dlq_routed));
+        dlq_dropped.push((with_chain(chain_id), chain.dlq_dropped));
+        circuit_breaker_trips.push((with_chain(chain_id), chain.circuit_breaker_trips));
         in_flight.push((with_chain(chain_id), chain.in_flight));
         mean_latency_us.push((with_chain(chain_id), chain.mean_latency_us));
     }
@@ -118,6 +124,24 @@ pub fn kernel_job_families(
         "Processing errors in the chain.",
         MetricType::COUNTER,
         errors,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_dlq_routed_total",
+        "Records routed to error_output under the structured-DLQ policy.",
+        MetricType::COUNTER,
+        dlq_routed,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_dlq_dropped_total",
+        "Records discarded by on_error: drop.",
+        MetricType::COUNTER,
+        dlq_dropped,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_circuit_breaker_trips_total",
+        "Consecutive-error circuit-breaker trips in the chain.",
+        MetricType::COUNTER,
+        circuit_breaker_trips,
     ));
     families.extend(family(
         "arkflow_job_chain_in_flight",
@@ -357,14 +381,24 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn chain(batches_in: u64, errors: u64, in_flight: u64) -> ChainMetricsSnapshot {
-        ChainMetricsSnapshot {
+        let mut snapshot = ChainMetricsSnapshot {
+            dlq_routed: 0,
+            dlq_dropped: 0,
+            circuit_breaker_trips: 0,
             batches_in,
             batches_out: batches_in,
             rows: batches_in * 3,
             errors,
             in_flight,
             mean_latency_us: 42,
+        };
+        if errors > 0 {
+            // The erroring fixture chain also exercises the DLQ counters.
+            snapshot.dlq_routed = 5;
+            snapshot.dlq_dropped = 1;
+            snapshot.circuit_breaker_trips = 1;
         }
+        snapshot
     }
 
     fn job_snapshot() -> KernelMetricsSnapshot {
@@ -442,6 +476,15 @@ mod tests {
             "unexpected exposition:\n{text}"
         );
         assert!(text.contains("arkflow_job_chain_errors_total{job=\"orders-job\",chain=\"sql\"} 3"));
+        assert!(
+            text.contains("arkflow_job_chain_dlq_routed_total{job=\"orders-job\",chain=\"sql\"} 5"),
+            "the dlq_routed family must reach the exposition:\n{text}"
+        );
+        assert!(text
+            .contains("arkflow_job_chain_dlq_dropped_total{job=\"orders-job\",chain=\"sql\"} 1"));
+        assert!(text.contains(
+            "arkflow_job_chain_circuit_breaker_trips_total{job=\"orders-job\",chain=\"sql\"} 1"
+        ));
         assert!(text.contains("arkflow_job_watermark_lag_ms{job=\"orders-job\"} 250"));
         assert!(text.contains("arkflow_job_checkpoint_duration_ms{job=\"orders-job\"} 120"));
         assert!(text.contains("arkflow_job_wal_flush_failures_total{job=\"orders-job\"} 2"));

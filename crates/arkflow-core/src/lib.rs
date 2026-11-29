@@ -31,6 +31,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use thiserror::Error;
 
+pub mod batch_merge;
 pub mod buffer;
 pub mod checkpoint;
 pub mod cli;
@@ -101,9 +102,15 @@ pub enum Error {
     /// Contract (see `openspec/specs/connector-recovery-contract`): on the
     /// source read path this is the only variant the kernel reconnects on
     /// (`Input::connect` is called again). On the sink path every error is
-    /// fatal, so an output's `Disconnection` is documentation-grade: it
-    /// means a transient transport failure where a fresh connection could
-    /// succeed. Source receive-path "not connected" guards also stay
+    /// fatal by default, so an output's `Disconnection` is
+    /// documentation-grade: it means a transient transport failure where a
+    /// fresh connection could succeed. The structured-DLQ `on_error`
+    /// policies are the one exception: under an explicit output `on_error:
+    /// dlq`/`drop`, outage-class variants (`Disconnection`, `Connection`,
+    /// authentication, the kernel sink-write timeout) are never routed —
+    /// they fail the operator — while deterministic and rate-limit classes,
+    /// once the connector's own retries are exhausted, are routed to
+    /// `error_output`. See the `structured-dlq` spec. Source receive-path "not connected" guards also stay
     /// `Disconnection`; build/connect-time and output guards use
     /// [`Error::Connection`].
     #[error("Connection lost")]

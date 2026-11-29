@@ -615,6 +615,7 @@ async fn window_journal_n1k(count: usize) -> Result<ScenarioResult, Error> {
 async fn sql_hot_cache(count: usize) -> Result<ScenarioResult, Error> {
     let iterations = (count / 100).clamp(20, 2_000);
     let config = ProcessorConfig {
+        on_error: None,
         processor_type: "sql".to_string(),
         name: None,
         config: Some(serde_json::json!({

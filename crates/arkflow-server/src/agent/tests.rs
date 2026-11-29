@@ -3672,6 +3672,7 @@ fn test_auth() -> AgentAuth {
 
 fn generate_drop_stream(id: &str) -> arkflow_core::stream::StreamConfig {
     arkflow_core::stream::StreamConfig {
+        dlq: None,
         id: Some(id.to_string()),
         input: InputConfig {
             input_type: "generate".into(),
@@ -3688,6 +3689,7 @@ fn generate_drop_stream(id: &str) -> arkflow_core::stream::StreamConfig {
             processors: Vec::new(),
         },
         output: OutputConfig {
+            on_error: None,
             output_type: "drop".into(),
             name: None,
             codec: None,

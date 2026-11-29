@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use arkflow_core::codec::ROW_ERROR_COLUMN;
 use arkflow_core::component::{register_processor_metadata, ComponentMetadata};
 use arkflow_core::error_helpers::parse_config;
 use arkflow_core::processor::{register_processor_builder, Processor, ProcessorBuilder};
@@ -127,6 +128,10 @@ fn default_timeout_ms() -> u64 {
 struct LlmProcessor {
     config: LlmProcessorConfig,
     client: Client,
+    /// Structured-DLQ error policy. Under a non-`fail` policy the processor
+    /// implements the row-error protocol: per-row failures mark
+    /// `__arkflow_row_error` instead of failing the batch.
+    error_policy: std::sync::atomic::AtomicU8,
 }
 
 #[derive(serde::Deserialize)]
@@ -154,15 +159,109 @@ impl Processor for LlmProcessor {
             return Ok(ProcessResult::None);
         }
 
-        let texts = extract_string_column(&msg_batch, &self.config.field)?;
-        let completions = self.complete_all(&texts).await?;
-        let response_texts: Vec<String> = completions
-            .iter()
-            .map(|completion| completion.text.clone())
+        // Configuration-level failures stay fatal under every policy: the
+        // column is missing or not Utf8, so no row can be processed.
+        let texts = extract_string_column_lenient(&msg_batch, &self.config.field)?;
+        if self.error_policy.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            // Null input rows fail the batch under `fail` (existing spec).
+            if let Some(row) = texts.iter().position(|text| text.is_none()) {
+                return Err(Error::Process(format!(
+                    "llm processor: column '{}' has a null value at row {row}; LLM calls require \
+                     non-null text",
+                    self.config.field
+                )));
+            }
+            let texts: Vec<&str> = texts.into_iter().map(|text| text.unwrap()).collect();
+            let completions = self.complete_all(&texts).await?;
+            let response_texts: Vec<String> = completions
+                .iter()
+                .map(|completion| completion.text.clone())
+                .collect();
+            let batch = append_column(&msg_batch, &self.config.target_field, &response_texts)?;
+            let batch = self.append_tool_calls(&batch, &completions)?;
+            return Ok(ProcessResult::Single(Arc::new(batch)));
+        }
+
+        // Row-error protocol (structured-dlq): per-row failures — null input
+        // rows, API failures after the row's own retries, empty content —
+        // mark `__arkflow_row_error` instead of failing the batch. Every
+        // row is attempted; there is no short-circuit on the first failure.
+        let mut reasons: Vec<Option<String>> = vec![None; rows];
+        for (row, text) in texts.iter().enumerate() {
+            if text.is_none() {
+                reasons[row] = Some(format!(
+                    "llm processor: column '{}' has a null value at row {row}; LLM calls require \
+                     non-null text",
+                    self.config.field
+                ));
+            }
+        }
+        let mut response_texts: Vec<String> = vec![String::new(); rows];
+        let mut tool_call_texts: Vec<String> = vec![String::new(); rows];
+        let pending: Vec<(usize, String)> = (0..rows)
+            .filter(|&row| reasons[row].is_none())
+            .map(|row| (row, texts[row].unwrap_or("").to_string()))
             .collect();
-        let batch = append_column(&msg_batch, &self.config.target_field, &response_texts)?;
+        let mut stream = futures_util::stream::iter(
+            pending
+                .into_iter()
+                .map(|(row, text)| async move { (row, self.complete(text).await) }),
+        )
+        .buffered(self.config.concurrency);
+        while let Some((row, result)) = stream.next().await {
+            match result {
+                Ok(completion) => {
+                    response_texts[row] = completion.text;
+                    tool_call_texts[row] = completion
+                        .tool_calls
+                        .map(|tool_calls| tool_calls.to_string())
+                        .unwrap_or_default();
+                }
+                Err(error) => reasons[row] = Some(error.to_string()),
+            }
+        }
+        let batch = append_column_lenient(
+            &msg_batch,
+            &self.config.target_field,
+            &response_texts,
+            &reasons,
+        )?;
         let batch = match &self.config.tool_calls_column {
             None => batch,
+            Some(column) => append_column_lenient(&batch, column, &tool_call_texts, &reasons)?,
+        };
+        let batch = mark_row_errors(&batch, &reasons)?;
+        Ok(ProcessResult::Single(Arc::new(batch)))
+    }
+
+    async fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn set_error_policy(
+        &self,
+        policy: arkflow_core::processor::ProcessorOnError,
+    ) -> Result<(), Error> {
+        let value = match policy {
+            arkflow_core::processor::ProcessorOnError::Fail => 0u8,
+            arkflow_core::processor::ProcessorOnError::Dlq => 1,
+            arkflow_core::processor::ProcessorOnError::Drop => 2,
+            arkflow_core::processor::ProcessorOnError::ErrorColumn => 3,
+        };
+        self.error_policy
+            .store(value, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+impl LlmProcessor {
+    fn append_tool_calls(
+        &self,
+        batch: &MessageBatch,
+        completions: &[Completion],
+    ) -> Result<MessageBatch, Error> {
+        match &self.config.tool_calls_column {
+            None => Ok(batch.clone()),
             Some(column) => {
                 let tool_call_texts: Vec<String> = completions
                     .iter()
@@ -171,18 +270,11 @@ impl Processor for LlmProcessor {
                         None => String::new(),
                     })
                     .collect();
-                append_column(&batch, column, &tool_call_texts)?
+                append_column(batch, column, &tool_call_texts)
             }
-        };
-        Ok(ProcessResult::Single(Arc::new(batch)))
+        }
     }
 
-    async fn close(&self) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
-impl LlmProcessor {
     /// One request per row; results are collected in row order while at
     /// most `concurrency` requests are in flight. The first row failure
     /// short-circuits: in-flight requests are dropped rather than awaited.
@@ -390,11 +482,21 @@ impl ProcessorBuilder for LlmProcessorBuilder {
             ));
         }
         let client = crate::http_util::build_http_client(config.timeout_ms, &config.api_base)?;
-        Ok(Arc::new(LlmProcessor { config, client }))
+        Ok(Arc::new(LlmProcessor {
+            config,
+            client,
+            error_policy: std::sync::atomic::AtomicU8::new(0),
+        }))
     }
 }
 
-fn extract_string_column<'a>(batch: &'a MessageBatch, field: &str) -> Result<Vec<&'a str>, Error> {
+/// Protocol variant of [`extract_string_column`]: null input rows come
+/// back as `None` entries instead of failing the batch. Configuration-level
+/// failures (column missing, wrong type) remain errors.
+fn extract_string_column_lenient<'a>(
+    batch: &'a MessageBatch,
+    field: &str,
+) -> Result<Vec<Option<&'a str>>, Error> {
     let column = batch
         .schema()
         .fields()
@@ -411,19 +513,69 @@ fn extract_string_column<'a>(batch: &'a MessageBatch, field: &str) -> Result<Vec
             column.data_type()
         )));
     }
-
     let mut texts = Vec::with_capacity(column.len());
     for row in 0..column.len() {
         if column.is_null(row) {
-            return Err(Error::Process(format!(
-                "llm processor: column '{}' has a null value at row {row}; LLM calls require non-null text",
-                field
-            )));
+            texts.push(None);
+        } else {
+            texts.push(Some(downcast_value(column, row)?));
         }
-        let value = downcast_value(column, row)?;
-        texts.push(value);
     }
     Ok(texts)
+}
+
+/// Append a result column where failed rows carry null (the kernel routes
+/// them via `__arkflow_row_error`).
+fn append_column_lenient(
+    batch: &MessageBatch,
+    target_field: &str,
+    values: &[String],
+    reasons: &[Option<String>],
+) -> Result<MessageBatch, Error> {
+    let schema = batch.schema();
+    if schema.column_with_name(target_field).is_some() {
+        return Err(Error::Process(format!(
+            "llm processor: target column '{}' already exists",
+            target_field
+        )));
+    }
+    let mut fields: Vec<Field> = schema.fields().iter().map(|f| f.as_ref().clone()).collect();
+    fields.push(Field::new(target_field, DataType::Utf8, true));
+    let mut columns: Vec<ArrayRef> = (0..schema.fields().len())
+        .map(|index| batch.column(index).clone())
+        .collect();
+    columns.push(Arc::new(StringArray::from_iter(
+        values
+            .iter()
+            .zip(reasons.iter())
+            .map(|(value, reason)| (reason.is_none()).then_some(value.as_str())),
+    )));
+    let record = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        .map_err(|error| Error::Process(format!("llm processor: {error}")))?;
+    Ok(MessageBatch::new_arrow(record))
+}
+
+/// Append the `__arkflow_row_error` marker column; rows without a reason
+/// stay null. Skipped entirely when no row failed.
+fn mark_row_errors(
+    batch: &MessageBatch,
+    reasons: &[Option<String>],
+) -> Result<MessageBatch, Error> {
+    if reasons.iter().all(|reason| reason.is_none()) {
+        return Ok(batch.clone());
+    }
+    let schema = batch.schema();
+    let mut fields: Vec<Field> = schema.fields().iter().map(|f| f.as_ref().clone()).collect();
+    fields.push(Field::new(ROW_ERROR_COLUMN, DataType::Utf8, true));
+    let mut columns: Vec<ArrayRef> = (0..schema.fields().len())
+        .map(|index| batch.column(index).clone())
+        .collect();
+    columns.push(Arc::new(StringArray::from_iter(
+        reasons.iter().map(|reason| reason.as_deref()),
+    )));
+    let record = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        .map_err(|error| Error::Process(format!("llm processor: {error}")))?;
+    Ok(MessageBatch::new_arrow(record))
 }
 
 fn downcast_value(column: &Arc<dyn Array>, row: usize) -> Result<&str, Error> {
@@ -1009,6 +1161,13 @@ mod streaming_tests {
             .unwrap()
     }
 
+    fn ok_body(text: &str) -> String {
+        json!({
+            "choices": [{"message": {"role": "assistant", "content": text}}]
+        })
+        .to_string()
+    }
+
     fn sse_body(frames: &[Value]) -> String {
         let mut body = String::new();
         for frame in frames {
@@ -1165,5 +1324,137 @@ mod streaming_tests {
             panic!("expected a single batch");
         };
         assert_eq!(batch.num_columns(), 2, "no calls column without config");
+    }
+    /// Row-error protocol (structured-dlq, task 4.4): under `on_error: dlq`
+    /// per-row failures mark `__arkflow_row_error` instead of short-
+    /// circuiting — every row is attempted, good rows keep their results,
+    /// Row-error protocol (structured-dlq, task 4.4): under `on_error: dlq`
+    /// per-row failures mark `__arkflow_row_error` instead of short-
+    /// circuiting — every row is attempted, good rows keep their results,
+    /// and failed rows carry their reason with a null target column.
+    #[tokio::test]
+    async fn dlq_marks_failing_rows_without_short_circuit() {
+        // The adapter injects the policy after build; mirror that here.
+        let api = MockApi::spawn(|body| {
+            // Rows carrying the sentinel text fail with a 500; everything
+            // else completes.
+            if body.contains("sentinel") {
+                (500, "boom".to_string())
+            } else {
+                (200, ok_body("hello"))
+            }
+        });
+        let processor = build(json!({"on_error": "dlq", "retry_count": 0}), api.addr);
+        processor
+            .set_error_policy(arkflow_core::processor::ProcessorOnError::Dlq)
+            .unwrap();
+        let batch = processor
+            .process(text_batch(vec![
+                Some("a"),
+                Some("sentinel"),
+                Some("c"),
+                Some("sentinel"),
+            ]))
+            .await
+            .unwrap();
+        let ProcessResult::Single(output) = batch else {
+            panic!("expected a single output batch");
+        };
+        let record = output.record_batch();
+        assert_eq!(record.num_rows(), 4, "every row is attempted and kept");
+        let target = record
+            .column_by_name("response")
+            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+            .unwrap();
+        use datafusion::arrow::array::Array;
+        // Good rows keep their completion; failed rows have a null result.
+        assert_eq!(target.value(0), "hello");
+        assert!(target.is_null(1));
+        assert_eq!(target.value(2), "hello");
+        assert!(target.is_null(3));
+        let reasons = record
+            .column_by_name(ROW_ERROR_COLUMN)
+            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+            .expect("__arkflow_row_error marker column");
+        assert!(reasons.is_null(0));
+        assert!(reasons.value(1).contains("500"));
+        assert!(reasons.is_null(2));
+        assert!(reasons.value(3).contains("500"));
+    }
+
+    /// `on_error: drop` keeps the good rows and discards the failed ones at
+    /// the kernel (the processor only marks; the policy lives in the
+    /// marker), so the same output shape results.
+    #[tokio::test]
+    async fn drop_policy_still_marks_for_the_kernel() {
+        // The adapter injects the policy after build; mirror that here.
+        let api = MockApi::spawn(|body| {
+            if body.contains("sentinel") {
+                (500, "boom".to_string())
+            } else {
+                (200, ok_body("hello"))
+            }
+        });
+        let processor = build(json!({"on_error": "drop", "retry_count": 0}), api.addr);
+        processor
+            .set_error_policy(arkflow_core::processor::ProcessorOnError::Drop)
+            .unwrap();
+        let batch = processor
+            .process(text_batch(vec![Some("a"), Some("sentinel")]))
+            .await
+            .unwrap();
+        let ProcessResult::Single(output) = batch else {
+            panic!("expected a single output batch");
+        };
+        assert_eq!(output.record_batch().num_rows(), 2);
+        assert!(output
+            .record_batch()
+            .column_by_name(ROW_ERROR_COLUMN)
+            .is_some());
+    }
+
+    /// Under `fail` (or omitted) the batch fails exactly as before.
+    #[tokio::test]
+    async fn fail_policy_keeps_whole_batch_failure() {
+        let api = MockApi::spawn(|_| (500, "boom".to_string()));
+        let processor = build(json!({"retry_count": 0}), api.addr);
+        let error = processor
+            .process(text_batch(vec![Some("a"), Some("b")]))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("500"), "{error}");
+    }
+
+    /// `error_column` marks rows and passes them downstream in the same
+    /// batch (the kernel renames the marker to `__error`).
+    #[tokio::test]
+    async fn error_column_marks_rows_for_downstream_annotation() {
+        // The adapter injects the policy after build; mirror that here.
+        let api = MockApi::spawn(|body| {
+            if body.contains("sentinel") {
+                (500, "boom".to_string())
+            } else {
+                (200, ok_body("hello"))
+            }
+        });
+        let processor = build(
+            json!({"on_error": "error_column", "retry_count": 0}),
+            api.addr,
+        );
+        processor
+            .set_error_policy(arkflow_core::processor::ProcessorOnError::ErrorColumn)
+            .unwrap();
+        let batch = processor
+            .process(text_batch(vec![Some("a"), Some("sentinel")]))
+            .await
+            .unwrap();
+        let ProcessResult::Single(output) = batch else {
+            panic!("expected a single output batch");
+        };
+        assert_eq!(output.record_batch().num_rows(), 2);
+        assert!(output
+            .record_batch()
+            .column_by_name(ROW_ERROR_COLUMN)
+            .is_some());
     }
 }

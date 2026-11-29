@@ -36,7 +36,7 @@ description: ArkFlow Lookup 处理器组件。
 
 - **缓存命中** — `ttl_ms` 内已解析的记录(或 `negative_ttl_ms` 内的未命中)直接从缓存返回,不请求后端。
 - **HTTP 404** — 解析为该键无记录:一次参与负缓存的未命中。
-- **其他非 2xx、传输错误、超时** — 后端错误:默认使批次失败(配置了 `error_output` 时流入该边)。配置 `on_backend_error: null` 时,受影响键在本批降级为未命中且错误不缓存,后端恢复后下一次出现即可正常解析。
+- **其他非 2xx、传输错误、超时** — 后端错误:默认使批次失败(配置了 `error_output` 时流入该边——见[死信队列](/zh-Hans/docs/build/dead-letter-queues))。配置 `on_backend_error: null` 时,受影响键在本批降级为未命中且错误不缓存,后端恢复后下一次出现即可正常解析。
 - **键未命中** — 默认保留该行并填 null 查找列;`on_missing: discard` 丢弃该行(这是处理决策而非失败——ack 不受影响)。
 
 缓存的是按 `columns` 提取后的片段而非原始响应,宽维表记录只为所需字段付出成本。

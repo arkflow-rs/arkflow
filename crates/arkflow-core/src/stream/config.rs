@@ -45,6 +45,55 @@ pub struct StreamConfig {
     #[serde(default)]
     pub state: Option<crate::job::StateSpec>,
     pub temporary: Option<Vec<crate::temporary::TemporaryConfig>>,
+    /// Dead-letter queue settings. Requires `error_output`; see the
+    /// `structured-dlq` spec.
+    #[serde(default)]
+    pub dlq: Option<DlqConfig>,
+}
+
+/// Dead-letter queue settings for a stream.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DlqConfig {
+    /// Maximum byte length of `__dlq_payload` and `__dlq_error_msg` in the
+    /// dead-letter envelope.
+    #[serde(default = "default_max_payload_bytes")]
+    pub max_payload_bytes: u64,
+    /// Consecutive disposed records that trip the circuit breaker of an
+    /// operator. `None` (omitted) disables the breaker; `Some(0)` is a
+    /// configuration error — omit the field to disable it.
+    #[serde(default)]
+    pub max_consecutive_errors: Option<usize>,
+}
+
+fn default_max_payload_bytes() -> u64 {
+    65_536
+}
+
+impl Default for DlqConfig {
+    fn default() -> Self {
+        Self {
+            max_payload_bytes: default_max_payload_bytes(),
+            max_consecutive_errors: None,
+        }
+    }
+}
+
+impl DlqConfig {
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.max_payload_bytes == 0 {
+            return Err(Error::Config(
+                "dlq.max_payload_bytes must be at least 1".into(),
+            ));
+        }
+        if self.max_consecutive_errors == Some(0) {
+            return Err(Error::Config(
+                "dlq.max_consecutive_errors must be at least 1; omit the field to disable the \
+                 breaker"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl StreamConfig {
@@ -81,6 +130,7 @@ mod tests {
 
     fn stream(id: Option<&str>) -> StreamConfig {
         StreamConfig {
+            dlq: None,
             id: id.map(str::to_owned),
             input: crate::input::InputConfig {
                 input_type: "generate".into(),
@@ -93,6 +143,7 @@ mod tests {
                 processors: vec![],
             },
             output: crate::output::OutputConfig {
+                on_error: None,
                 output_type: "drop".into(),
                 name: None,
                 codec: None,
@@ -118,5 +169,53 @@ mod tests {
         assert!(stream(Some("")).validate_id(0).is_err());
         assert!(stream(Some("bad id")).validate_id(0).is_err());
         assert!(stream(None).validate_id(0).is_ok());
+    }
+
+    #[test]
+    fn dlq_defaults_are_valid_and_truncate_at_64kib() {
+        let config = DlqConfig::default();
+        assert_eq!(config.max_payload_bytes, 65_536);
+        assert_eq!(config.max_consecutive_errors, None);
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn dlq_rejects_zero_payload_limit() {
+        let error = DlqConfig {
+            max_payload_bytes: 0,
+            ..DlqConfig::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(error.to_string().contains("max_payload_bytes"), "{error}");
+    }
+
+    #[test]
+    fn dlq_rejects_zero_breaker_threshold() {
+        let error = DlqConfig {
+            max_consecutive_errors: Some(0),
+            ..DlqConfig::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("max_consecutive_errors"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn dlq_parses_with_documented_defaults() {
+        let config: DlqConfig = serde_json::from_value(serde_json::json!({
+            "max_payload_bytes": 1024,
+            "max_consecutive_errors": 100
+        }))
+        .unwrap();
+        assert_eq!(config.max_payload_bytes, 1024);
+        assert_eq!(config.max_consecutive_errors, Some(100));
+        // Omitted fields fall back to the documented defaults.
+        let config: DlqConfig = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(config.max_payload_bytes, 65_536);
+        assert_eq!(config.max_consecutive_errors, None);
     }
 }

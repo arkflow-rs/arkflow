@@ -12,7 +12,8 @@ JSON 编解码器(Codec)在按行分隔的 JSON 字节负载与列式 Arrow `Rec
 | Field | Type | Required | Default | 描述 |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | 固定值 `"json"` |
-| on_error | string | no | `fail` | 解码错误策略:`fail`(缺省)首条坏消息即整批失败;`skip` 逐条隔离——坏消息告警后丢弃,同批其余消息正常解码 |
+
+解码错误策略是 `codec` 上的引擎级 `on_error` 键(`fail`/`dlq`/`drop`;接受 `skip` 作为 `drop` 的别名)——见[死信队列](/zh-Hans/docs/build/dead-letter-queues)。
 
 > 配置对象可以省略(即 `codec: { type: json }`)。
 

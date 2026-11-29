@@ -237,7 +237,10 @@ output:
 
 The `error_output` accepts any of the [output components](#output-components)
 listed above and receives messages that failed processing. The most common
-choices are Kafka, HTTP, and Standard Output for debugging.
+choices are Kafka, HTTP, and Standard Output for debugging. With an
+[`on_error` policy](https://arkflow-rs.github.io/arkflow/docs/build/dead-letter-queues)
+the failed records are wrapped into one structured dead-letter envelope, and
+a consecutive-error circuit breaker bounds silent diversion.
 
 Example:
 

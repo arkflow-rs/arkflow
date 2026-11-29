@@ -18,6 +18,12 @@ pub struct ChainMetrics {
     pub rows: AtomicU64,
     /// Processing errors (processor failures).
     pub errors: AtomicU64,
+    /// Records routed to `error_output` under the structured-DLQ policy.
+    pub dlq_routed: AtomicU64,
+    /// Records discarded by `on_error: drop`.
+    pub dlq_dropped: AtomicU64,
+    /// Consecutive-error circuit-breaker trips on this chain.
+    pub circuit_breaker_trips: AtomicU64,
     /// Envelopes currently parked on this chain's outbound edges (backlog),
     /// maintained by senders as in-flight counts.
     pub in_flight: AtomicI64,
@@ -33,6 +39,9 @@ impl ChainMetrics {
             batches_out: self.batches_out.load(Ordering::Relaxed),
             rows: self.rows.load(Ordering::Relaxed),
             errors: self.errors.load(Ordering::Relaxed),
+            dlq_routed: self.dlq_routed.load(Ordering::Relaxed),
+            dlq_dropped: self.dlq_dropped.load(Ordering::Relaxed),
+            circuit_breaker_trips: self.circuit_breaker_trips.load(Ordering::Relaxed),
             in_flight: self.in_flight.load(Ordering::Relaxed).max(0) as u64,
             mean_latency_us: {
                 let batches = self.batches_out.load(Ordering::Relaxed);
@@ -52,6 +61,12 @@ pub struct ChainMetricsSnapshot {
     pub batches_out: u64,
     pub rows: u64,
     pub errors: u64,
+    #[serde(default)]
+    pub dlq_routed: u64,
+    #[serde(default)]
+    pub dlq_dropped: u64,
+    #[serde(default)]
+    pub circuit_breaker_trips: u64,
     pub in_flight: u64,
     pub mean_latency_us: u64,
 }

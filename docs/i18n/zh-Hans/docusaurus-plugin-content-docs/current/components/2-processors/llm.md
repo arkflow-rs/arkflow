@@ -32,7 +32,7 @@ description: ArkFlow LLM 处理器组件。
 | tool_calls_column | string | no | — | 设置后追加该列,以 JSON 文本填充响应中的工具调用(没有时为空字符串)。流式工具调用增量按索引合并。 |
 
 :::note
-每一行对应一个请求(聊天协议没有批量形式)。某行的确定性失败(4xx、解析错误,重试耗尽后亦然)会短路整个批次——飞行中的请求会被丢弃而非等待完成——整个批次(Batch)作为整体流向 `error_output`。请合理设置 `concurrency` 与上游批次大小,以保持在速率限制之内。发往回环(loopback)端点的请求始终绕过系统代理。
+每一行对应一个请求(聊天协议没有批量形式)。未配置 `on_error`(或配置 `fail`)时,某行的确定性失败(4xx、解析错误,重试耗尽后亦然)会短路整个批次——飞行中的请求会被丢弃而非等待完成——整个批次(Batch)作为整体流向 `error_output`。配置 [`on_error: dlq`/`drop`/`error_column`](/zh-Hans/docs/build/dead-letter-queues)后,处理器实现行错误协议:每一行都会被尝试,失败行携带原因(`__arkflow_row_error`)而不是让整批失败——内核按策略改道或标注。配置级失败(`field` 列缺失或非 UTF-8)在任何策略下都让整批失败。请合理设置 `concurrency` 与上游批次大小,以保持在速率限制之内。发往回环(loopback)端点的请求始终绕过系统代理。
 :::
 
 暂态 HTTP 失败(429、5xx、连接错误)会按封顶指数退避重试(`retry_count`,默认 3);4xx 拒绝与解析/校验失败立即失败,不重试。

@@ -1609,6 +1609,7 @@ impl JobComponentAdapter for RegistryJobAdapter {
         resource: &Resource,
     ) -> Result<Arc<dyn arkflow_core::output::Output>, arkflow_core::Error> {
         OutputConfig {
+            on_error: None,
             output_type: sink.output_type.clone(),
             name: None,
             codec: None,
@@ -1634,6 +1635,7 @@ impl JobComponentAdapter for RegistryJobAdapter {
                 ))
             })?;
         ProcessorConfig {
+            on_error: None,
             processor_type,
             name: None,
             config: Some(operator.config.clone()),

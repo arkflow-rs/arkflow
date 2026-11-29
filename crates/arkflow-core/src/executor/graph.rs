@@ -249,6 +249,16 @@ pub struct Chain {
     /// They are separate from normal data edges so a late row cannot be
     /// delivered to the main window and the late sink at the same time.
     pub late_event_outputs: BTreeMap<String, Vec<EdgeTarget>>,
+    /// Structured-DLQ state shared by every chain of the graph (settings
+    /// plus per-task consecutive-error breakers). `None` when the Job has
+    /// no error sink.
+    pub(crate) dlq: Option<Arc<super::dlq::DlqContext>>,
+    /// Per-task error disposition (`__arkflow_on_error`); tasks with the
+    /// key absent (legacy) are not in the map.
+    pub(crate) error_dispositions: BTreeMap<String, super::dlq::OperatorDisposition>,
+    /// Whether this chain's sink IS the error sink: its write failures take
+    /// the bounded DLQ retry instead of the ordinary fatal path.
+    pub(crate) is_error_sink: bool,
     /// Event-time configuration for a source chain. The kernel uses this to
     /// construct a gate automatically for local and Agent execution alike.
     pub source_time: Option<crate::job::TimeSpec>,
@@ -298,6 +308,9 @@ impl Chain {
             inputs: Vec::new(),
             outputs: BTreeMap::new(),
             error_outputs: BTreeMap::new(),
+            error_dispositions: BTreeMap::new(),
+            dlq: None,
+            is_error_sink: false,
             late_event_outputs: BTreeMap::new(),
             source_time: None,
             source_partition: None,
@@ -327,6 +340,9 @@ impl Chain {
             inputs: Vec::new(),
             outputs: self.outputs.clone(),
             error_outputs: self.error_outputs.clone(),
+            error_dispositions: self.error_dispositions.clone(),
+            dlq: self.dlq.clone(),
+            is_error_sink: self.is_error_sink,
             edge_failures: None,
             late_event_outputs: self.late_event_outputs.clone(),
             source_time: None,
@@ -1146,11 +1162,59 @@ impl ExecutionGraphBuilder {
         }
 
         let mut chains = Vec::with_capacity(runs.len());
+        // Structured-DLQ context: parsed once from the error-sink operator's
+        // config (settings + per-task breakers) and shared by every chain of
+        // the graph. `None` when the Job has no error sink.
+        let dlq_context = plan.spec.operators.iter().find_map(|operator| {
+            super::dlq::DlqSettings::from_operator_config(&operator.config).map(|settings| {
+                // Envelope labels: the compiler writes
+                // `__arkflow_operator_label` on the operators it wants
+                // named in the envelope (`processor:llm-1`,
+                // `output:clickhouse`). Keyed by TASK id so the runtime
+                // lookup (which only knows task ids) resolves them.
+                let operator_labels: std::collections::HashMap<&str, &str> = plan
+                    .spec
+                    .operators
+                    .iter()
+                    .filter_map(|operator| {
+                        operator
+                            .config
+                            .get("__arkflow_operator_label")
+                            .and_then(serde_json::Value::as_str)
+                            .map(|label| (operator.id.as_str(), label))
+                    })
+                    .collect();
+                let labels = plan
+                    .tasks
+                    .iter()
+                    .filter_map(|task| {
+                        operator_labels
+                            .get(task.operator_id.as_str())
+                            .map(|label| (task.id.clone(), (*label).to_string()))
+                    })
+                    .collect();
+                Arc::new(super::dlq::DlqContext::new(
+                    plan.spec.id.as_str().to_string(),
+                    settings,
+                    labels,
+                ))
+            })
+        });
         for run in &runs {
             let first = run.first().unwrap();
             let last = run.last().unwrap();
             let is_source = index.is_source(&first.operator_id);
             let is_sink = index.is_sink(&last.operator_id);
+            // A chain whose terminal operator is the error sink gets the
+            // bounded DLQ retry instead of the ordinary sink-failure path.
+            let is_error_sink_chain = plan
+                .spec
+                .operators
+                .iter()
+                .find(|operator| operator.id == last.operator_id)
+                .and_then(|operator| operator.config.get("__arkflow_error_sink"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             let has_stateful_processor = run.iter().any(|task| {
                 plan.spec
                     .operators
@@ -1351,6 +1415,26 @@ impl ExecutionGraphBuilder {
                 }
             }
 
+            let mut error_dispositions = BTreeMap::new();
+            for task in run {
+                let disposition = plan
+                    .spec
+                    .operators
+                    .iter()
+                    .find(|operator| operator.id == task.operator_id)
+                    .and_then(|operator| {
+                        operator
+                            .config
+                            .get("__arkflow_on_error")
+                            .and_then(serde_json::Value::as_str)
+                    });
+                if let Some(value) = disposition {
+                    error_dispositions.insert(
+                        task.id.clone(),
+                        super::dlq::OperatorDisposition::parse(Some(value)),
+                    );
+                }
+            }
             chains.push(Chain {
                 task_ids: run.iter().map(|task| task.id.clone()).collect(),
                 source,
@@ -1360,6 +1444,12 @@ impl ExecutionGraphBuilder {
                 outputs,
                 error_outputs,
                 late_event_outputs,
+                error_dispositions,
+                // Structured-DLQ state: the context is shared by every chain
+                // of the graph (settings + per-task breakers); the flag says
+                // whether this chain's sink IS the error sink.
+                dlq: dlq_context.clone(),
+                is_error_sink: is_error_sink_chain,
                 source_time: if is_source {
                     plan.spec
                         .sources

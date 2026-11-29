@@ -246,6 +246,7 @@ async fn wait_for_server() {
 async fn build_output(database: &str, collection: &str) -> Arc<dyn Output> {
     ensure_init();
     let out = OutputConfig {
+        on_error: None,
         output_type: "mongodb".into(),
         name: None,
         codec: None,

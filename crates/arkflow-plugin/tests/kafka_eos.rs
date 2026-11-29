@@ -355,6 +355,7 @@ async fn build_output_with_group(
         cfg["offset_commit_group"] = serde_json::json!(group);
     }
     let out = OutputConfig {
+        on_error: None,
         output_type: "kafka".into(),
         name: None,
         codec: None,

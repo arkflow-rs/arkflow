@@ -7300,6 +7300,7 @@ async fn local_lifecycle_and_configuration_routes_cover_conflict_and_unauthorize
 
 fn generate_local_stream(id: &str) -> arkflow_core::stream::StreamConfig {
     arkflow_core::stream::StreamConfig {
+        dlq: None,
         id: Some(id.to_string()),
         input: arkflow_core::input::InputConfig {
             input_type: "generate".into(),
@@ -7316,6 +7317,7 @@ fn generate_local_stream(id: &str) -> arkflow_core::stream::StreamConfig {
             processors: Vec::new(),
         },
         output: arkflow_core::output::OutputConfig {
+            on_error: None,
             output_type: "drop".into(),
             name: None,
             codec: None,

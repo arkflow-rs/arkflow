@@ -60,8 +60,24 @@ pub trait Output: Send + Sync {
     }
 }
 
+/// Output-level error policy.
+///
+/// `None` (omitted) behaves as [`OutputOnError::Fail`]: every sink write
+/// error is fatal. See the `structured-dlq` spec for the classification.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputOnError {
+    /// Fail the operator; never route to `error_output`.
+    #[default]
+    Fail,
+    /// Route failed deliveries to `error_output` as dead-letter envelope rows.
+    Dlq,
+    /// Discard failed deliveries (with a warning) and continue.
+    Drop,
+}
+
 /// Output configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OutputConfig {
     #[serde(rename = "type")]
     pub output_type: String,
@@ -69,6 +85,9 @@ pub struct OutputConfig {
     pub codec: Option<CodecConfig>,
     #[serde(flatten)]
     pub config: Option<serde_json::Value>,
+    /// Error policy. `None` (omitted) behaves as `fail`.
+    #[serde(default)]
+    pub on_error: Option<OutputOnError>,
 }
 
 use crate::codec::CodecConfig;
@@ -224,5 +243,46 @@ mod affinity_tests {
             None
         );
         assert!(placement_affinity(&failing, &config).is_err());
+    }
+}
+
+#[cfg(test)]
+mod on_error_tests {
+    use super::*;
+
+    #[test]
+    fn on_error_lands_in_the_typed_field_not_in_flattened_config() {
+        let config: OutputConfig = serde_json::from_value(serde_json::json!({
+            "type": "stdout", "on_error": "dlq", "flush": true
+        }))
+        .unwrap();
+        assert_eq!(config.output_type, "stdout");
+        assert_eq!(config.on_error, Some(OutputOnError::Dlq));
+        assert_eq!(config.config, Some(serde_json::json!({"flush": true})));
+    }
+
+    #[test]
+    fn omitted_on_error_is_none() {
+        let config: OutputConfig =
+            serde_json::from_value(serde_json::json!({"type": "stdout"})).unwrap();
+        assert_eq!(config.on_error, None);
+    }
+
+    #[test]
+    fn error_column_is_not_an_output_policy() {
+        let error = serde_json::from_value::<OutputConfig>(serde_json::json!(
+            {"type": "stdout", "on_error": "error_column"}
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("error_column"), "{error}");
+    }
+
+    #[test]
+    fn unknown_on_error_value_names_the_value() {
+        let error = serde_json::from_value::<OutputConfig>(serde_json::json!(
+            {"type": "stdout", "on_error": "explode"}
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("explode"), "{error}");
     }
 }

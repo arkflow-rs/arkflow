@@ -246,6 +246,7 @@ fn resource() -> Resource {
 
 fn output_config(table: &str, exactly_once: bool) -> arkflow_core::output::OutputConfig {
     arkflow_core::output::OutputConfig {
+        on_error: None,
         output_type: "iceberg".into(),
         name: None,
         codec: None,
