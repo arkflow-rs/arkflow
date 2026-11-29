@@ -70,3 +70,7 @@ engine-minimal = ["arkflow-plugin/engine-minimal"]
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde = { workspace = true }
+
