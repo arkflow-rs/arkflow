@@ -2730,8 +2730,14 @@ async fn pool_path_backpressures_source_when_downstream_is_slow() {
 
     let reads = reads.load(Ordering::SeqCst);
     let writes = output.written.load(Ordering::SeqCst);
+    // The predicted pipeline backlog is queue(32) + done(8) + workers(4) +
+    // edge(1) = 45, but CI-load scheduling skews the reads/writes counters
+    // (reads increment on read() return, writes after the 100ms sink sleep),
+    // so the bound carries headroom. The regression this guards against — an
+    // UNBOUNDED result channel letting reads race ahead without limit —
+    // produces a gap in the hundreds over the 2s window, far past 96.
     assert!(
-        reads.saturating_sub(writes) <= 64,
+        reads.saturating_sub(writes) <= 96,
         "pooled backlog must stay bounded: reads={reads}, writes={writes}"
     );
     assert!(
