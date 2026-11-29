@@ -11,6 +11,7 @@ and a graduation path to ``arkflow-server`` via YAML export.
     before upgrading.
 """
 
+import atexit as _atexit
 import warnings as _warnings
 
 # Importing the native module registers the SDK-internal components
@@ -29,6 +30,8 @@ from arkflow._arkflow import (
     PipelineHandle,
     run_yaml,
 )
+
+_atexit.register(_native._shutdown_runtime)
 
 __all__ = [
     "_native",

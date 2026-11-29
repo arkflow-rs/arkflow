@@ -60,6 +60,9 @@ const sidebars: SidebarsConfig = {
         'operate/control-plane/webhook-alerting',
       ]},
     ]},
+    {type: 'category', label: 'SDK', link: {type: 'doc', id: 'sdk/python-sdk'}, items: [
+      'sdk/python-sdk',
+    ]},
     {type: 'category', label: 'Reference', items: [
       'reference/cli', 'reference/api', 'reference/configuration', 'reference/ide-schema',
       'reference/component-inventory', 'reference/examples', 'reference/compatibility',

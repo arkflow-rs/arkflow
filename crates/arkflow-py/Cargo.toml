@@ -45,6 +45,10 @@ default = []
 # (`cargo test --workspace`) never enable this, so they keep linking a normal
 # rlib against the host libpython and stay green.
 extension-module = ["pyo3/extension-module"]
+# Opt-in Kafka connectors for wheel builds on Linux/macOS (design D8). The
+# vendored rdkafka + sasl2-sys need cmake/SASL build deps in the wheel
+# image; the structural gate asserts the DEFAULT wheel excludes them.
+kafka = ["arkflow-plugin/connectors-kafka"]
 
 [lints]
 workspace = true
