@@ -2860,8 +2860,7 @@ fn attach_fixture(rows: &[RowFixture]) -> RecordBatch {
             },
         )
         .collect();
-    metadata::attach_row_source_metadata(batch, "kafka", SystemTime::UNIX_EPOCH, &row_meta)
-        .unwrap()
+    metadata::attach_row_source_metadata(batch, "kafka", SystemTime::UNIX_EPOCH, &row_meta).unwrap()
 }
 
 /// Per-row alignment: every metadata column carries the values of the
@@ -3019,8 +3018,7 @@ fn test_attach_row_source_metadata_length_and_empty_guards() {
     let rows = row_meta_owned_fixture();
     let schema = Arc::new(Schema::new(vec![Field::new("data", DataType::Utf8, false)]));
     let two_row_batch =
-        RecordBatch::try_new(schema, vec![Arc::new(StringArray::from(vec!["a", "b"]))])
-            .unwrap();
+        RecordBatch::try_new(schema, vec![Arc::new(StringArray::from(vec!["a", "b"]))]).unwrap();
     let exts: Vec<Vec<(String, String)>> = (0..3).map(|_| vec![]).collect();
     let row_meta: Vec<metadata::RowSourceMetadata<'_>> = rows
         .iter()
@@ -3045,8 +3043,8 @@ fn test_attach_row_source_metadata_length_and_empty_guards() {
 
     let schema = Arc::new(Schema::new(vec![Field::new("data", DataType::Utf8, false)]));
     let empty = RecordBatch::new_empty(schema);
-    let out = metadata::attach_row_source_metadata(empty, "kafka", SystemTime::UNIX_EPOCH, &[])
-        .unwrap();
+    let out =
+        metadata::attach_row_source_metadata(empty, "kafka", SystemTime::UNIX_EPOCH, &[]).unwrap();
     assert_eq!(out.num_rows(), 0);
     assert_eq!(out.num_columns(), 1);
 }
