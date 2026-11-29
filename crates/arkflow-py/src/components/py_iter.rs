@@ -185,7 +185,6 @@ impl InputBuilder for PyIterInputBuilder {
         _codec: Option<Arc<dyn arkflow_core::codec::Codec>>,
         _resource: &arkflow_core::Resource,
     ) -> Result<Arc<dyn Input>, Error> {
-        eprintln!("py_iter build config = {:?}", config);
         let handle_id = handle_id_from_config(config, "py_iter")?;
         Ok(Arc::new(PyIterInput {
             state: Arc::new(PullState {

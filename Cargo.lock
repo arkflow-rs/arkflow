@@ -490,6 +490,7 @@ dependencies = [
  "arkflow-core",
  "arkflow-plugin",
  "arrow-array",
+ "arrow-data",
  "arrow-pyarrow",
  "arrow-schema",
  "async-trait",
