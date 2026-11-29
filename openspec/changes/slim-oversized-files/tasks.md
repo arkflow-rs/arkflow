@@ -13,7 +13,7 @@
 - [x] 2.5 `arkflow-core/src/executor/job_runner_adapter.rs`: `validation_tests`, `runner_tests`, `metrics_registry_tests` → `executor/job_runner_adapter/*_tests.rs`
 - [x] 2.6 `arkflow-core/src/wal/mod.rs`: `tests` → `wal/tests.rs`
 - [x] 2.7 `arkflow-plugin/src/input/kafka.rs`: `tests` → `input/kafka/tests.rs`
-- [ ] 2.8 `arkflow-core/src/executor/event_time_gate.rs`: `tests` → `executor/event_time_gate/tests.rs`, `cut_consistency_tests` → `executor/event_time_gate/cut_consistency_tests.rs`
+- [x] 2.8 `arkflow-core/src/executor/event_time_gate.rs`: `tests` → `executor/event_time_gate/tests.rs`, `cut_consistency_tests` → `executor/event_time_gate/cut_consistency_tests.rs`
 - [ ] 2.9 `arkflow-core/src/runtime.rs`: `durability_tests`, `startup_failure_tests`, `validation_lifecycle_tests`, `race_tests`, `coverage_tests` → `runtime/*_tests.rs`
 - [x] 2.10 `arkflow-core/src/job.rs`: `placement_tests` → `job/placement_tests.rs`, `coverage_tests` → `job/coverage_tests.rs`
 - [x] 2.11 After each extraction in 2.1–2.10: `cargo test -p <parent crate>` green and `cargo fmt --check` clean on touched files (no docs tasks required — this change has no user-visible surface)
