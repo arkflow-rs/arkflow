@@ -31,7 +31,7 @@ permissions:
 jobs:
   verify-tag:
     name: Verify tag matches workspace version
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -151,7 +151,7 @@ jobs:
     name: Crate packaging check (publish --dry-run)
     needs: verify-tag
     if: ${{ !cancelled() && (needs.verify-tag.result == 'success' || needs.verify-tag.result == 'skipped') }}
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -189,7 +189,7 @@ jobs:
     name: Create GitHub Release
     needs: [ verify-tag, build, crates-dry-run ]
     if: startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success' && needs.crates-dry-run.result == 'success'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4

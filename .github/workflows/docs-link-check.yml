@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   link-check:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run lychee
