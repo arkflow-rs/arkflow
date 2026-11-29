@@ -18,4 +18,4 @@
 
 mod config;
 
-pub use config::StreamConfig;
+pub use config::{DlqConfig, StreamConfig};

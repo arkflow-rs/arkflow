@@ -65,6 +65,7 @@ fn take_recorded() -> Vec<MessageBatchRef> {
 
 fn recording_output() -> OutputConfig {
     OutputConfig {
+        on_error: None,
         output_type: "__equivalence_sink".into(),
         name: None,
         codec: None,

@@ -39,7 +39,7 @@ and `payload` (the configured field's object):
 :::note
 Failures (HTTP errors, Milvus `code != 0`, result groups not matching the
 input row count, null/empty query vectors) fail the batch into
-`error_output`. Transient failures retry per `retry_count` (default 3;
+`error_output` (see [Dead Letter Queues](/docs/build/dead-letter-queues)). Transient failures retry per `retry_count` (default 3;
 `retry_count: 0` disables retrying). Requests to loopback endpoints
 always bypass the system proxy.
 :::

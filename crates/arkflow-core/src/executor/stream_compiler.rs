@@ -28,11 +28,62 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("stream-{index}"));
+    // Stream-only policy checks (structured-dlq). The generic policy rules
+    // run later inside `JobSpec::validate`; these need the whole StreamConfig
+    // shape, so they live here.
+    if let Some(dlq) = &stream.dlq {
+        if stream.error_output.is_none() {
+            return Err(Error::Config(format!(
+                "stream '{stream_id}' declares a dlq block but has no error_output; add an \
+                 error_output to receive dead letters"
+            )));
+        }
+        dlq.validate()
+            .map_err(|error| Error::Config(format!("stream '{stream_id}': {error}")))?;
+    }
+    if let Some(error_output) = &stream.error_output {
+        if error_output
+            .on_error
+            .is_some_and(|policy| policy != crate::output::OutputOnError::Fail)
+        {
+            return Err(Error::Config(format!(
+                "stream '{stream_id}' sets on_error on error_output; error_output only supports \
+                 on_error: fail (omit the key)"
+            )));
+        }
+        if let Some(codec) = &error_output.codec {
+            if codec
+                .on_error
+                .is_some_and(|policy| policy != crate::codec::CodecOnError::Fail)
+            {
+                return Err(Error::Config(format!(
+                    "stream '{stream_id}' sets on_error on error_output.codec; the codec policy \
+                     applies to input decoding only"
+                )));
+            }
+        }
+    }
+    if let Some(codec) = &stream.output.codec {
+        if codec
+            .on_error
+            .is_some_and(|policy| policy != crate::codec::CodecOnError::Fail)
+        {
+            return Err(Error::Config(format!(
+                "stream '{stream_id}' sets on_error on output.codec; the codec policy applies \
+                 to input decoding only"
+            )));
+        }
+    }
     let job_id = JobId::new(sanitize_id(&stream_id)).map_err(|_| {
         Error::Config(format!(
             "stream id '{stream_id}' cannot map to a Job id; use letters, numbers, '-' or '_'"
         ))
     })?;
+    // Structured-DLQ settings ride the error-sink operator config: the graph
+    // builder parses them once into the chain's `DlqContext`. `structured` is
+    // true only when an operator explicitly opted in with `on_error: dlq`.
+    let dlq_settings = stream.dlq.clone().unwrap_or_default();
+    let structured = structured_dlq_mode(stream);
 
     let mut operators = Vec::new();
     let mut edges = Vec::new();
@@ -177,7 +228,7 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
             kind: OperatorKind::Map,
             stateful: false,
             key_field: None,
-            config: processor_config_payload(processor),
+            config: processor_config_payload(processor, structured),
         });
         edges.push(EdgeSpec {
             id: format!("edge-{upstream}-{operator_id}"),
@@ -191,12 +242,28 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
 
     // Sink operator: the stream's output config rides in `config`.
     let sink_operator_id = "sink".to_string();
+    // The sink operator config carries the policy markers the graph builder
+    // reads (disposition + envelope label), mirroring the processor path.
+    let mut sink_operator_config = json!({});
+    if let Some(policy) = stream.output.on_error {
+        sink_operator_config["__arkflow_on_error"] = json!(policy);
+        if stream.output.on_error != Some(crate::output::OutputOnError::Fail) {
+            sink_operator_config["__arkflow_operator_label"] = json!(format!(
+                "output:{}",
+                stream
+                    .output
+                    .name
+                    .as_deref()
+                    .unwrap_or(stream.output.output_type.as_str())
+            ));
+        }
+    }
     operators.push(OperatorSpec {
         id: sink_operator_id.clone(),
         kind: OperatorKind::Sink,
         stateful: false,
         key_field: None,
-        config: json!({}),
+        config: sink_operator_config,
     });
     sinks.push(SinkSpec {
         operator_id: sink_operator_id.clone(),
@@ -207,13 +274,15 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
     edges.push(EdgeSpec {
         id: format!("edge-{upstream}-{sink_operator_id}"),
         from: upstream.clone(),
-        to: sink_operator_id,
+        to: sink_operator_id.clone(),
         partitioned: false,
     });
 
     // Error output: an additional sink operator routes failures from every
     // relevant processor/window chain. This keeps failures before a window or
-    // in an unfused processor chain on the configured side output.
+    // in an unfused processor chain on the configured side output. Codec and
+    // output policies add their own error edges (source→error-sink and
+    // sink→error-sink) so decode failures and dead sink writes can reach it.
     if let Some(error_output) = &stream.error_output {
         let error_operator_id = "error-sink".to_string();
         operators.push(OperatorSpec {
@@ -222,19 +291,62 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
             stateful: false,
             key_field: None,
             // The graph keeps this edge separate from successful data. The
-            // marker is internal JobSpec metadata and is not sent to the
+            // markers are internal JobSpec metadata and are not sent to the
             // output builder.
-            config: json!({"__arkflow_error_sink": true}),
+            config: json!({
+                "__arkflow_error_sink": true,
+                "__arkflow_dlq": {
+                    "structured": structured,
+                    "max_payload_bytes": dlq_settings.max_payload_bytes,
+                    "max_consecutive_errors": dlq_settings.max_consecutive_errors,
+                    "codec_operator": stream
+                        .input
+                        .codec
+                        .as_ref()
+                        .filter(|codec| codec.on_error == Some(crate::codec::CodecOnError::Dlq))
+                        .map(|codec| {
+                            format!(
+                                "codec:{}",
+                                codec
+                                    .name
+                                    .as_deref()
+                                    .unwrap_or(codec.codec_type.as_str())
+                            )
+                        }),
+                },
+            }),
         });
         let error_sources = if error_source_operator_ids.is_empty() {
             vec![upstream.clone()]
         } else {
             error_source_operator_ids
         };
-        for error_source in error_sources {
+        for error_source in error_sources.iter() {
             edges.push(EdgeSpec {
                 id: format!("edge-{error_source}-{error_operator_id}"),
-                from: error_source,
+                from: error_source.clone(),
+                to: error_operator_id.clone(),
+                partitioned: false,
+            });
+        }
+        // The fallback error source above is the source operator itself when
+        // the stream has no processors; adding the codec edge then would
+        // duplicate the pair and fail Job validation.
+        if stream.input.codec.as_ref().and_then(|codec| codec.on_error)
+            == Some(crate::codec::CodecOnError::Dlq)
+            && !error_source_ids_contain_source(&error_sources)
+        {
+            edges.push(EdgeSpec {
+                id: format!("edge-source-{error_operator_id}"),
+                from: source_operator_id.clone(),
+                to: error_operator_id.clone(),
+                partitioned: false,
+            });
+        }
+        if stream.output.on_error == Some(crate::output::OutputOnError::Dlq) {
+            edges.push(EdgeSpec {
+                id: format!("edge-sink-{error_operator_id}"),
+                from: sink_operator_id.clone(),
                 to: error_operator_id.clone(),
                 partitioned: false,
             });
@@ -323,11 +435,34 @@ fn output_config_payload(output: &crate::output::OutputConfig) -> serde_json::Va
                 serde_json::to_value(codec).unwrap_or_default(),
             );
         }
+        // Internal marker: the graph builder reads the policy from the
+        // operator/sink config; `strip_payload_keys` removes it before the
+        // output builder sees the payload. `error_output` never carries a
+        // routing policy (compile-time rejection), so this only fires for
+        // the main output.
+        if let Some(policy) = output.on_error {
+            object.insert("__arkflow_on_error".into(), json!(policy));
+        }
+        if let Some(policy) = output.on_error {
+            if policy != crate::output::OutputOnError::Fail {
+                let label = format!(
+                    "output:{}",
+                    output
+                        .name
+                        .as_deref()
+                        .unwrap_or(output.output_type.as_str())
+                );
+                object.insert("__arkflow_operator_label".into(), json!(label));
+            }
+        }
     }
     payload
 }
 
-fn processor_config_payload(processor: &crate::processor::ProcessorConfig) -> serde_json::Value {
+fn processor_config_payload(
+    processor: &crate::processor::ProcessorConfig,
+    structured: bool,
+) -> serde_json::Value {
     let mut payload = json!({ "type": processor.processor_type });
     if let Some(config) = &processor.config {
         if let (Some(target), Some(source)) = (payload.as_object_mut(), config.as_object()) {
@@ -341,7 +476,44 @@ fn processor_config_payload(processor: &crate::processor::ProcessorConfig) -> se
             object.insert("name".into(), json!(name));
         }
     }
+    // Internal markers read by the graph builder; `build_processor` strips
+    // them before the plugin builder sees the config. The label is needed
+    // only in structured mode, so legacy streams compile identically.
+    if let Some(object) = payload.as_object_mut() {
+        if let Some(policy) = processor.on_error {
+            object.insert("__arkflow_on_error".into(), json!(policy));
+        }
+        if structured {
+            let label = format!(
+                "processor:{}",
+                processor
+                    .name
+                    .as_deref()
+                    .unwrap_or(processor.processor_type.as_str())
+            );
+            object.insert("__arkflow_operator_label".into(), json!(label));
+        }
+    }
     payload
+}
+
+/// Whether any operator in the stream explicitly opted into structured
+/// dead-letter routing with `on_error: dlq`.
+fn structured_dlq_mode(stream: &StreamConfig) -> bool {
+    stream
+        .pipeline
+        .processors
+        .iter()
+        .any(|processor| processor.on_error == Some(crate::processor::ProcessorOnError::Dlq))
+        || stream.input.codec.as_ref().and_then(|codec| codec.on_error)
+            == Some(crate::codec::CodecOnError::Dlq)
+        || stream.output.on_error == Some(crate::output::OutputOnError::Dlq)
+}
+
+/// Whether the resolved error-source list already contains the source
+/// operator (the no-processor fallback wires the source itself).
+fn error_source_ids_contain_source(error_sources: &[String]) -> bool {
+    error_sources.iter().any(|id| id == "source")
 }
 
 /// Map a legacy buffer config to a window operator config
@@ -490,6 +662,7 @@ mod tests {
 
     fn minimal_stream() -> StreamConfig {
         StreamConfig {
+            dlq: None,
             id: Some("orders".into()),
             input: crate::input::InputConfig {
                 input_type: "generate".into(),
@@ -500,12 +673,14 @@ mod tests {
             pipeline: crate::pipeline::PipelineConfig {
                 thread_num: 1,
                 processors: vec![crate::processor::ProcessorConfig {
+                    on_error: None,
                     processor_type: "sql".into(),
                     name: None,
                     config: Some(json!({"query": "SELECT 1"})),
                 }],
             },
             output: crate::output::OutputConfig {
+                on_error: None,
                 output_type: "stdout".into(),
                 name: None,
                 codec: None,
@@ -613,6 +788,7 @@ mod tests {
     fn error_output_compiles_to_extra_sink() {
         let mut stream = minimal_stream();
         stream.error_output = Some(crate::output::OutputConfig {
+            on_error: None,
             output_type: "kafka".into(),
             name: None,
             codec: None,
@@ -622,6 +798,375 @@ mod tests {
         assert_eq!(spec.sinks.len(), 2);
         assert_eq!(spec.sinks[1].output_type, "kafka");
     }
+
+    fn stream_with_dlq_surface() -> crate::stream::StreamConfig {
+        let mut stream = minimal_stream();
+        stream.error_output = Some(crate::output::OutputConfig {
+            on_error: None,
+            output_type: "stdout".into(),
+            name: None,
+            codec: None,
+            config: None,
+        });
+        stream
+    }
+
+    #[test]
+    fn dlq_block_without_error_output_is_rejected() {
+        let mut stream = minimal_stream();
+        stream.dlq = Some(crate::stream::DlqConfig::default());
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("dlq block"), "{error}");
+        assert!(error.contains("error_output"), "{error}");
+    }
+
+    #[test]
+    fn policy_on_error_output_is_rejected() {
+        let mut stream = minimal_stream();
+        stream.error_output = Some(crate::output::OutputConfig {
+            on_error: Some(crate::output::OutputOnError::Dlq),
+            output_type: "stdout".into(),
+            name: None,
+            codec: None,
+            config: None,
+        });
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("error_output only supports"), "{error}");
+    }
+
+    #[test]
+    fn policy_on_an_output_side_codec_is_rejected() {
+        let mut stream = minimal_stream();
+        stream.output.codec = Some(crate::codec::CodecConfig {
+            codec_type: "json".into(),
+            name: None,
+            config: None,
+            on_error: Some(crate::codec::CodecOnError::Dlq),
+        });
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("output.codec"), "{error}");
+    }
+
+    #[test]
+    fn policy_on_the_error_output_codec_is_rejected() {
+        let mut stream = stream_with_dlq_surface();
+        stream.error_output.as_mut().unwrap().codec = Some(crate::codec::CodecConfig {
+            codec_type: "json".into(),
+            name: None,
+            config: None,
+            on_error: Some(crate::codec::CodecOnError::Drop),
+        });
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("error_output.codec"), "{error}");
+    }
+
+    #[test]
+    fn dlq_zero_values_are_rejected_by_compilation() {
+        let mut stream = stream_with_dlq_surface();
+        stream.dlq = Some(crate::stream::DlqConfig {
+            max_payload_bytes: 0,
+            ..crate::stream::DlqConfig::default()
+        });
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("max_payload_bytes"), "{error}");
+
+        let mut stream = stream_with_dlq_surface();
+        stream.dlq = Some(crate::stream::DlqConfig {
+            max_consecutive_errors: Some(0),
+            ..crate::stream::DlqConfig::default()
+        });
+        let error = compile_stream(&stream, 0).unwrap_err().to_string();
+        assert!(error.contains("max_consecutive_errors"), "{error}");
+    }
+
+    #[test]
+    fn codec_dlq_adds_source_error_edge() {
+        let mut stream = stream_with_dlq_surface();
+        stream.input.codec = Some(crate::codec::CodecConfig {
+            codec_type: "json".into(),
+            name: None,
+            config: None,
+            on_error: Some(crate::codec::CodecOnError::Dlq),
+        });
+        let spec = compile_stream(&stream, 0).unwrap();
+        assert!(
+            spec.edges
+                .iter()
+                .any(|edge| edge.from == "source" && edge.to == "error-sink"),
+            "codec dlq must add a source→error-sink edge; edges: {:?}",
+            spec.edges
+        );
+        // Reported to placement as an error side edge.
+        assert!(spec.side_edges().iter().any(|edge| edge.from == "source"
+            && edge.to == "error-sink"
+            && edge.kind == crate::job::SideEdgeKind::Error));
+        // The codec policy rides the SourceSpec codec verbatim.
+        assert_eq!(
+            spec.sources[0].codec.as_ref().unwrap().on_error,
+            Some(crate::codec::CodecOnError::Dlq)
+        );
+    }
+
+    #[test]
+    fn output_dlq_adds_sink_error_edge_and_validates() {
+        let mut stream = stream_with_dlq_surface();
+        stream.output.on_error = Some(crate::output::OutputOnError::Dlq);
+        let spec = compile_stream(&stream, 0).unwrap();
+        assert!(
+            spec.edges
+                .iter()
+                .any(|edge| edge.from == "sink" && edge.to == "error-sink"),
+            "output dlq must add a sink→error-sink edge"
+        );
+        spec.validate().unwrap();
+        assert!(spec.side_edges().iter().any(|edge| edge.from == "sink"
+            && edge.to == "error-sink"
+            && edge.kind == crate::job::SideEdgeKind::Error));
+    }
+
+    #[test]
+    fn no_policy_adds_no_extra_edges() {
+        let mut stream = stream_with_dlq_surface();
+        stream
+            .pipeline
+            .processors
+            .push(crate::processor::ProcessorConfig {
+                on_error: None,
+                processor_type: "json_to_arrow".into(),
+                name: None,
+                config: None,
+            });
+        let spec = compile_stream(&stream, 0).unwrap();
+        // Only ordinary processor error edges reach the error sink: no
+        // source→error-sink edge without a codec policy, no sink→error-sink
+        // edge without an output policy.
+        assert!(
+            !spec
+                .edges
+                .iter()
+                .any(|edge| edge.to == "error-sink"
+                    && (edge.from == "source" || edge.from == "sink")),
+            "unexpected extra error edges: {:?}",
+            spec.edges
+        );
+        // One error edge per processor (both processors here).
+        let error_edges = spec
+            .edges
+            .iter()
+            .filter(|edge| edge.to == "error-sink")
+            .count();
+        assert_eq!(error_edges, 2);
+    }
+
+    #[test]
+    fn structured_flag_follows_dlq_policies() {
+        let mut stream = stream_with_dlq_surface();
+        let spec = compile_stream(&stream, 0).unwrap();
+        let error_operator = spec
+            .operators
+            .iter()
+            .find(|operator| operator.id == "error-sink")
+            .unwrap();
+        let dlq = error_operator.config.get("__arkflow_dlq").unwrap();
+        assert_eq!(
+            dlq.get("structured").unwrap(),
+            &serde_json::Value::Bool(false)
+        );
+        assert_eq!(
+            dlq.get("max_payload_bytes").unwrap(),
+            &serde_json::json!(65_536)
+        );
+        assert_eq!(
+            dlq.get("max_consecutive_errors").unwrap(),
+            &serde_json::Value::Null
+        );
+
+        // One explicit policy anywhere flips the flag.
+        stream
+            .pipeline
+            .processors
+            .push(crate::processor::ProcessorConfig {
+                on_error: Some(crate::processor::ProcessorOnError::Dlq),
+                processor_type: "json_to_arrow".into(),
+                name: None,
+                config: None,
+            });
+        let spec = compile_stream(&stream, 0).unwrap();
+        let error_operator = spec
+            .operators
+            .iter()
+            .find(|operator| operator.id == "error-sink")
+            .unwrap();
+        assert_eq!(
+            error_operator
+                .config
+                .get("__arkflow_dlq")
+                .unwrap()
+                .get("structured")
+                .unwrap(),
+            &serde_json::Value::Bool(true)
+        );
+    }
+
+    #[test]
+    fn processor_policy_rides_operator_config_and_not_the_plugin_payload() {
+        let mut stream = stream_with_dlq_surface();
+        stream
+            .pipeline
+            .processors
+            .push(crate::processor::ProcessorConfig {
+                on_error: Some(crate::processor::ProcessorOnError::Drop),
+                processor_type: "json_to_arrow".into(),
+                name: None,
+                config: Some(json!({"field": "value"})),
+            });
+        let spec = compile_stream(&stream, 0).unwrap();
+        let operator = spec
+            .operators
+            .iter()
+            .find(|operator| operator.id.starts_with("p1-"))
+            .expect("second processor operator");
+        assert_eq!(
+            operator.config.get("__arkflow_on_error").unwrap(),
+            &json!("drop")
+        );
+
+        // The adapter strips the marker before the plugin builder sees it.
+        let stripped = crate::executor::stream_adapter_strip_test_hook(&operator.config);
+        assert!(stripped.get("__arkflow_on_error").is_none());
+        assert_eq!(stripped.get("field").unwrap(), &json!("value"));
+    }
+
+    #[test]
+    fn output_policy_rides_sink_config_and_is_stripped_for_the_builder() {
+        let mut stream = stream_with_dlq_surface();
+        stream.output.on_error = Some(crate::output::OutputOnError::Drop);
+        let spec = compile_stream(&stream, 0).unwrap();
+        let sink = spec
+            .sinks
+            .iter()
+            .find(|sink| sink.operator_id == "sink")
+            .unwrap();
+        assert_eq!(
+            sink.config.get("__arkflow_on_error").unwrap(),
+            &json!("drop")
+        );
+        let stripped = crate::executor::stream_adapter_strip_payload_test_hook(&sink.config);
+        assert!(stripped.get("__arkflow_on_error").is_none());
+    }
+
+    #[test]
+    fn legacy_compile_identity() {
+        // A config that uses none of the structured-DLQ keys. Its compiled
+        // JobSpec is pinned exactly: adopting the policy surface must never
+        // change what a legacy stream compiles to.
+        let config_json = r#"{
+            "id": "legacy-orders",
+            "input": {"type": "generate", "config": {"interval": "1s"}},
+            "pipeline": {"thread_num": 1, "processors": [
+                {"type": "sql", "query": "SELECT 1"}
+            ]},
+            "output": {"type": "stdout"}
+        }"#;
+        let stream: StreamConfig = serde_json::from_str(config_json).unwrap();
+        assert!(stream.dlq.is_none());
+        assert!(stream
+            .pipeline
+            .processors
+            .iter()
+            .all(|p| p.on_error.is_none()));
+        let spec = compile_stream(&stream, 0).unwrap();
+        let compiled = serde_json::to_value(&spec).unwrap();
+        let golden: serde_json::Value =
+            serde_json::from_str(GOLDEN_LEGACY_COMPILED_STREAM).unwrap();
+        assert_eq!(compiled, golden, "legacy stream compilation drifted");
+    }
+
+    /// Pinned compiled JobSpec of the legacy config above. The value is
+    /// object-key-order independent (serde_json::Value equality).
+    const GOLDEN_LEGACY_COMPILED_STREAM: &str = r#"{
+  "id": "legacy-orders",
+  "version": 1,
+  "max_parallelism": 1,
+  "parallelism": 1,
+  "operators": [
+    {
+      "id": "source",
+      "kind": "source",
+      "stateful": false,
+      "key_field": null,
+      "config": {
+        "__arkflow_processor_parallelism": 1
+      }
+    },
+    {
+      "id": "p0-sql",
+      "kind": "map",
+      "stateful": false,
+      "key_field": null,
+      "config": {
+        "query": "SELECT 1",
+        "type": "sql"
+      }
+    },
+    {
+      "id": "sink",
+      "kind": "sink",
+      "stateful": false,
+      "key_field": null,
+      "config": {}
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-source-p0-sql",
+      "from": "source",
+      "to": "p0-sql",
+      "partitioned": false
+    },
+    {
+      "id": "edge-p0-sql-sink",
+      "from": "p0-sql",
+      "to": "sink",
+      "partitioned": false
+    }
+  ],
+  "sources": [
+    {
+      "operator_id": "source",
+      "input_type": "generate",
+      "config": {
+        "config": {
+          "interval": "1s"
+        }
+      },
+      "codec": null,
+      "time": {
+        "mode": "processing_time",
+        "timestamp_field": null,
+        "watermark": null,
+        "allowed_lateness_ms": 0,
+        "late_event_policy": "drop",
+        "late_event_route": null
+      }
+    }
+  ],
+  "sinks": [
+    {
+      "operator_id": "sink",
+      "output_type": "stdout",
+      "codec": null,
+      "config": {}
+    }
+  ],
+  "state": null,
+  "checkpoint": null,
+  "recovery": "latest_checkpoint",
+  "rescale": false,
+  "placement": "colocated",
+  "rebalance": null,
+  "resources": {}
+}"#;
 
     #[test]
     fn stream_ids_sanitize_into_valid_job_ids() {
@@ -658,6 +1203,7 @@ mod window_mapping_tests {
 
     fn window_stream(buffer_type: &str, buffer_config: serde_json::Value) -> JobSpec {
         let stream = StreamConfig {
+            dlq: None,
             id: Some("w".into()),
             input: crate::input::InputConfig {
                 input_type: "generate".into(),
@@ -670,6 +1216,7 @@ mod window_mapping_tests {
                 processors: vec![],
             },
             output: crate::output::OutputConfig {
+                on_error: None,
                 output_type: "drop".into(),
                 name: None,
                 codec: None,
@@ -714,6 +1261,7 @@ mod window_mapping_tests {
     fn sliding_row_count_configuration_is_rejected_explicitly() {
         let error = compile_stream(
             &StreamConfig {
+                dlq: None,
                 id: Some("w".into()),
                 input: crate::input::InputConfig {
                     input_type: "generate".into(),
@@ -726,6 +1274,7 @@ mod window_mapping_tests {
                     processors: vec![],
                 },
                 output: crate::output::OutputConfig {
+                    on_error: None,
                     output_type: "drop".into(),
                     name: None,
                     codec: None,
@@ -753,6 +1302,7 @@ mod window_mapping_tests {
     fn sliding_config_with_row_count_is_not_reinterpreted_as_time() {
         let error = compile_stream(
             &StreamConfig {
+                dlq: None,
                 id: Some("w".into()),
                 input: crate::input::InputConfig {
                     input_type: "generate".into(),
@@ -765,6 +1315,7 @@ mod window_mapping_tests {
                     processors: vec![],
                 },
                 output: crate::output::OutputConfig {
+                    on_error: None,
                     output_type: "drop".into(),
                     name: None,
                     codec: None,

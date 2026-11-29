@@ -1291,6 +1291,7 @@ mod tests {
     use crate::pipeline::PipelineConfig;
     pub(super) fn stream_config() -> StreamConfig {
         StreamConfig {
+            dlq: None,
             id: Some("orders".into()),
             input: InputConfig {
                 input_type: "memory".into(),
@@ -1303,6 +1304,7 @@ mod tests {
                 processors: vec![],
             },
             output: OutputConfig {
+                on_error: None,
                 output_type: "stdout".into(),
                 name: None,
                 codec: None,
@@ -1857,6 +1859,7 @@ mod startup_failure_tests {
             config: None,
         };
         config.output = OutputConfig {
+            on_error: None,
             output_type: "definitely-missing-output".into(),
             name: None,
             codec: None,
@@ -1899,6 +1902,7 @@ mod startup_failure_tests {
             config: None,
         };
         config.output = OutputConfig {
+            on_error: None,
             output_type: "runtime-test-connect-failure-output".into(),
             name: None,
             codec: None,
@@ -2119,6 +2123,7 @@ mod race_tests {
     async fn register_remove_register_never_reuses_an_index() {
         let manager = RuntimeManager::new();
         let config = |id: &str| StreamConfig {
+            dlq: None,
             id: Some(id.to_string()),
             input: InputConfig {
                 input_type: "memory".into(),
@@ -2131,6 +2136,7 @@ mod race_tests {
                 processors: vec![],
             },
             output: OutputConfig {
+                on_error: None,
                 output_type: "stdout".into(),
                 name: None,
                 codec: None,
@@ -2176,6 +2182,7 @@ mod race_tests {
         // Register without starting: the race is at the lock/state level,
         // not the running-task level.
         let config_s = StreamConfig {
+            dlq: None,
             id: Some("s".to_string()),
             input: InputConfig {
                 input_type: "memory".into(),
@@ -2188,6 +2195,7 @@ mod race_tests {
                 processors: vec![],
             },
             output: OutputConfig {
+                on_error: None,
                 output_type: "stdout".into(),
                 name: None,
                 codec: None,
@@ -2262,6 +2270,7 @@ mod coverage_tests {
 
     fn stream_config() -> StreamConfig {
         StreamConfig {
+            dlq: None,
             id: Some("orders".into()),
             input: InputConfig {
                 input_type: "memory".into(),
@@ -2274,6 +2283,7 @@ mod coverage_tests {
                 processors: vec![],
             },
             output: OutputConfig {
+                on_error: None,
                 output_type: "stdout".into(),
                 name: None,
                 codec: None,

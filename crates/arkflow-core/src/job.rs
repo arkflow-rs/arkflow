@@ -421,6 +421,17 @@ fn default_parallelism() -> u32 {
 }
 
 impl JobSpec {
+    /// Whether the operator is the error sink the stream compiler creates
+    /// (internal `__arkflow_error_sink: true` config marker).
+    pub fn is_error_sink_operator(&self, operator_id: &str) -> bool {
+        self.operators
+            .iter()
+            .find(|operator| operator.id == operator_id)
+            .and_then(|operator| operator.config.get("__arkflow_error_sink"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// Enumerate all runtime side edges which must remain local to a task
     /// subtask.  These edges are not ordinary dataflow edges: error routes
     /// and late-event routes are created by the executor while it builds a
@@ -430,14 +441,7 @@ impl JobSpec {
         let mut side_edges = BTreeSet::new();
 
         for edge in &self.edges {
-            let is_error_sink = self
-                .operators
-                .iter()
-                .find(|operator| operator.id == edge.to)
-                .and_then(|operator| operator.config.get("__arkflow_error_sink"))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            if is_error_sink {
+            if self.is_error_sink_operator(&edge.to) {
                 side_edges.insert(SideEdgeSpec {
                     from: edge.from.clone(),
                     to: edge.to.clone(),
@@ -729,14 +733,19 @@ impl JobSpec {
             }
             // Sources have no input port and sinks have no output port; a
             // misdirected edge otherwise surfaces only as a runtime failure
-            // (or a silently dead channel for sink out-edges).
+            // (or a silently dead channel for sink out-edges). The one
+            // exemption is the error sink: routing a failed sink delivery to
+            // the DLQ under an output `on_error` needs an edge that leaves
+            // the sink operator (see the `structured-dlq` spec).
             let kind_of = |id: &str| {
                 self.operators
                     .iter()
                     .find(|operator| operator.id == id)
                     .map(|operator| operator.kind)
             };
-            if kind_of(&edge.from) == Some(OperatorKind::Sink) {
+            if kind_of(&edge.from) == Some(OperatorKind::Sink)
+                && !self.is_error_sink_operator(&edge.to)
+            {
                 return Err(Error::Config(format!(
                     "edge '{}' takes input from sink operator '{}', which has no output port",
                     edge.id, edge.from
@@ -752,6 +761,85 @@ impl JobSpec {
                 return Err(Error::Config(format!(
                     "Job '{}' contains duplicate edges from '{}' to '{}'",
                     self.id, edge.from, edge.to
+                )));
+            }
+        }
+
+        // Error-policy rules (structured-dlq): `dlq` needs an error sink,
+        // `error_column` is a processor-only policy, and every value must be
+        // one of the accepted keywords.
+        let has_error_sink = self
+            .operators
+            .iter()
+            .any(|operator| self.is_error_sink_operator(&operator.id));
+        for operator in &self.operators {
+            let Some(policy) = operator
+                .config
+                .get("__arkflow_on_error")
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            match policy {
+                "fail" | "dlq" | "drop" | "error_column" => {}
+                other => {
+                    return Err(Error::Config(format!(
+                        "operator '{}' sets on_error: '{other}'; accepted values are fail, dlq, \
+                         drop, error_column",
+                        operator.id
+                    )));
+                }
+            }
+            if policy == "error_column" && operator.kind != OperatorKind::Map {
+                return Err(Error::Config(format!(
+                    "operator '{}' sets on_error: error_column; error_column is only valid on \
+                     processors",
+                    operator.id
+                )));
+            }
+            if policy == "dlq" {
+                if !has_error_sink {
+                    return Err(Error::Config(format!(
+                        "operator '{}' sets on_error: dlq but the Job has no error sink; configure \
+                         error_output (streams) or declare an error-sink operator (jobs)",
+                        operator.id
+                    )));
+                }
+                // The dead-letter route leaves the DECLARING operator: an
+                // error edge from a different task would strand this one's
+                // failures at dispatch.
+                let has_own_edge = self
+                    .edges
+                    .iter()
+                    .any(|edge| edge.from == operator.id && self.is_error_sink_operator(&edge.to));
+                if !has_own_edge {
+                    return Err(Error::Config(format!(
+                        "operator '{}' sets on_error: dlq but has no edge to the error-sink \
+                         operator; connect '{}' to the error sink",
+                        operator.id, operator.id
+                    )));
+                }
+            }
+        }
+        for source in &self.sources {
+            let codec_dlq = source.codec.as_ref().and_then(|codec| codec.on_error)
+                == Some(crate::codec::CodecOnError::Dlq);
+            if codec_dlq && !has_error_sink {
+                return Err(Error::Config(format!(
+                    "source '{}' sets on_error: dlq on its codec but the Job has no error sink; \
+                     configure error_output (streams) or declare an error-sink operator (jobs)",
+                    source.operator_id
+                )));
+            }
+            if codec_dlq
+                && !self.edges.iter().any(|edge| {
+                    edge.from == source.operator_id && self.is_error_sink_operator(&edge.to)
+                })
+            {
+                return Err(Error::Config(format!(
+                    "source '{}' sets on_error: dlq on its codec but has no edge to the error-sink \
+                     operator; connect '{}' to the error sink",
+                    source.operator_id, source.operator_id
                 )));
             }
         }
@@ -1818,6 +1906,139 @@ mod tests {
     #[test]
     fn validates_a_stateful_event_time_job() {
         assert!(base_job().validate().is_ok());
+    }
+
+    #[test]
+    fn sink_error_edge_is_accepted() {
+        let mut job = base_job();
+        job.operators.push(OperatorSpec {
+            id: "error-sink".into(),
+            kind: OperatorKind::Sink,
+            stateful: false,
+            key_field: None,
+            config: serde_json::json!({"__arkflow_error_sink": true}),
+        });
+        job.sinks.push(SinkSpec {
+            codec: None,
+            operator_id: "error-sink".into(),
+            output_type: "drop".into(),
+            config: serde_json::json!({}),
+        });
+        job.edges.push(EdgeSpec {
+            id: "edge-sink-error-sink".into(),
+            from: "sink".into(),
+            to: "error-sink".into(),
+            partitioned: false,
+        });
+        job.validate().unwrap();
+        // The sink out-edge is reported as an error side edge for placement.
+        let side = job
+            .side_edges()
+            .into_iter()
+            .find(|edge| edge.from == "sink" && edge.to == "error-sink")
+            .expect("sink out-edge must be a side edge");
+        assert_eq!(side.kind, SideEdgeKind::Error);
+    }
+
+    #[test]
+    fn ordinary_sink_out_edge_is_still_rejected() {
+        let mut job = base_job();
+        job.operators.push(OperatorSpec {
+            id: "aux".into(),
+            kind: OperatorKind::Map,
+            stateful: false,
+            key_field: None,
+            config: serde_json::json!({}),
+        });
+        job.edges.push(EdgeSpec {
+            id: "edge-sink-aux".into(),
+            from: "sink".into(),
+            to: "aux".into(),
+            partitioned: false,
+        });
+        let error = job.validate().unwrap_err().to_string();
+        assert!(error.contains("no output port"), "{error}");
+    }
+
+    #[test]
+    fn dlq_policy_without_an_error_sink_is_rejected() {
+        // Map operator with an internal dlq policy but no error sink at all.
+        let mut job = base_job();
+        job.operators
+            .iter_mut()
+            .find(|operator| operator.id == "aggregate")
+            .unwrap()
+            .config = serde_json::json!({"__arkflow_on_error": "dlq"});
+        let error = job.validate().unwrap_err().to_string();
+        assert!(error.contains("on_error: dlq"), "{error}");
+        assert!(error.contains("error sink"), "{error}");
+    }
+
+    #[test]
+    fn dlq_policy_with_an_error_sink_is_accepted() {
+        let mut job = base_job();
+        job.operators
+            .iter_mut()
+            .find(|operator| operator.id == "aggregate")
+            .unwrap()
+            .config = serde_json::json!({"__arkflow_on_error": "dlq"});
+        job.operators.push(OperatorSpec {
+            id: "error-sink".into(),
+            kind: OperatorKind::Sink,
+            stateful: false,
+            key_field: None,
+            config: serde_json::json!({"__arkflow_error_sink": true}),
+        });
+        job.sinks.push(SinkSpec {
+            codec: None,
+            operator_id: "error-sink".into(),
+            output_type: "drop".into(),
+            config: serde_json::json!({}),
+        });
+        job.edges.push(EdgeSpec {
+            id: "edge-aggregate-error".into(),
+            from: "aggregate".into(),
+            to: "error-sink".into(),
+            partitioned: false,
+        });
+        job.validate().unwrap();
+    }
+
+    #[test]
+    fn source_codec_dlq_policy_requires_an_error_sink() {
+        let mut job = base_job();
+        job.sources[0].codec = Some(crate::codec::CodecConfig {
+            codec_type: "json".into(),
+            name: None,
+            config: None,
+            on_error: Some(crate::codec::CodecOnError::Dlq),
+        });
+        let error = job.validate().unwrap_err().to_string();
+        assert!(error.contains("on_error: dlq"), "{error}");
+    }
+
+    #[test]
+    fn error_column_policy_is_invalid_on_a_sink() {
+        let mut job = base_job();
+        job.operators
+            .iter_mut()
+            .find(|operator| operator.id == "sink")
+            .unwrap()
+            .config = serde_json::json!({"__arkflow_on_error": "error_column"});
+        let error = job.validate().unwrap_err().to_string();
+        assert!(error.contains("error_column"), "{error}");
+    }
+
+    #[test]
+    fn unknown_policy_value_is_rejected() {
+        let mut job = base_job();
+        job.operators
+            .iter_mut()
+            .find(|operator| operator.id == "aggregate")
+            .unwrap()
+            .config = serde_json::json!({"__arkflow_on_error": "explode"});
+        let error = job.validate().unwrap_err().to_string();
+        assert!(error.contains("explode"), "{error}");
     }
 
     #[test]

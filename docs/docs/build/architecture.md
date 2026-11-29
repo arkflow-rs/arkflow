@@ -35,7 +35,7 @@ Input → Buffer → [Processor → Processor → …] → Output
 - **Pipeline** — an ordered list of **processors** applied to each batch, run by
   `thread_num` worker tasks in parallel.
 - **Output** — writes each processed batch to a sink. An optional
-  `error_output` receives batches a processor failed on.
+  `error_output` receives batches a processor failed on (as raw batches, or wrapped in the dead-letter envelope under an [`on_error` policy](/docs/build/dead-letter-queues)).
 - **Durability** — an optional per-stream write-ahead log (WAL) that persists
   messages at the input boundary so they survive crashes (see
   [Delivery semantics](./delivery-semantics.md)).

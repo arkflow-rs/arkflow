@@ -1154,6 +1154,7 @@ type = "stdout"
 
     fn test_stream(id: Option<&str>) -> crate::stream::StreamConfig {
         crate::stream::StreamConfig {
+            dlq: None,
             id: id.map(str::to_string),
             input: crate::input::InputConfig {
                 input_type: "generate".to_string(),
@@ -1166,6 +1167,7 @@ type = "stdout"
                 processors: vec![],
             },
             output: crate::output::OutputConfig {
+                on_error: None,
                 output_type: "stdout".to_string(),
                 name: None,
                 codec: None,

@@ -429,7 +429,7 @@ impl Decoder for SchemaRegistryCodec {
         // consumers bind per-row source metadata (offset, key, timestamp)
         // positionally to the decoded batch, so group-columnar output would
         // corrupt that binding.
-        let (schema, projected) = crate::component::batch_merge::normalize_to_union(&batches)?;
+        let (schema, projected) = arkflow_core::batch_merge::normalize_to_union(&batches)?;
         let mut columns: Vec<datafusion::arrow::array::ArrayRef> =
             Vec::with_capacity(schema.fields().len());
         for field_idx in 0..schema.fields().len() {

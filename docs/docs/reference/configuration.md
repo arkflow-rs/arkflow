@@ -225,6 +225,7 @@ the shape is:
 | `pipeline` | object | yes | — | Processor pipeline. |
 | `output` | object | yes | — | Output component (sink). |
 | `error_output` | object | no | — | Output that receives batches a processor failed on. |
+| `dlq` | object | no | — | [Dead-letter queue settings](/docs/build/dead-letter-queues) (`max_payload_bytes`, `max_consecutive_errors`); requires `error_output`. |
 | `buffer` | object | no | — | Buffer / windowing strategy between input and processors. |
 | `durability` | object | no | — | Per-stream WAL durability (see [Delivery semantics](/docs/build/delivery-semantics)). |
 | `state` | object | no | — | State contract for legacy windows. Declare `durability: ephemeral` for a non-recoverable window, or use a `jobs` entry with checkpoints for durable state. |
@@ -236,6 +237,17 @@ the shape is:
 |-------|------|----------|---------|-------------|
 | `thread_num` | integer | no | CPU core count | Number of processor worker tasks. |
 | `processors` | array&lt;object&gt; | yes | — | Ordered list of processor components. |
+
+### `dlq`
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `max_payload_bytes` | integer | no | `65536` | Maximum byte length of `__dlq_payload` and `__dlq_error_msg` in the dead-letter envelope. |
+| `max_consecutive_errors` | integer | no | *(unset)* | Consecutive disposed records that trip an operator's circuit breaker. Omit to disable. |
+
+`on_error` is an engine-level key on processors (`fail`/`dlq`/`drop`/`error_column`),
+outputs and input codecs (`fail`/`dlq`/`drop`; `skip` is accepted as an alias
+of `drop`). See [Dead Letter Queues](/docs/build/dead-letter-queues).
 
 ## job
 

@@ -2801,7 +2801,7 @@
           },
           "field": {
             "type": "string",
-            "description": "Name of the input UTF-8 column to send."
+            "description": "Name of the input UTF-8 column to send. Required unless 'prompt_template' references at least one column via '{{column_name}}'."
           },
           "target_field": {
             "type": "string",
@@ -2813,7 +2813,7 @@
           },
           "prompt_template": {
             "type": "string",
-            "description": "Optional user-message template; '{{value}}' is replaced with the row text. When omitted the row text is the user message."
+            "description": "Optional user-message template supporting '{{value}}' (resolved to 'field') and '{{column_name}}' placeholders for any column in the batch. Non-string columns are formatted as text and NULLs render as empty string. When omitted, the raw 'field' column text is the user message."
           },
           "temperature": {
             "type": "number",
@@ -2852,12 +2852,14 @@
           "tool_calls_column": {
             "type": "string",
             "description": "When set, appends this column with the response's tool_calls as JSON text (empty string when the response has none). Streamed tool_call deltas are merged by index."
+          },
+          "response_format": {
+            "description": "OpenAI response_format specification passed through verbatim to the request body for structured output."
           }
         },
         "required": [
           "api_base",
-          "model",
-          "field"
+          "model"
         ]
       },
       "config_example": {
@@ -3626,17 +3628,7 @@
       "config_schema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {
-          "on_error": {
-            "type": "string",
-            "enum": [
-              "fail",
-              "skip"
-            ],
-            "default": "fail",
-            "description": "Decode-error policy: `fail` fails the batch (default), `skip` isolates bad messages with a warning and decodes the rest."
-          }
-        }
+        "properties": {}
       }
     },
     {
@@ -3665,15 +3657,6 @@
               "type": "string"
             },
             "description": "Include paths for proto resolution."
-          },
-          "on_error": {
-            "type": "string",
-            "enum": [
-              "fail",
-              "skip"
-            ],
-            "default": "fail",
-            "description": "Decode-error policy: `fail` fails the batch (default), `skip` isolates bad messages with a warning and decodes the rest."
           }
         },
         "required": [

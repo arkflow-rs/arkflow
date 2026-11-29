@@ -155,6 +155,7 @@ fn build_example(
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Output => arkflow_core::output::OutputConfig {
+            on_error: None,
             output_type: name.to_string(),
             name: None,
             codec: None,
@@ -163,6 +164,7 @@ fn build_example(
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Processor => arkflow_core::processor::ProcessorConfig {
+            on_error: None,
             processor_type: name.to_string(),
             name: None,
             config: config.clone(),
@@ -177,6 +179,7 @@ fn build_example(
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Codec => arkflow_core::codec::CodecConfig {
+            on_error: None,
             codec_type: name.to_string(),
             name: None,
             config: config.clone(),
@@ -268,6 +271,7 @@ async fn dead_codec_config_is_rejected_by_builders() {
             input_type: input_type.to_string(),
             name: None,
             codec: Some(arkflow_core::codec::CodecConfig {
+                on_error: None,
                 codec_type: "json".to_string(),
                 name: None,
                 config: None,

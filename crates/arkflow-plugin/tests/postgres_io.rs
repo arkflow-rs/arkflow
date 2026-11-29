@@ -142,6 +142,7 @@ async fn exec(admin: &mut PgConnection, sql: &str) {
 
 fn build_output(output_type: &str, config: serde_json::Value) -> Arc<dyn Output> {
     OutputConfig {
+        on_error: None,
         output_type: output_type.to_string(),
         name: None,
         codec: None,
@@ -601,6 +602,7 @@ async fn sql_output_pg_quotes_hostile_identifiers() {
     // A malformed name is a build error, never a statement.
     for malformed in ["a..b", "\"events", "\"events\"x", "a\0b"] {
         let error = OutputConfig {
+            on_error: None,
             output_type: "sql".to_string(),
             name: None,
             codec: None,
@@ -761,6 +763,7 @@ async fn pgvector_search_processor_returns_nearest_neighbors() {
     }
 
     let processor = ProcessorConfig {
+        on_error: None,
         processor_type: "pgvector_search".to_string(),
         name: None,
         config: Some(serde_json::json!({
@@ -800,6 +803,7 @@ async fn pgvector_search_processor_returns_nearest_neighbors() {
 
     // Payload disabled: the matches carry no payload key at all.
     let no_payload = ProcessorConfig {
+        on_error: None,
         processor_type: "pgvector_search".to_string(),
         name: None,
         config: Some(serde_json::json!({
@@ -829,6 +833,7 @@ async fn pgvector_search_processor_returns_nearest_neighbors() {
 
     // A missing table surfaces the Postgres error, not a panic.
     let failing = ProcessorConfig {
+        on_error: None,
         processor_type: "pgvector_search".to_string(),
         name: None,
         config: Some(serde_json::json!({

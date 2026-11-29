@@ -43,7 +43,7 @@ JSON tooling.
 
 :::note
 Failures (null/empty query vector, SQL errors) fail the batch into
-`error_output`. The processor does not retry. The connection pool is
+`error_output` (see [Dead Letter Queues](/docs/build/dead-letter-queues)). The processor does not retry. The connection pool is
 created lazily, so building the component never touches the network.
 :::
 

@@ -1609,6 +1609,7 @@ impl JobComponentAdapter for RegistryJobAdapter {
         resource: &Resource,
     ) -> Result<Arc<dyn arkflow_core::output::Output>, arkflow_core::Error> {
         OutputConfig {
+            on_error: None,
             output_type: sink.output_type.clone(),
             name: None,
             codec: None,
@@ -1633,12 +1634,28 @@ impl JobComponentAdapter for RegistryJobAdapter {
                     operator.id
                 ))
             })?;
-        ProcessorConfig {
+        let processor = ProcessorConfig {
+            on_error: None,
             processor_type,
             name: None,
             config: Some(operator.config.clone()),
         }
-        .build(resource)
+        .build(resource)?;
+        // Structured-DLQ: hand the processor its policy (the same injection
+        // StreamJobAdapter::build_processor performs). The raw operator
+        // config carries the internal marker directly (agent Jobs come from
+        // the Hub with the compiler's markers intact).
+        if let Some(policy_value) = operator
+            .config
+            .get("__arkflow_on_error")
+            .and_then(serde_json::Value::as_str)
+        {
+            let policy = arkflow_core::processor::ProcessorOnError::parse(Some(policy_value));
+            processor.set_error_policy(policy).map_err(|error| {
+                arkflow_core::Error::Config(format!("operator '{}': {error}", operator.id))
+            })?;
+        }
+        Ok(processor)
     }
 }
 

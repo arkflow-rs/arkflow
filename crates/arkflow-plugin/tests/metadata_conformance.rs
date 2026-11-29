@@ -239,7 +239,9 @@ const CONFIG_TYPES: &[(&str, &str, &str, &str)] = &[
         "TumblingWindowConfig",
     ),
     // codecs
-    ("codec", "json", "codec/json.rs", "JsonCodecConfig"),
+    // (`codec/json` has no config struct: the decode-error policy is the
+    // engine-level `CodecConfig.on_error` (structured-dlq), so the builder
+    // ignores its configuration object — see NO_CONFIG below.)
     (
         "codec",
         "protobuf",
@@ -287,10 +289,17 @@ const BUILDER_REQUIRED: Exemptions = &[(
 ///
 /// They need no [`CONFIG_TYPES`] row. The schema must stay that way: once it
 /// documents a key, the entry is stale and the component needs a row.
-const NO_CONFIG: &[(&str, &str)] = &[(
-    "codec/debezium_json",
-    "the builder ignores its configuration object",
-)];
+const NO_CONFIG: &[(&str, &str)] = &[
+    (
+        "codec/debezium_json",
+        "the builder ignores its configuration object",
+    ),
+    (
+        "codec/json",
+        "the builder ignores its configuration object; the decode-error policy is the \
+         engine-level CodecConfig.on_error (structured-dlq)",
+    ),
+];
 
 // ---------------------------------------------------------------------------
 // Lexical helpers
@@ -3248,6 +3257,7 @@ fn build_component(kind: &str, name: &str, config: serde_json::Value) -> Result<
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Output => arkflow_core::output::OutputConfig {
+            on_error: None,
             output_type: name.to_string(),
             name: None,
             codec: None,
@@ -3256,6 +3266,7 @@ fn build_component(kind: &str, name: &str, config: serde_json::Value) -> Result<
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Processor => arkflow_core::processor::ProcessorConfig {
+            on_error: None,
             processor_type: name.to_string(),
             name: None,
             config: config.clone(),
@@ -3270,6 +3281,7 @@ fn build_component(kind: &str, name: &str, config: serde_json::Value) -> Result<
         .build(&resource)
         .map(|_| ()),
         ComponentKind::Codec => arkflow_core::codec::CodecConfig {
+            on_error: None,
             codec_type: name.to_string(),
             name: None,
             config,

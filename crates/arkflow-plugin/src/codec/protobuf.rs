@@ -34,18 +34,8 @@ use async_trait::async_trait;
 use prost_reflect::MessageDescriptor;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tracing::warn;
 
 /// Per-message decode-error policy: `fail` (default) fails the whole batch,
-/// `skip` isolates bad messages and decodes the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum OnError {
-    #[default]
-    Fail,
-    Skip,
-}
-
 /// Protobuf codec configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProtobufCodecConfig {
@@ -55,9 +45,6 @@ struct ProtobufCodecConfig {
     proto_includes: Option<Vec<String>>,
     /// Protobuf message type name
     message_type: String,
-    /// Decode-error policy (see [`OnError`]).
-    #[serde(default)]
-    on_error: OnError,
 }
 
 impl ProtobufConfig for ProtobufCodecConfig {
@@ -73,7 +60,6 @@ impl ProtobufConfig for ProtobufCodecConfig {
 /// Protobuf Codec
 struct ProtobufCodec {
     descriptor: MessageDescriptor,
-    on_error: OnError,
 }
 
 impl ProtobufCodec {
@@ -97,7 +83,6 @@ impl ProtobufCodec {
 
         Ok(Self {
             descriptor: message_descriptor,
-            on_error: config.on_error,
         })
     }
 }
@@ -117,43 +102,13 @@ impl Decoder for ProtobufCodec {
         // tees the per-column plans, later messages append by field number,
         // and finish() emits one multi-row batch — no per-message schema
         // construction and no union-merge pass.
+        // Decode-error policy lives at the engine level (`on_error` on
+        // `CodecConfig`, structured-dlq); the plugin only implements the
+        // plain fail path.
         let mut converter = ProtobufBatchConverter::new(self.descriptor.clone());
-        let mut good = 0usize;
-        let mut skipped = 0usize;
-
-        for (idx, data) in b.iter().enumerate() {
-            match converter.push(data) {
-                Ok(()) => good += 1,
-                Err(e) if self.on_error == OnError::Skip => {
-                    warn!(
-                        "protobuf codec: skipping message #{} ({} bytes): {}",
-                        idx,
-                        data.len(),
-                        e
-                    );
-                    skipped += 1;
-                }
-                Err(e) => return Err(e),
-            }
+        for data in b.iter() {
+            converter.push(data)?;
         }
-
-        if skipped > 0 {
-            warn!(
-                "protobuf codec: skipped {} of {} messages in the batch",
-                skipped,
-                good + skipped
-            );
-        }
-        if good == 0 {
-            if skipped > 0 {
-                return Err(Error::Process(format!(
-                    "protobuf codec: all {} messages in the batch failed to decode",
-                    skipped
-                )));
-            }
-            return Ok(MessageBatch::new_arrow(converter.finish()?));
-        }
-
         Ok(MessageBatch::new_arrow(converter.finish()?))
     }
 }
@@ -190,7 +145,6 @@ pub(crate) fn init() -> Result<(), Error> {
                 "message_type": {"type": "string", "description": "Fully-qualified Protobuf message type name."},
                 "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files."},
                 "proto_includes": {"type": "array", "items": {"type": "string"}, "description": "Include paths for proto resolution."},
-                "on_error": {"type": "string", "enum": ["fail", "skip"], "default": "fail", "description": "Decode-error policy: `fail` fails the batch (default), `skip` isolates bad messages with a warning and decodes the rest."}
             },
             "required": ["message_type", "proto_inputs"]
         }),
@@ -270,7 +224,6 @@ mod tests {
             proto_inputs: vec!["test.proto".to_string()],
             proto_includes: Some(vec!["/include".to_string()]),
             message_type: "TestMessage".to_string(),
-            on_error: OnError::default(),
         };
 
         assert_eq!(config.proto_inputs(), &vec!["test.proto".to_string()]);
@@ -349,81 +302,6 @@ message TestMessage {
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded.column(0).data_type(), &DataType::Int64);
 
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_codec_skip_isolates_bad_messages() -> Result<(), Error> {
-        let (_x, proto_dir) = create_test_proto_file()?;
-        let config = serde_json::json!({
-            "proto_inputs": [proto_dir.to_string_lossy()],
-            "message_type": "test.TestMessage",
-            "on_error": "skip",
-        });
-        let codec = ProtobufCodecBuilder.build(None, &Some(config), &create_test_resource())?;
-
-        let make_row = |t: i64| -> Result<MessageBatch, Error> {
-            let schema = Arc::new(Schema::new(vec![Field::new(
-                "timestamp",
-                DataType::Int64,
-                false,
-            )]));
-            let rb = RecordBatch::try_new(schema, vec![Arc::new(Int64Array::from(vec![t]))])
-                .map_err(|e| Error::Process(e.to_string()))?;
-            Ok(MessageBatch::new_arrow(rb))
-        };
-        let good1 = codec
-            .encode(make_row(1)?)
-            .await?
-            .into_iter()
-            .next()
-            .unwrap();
-        let good2 = codec
-            .encode(make_row(2)?)
-            .await?
-            .into_iter()
-            .next()
-            .unwrap();
-
-        let decoded = codec
-            .decode(vec![good1, b"garbage".to_vec(), good2])
-            .await?;
-        assert_eq!(decoded.len(), 2, "bad middle message must be skipped");
-        // The surviving rows must be exactly the good messages, in order:
-        // the converter accumulates pushes in input order, so the dropped
-        // message leaves no hole and no reordering.
-        let timestamps = decoded
-            .record_batch()
-            .column_by_name("timestamp")
-            .and_then(|column| column.as_any().downcast_ref::<Int64Array>());
-        assert_eq!(
-            timestamps.map(|values| values.values().to_vec()),
-            Some(vec![1i64, 2]),
-            "surviving rows must be the good messages in order"
-        );
-
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_codec_skip_all_bad_errors() -> Result<(), Error> {
-        let (_x, proto_dir) = create_test_proto_file()?;
-        let config = serde_json::json!({
-            "proto_inputs": [proto_dir.to_string_lossy()],
-            "message_type": "test.TestMessage",
-            "on_error": "skip",
-        });
-        let codec = ProtobufCodecBuilder.build(None, &Some(config), &create_test_resource())?;
-        let result = codec
-            .decode(vec![b"garbage".to_vec(), b"more garbage".to_vec()])
-            .await;
-        let error = result.expect_err("all-bad batch must error").to_string();
-        // The skip count is part of the observable outcome: the all-bad
-        // error names how many messages were skipped.
-        assert!(
-            error.contains("all 2 messages"),
-            "skip count must surface in the error: {error}"
-        );
         Ok(())
     }
 

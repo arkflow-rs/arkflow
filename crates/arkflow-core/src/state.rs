@@ -1515,7 +1515,11 @@ mod tests {
             .unwrap();
         // Let it expire without a TTL-aware reader touching it, then run a
         // state-journal compensation (`restore_entry` with the entry it
-        // replaced).
+        // replaced). The replacement entry is EXPIRED (epoch + 1ms, same as
+        // the initial row) so the next write always purges it regardless of
+        // machine speed — a `base + 1` expiry raced the test's own runtime:
+        // on fast machines the follow-up write landed inside the 1ms window
+        // and the unexpired row blew the budget.
         backend
             .restore_entry(
                 "orders",
@@ -1524,7 +1528,7 @@ mod tests {
                     namespace: "orders".into(),
                     key: b"a".to_vec(),
                     value: vec![b'x'; 900],
-                    expires_at_ms: Some(base + 1),
+                    expires_at_ms: Some(1),
                 }),
             )
             .unwrap();

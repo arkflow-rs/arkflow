@@ -9,6 +9,7 @@
 
 pub mod barrier;
 pub mod commit;
+pub mod dlq;
 pub mod envelope;
 pub mod event_time_gate;
 pub mod graph;
@@ -39,7 +40,14 @@ pub use stream_adapter::StreamJobAdapter;
 #[cfg(test)]
 pub(crate) use barrier::BarrierCoordinator;
 #[cfg(test)]
+pub(crate) use dlq::override_dlq_retry_sleep_for_tests as dlq_override_sleep_for_tests;
+#[cfg(test)]
 pub(crate) use graph::ExecutionGraph;
 pub(crate) use job_runner_adapter::run_job_with_metrics_started;
+#[cfg(test)]
+pub(crate) use stream_adapter::{
+    strip_processor_config_for_test as stream_adapter_strip_test_hook,
+    strip_sink_payload_for_test as stream_adapter_strip_payload_test_hook,
+};
 #[cfg(test)]
 pub(crate) use task::run_graph;

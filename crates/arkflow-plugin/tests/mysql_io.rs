@@ -138,6 +138,7 @@ async fn count(admin: &mut MySqlConnection, table: &str) -> i64 {
 
 fn build_output(config: serde_json::Value) -> Arc<dyn Output> {
     OutputConfig {
+        on_error: None,
         output_type: "sql".to_string(),
         name: None,
         codec: None,
@@ -285,6 +286,7 @@ async fn sql_output_mysql_quotes_hostile_identifiers() {
     // A malformed name is a build error, never a statement.
     for malformed in ["a..b", "`events", "`events`x", "a\0b"] {
         let error = OutputConfig {
+            on_error: None,
             output_type: "sql".to_string(),
             name: None,
             codec: None,

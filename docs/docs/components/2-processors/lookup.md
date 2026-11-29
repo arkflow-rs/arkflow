@@ -36,7 +36,7 @@ Resolution goes through a bounded in-process cache: a key resolved within its TT
 
 - **Cache hit** — a record resolved within `ttl_ms` (or a miss within `negative_ttl_ms`) is served from the cache without a backend request.
 - **HTTP 404** — resolves the key to no record: a miss that participates in negative caching.
-- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured). With `on_backend_error: null`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
+- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)). With `on_backend_error: null`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
 - **Missing key** — by default the row is kept with null lookup columns; `on_missing: discard` drops it (a processing decision, not a failure — acknowledgement is unaffected).
 
 The cached value is the extracted column fragment, not the raw response, so a wide dimension record only costs the fields you map.
