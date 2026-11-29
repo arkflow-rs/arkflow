@@ -12,7 +12,8 @@ The JSON codec converts between line-delimited JSON byte payloads and columnar A
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | Fixed value `"json"` |
-| on_error | string | no | `fail` | Decode-error policy: `fail` (default) fails the whole batch on the first bad message; `skip` isolates bad messages — each is dropped with a warning and the rest of the batch still decodes |
+
+The decode-error policy is the engine-level `on_error` key on `codec` (`fail`/`dlq`/`drop`; `skip` is accepted as an alias of `drop`) — see [Dead Letter Queues](/docs/build/dead-letter-queues).
 
 > The configuration object can be omitted (i.e. `codec: { type: json }`).
 

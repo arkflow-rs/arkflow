@@ -360,6 +360,7 @@ dependencies = [
 name = "arkflow-core"
 version = "0.6.0"
 dependencies = [
+ "arrow-json",
  "async-trait",
  "bytes",
  "clap",

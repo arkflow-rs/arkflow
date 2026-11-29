@@ -111,16 +111,70 @@ pub trait Processor: Send + Sync {
 
     /// Turn off the processor
     async fn close(&self) -> Result<(), Error>;
+
+    /// Learn the operator's error policy after build (structured-dlq). The
+    /// adapter invokes this once after build, before the processor is
+    /// shared, so implementations MUST use interior mutability (for example
+    /// an atomic) rather than expecting `&mut`. The default accepts
+    /// `Fail`/`Dlq`/`Drop` as a no-op — the kernel applies those policies
+    /// itself — and rejects `ErrorColumn`, which only processors
+    /// implementing the row-error protocol can support.
+    fn set_error_policy(&self, policy: ProcessorOnError) -> Result<(), Error> {
+        match policy {
+            ProcessorOnError::ErrorColumn => Err(Error::Config(
+                "this processor does not implement the row-error protocol; on_error: \
+                 error_column is not supported"
+                    .into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl ProcessorOnError {
+    /// Parse the compiled `__arkflow_on_error` string.
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("dlq") => Self::Dlq,
+            Some("drop") => Self::Drop,
+            Some("error_column") => Self::ErrorColumn,
+            _ => Self::Fail,
+        }
+    }
+}
+
+/// Processor-level error policy.
+///
+/// `None` (omitted) keeps the legacy behavior: route the failed batch to
+/// `error_output` when one is configured, otherwise fail the operator.
+/// An explicit [`ProcessorOnError::Fail`] never routes to `error_output`.
+/// See the `structured-dlq` spec.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessorOnError {
+    /// Fail the operator; never route to `error_output`.
+    #[default]
+    Fail,
+    /// Route failed records to `error_output` as dead-letter envelope rows.
+    Dlq,
+    /// Discard failed records (with a warning) and continue.
+    Drop,
+    /// Pass failed rows downstream with the error text in an `__error` column.
+    /// Only valid on processors that implement the row-error protocol.
+    ErrorColumn,
 }
 
 /// Processor configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProcessorConfig {
     #[serde(rename = "type")]
     pub processor_type: String,
     pub name: Option<String>,
     #[serde(flatten)]
     pub config: Option<serde_json::Value>,
+    /// Error policy. `None` (omitted) keeps the legacy routing behavior.
+    #[serde(default)]
+    pub on_error: Option<ProcessorOnError>,
 }
 
 impl ProcessorConfig {
@@ -171,4 +225,38 @@ pub fn registered_names() -> Vec<String> {
     let mut names: Vec<String> = PROCESSOR_BUILDERS.read().unwrap().keys().cloned().collect();
     names.sort();
     names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_error_lands_in_the_typed_field_not_in_flattened_config() {
+        let config: ProcessorConfig = serde_json::from_value(serde_json::json!({
+            "type": "sql", "on_error": "dlq", "query": "SELECT 1"
+        }))
+        .unwrap();
+        assert_eq!(config.on_error, Some(ProcessorOnError::Dlq));
+        assert_eq!(
+            config.config,
+            Some(serde_json::json!({"query": "SELECT 1"}))
+        );
+    }
+
+    #[test]
+    fn omitted_on_error_is_none() {
+        let config: ProcessorConfig =
+            serde_json::from_value(serde_json::json!({"type": "sql"})).unwrap();
+        assert_eq!(config.on_error, None);
+    }
+
+    #[test]
+    fn unknown_on_error_value_names_the_value() {
+        let error = serde_json::from_value::<ProcessorConfig>(serde_json::json!(
+            {"type": "sql", "on_error": "explode"}
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("explode"), "{error}");
+    }
 }

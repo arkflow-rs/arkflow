@@ -32,13 +32,19 @@ It pairs naturally with [SQL](/docs/components/processors/sql) (prepare the prom
 | tool_calls_column | string | no | — | When set, appends this column with the response's tool calls as JSON text (empty string when there are none). Streamed tool-call deltas are merged by index. |
 
 :::note
-Each row is one request (the chat protocol has no batch form). The first
-deterministic row failure (4xx, parse errors — or retries exhausted)
-short-circuits the batch — in-flight requests are dropped
-rather than awaited — and the batch flows to `error_output` as a whole.
-Transient failures retry per `retry_count` (default 3; `retry_count: 0`
-disables retrying); size `concurrency` and upstream batches to stay
-within rate limits. Requests to loopback endpoints always bypass the system proxy.
+Each row is one request (the chat protocol has no batch form). Without an
+`on_error` policy (or with `fail`), the first deterministic row failure (4xx,
+parse errors — or retries exhausted) short-circuits the batch — in-flight
+requests are dropped rather than awaited — and the batch flows to
+`error_output` as a whole. Under [`on_error: dlq`/`drop`/`error_column`](/docs/build/dead-letter-queues)
+the processor implements the row-error protocol: every row is attempted and
+failing rows are marked with their reason (`__arkflow_row_error`) instead of
+failing the batch — the kernel routes or annotates them per the policy.
+Configuration-level failures (the `field` column missing or not UTF-8) fail
+the batch under every policy. Transient failures retry per `retry_count`
+(default 3; `retry_count: 0` disables retrying); size `concurrency` and
+upstream batches to stay within rate limits. Requests to loopback endpoints
+always bypass the system proxy.
 :::
 
 Transient HTTP failures (429, 5xx, connection errors) are retried with

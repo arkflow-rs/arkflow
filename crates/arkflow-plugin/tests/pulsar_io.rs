@@ -277,6 +277,7 @@ async fn wait_for_broker() {
 async fn build_output(topic_expr: serde_json::Value) -> Arc<dyn Output> {
     ensure_init();
     let out = OutputConfig {
+        on_error: None,
         output_type: "pulsar".into(),
         name: None,
         codec: None,
@@ -418,6 +419,7 @@ async fn output_value_field_selects_payload_column() {
     let topic = unique("vf-out");
     ensure_init();
     let out = OutputConfig {
+        on_error: None,
         output_type: "pulsar".into(),
         name: None,
         codec: None,

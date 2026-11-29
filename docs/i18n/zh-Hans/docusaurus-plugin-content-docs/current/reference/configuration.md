@@ -170,6 +170,7 @@ streams: []
 | `pipeline` | object | 是 | — | 处理器管道。 |
 | `output` | object | 是 | — | 输出组件(sink)。 |
 | `error_output` | object | 否 | — | 接收处理器处理失败批次的输出。 |
+| `dlq` | object | 否 | — | [死信队列设置](/zh-Hans/docs/build/dead-letter-queues)（`max_payload_bytes`、`max_consecutive_errors`）；需要 `error_output`。 |
 | `buffer` | object | 否 | — | 输入与处理器之间的缓冲 / 窗口策略。 |
 | `durability` | object | 否 | — | 流级 WAL 持久化(参见[投递语义](/zh-Hans/docs/build/delivery-semantics))。 |
 | `state` | object | 否 | — | 旧式窗口的状态契约。不可恢复的窗口请声明 `durability: ephemeral`;需要持久状态则使用带检查点(checkpoint)的 `jobs` 条目。 |
@@ -181,6 +182,15 @@ streams: []
 |-------|------|----------|---------|-------------|
 | `thread_num` | integer | 否 | CPU 核数 | 处理器工作任务数量。 |
 | `processors` | array&lt;object&gt; | 是 | — | 处理器组件的有序列表。 |
+
+### `dlq`
+
+| 字段 | 类型 | 必填 | 默认值 | 描述 |
+|-------|------|----------|---------|-------------|
+| `max_payload_bytes` | integer | 否 | `65536` | 死信信封中 `__dlq_payload` 与 `__dlq_error_msg` 的最大字节长度。 |
+| `max_consecutive_errors` | integer | 否 | *（不设置）* | 触发算子熔断器的连续处置记录数。省略即关闭熔断。 |
+
+`on_error` 是处理器（`fail`/`dlq`/`drop`/`error_column`）、输出与输入 codec（`fail`/`dlq`/`drop`；接受 `skip` 作为 `drop` 的别名）上的引擎级键。见[死信队列](/zh-Hans/docs/build/dead-letter-queues)。
 
 ## job
 

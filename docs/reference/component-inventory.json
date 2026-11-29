@@ -3626,17 +3626,7 @@
       "config_schema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {
-          "on_error": {
-            "type": "string",
-            "enum": [
-              "fail",
-              "skip"
-            ],
-            "default": "fail",
-            "description": "Decode-error policy: `fail` fails the batch (default), `skip` isolates bad messages with a warning and decodes the rest."
-          }
-        }
+        "properties": {}
       }
     },
     {
@@ -3665,15 +3655,6 @@
               "type": "string"
             },
             "description": "Include paths for proto resolution."
-          },
-          "on_error": {
-            "type": "string",
-            "enum": [
-              "fail",
-              "skip"
-            ],
-            "default": "fail",
-            "description": "Decode-error policy: `fail` fails the batch (default), `skip` isolates bad messages with a warning and decodes the rest."
           }
         },
         "required": [

@@ -40,7 +40,7 @@ into any downstream JSON tooling.
 
 :::note
 Failures after retries are exhausted (non-2xx, missing result array,
-null/empty query vector) fail the batch into `error_output`. Transient
+null/empty query vector) fail the batch into `error_output` (see [Dead Letter Queues](/docs/build/dead-letter-queues)). Transient
 failures retry per `retry_count` (default 3; `retry_count: 0` disables
 retrying); size `concurrency` to stay within rate limits. Requests to loopback endpoints
 always bypass the system proxy.

@@ -84,6 +84,11 @@ set per stream — start with [delivery semantics](./delivery-semantics.md).
 never blocks the stream: it is routed to this side sink and processing
 continues — the difference between a resilient pipeline and a 3 a.m. incident.
 
+The routed batch arrives in its original schema. With an explicit
+[`on_error` policy](./dead-letter-queues) the failed records are wrapped into
+one dead-letter envelope instead, per failed record, with the operator, error
+kind, reason and payload.
+
 ## Durability
 
 Add stream-level durability to make the stream crash-safe:

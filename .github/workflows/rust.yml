@@ -34,7 +34,7 @@ env:
 jobs:
   fmt:
     name: Rustfmt (check)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
 
   clippy:
     name: Clippy (deny warnings)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
   # the default build.
   feature-matrix:
     name: Feature Matrix (${{ matrix.features }})
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     strategy:
       fail-fast: false
       matrix:
@@ -135,14 +135,19 @@ jobs:
       - name: Set PROTOC Environment Variable
         run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
 
-      - name: Check and lint (libs + bins)
+      - name: Lint (libs + bins)
+        # clippy subsumes cargo check's semantics, so there is no separate
+        # check pass here.
         run: |
           for pkg in arkflow-plugin arkflow-server arkflow; do
-            cargo check --locked -p "$pkg" --no-default-features --features "${{ matrix.features }}"
             cargo clippy --locked -p "$pkg" --no-default-features --features "${{ matrix.features }}" -- -D warnings
           done
 
+      # Behavioral coverage for the reduced-feature build lives on the
+      # connectors-kafka entry (the feature superset); running the suite on
+      # both matrix entries would duplicate it.
       - name: Core engine tests
+        if: contains(matrix.features, 'connectors-kafka')
         run: cargo test --locked -p arkflow-core
 
       # Structural guard for the minimal build: none of the gated dependency
@@ -162,7 +167,7 @@ jobs:
 
   build-and-test:
     name: Build and Test (fast)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # Keep PR builds fast by default (debug). Add a separate release job for pushes/tags if needed.
     strategy:
       matrix:
@@ -200,6 +205,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y mold clang
+
+      # Link the dozens of integration-test binaries with mold instead of the
+      # single-threaded GNU ld. Note: changing RUSTFLAGS invalidates every
+      # cargo fingerprint, so the first run after this change is a full cold
+      # rebuild (rust-cache keys on it from then on).
+      - name: Configure mold
+        run: |
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> $GITHUB_ENV
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> $GITHUB_ENV
 
       - name: Set PROTOC Environment Variable
         run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV

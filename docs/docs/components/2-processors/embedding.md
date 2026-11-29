@@ -36,7 +36,7 @@ capped exponential backoff (`retry_count`, default 3); authentication and
 other 4xx rejections fail immediately, and parse/validation failures are
 not retried.
 
-A failed API call after retries are exhausted (non-2xx), an inconsistent response (vector count or dimension mismatch, null input text) surfaces as a processing error, so the batch flows to the stream's `error_output` when configured. Set `retry_count: 0` when you need single-attempt behavior without API-spend multiplication.
+A failed API call after retries are exhausted (non-2xx), an inconsistent response (vector count or dimension mismatch, null input text) surfaces as a processing error, so the batch flows to the stream's `error_output` when configured (see [Dead Letter Queues](/docs/build/dead-letter-queues)). Set `retry_count: 0` when you need single-attempt behavior without API-spend multiplication.
 
 ## Example
 

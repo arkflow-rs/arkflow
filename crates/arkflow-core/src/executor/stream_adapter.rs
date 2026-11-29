@@ -708,6 +708,7 @@ impl JobComponentAdapter for StreamJobAdapter {
     fn build_output(&self, sink: &SinkSpec, resource: &Resource) -> Result<Arc<dyn Output>, Error> {
         let payload = sink.config.clone();
         OutputConfig {
+            on_error: None,
             output_type: sink.output_type.clone(),
             name: decode_name(&payload),
             codec: sink.codec.clone().or(decode_codec(&payload)?),
@@ -729,17 +730,28 @@ impl JobComponentAdapter for StreamJobAdapter {
             .ok_or_else(|| {
                 Error::Config(format!("operator '{}' requires config.type", operator.id))
             })?;
-        let mut config = operator.config.clone();
-        if let Some(object) = config.as_object_mut() {
-            object.remove("type");
-            object.remove("name");
-        }
-        ProcessorConfig {
+        let config = strip_processor_config(operator.config.clone());
+        let processor = ProcessorConfig {
+            on_error: None,
             processor_type,
             name: decode_name(&operator.config),
             config: Some(config),
         }
-        .build(resource)
+        .build(resource)?;
+        // Structured-DLQ: hand the processor its policy. `set_error_policy`
+        // rejects `ErrorColumn` for processors without the row-error
+        // protocol, surfacing the misconfiguration at build time.
+        if let Some(policy_value) = operator
+            .config
+            .get("__arkflow_on_error")
+            .and_then(serde_json::Value::as_str)
+        {
+            let policy = crate::processor::ProcessorOnError::parse(Some(policy_value));
+            processor
+                .set_error_policy(policy)
+                .map_err(|error| Error::Config(format!("operator '{}': {error}", operator.id)))?;
+        }
+        Ok(processor)
     }
 }
 
@@ -747,6 +759,8 @@ fn strip_payload_keys(mut payload: serde_json::Value) -> Option<serde_json::Valu
     if let Some(object) = payload.as_object_mut() {
         object.remove(CODEC_PAYLOAD_KEY);
         object.remove("name");
+        // Internal structured-DLQ markers (see the stream compiler).
+        object.remove("__arkflow_on_error");
     }
     // Plugins require a present (non-null) config object; hand them `{}` when
     // nothing user-facing remains after stripping compiler metadata.
@@ -754,6 +768,32 @@ fn strip_payload_keys(mut payload: serde_json::Value) -> Option<serde_json::Valu
         serde_json::Value::Null => serde_json::json!({}),
         value => value,
     })
+}
+
+/// Strip the processor-operator metadata the plugin builder must never see.
+/// Shared by `build_processor` and the compiler tests that pin the
+/// plugin-facing payload.
+fn strip_processor_config(mut config: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = config.as_object_mut() {
+        object.remove("type");
+        object.remove("name");
+        // Internal structured-DLQ marker: the graph builder owns the
+        // policy; plugin builders must never see it.
+        object.remove("__arkflow_on_error");
+    }
+    config
+}
+
+/// Compiler-test hooks: exercise the same stripping the real builder path
+/// performs, so the stream compiler tests can pin what builders receive.
+#[cfg(test)]
+pub(crate) fn strip_processor_config_for_test(config: &serde_json::Value) -> serde_json::Value {
+    strip_processor_config(config.clone())
+}
+
+#[cfg(test)]
+pub(crate) fn strip_sink_payload_for_test(payload: &serde_json::Value) -> serde_json::Value {
+    strip_payload_keys(payload.clone()).expect("payload stripping never returns None")
 }
 
 #[cfg(test)]
@@ -1111,6 +1151,69 @@ mod tests {
             &string_partition_batch(),
             &[position]
         ));
+    }
+
+    /// Structured-DLQ (task 2.7): a decoded batch carrying codec marker
+    /// rows is persisted by the WAL with its marker columns intact, and the
+    /// replayed delivery is byte-identical — so the source-loop split routes
+    /// the same rows to the DLQ after a recovery.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wal_replay_preserves_codec_marker_rows_for_the_dlq_split() {
+        use datafusion::arrow::array::{BinaryArray, Int64Array, StringArray};
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+
+        let directory = tempfile::tempdir().unwrap();
+        let config = WalConfig::local(
+            true,
+            directory.path().to_string_lossy().to_string(),
+            crate::wal::SyncPolicy::PerEntry,
+        );
+        let wal = Wal::open(&config).unwrap();
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("v", DataType::Int64, true),
+            Field::new(crate::codec::ROW_PAYLOAD_COLUMN, DataType::Binary, true),
+            Field::new(crate::codec::ROW_ERROR_COLUMN, DataType::Utf8, true),
+        ]));
+        let marked = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![Some(1), Some(2), None])),
+                Arc::new(BinaryArray::from_iter([
+                    None::<&[u8]>,
+                    None,
+                    Some(b"{bad".as_slice()),
+                ])),
+                Arc::new(StringArray::from(vec![
+                    None,
+                    None,
+                    Some("malformed json at message #2"),
+                ])),
+            ],
+        )
+        .unwrap();
+        wal.append(&Arc::new(crate::MessageBatch::new_arrow(marked.clone())))
+            .await
+            .unwrap();
+
+        let input = WalInput::new(Arc::new(EmptyInput), wal.clone());
+        let (batch, ack) = input.read().await.expect("replayed delivery");
+        let record = batch.record_batch();
+        assert_eq!(record.num_rows(), 3, "row count survives the round trip");
+        let payload = record
+            .column_by_name(crate::codec::ROW_PAYLOAD_COLUMN)
+            .and_then(|column| column.as_any().downcast_ref::<BinaryArray>())
+            .expect("marker payload column survives");
+        assert_eq!(payload.value(2), b"{bad");
+        let reasons = record
+            .column_by_name(crate::codec::ROW_ERROR_COLUMN)
+            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+            .expect("marker reason column survives");
+        assert!(reasons.value(2).contains("malformed json"));
+        // Settle the replayed delivery, then the WAL-backed input ends.
+        ack.ack().await.unwrap();
+        assert!(matches!(input.read().await, Err(Error::EOF)));
+        input.close().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

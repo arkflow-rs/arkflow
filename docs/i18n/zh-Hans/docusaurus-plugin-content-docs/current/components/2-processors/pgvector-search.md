@@ -42,7 +42,7 @@ jsonb 对象)——该 JSON 文本可直接喂给 [LLM 处理器](/zh-Hans/docs/
 
 :::note
 失败情形(查询向量为 null/空、SQL 错误)会使整个批次(Batch)失败并进入
-`error_output`。该处理器不会重试。连接池为惰性创建,因此构建组件时完全不会触碰网络。
+`error_output`(见[死信队列](/zh-Hans/docs/build/dead-letter-queues))。该处理器不会重试。连接池为惰性创建,因此构建组件时完全不会触碰网络。
 :::
 
 ## 示例

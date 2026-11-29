@@ -628,6 +628,24 @@ pub fn build_config_schema() -> serde_json::Value {
                 "input": {"$ref": "#/$defs/input"},
                 "output": {"$ref": "#/$defs/output"},
                 "error_output": {"$ref": "#/$defs/output"},
+                "dlq": {
+                    "type": "object",
+                    "description": "Dead-letter queue settings; requires error_output (see the structured-dlq documentation).",
+                    "additionalProperties": false,
+                    "properties": {
+                        "max_payload_bytes": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 65536,
+                            "description": "Maximum byte length of __dlq_payload and __dlq_error_msg in the dead-letter envelope."
+                        },
+                        "max_consecutive_errors": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Consecutive disposed records that trip an operator's circuit breaker. Omit to disable the breaker."
+                        }
+                    }
+                },
                 "pipeline": {
                     "type": "object",
                     "additionalProperties": false,
@@ -976,6 +994,20 @@ fn variant_schemas(kind: ComponentKind) -> serde_json::Value {
             if m.codec_supported {
                 properties.insert("codec".to_string(), codec_schema());
             }
+            // Engine-level error policy (structured-dlq): the kernel reads
+            // it; plugin builders never see it.
+            match kind {
+                ComponentKind::Processor => {
+                    properties.insert("on_error".to_string(), processor_on_error_schema());
+                }
+                ComponentKind::Output => {
+                    properties.insert("on_error".to_string(), output_on_error_schema());
+                }
+                ComponentKind::Codec => {
+                    properties.insert("on_error".to_string(), codec_on_error_schema());
+                }
+                _ => {}
+            }
             // The component-specific config keys are flattened into the
             // top-level object, so we splice them in via a pattern of
             // additionalProperties alongside an optional embedded schema.
@@ -1021,6 +1053,36 @@ fn variant_schemas(kind: ComponentKind) -> serde_json::Value {
     serde_json::Value::Array(variants)
 }
 
+/// Engine-level error policy schema for processors (structured-dlq). The
+/// value is omitted-meaning-legacy, so no default is advertised.
+fn processor_on_error_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "string",
+        "enum": ["fail", "dlq", "drop", "error_column"],
+        "description": "Error policy. Omit for the legacy behavior (route the failed batch to error_output when one is configured, otherwise fail). `fail` forces failure even with an error_output; `dlq` routes failed records to error_output; `drop` discards them; `error_column` passes failed rows downstream with an `__error` column (row-error protocol processors only)."
+    })
+}
+
+/// Engine-level error policy schema for outputs (structured-dlq).
+fn output_on_error_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "string",
+        "enum": ["fail", "dlq", "drop"],
+        "default": "fail",
+        "description": "Error policy: `fail` (default) keeps every write error fatal; `dlq` routes failed deliveries to error_output after the connector's own retries; `drop` discards them. Outage-class errors (lost connection, authentication, sink-write timeout) stay fatal under every policy."
+    })
+}
+
+/// Engine-level decode-error policy schema for input codecs (structured-dlq).
+fn codec_on_error_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "string",
+        "enum": ["fail", "dlq", "drop"],
+        "default": "fail",
+        "description": "Decode-error policy: `fail` (default) fails the batch on the first bad message; `dlq` carries bad messages as marker rows the kernel routes to error_output; `drop` discards bad messages and decodes the rest. The legacy value `skip` is accepted as an alias of `drop`. Applies to input decoding only."
+    })
+}
+
 fn codec_schema() -> serde_json::Value {
     let variants: Vec<serde_json::Value> = list_components_by_kind(ComponentKind::Codec)
         .into_iter()
@@ -1033,6 +1095,9 @@ fn codec_schema() -> serde_json::Value {
                 "type".to_string(),
                 serde_json::json!({"type": "string", "const": m.name}),
             );
+            // Engine-level decode-error policy (structured-dlq): resolved by
+            // the engine for every codec, before the plugin builder runs.
+            properties.insert("on_error".to_string(), codec_on_error_schema());
             if let Some(inner) = m
                 .config_schema
                 .get("properties")
@@ -1164,6 +1229,57 @@ mod tests {
             .find(|(_, m)| m.name == name)
             .expect("registered component should appear in list");
         assert_eq!(found.0, ComponentKind::Buffer);
+    }
+
+    #[test]
+    fn config_schema_documents_engine_error_policies() {
+        let _guard = REGISTER_LOCK.lock().unwrap();
+        // Register one component per kind so the unions expose their oneOf
+        // lists even in an otherwise empty registry.
+        let suffix = std::process::id();
+        let proc_name = format!("dlq_test_proc_{suffix}");
+        let out_name = format!("dlq_test_out_{suffix}");
+        let codec_name = format!("dlq_test_codec_{suffix}");
+        register_processor_metadata(ComponentMetadata::unit(&proc_name, "Schema test.")).unwrap();
+        register_output_metadata(ComponentMetadata::unit(&out_name, "Schema test.")).unwrap();
+        register_codec_metadata(ComponentMetadata::unit(&codec_name, "Schema test.")).unwrap();
+        let schema = build_config_schema();
+
+        // The stream object carries the dlq settings block.
+        let dlq = schema
+            .pointer("/$defs/stream/properties/dlq/properties")
+            .expect("stream schema must document the dlq block");
+        assert!(dlq.get("max_payload_bytes").is_some());
+        assert!(dlq.get("max_consecutive_errors").is_some());
+
+        // Every kind documents the engine-level policy on its variants.
+        let on_error_enum = |pointer: &str, name: &str| {
+            let variant = schema
+                .pointer(pointer)
+                .and_then(|one_of| one_of.as_array())
+                .and_then(|variants| {
+                    variants.iter().find(|v| {
+                        v.pointer("/properties/type/const").and_then(|c| c.as_str()) == Some(name)
+                    })
+                })
+                .unwrap_or_else(|| panic!("{pointer} must contain {name}"));
+            variant
+                .pointer("/properties/on_error/enum")
+                .unwrap_or_else(|| panic!("{name} variant must document on_error"))
+                .clone()
+        };
+        assert_eq!(
+            on_error_enum("/$defs/processor/oneOf", &proc_name),
+            serde_json::json!(["fail", "dlq", "drop", "error_column"])
+        );
+        assert_eq!(
+            on_error_enum("/$defs/output/oneOf", &out_name),
+            serde_json::json!(["fail", "dlq", "drop"])
+        );
+        assert_eq!(
+            on_error_enum("/$defs/codec/oneOf", &codec_name),
+            serde_json::json!(["fail", "dlq", "drop"])
+        );
     }
 
     #[test]

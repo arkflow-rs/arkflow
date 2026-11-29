@@ -225,6 +225,7 @@ async fn guard_error(output_type: &str, config: serde_json::Value) -> Error {
         arkflow_plugin::output::init().expect("plugin output init");
     });
     let out = arkflow_core::output::OutputConfig {
+        on_error: None,
         output_type: output_type.into(),
         name: None,
         codec: None,

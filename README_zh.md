@@ -231,7 +231,7 @@ output:
 
 ### 错误输出组件
 
-`error_output` 接受上述任意一种[输出组件](#输出组件)，用于接收处理失败的消息。最常用的是 Kafka、HTTP 和标准输出（便于调试）。
+`error_output` 接受上述任意一种[输出组件](#输出组件)，用于接收处理失败的消息。最常用的是 Kafka、HTTP 和标准输出（便于调试）。配置 [`on_error` 策略](https://arkflow-rs.github.io/arkflow/zh-Hans/docs/build/dead-letter-queues)后，失败记录会被封装为结构化死信信封，并由连续错误熔断器限制静默分流。
 
 示例：
 
