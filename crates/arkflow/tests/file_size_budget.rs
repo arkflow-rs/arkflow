@@ -101,15 +101,14 @@ fn file_size_budgets_are_respected() {
 
     let mut problems = String::new();
 
-    let stale: Vec<&str> = entries
+    let stale: Vec<&ManifestEntry> = entries
         .iter()
-        .map(|e| e.path.as_str())
-        .filter(|p| !root.join(p).is_file())
+        .filter(|e| !root.join(&e.path).is_file())
         .collect();
     if !stale.is_empty() {
         problems.push_str("\nstale grandfather entries (paths no longer exist; delete them):\n");
-        for p in &stale {
-            problems.push_str(&format!("  - {p}\n"));
+        for e in &stale {
+            problems.push_str(&format!("  - {} (reason was: {})\n", e.path, e.reason));
         }
     }
 

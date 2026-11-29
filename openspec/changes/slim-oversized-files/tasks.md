@@ -21,6 +21,6 @@
 ## 3. Closure & parity
 
 - [x] 3.1 Regenerate the manifest from the final tree: delete entries that no longer exceed budget (moved test bulk now sits in separate files), re-run `cargo test -p arkflow --test file_size_budget`
-- [ ] 3.2 Assert test-count parity: collected test count equals the baseline from 1.1 (`cargo test --workspace --all-targets -- --list | grep -c ': test'`)
+- [x] 3.2 Assert test-count parity: collected test count equals the baseline from 1.1 (`cargo test --workspace --all-targets -- --list | grep -c ': test'`)
 - [x] 3.3 Add one AGENTS.md bullet documenting the budget gate (thresholds, manifest location, self-service exemption flow)
-- [ ] 3.4 Full local gates before push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace --all-targets --no-fail-fast`, prettier check on changed `.md`/JSON files
+- [x] 3.4 Full local gates before push: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace --all-targets --no-fail-fast`, prettier check on changed `.md`/JSON files
