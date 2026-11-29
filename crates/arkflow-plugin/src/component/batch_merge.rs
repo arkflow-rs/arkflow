@@ -9,7 +9,7 @@ use datafusion::arrow::array::RecordBatch;
 #[cfg(test)]
 use datafusion::arrow::array::ArrayRef;
 #[cfg(test)]
-use datafusion::arrow::datatypes::Field;
+use datafusion::arrow::datatypes::{Field, Schema};
 #[cfg(test)]
 use std::sync::Arc;
 
