@@ -33,9 +33,11 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           working-directory: crates/arkflow-py
-          # Pin the setup-python interpreter: --find-interpreter would also
-          # build untested PyPy wheels and triple the release build time.
-          args: --release --out dist
+          # Pin the interpreter: the manylinux container's default python is
+          # 3.9 (unusable on the 3.12 test host), and --find-interpreter
+          # would build untested PyPy wheels. /opt/python/cp312-cp312 exists
+          # in the manylinux image.
+          args: --release --out dist --interpreter python3.12
           manylinux: auto
       - name: Install wheel and run the SDK test suite (pyarrow-free)
         run: |
