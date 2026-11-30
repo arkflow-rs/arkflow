@@ -178,7 +178,10 @@ connectors-modbus = ["dep:tokio-modbus"]
 # and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector.
 ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls"]
 # rustls twin for embedded hosts whose build graph has no OpenSSL (the Python
-# SDK wheel); never enabled together with `ai-vector` by any default set.
+# SDK wheel): enables the same AI/vector components as `ai-vector` (cfg guards
+# accept either feature) but selects sqlx TLS through rustls. Never enabled
+# together with `ai-vector` by any default set (sqlx prefers native when both
+# are unified, keeping default binary behavior unchanged).
 ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls"]
 # VRL processor
 processors-vrl = ["dep:vrl"]

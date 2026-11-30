@@ -224,3 +224,34 @@ def test_s3_state_path_accepted_without_local_side_effects(tmp_path):
         assert not (tmp_path / "state.db").exists()
     finally:
         os.chdir(cwd)
+
+
+def test_ai_vector_family_registered_on_wheel_rustls_build():
+    # CR regression guard (PR #1419): the wheel builds the plugin with
+    # `ai-vector-rustls`, and the family's component registration guards must
+    # accept the twin feature — embedding/llm/qdrant must be KNOWN types.
+    # Before the fix, building them failed with the unknown-type error.
+    flow = Pipeline().from_iter(ROWS).embedding(model="test").to_stdout()
+    with pytest.raises(Exception) as excinfo:
+        flow.take(1)
+    message = str(excinfo.value)
+    assert "unknown" not in message.lower(), message
+    assert "ai-vector" not in message.lower(), message
+
+
+def test_llm_and_qdrant_known_types():
+    # The property under test: llm/qdrant are KNOWN component types on the
+    # rustls wheel (pre-fix they failed with the unknown-type error). The
+    # call may succeed or fail on its own merits (fake credentials), but the
+    # error must never be unknown-type/feature-missing.
+    for builder in (
+        lambda: Pipeline().from_iter(ROWS).llm(api_key="k", model="m"),
+        lambda: Pipeline().from_iter(ROWS).to_qdrant(url="http://localhost:6333"),
+    ):
+        flow = builder()
+        try:
+            flow.take(1)
+        except Exception as error:
+            message = str(error)
+            assert "unknown" not in message.lower(), message
+            assert "feature" not in message.lower(), message

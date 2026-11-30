@@ -33,12 +33,16 @@ pub mod processor;
 pub mod pulsar;
 pub mod rate_limiter;
 pub mod retry;
-#[cfg(any(feature = "connectors-sql", feature = "ai-vector"))]
+#[cfg(any(
+    feature = "connectors-sql",
+    feature = "ai-vector",
+    feature = "ai-vector-rustls"
+))]
 pub mod sql_ident;
 pub mod temporary;
 pub mod time;
 pub mod udf;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod vector_util;
 pub mod wal;
 
