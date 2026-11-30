@@ -1,5 +1,10 @@
 name: Python wheel
 
+# macOS wheels are deferred: this repository's runner policy cancels queued
+# macOS jobs at creation (three consecutive runs). Local `maturin build` on
+# an Apple Silicon machine produces the same artifact; re-add a macOS job
+# when runner access is available.
+
 on:
   push:
     tags: ["v*"]
@@ -50,35 +55,8 @@ jobs:
           path: crates/arkflow-py/dist/*.whl
           if-no-files-found: error
 
-  macos:
-    runs-on: macos-14
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install build + test dependencies
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install maturin pytest polars duckdb pyarrow
-      - name: Build wheel (macOS arm64)
-        uses: PyO3/maturin-action@v1
-        with:
-          working-directory: crates/arkflow-py
-          args: --release --out dist
-      - name: Install wheel and run the SDK test suite
-        run: |
-          python3 -m pip install --find-links crates/arkflow-py/dist --force-reinstall arkflow
-          python3 -m pytest crates/arkflow-py/tests/ -q
-      - name: Upload wheels
-        uses: actions/upload-artifact@v4
-        with:
-          name: wheels-macos
-          path: crates/arkflow-py/dist/*.whl
-          if-no-files-found: error
-
   release:
-    needs: [linux, macos]
+    needs: [linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:

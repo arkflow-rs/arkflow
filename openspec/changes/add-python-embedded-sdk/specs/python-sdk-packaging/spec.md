@@ -64,13 +64,15 @@ Components the SDK registers for its own use (the Python-iterable input and batc
 - **THEN** no SDK-internal component names appear and the generated inventory/schema artifacts are byte-identical to before this change
 
 ### Requirement: CI SHALL build and attach Python wheels
-A dedicated workflow SHALL build wheels with `PyO3/maturin-action` for Linux (manylinux, x86_64) and macOS (arm64) on tagged releases and on PRs that touch the SDK. PR runs that change `crates/arkflow-py/**` or the workflow itself SHALL build the extension with `extension-module` enabled and SHALL run the full pytest suite on the Linux job — the workspace `cargo test` only compiles this crate, so pytest is the sole behavioral gate for the SDK and MUST NOT be skipped. At least one CI pytest run SHALL execute in an environment without `pyarrow` installed. Tagged releases SHALL attach the built wheels to the GitHub Release. The workflow SHALL NOT run for, nor be required by, PRs that touch neither the SDK crate nor the workflow.
+A dedicated workflow SHALL build wheels with `PyO3/maturin-action` for Linux (manylinux, x86_64, pinned to the test interpreter) on tagged releases and on PRs that touch the SDK. macOS wheels are DEFERRED: this repository's runner policy cancels queued macOS jobs at creation (verified across three consecutive runs), so macOS artifacts are built locally with `maturin build` until runner access is available. PR runs that change `crates/arkflow-py/**` or the workflow itself SHALL build the extension with `extension-module` enabled and SHALL run the full pytest suite on the Linux job — the workspace `cargo test` only compiles this crate, so pytest is the sole behavioral gate for the SDK and MUST NOT be skipped. At least one CI pytest run SHALL execute in an environment without `pyarrow` installed. Tagged releases SHALL attach the built wheels to the GitHub Release. The workflow SHALL NOT run for, nor be required by, PRs that touch neither the SDK crate nor the workflow.
 
 #### Scenario: Tagged release produces wheels
 - **WHEN** a version tag is pushed
-- **THEN** the workflow publishes manylinux x86_64 and macOS arm64 wheels to the GitHub Release
+- **THEN** the workflow publishes manylinux x86_64 wheels to the GitHub Release
 
-#### Scenario: PR-level wheel compilation and tests
+#### Scenario: macOS wheels are not silently missing
+- **WHEN** the documentation describes installing arkflow on macOS
+- **THEN** it documents the local `maturin build` fallback (and the runner-policy reason wheels are not published)
 - **WHEN** a PR modifies `crates/arkflow-py/**` or the workflow itself
 - **THEN** the workflow compiles the extension module with `extension-module` enabled and runs the pytest suite on Linux, so packaging or behavior breakage fails the PR before release
 
