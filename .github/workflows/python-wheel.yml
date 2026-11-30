@@ -33,17 +33,19 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           working-directory: crates/arkflow-py
-          args: --release --out dist --find-interpreter
+          # Pin the setup-python interpreter: --find-interpreter would also
+          # build untested PyPy wheels and triple the release build time.
+          args: --release --out dist
           manylinux: auto
       - name: Install wheel and run the SDK test suite (pyarrow-free)
         run: |
-          python3 -m pip install --find-links dist --force-reinstall arkflow
+          python3 -m pip install --find-links crates/arkflow-py/dist --force-reinstall arkflow
           python3 -m pytest crates/arkflow-py/tests/ -q
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
           name: wheels-linux
-          path: dist/*.whl
+          path: crates/arkflow-py/dist/*.whl
           if-no-files-found: error
 
   macos:
@@ -61,16 +63,16 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           working-directory: crates/arkflow-py
-          args: --release --out dist --find-interpreter
+          args: --release --out dist
       - name: Install wheel and run the SDK test suite
         run: |
-          python3 -m pip install --find-links dist --force-reinstall arkflow
+          python3 -m pip install --find-links crates/arkflow-py/dist --force-reinstall arkflow
           python3 -m pytest crates/arkflow-py/tests/ -q
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
           name: wheels-macos
-          path: dist/*.whl
+          path: crates/arkflow-py/dist/*.whl
           if-no-files-found: error
 
   release:
