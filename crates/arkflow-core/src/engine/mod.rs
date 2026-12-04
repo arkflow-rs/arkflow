@@ -13,6 +13,16 @@ use tracing::{error, info};
 /// Installs the OS signal watchers that cancel the engine's token. Unix gets
 /// SIGINT + SIGTERM; Windows only offers Ctrl+C. The core crate must compile
 /// on both, so the unix-only stream API stays behind a cfg.
+/// Sends one settlement notification when dropped — including on unwind, so
+/// a panicking local Job task still unblocks EOS-bounded termination.
+struct JobSettleGuard(tokio::sync::mpsc::UnboundedSender<()>);
+
+impl Drop for JobSettleGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
 fn spawn_signal_watchers(token: CancellationToken) {
     let token_clone = token.clone();
     #[cfg(unix)]
@@ -44,6 +54,18 @@ pub struct Engine {
     config: EngineConfig,
     runtime_manager: RuntimeManager,
     control_plane: ControlPlane,
+    /// Embedded-host option (D12 of add-python-embedded-sdk): return from
+    /// `run_with_cancellation` once every stream task and local Job has
+    /// settled, instead of running until cancellation. Deliberately a
+    /// builder option, NOT an `EngineConfig` field: the config schema's root
+    /// properties are a generated, gate-compared artifact, so the YAML
+    /// surface must stay unchanged.
+    eos_termination: bool,
+    /// Embedded-host option (D13): install the process-global SIGINT/SIGTERM
+    /// watchers (`spawn_signal_watchers`). Default: installed. An embedding
+    /// interpreter (Python) suppresses them so CPython owns signal
+    /// semantics.
+    signal_watchers: bool,
 }
 
 impl Engine {
@@ -54,7 +76,29 @@ impl Engine {
             config,
             runtime_manager,
             control_plane,
+            eos_termination: false,
+            signal_watchers: true,
         }
+    }
+
+    /// Run in EOS-bounded termination mode: `run_with_cancellation` returns
+    /// once every registered stream task and local Job has settled (success
+    /// or failure), surfacing the first failure. Default: off — the engine
+    /// keeps its daemon semantics (returns only on cancellation or a local
+    /// Job failure). Builder-level only; not part of the YAML configuration.
+    pub fn with_eos_termination(mut self, enabled: bool) -> Self {
+        self.eos_termination = enabled;
+        self
+    }
+
+    /// Control whether the process-global SIGINT/SIGTERM watchers are
+    /// installed for this run. Default: installed (unchanged binary
+    /// behavior). Embedders (e.g. the Python SDK) suppress them so the host
+    /// owns signal semantics; shutdown is then driven purely by the
+    /// cancellation token.
+    pub fn with_signal_watchers(mut self, enabled: bool) -> Self {
+        self.signal_watchers = enabled;
+        self
     }
 
     pub fn runtime_manager(&self) -> RuntimeManager {
@@ -110,8 +154,12 @@ impl Engine {
         }
         // Install signal handling BEFORE component startup: a SIGTERM that
         // arrives while a connector is still connecting must cancel startup
-        // instead of waiting for it to finish.
-        spawn_signal_watchers(token.clone());
+        // instead of waiting for it to finish. Embedders may suppress the
+        // watchers (`with_signal_watchers(false)`) and own signal semantics
+        // themselves; shutdown stays token-driven either way.
+        if self.signal_watchers {
+            spawn_signal_watchers(token.clone());
+        }
 
         let start_result = tokio::select! {
             _ = token.cancelled() => {
@@ -135,6 +183,9 @@ impl Engine {
         // Job before any stream starts, so startup failures here are limited
         // to the real resource connection path.
         let mut job_handles = Vec::new();
+        // Settlement notifications for EOS-bounded termination: one send per
+        // finished local Job task, counted against `job_handles.len()`.
+        let (job_settle_tx, mut job_settle_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let local_jobs_token = token.child_token();
         // Local Jobs publish their kernel metrics here so the transport layer
         // can export them. Compiled Streams report through RuntimeMetrics
@@ -146,10 +197,16 @@ impl Engine {
             let spec = job.clone();
             let job_token = local_jobs_token.clone();
             let failure_tx = local_job_failure_tx.clone();
+            let settle_tx = job_settle_tx.clone();
             let metrics_registry = job_metrics_registry.clone();
             let (startup_tx, startup_rx) = tokio::sync::oneshot::channel();
             info!(job_id = %spec.id, "starting local Job on the unified kernel");
             let handle = tokio::spawn(async move {
+                // Notify EOS-bounded termination whenever this task ends;
+                // the guard fires after the failure report below (drop runs
+                // at block exit), so a failure is observable before the run
+                // is declared settled — and even a panicking task settles.
+                let _settle_guard = JobSettleGuard(settle_tx);
                 let adapter = StreamJobAdapter::new(None)?;
                 let mut resource = crate::Resource {
                     temporary: std::collections::HashMap::new(),
@@ -209,6 +266,7 @@ impl Engine {
         self.control_plane.health().set_ready(true);
         self.control_plane.health().set_running(true);
 
+        let mut settled_failure: Option<crate::Error> = None;
         tokio::select! {
             _ = token.cancelled() => {}
             failure = local_job_failure_rx.recv() => {
@@ -223,6 +281,39 @@ impl Engine {
                 let message = failure.unwrap_or_else(|| "local Job failed".into());
                 return Err(Box::new(crate::Error::Process(message)));
             }
+            // EOS-bounded termination: every stream task and local Job has
+            // settled (success or failure). Deterministic failure surface:
+            // settlement may win the select over a failure enqueued first,
+            // so drain the job failure channel and the stream failure
+            // records explicitly.
+            _ = async {
+                for _ in 0..job_handles.len() {
+                    let _ = job_settle_rx.recv().await;
+                }
+                self.runtime_manager.wait_streams_settled().await;
+            }, if self.eos_termination => {
+                while let Ok(message) = local_job_failure_rx.try_recv() {
+                    settled_failure.get_or_insert(crate::Error::Process(message));
+                }
+                if settled_failure.is_none() {
+                    settled_failure = self.runtime_manager.first_failed_stream_error().await;
+                }
+            }
+        }
+        if let Some(failure) = settled_failure {
+            local_jobs_token.cancel();
+            // `stop()` is idempotent for already-settled (Created/Stopped)
+            // entries; a Failed entry's stop re-reports the same error we
+            // already captured, so ignore stop errors and surface the first
+            // settled failure instead of a duplicate.
+            let _ = self.runtime_manager.stop_all().await;
+            let _ = self.runtime_manager.wait_all().await;
+            for handle in job_handles {
+                let _ = handle.await;
+            }
+            self.control_plane.health().set_ready(false);
+            self.control_plane.health().set_running(false);
+            return Err(Box::new(failure));
         }
         if let Err(error) = self.runtime_manager.stop_all().await {
             error!("Failed to stop all Stream runtimes: {}", error);
@@ -268,6 +359,29 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         engine.run_with_cancellation(token).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn eos_mode_lets_an_empty_engine_return_without_cancellation() {
+        // EOS-bounded termination: an engine with nothing to run settles
+        // immediately — no cancellation needed (daemon mode would wait).
+        let config = config_from_yaml("streams: []\n");
+        let engine = Engine::new(config)
+            .with_eos_termination(true)
+            .with_signal_watchers(false);
+        let run = engine.run_with_cancellation(CancellationToken::new());
+        tokio::time::timeout(std::time::Duration::from_secs(5), run)
+            .await
+            .expect("EOS-bounded engine must return without cancellation")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn builder_options_default_to_daemon_behavior() {
+        let config = config_from_yaml("streams: []\n");
+        let engine = Engine::new(config);
+        assert!(!engine.eos_termination, "termination mode defaults off");
+        assert!(engine.signal_watchers, "signal watchers default installed");
     }
 
     #[tokio::test]

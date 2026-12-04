@@ -1,0 +1,54 @@
+[package]
+name = "arkflow-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[lib]
+# Must match the last segment of `module-name = "arkflow._arkflow"` in
+# pyproject.toml (maturin requirement).
+name = "_arkflow"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+arkflow-core = { workspace = true }
+# Wheel feature set (design D8): lightweight, high-ROI families only.
+# `default-features = false` keeps duckdb/ballista/hdfs/pulsar/mongodb/rdkafka
+# out of the wheel dependency graph (structurally asserted in CI).
+arkflow-plugin = { workspace = true, default-features = false, features = [
+    "engine-minimal",
+    "ai-vector-rustls",
+    "processors-vrl",
+] }
+arrow-array = "58.4"
+arrow-data = "58.4"
+arrow-schema = "58.4"
+arrow-pyarrow = { workspace = true }
+async-trait = { workspace = true }
+flume = { workspace = true }
+pyo3 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[features]
+default = []
+# Wheel builds only (`pyproject.toml` → maturin): skip linking the host
+# libpython; CPython provides the symbols at import time. Workspace gates
+# (`cargo test --workspace`) never enable this, so they keep linking a normal
+# rlib against the host libpython and stay green.
+extension-module = ["pyo3/extension-module"]
+# Opt-in Kafka connectors for wheel builds on Linux/macOS (design D8). The
+# vendored rdkafka + sasl2-sys need cmake/SASL build deps in the wheel
+# image; the structural gate asserts the DEFAULT wheel excludes them.
+kafka = ["arkflow-plugin/connectors-kafka"]
+
+[lints]
+workspace = true

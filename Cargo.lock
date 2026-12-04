@@ -484,6 +484,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkflow-py"
+version = "0.6.0"
+dependencies = [
+ "arkflow-core",
+ "arkflow-plugin",
+ "arrow-array",
+ "arrow-data",
+ "arrow-pyarrow",
+ "arrow-schema",
+ "async-trait",
+ "flume 0.11.1",
+ "pyo3",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "arkflow-server"
 version = "0.6.0"
 dependencies = [
@@ -10554,6 +10575,7 @@ dependencies = [
  "memchr",
  "native-tls",
  "percent-encoding",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -10563,6 +10585,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]

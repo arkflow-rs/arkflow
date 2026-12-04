@@ -19,22 +19,22 @@
 use arkflow_core::Error;
 
 pub mod batch;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod embedding;
 pub mod json;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod llm;
 pub mod lookup;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod milvus_search;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod pgvector_search;
 #[cfg(feature = "codecs-protobuf")]
 pub mod protobuf;
 #[cfg(feature = "connectors-python")]
 pub mod python;
 pub mod sql;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod vector_search;
 #[cfg(feature = "processors-vrl")]
 pub mod vrl;
@@ -45,9 +45,9 @@ fn register_components() -> Result<(), Error> {
     #[allow(unused_mut)]
     let mut steps: Vec<fn() -> Result<(), Error>> =
         vec![batch::init, json::init, lookup::init, sql::init];
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(llm::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(pgvector_search::init);
     #[cfg(feature = "codecs-protobuf")]
     steps.push(protobuf::init);
@@ -55,11 +55,11 @@ fn register_components() -> Result<(), Error> {
     steps.push(vrl::init);
     #[cfg(feature = "connectors-python")]
     steps.push(python::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(embedding::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(vector_search::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(milvus_search::init);
     crate::init_steps(&COMPLETED, &steps)
 }

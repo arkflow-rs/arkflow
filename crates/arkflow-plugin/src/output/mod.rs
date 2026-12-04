@@ -28,7 +28,7 @@ pub mod iceberg;
 pub mod influxdb;
 #[cfg(feature = "connectors-kafka")]
 pub mod kafka;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod milvus;
 #[cfg(feature = "connectors-mongodb")]
 pub mod mongodb;
@@ -37,11 +37,11 @@ pub mod mqtt;
 #[cfg(feature = "connectors-nats")]
 pub mod nats;
 pub mod payload;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod pgvector;
 #[cfg(feature = "connectors-pulsar")]
 pub mod pulsar;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod qdrant;
 #[cfg(feature = "connectors-redis")]
 pub mod redis;
@@ -61,7 +61,7 @@ fn register_components() -> Result<(), Error> {
     steps.push(kafka::init);
     #[cfg(feature = "connectors-iceberg")]
     steps.push(iceberg::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(milvus::init);
     #[cfg(feature = "connectors-mqtt")]
     steps.push(mqtt::init);
@@ -69,11 +69,11 @@ fn register_components() -> Result<(), Error> {
     steps.push(mongodb::init);
     #[cfg(feature = "connectors-nats")]
     steps.push(nats::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(pgvector::init);
     #[cfg(feature = "connectors-pulsar")]
     steps.push(pulsar::init);
-    #[cfg(feature = "ai-vector")]
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(qdrant::init);
     #[cfg(feature = "connectors-redis")]
     steps.push(redis::init);

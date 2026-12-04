@@ -111,7 +111,7 @@ zstd = "0.13"
 lz4_flex = "0.14"
 
 # python
-pyo3 = { version = "0.28", optional = true, features = ["auto-initialize", "serde"] }
+pyo3 = { workspace = true, optional = true, features = ["auto-initialize"] }
 
 once_cell = "1.19.0"
 futures = { workspace = true }
@@ -175,8 +175,14 @@ connectors-websocket = ["dep:tokio-tungstenite"]
 # Modbus input
 connectors-modbus = ["dep:tokio-modbus"]
 # AI/vector processors (embedding/llm/vector_search/milvus_search/pgvector_search)
-# and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector
-ai-vector = ["dep:sqlx"]
+# and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector.
+ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls"]
+# rustls twin for embedded hosts whose build graph has no OpenSSL (the Python
+# SDK wheel): enables the same AI/vector components as `ai-vector` (cfg guards
+# accept either feature) but selects sqlx TLS through rustls. Never enabled
+# together with `ai-vector` by any default set (sqlx prefers native when both
+# are unified, keeping default binary behavior unchanged).
+ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls"]
 # VRL processor
 processors-vrl = ["dep:vrl"]
 # Protobuf & schema_registry codecs + arrow<->protobuf processors
