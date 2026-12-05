@@ -5121,3 +5121,14 @@ async fn wrong_secret_handshake_rejection_does_not_consume_replay_nonce() {
 
     downstream.shutdown();
 }
+
+#[test]
+fn max_connections_accessor_reflects_the_configured_bound() {
+    let config = NetworkManagerConfig {
+        max_connections: 7,
+        ..Default::default()
+    };
+    let manager = NetworkManager::with_config(config).unwrap();
+    assert_eq!(manager.max_connections(), 7);
+    assert_eq!(NetworkManager::new(64).max_connections(), 256);
+}

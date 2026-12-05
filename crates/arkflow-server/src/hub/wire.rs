@@ -21,6 +21,12 @@ pub struct RegisterRequest {
     /// on nodes running the network shuffle data plane.
     #[serde(default)]
     pub data_address: Option<String>,
+    /// Effective inbound-connection cap of the registering Agent's data
+    /// plane (`NetworkManagerConfig::max_connections`). Older Agents omit
+    /// the field; the Hub then assumes the historical default of 256 for
+    /// split-placement admission, keeping mixed-version fleets compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_plane_max_connections: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +144,11 @@ pub struct HubNode {
     /// Advertised cross-node data-plane address ("host:port").
     #[serde(default)]
     pub data_address: Option<String>,
+    /// Inbound-connection cap the node reported at registration. `None`
+    /// (pre-reporting Agent or colocated-only node) makes split placement
+    /// admission assume the default cap of 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_plane_max_connections: Option<usize>,
     /// Operator-managed fleet labels (see the `node-labels` capability).
     /// Agents never advertise labels; the Hub re-hydrates them from storage
     /// on every registration so they survive restarts and re-registrations.

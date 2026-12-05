@@ -51,7 +51,10 @@ mod wire;
 mod tests;
 
 pub use auth::{DataPlaneCredentials, PeerExpectation};
-pub use manager::{LiveEdgeUpdate, NetworkManager, NetworkManagerConfig, RemoteEdge};
+pub use manager::{
+    data_plane_active, process_rejected_connections, LiveEdgeUpdate, NetworkManager,
+    NetworkManagerConfig, RemoteEdge,
+};
 pub use transport::{DataPlaneTlsConfig, EdgeTransport, RemoteStream};
 pub use wire::Quad;
 

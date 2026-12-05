@@ -646,3 +646,201 @@ fn colocated_rejects_an_affinity_pair_split_across_components() {
         "expected the affinity rejection, got {message}"
     );
 }
+
+// ----- cross-node quad counting (Hub placement + Agent pre-build) -----
+
+#[test]
+fn quad_counting_reports_zero_for_a_colocated_mapping() {
+    let plan = JobPlan::compile(split_job()).unwrap();
+    // Every task on the same node, so no task pair ever crosses a node
+    // boundary.
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .map(|task| (task.id.clone(), "node-a".to_string()))
+        .collect();
+    let demand = count_remote_edge_quads(&plan, &task_nodes);
+    assert!(
+        demand
+            .values()
+            .all(|node| node.inbound_quads == 0 && node.outbound_quads == 0),
+        "co-located endpoints must not produce quads: {demand:?}"
+    );
+}
+
+#[test]
+fn quad_counting_sums_a_two_node_16x16_exchange() {
+    // 16-way parallel source→sink with every source subtask on node "a"
+    // and every sink subtask on node "b": the full 16×16 gather lands on
+    // one receiver — exactly the default max_connections budget.
+    let spec: JobSpec = serde_json::from_value(serde_json::json!({
+        "id": "wide-shuffle",
+        "version": 1,
+        "parallelism": 16,
+        "operators": [
+            {"id": "source", "kind": "source"},
+            {"id": "sink", "kind": "sink"}
+        ],
+        "edges": [{"id": "source-sink", "from": "source", "to": "sink", "partitioned": true}],
+        "sources": [{"operator_id": "source", "input_type": "memory", "time": {"mode": "processing_time"}}],
+        "sinks": [{"operator_id": "sink", "output_type": "drop"}]
+    }))
+    .unwrap();
+    let plan = JobPlan::compile(spec).unwrap();
+    assert_eq!(plan.tasks.len(), 32);
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .map(|task| {
+            let node = if task.operator_id == "source" {
+                "a"
+            } else {
+                "b"
+            };
+            (task.id.clone(), node.to_string())
+        })
+        .collect();
+    let demand = count_remote_edge_quads(&plan, &task_nodes);
+    assert_eq!(demand.len(), 2);
+    assert_eq!(
+        demand["a"],
+        NodeShuffleDemand {
+            inbound_quads: 0,
+            outbound_quads: 256
+        }
+    );
+    assert_eq!(
+        demand["b"],
+        NodeShuffleDemand {
+            inbound_quads: 256,
+            outbound_quads: 0
+        }
+    );
+}
+
+#[test]
+fn quad_counting_stacks_multiple_edges_per_node() {
+    // Chain source→agg→sink with the middle operator on a third node: both
+    // edges contribute separate quads on node "b" (outbound on one edge,
+    // inbound on the other) and they must accumulate, not overwrite.
+    let spec: JobSpec = serde_json::from_value(serde_json::json!({
+        "id": "chained",
+        "version": 1,
+        "parallelism": 2,
+        "operators": [
+            {"id": "source", "kind": "source"},
+            {"id": "agg", "kind": "map"},
+            {"id": "sink", "kind": "sink"}
+        ],
+        "edges": [
+            {"id": "e1", "from": "source", "to": "agg", "partitioned": true},
+            {"id": "e2", "from": "agg", "to": "sink"}
+        ],
+        "sources": [{"operator_id": "source", "input_type": "memory", "time": {"mode": "processing_time"}}],
+        "sinks": [{"operator_id": "sink", "output_type": "drop"}]
+    }))
+    .unwrap();
+    let plan = JobPlan::compile(spec).unwrap();
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .map(|task| {
+            let node = match task.operator_id.as_str() {
+                "source" => "a",
+                "agg" => "b",
+                _ => "c",
+            };
+            (task.id.clone(), node.to_string())
+        })
+        .collect();
+    let demand = count_remote_edge_quads(&plan, &task_nodes);
+    // parallelism 2: both subtasks of each operator sit on their operator's
+    // node, so each edge is 2×2 = 4 quads in each direction.
+    assert_eq!(
+        demand["a"],
+        NodeShuffleDemand {
+            inbound_quads: 0,
+            outbound_quads: 4
+        }
+    );
+    assert_eq!(
+        demand["b"],
+        NodeShuffleDemand {
+            inbound_quads: 4,
+            outbound_quads: 4
+        }
+    );
+    assert_eq!(
+        demand["c"],
+        NodeShuffleDemand {
+            inbound_quads: 4,
+            outbound_quads: 0
+        }
+    );
+}
+
+#[test]
+fn quad_counting_counts_a_many_to_one_gather() {
+    // Every source subtask sits on node "a" and every sink subtask on
+    // node "b": the whole 4×4 gather terminates at one receiver node —
+    // 16 inbound quads there, 16 outbound on the sender.
+    let spec: JobSpec = serde_json::from_value(serde_json::json!({
+        "id": "gather",
+        "version": 1,
+        "parallelism": 4,
+        "operators": [
+            {"id": "source", "kind": "source"},
+            {"id": "sink", "kind": "sink"}
+        ],
+        "edges": [{"id": "source-sink", "from": "source", "to": "sink", "partitioned": true}],
+        "sources": [{"operator_id": "source", "input_type": "memory", "time": {"mode": "processing_time"}}],
+        "sinks": [{"operator_id": "sink", "output_type": "drop"}]
+    }))
+    .unwrap();
+    let plan = JobPlan::compile(spec).unwrap();
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .map(|task| {
+            let node = if task.operator_id == "source" {
+                "a"
+            } else {
+                "b"
+            };
+            (task.id.clone(), node.to_string())
+        })
+        .collect();
+    let demand = count_remote_edge_quads(&plan, &task_nodes);
+    assert_eq!(
+        demand["a"],
+        NodeShuffleDemand {
+            inbound_quads: 0,
+            outbound_quads: 16
+        }
+    );
+    assert_eq!(
+        demand["b"],
+        NodeShuffleDemand {
+            inbound_quads: 16,
+            outbound_quads: 0
+        }
+    );
+}
+
+#[test]
+fn quad_counting_ignores_tasks_missing_from_the_mapping() {
+    let plan = JobPlan::compile(split_job()).unwrap();
+    // Drop every aggregate task from the view: the edges touching the
+    // aggregate contribute nothing instead of panicking or guessing.
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .filter(|task| task.operator_id != "aggregate")
+        .map(|task| (task.id.clone(), task.operator_id.clone()))
+        .collect();
+    let demand = count_remote_edge_quads(&plan, &task_nodes);
+    assert!(
+        demand.is_empty(),
+        "unmapped endpoints must not create demand: {demand:?}"
+    );
+}

@@ -458,6 +458,55 @@ jobs:
         output_type: drop
 ```
 
+#### Sizing the shuffle data plane
+
+Every cross-node `(source task, destination task)` pair of a logical edge
+holds **one dedicated TCP connection** on each side, so the connection load of
+a split placement is exactly computable from the plan — the Hub counts it
+before dispatch and refuses a placement that overruns a node's budget:
+
+```
+inbound_quads(node)  = Σ over edges  (# source tasks on other nodes) × (# destination tasks on this node)
+outbound_quads(node) = Σ over edges  (# source tasks on this node)   × (# destination tasks on other nodes)
+```
+
+The binding constraint is the **receiver** side: a node accepts at most
+`ARKFLOW_DATA_PLANE_MAX_CONNECTIONS` inbound shuffle connections (default
+`256`). A `16 × 16` exchange gathered onto a single receiving node needs
+exactly 256 inbound connections — the whole default budget — and two such
+Jobs on the same node cannot coexist without raising the cap. Examples:
+
+- 16-way parallelism split evenly over 2 nodes: each side sends 8×8 = 64 and
+  receives 64 — comfortable within the default.
+- 16×16 gathering onto one receiver (all 16 sink subtasks on one node): 256
+  inbound on that node — at the default cap, reject or raise.
+- Several split Jobs stack on the same node: the Hub admits a new placement
+  only if the Job's inbound demand plus every other running split Job's
+  inbound demand stays within the node's cap; the excess fails closed with
+  an error naming the node, the required connections, and the limit.
+
+The effective cap travels with the node: an Agent advertises its
+`NetworkManagerConfig::max_connections` at registration, and the Hub admits
+against that reported value (older Agents that do not report one are
+admitted against the default `256`). To run wider shuffles, either raise
+`ARKFLOW_DATA_PLANE_MAX_CONNECTIONS` (and restart the node, which re-reports
+the new cap) or spread the destination tasks over more nodes. The Agent
+re-checks the same count against its local cap before building the graph, so
+a stale or hand-built assignment fails as a configuration error instead of
+stomping the receiver at runtime.
+
+The replay buffers of the **sender** side are bounded too: an edge may hold
+up to `max_pending_bytes` (256 MiB) of unreceipted frames, so the worst-case
+unacknowledged replay memory on a node is roughly
+`outbound_quads × max_pending_bytes` — budget host memory accordingly when
+raising parallelism.
+
+Rejected connections are observable: every connection refused by a
+bounded-resource limit increments `arkflow_data_plane_rejected_connections_total`
+on the node (and `arkflow_data_plane_rejected_connections_total{node=...}` on
+the Hub), so a mis-sized placement shows up in metrics even before you read
+the admission error. See [Observability](/docs/operate/observability).
+
 ### Failure and readiness semantics
 
 Every validation entry point (`--validate`, the configuration API, local Jobs

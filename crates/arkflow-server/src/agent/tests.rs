@@ -6972,3 +6972,129 @@ async fn job_runtime_start_updates_live_wiring_for_durable_job_without_checkpoin
     manager_c.shutdown();
     drop(state_dir);
 }
+
+// ------------------ split-placement connection-capacity re-check ------------------
+
+fn split_capacity_plan(job_id: &str, parallelism: u32) -> JobPlan {
+    let spec: arkflow_core::job::JobSpec = serde_json::from_value(serde_json::json!({
+        "id": job_id,
+        "version": 1,
+        "parallelism": parallelism,
+        "placement": "split",
+        "operators": [
+            {"id": "source", "kind": "source"},
+            {"id": "sink", "kind": "sink"}
+        ],
+        "edges": [{"id": "source-sink", "from": "source", "to": "sink", "partitioned": true}],
+        "sources": [{"operator_id": "source", "input_type": "generate", "config": {"context": "x", "interval": "10ms", "batch_size": 1}, "time": {"mode": "processing_time"}}],
+        "sinks": [{"operator_id": "sink", "output_type": "drop"}]
+    }))
+    .unwrap();
+    JobPlan::compile(spec).unwrap()
+}
+
+/// A split assignment that would drive more inbound cross-node connections
+/// into this node than its data plane accepts must fail as a configuration
+/// error BEFORE any teardown or kernel registration happens.
+#[tokio::test]
+async fn oversized_split_assignment_is_rejected_before_the_graph_build() {
+    let manager = arkflow_core::executor::remote::NetworkManager::with_config(
+        arkflow_core::executor::remote::NetworkManagerConfig {
+            max_connections: 4,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let runtime = Arc::new(JobRuntime {
+        data_plane: Some(manager),
+        ..Default::default()
+    });
+    // Parallelism-5 mapping with every source on node-a and every sink on
+    // the local node: 5×5 = 25 inbound.
+    let plan = split_capacity_plan("orders-wide", 5);
+    let task_nodes: BTreeMap<String, String> = plan
+        .tasks
+        .iter()
+        .map(|task| {
+            let node = if task.operator_id == "source" {
+                "node-a"
+            } else {
+                "node-b"
+            };
+            (task.id.clone(), node.to_string())
+        })
+        .collect();
+    let assignments = plan
+        .tasks
+        .iter()
+        .filter(|task| task.operator_id == "sink")
+        .map(|task| TaskAttempt {
+            id: format!("{}:node-b:1", task.id),
+            job_id: plan.spec.id.clone(),
+            job_version: plan.spec.version,
+            task_id: task.id.clone(),
+            generation: 1,
+            node_id: "node-b".into(),
+            state: arkflow_core::job::TaskAttemptState::Queued,
+        })
+        .collect::<Vec<_>>();
+    let split = SplitPlacementPayload {
+        task_nodes: Some(task_nodes),
+        node_data_ports: BTreeMap::from([
+            ("node-a".to_string(), "127.0.0.1:9100".parse().unwrap()),
+            ("node-b".to_string(), "127.0.0.1:9101".parse().unwrap()),
+        ]),
+        ..Default::default()
+    };
+    let error = runtime
+        .start(plan, assignments, 1, None, false, "node-b", &split)
+        .await
+        .err()
+        .expect("the oversized assignment must be rejected");
+    assert!(
+        error.contains("Configuration error")
+            && error.contains("25 inbound cross-node connections")
+            && error.contains("caps at 4"),
+        "the rejection must carry the demand and the local cap: {error}"
+    );
+    // Nothing may have been registered: the rejection precedes every
+    // teardown and graph-build side effect.
+    assert!(runtime.tasks.lock().await.is_empty());
+}
+
+/// The rejection counter of the node's data plane surfaces in the Agent
+/// report metrics under the Hub-allowlisted key.
+#[tokio::test]
+async fn data_plane_rejections_surface_in_runtime_metrics() {
+    let manager = arkflow_core::executor::remote::NetworkManager::with_config(
+        arkflow_core::executor::remote::NetworkManagerConfig {
+            max_connections: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let runtime = JobRuntime {
+        data_plane: Some(manager.clone()),
+        ..Default::default()
+    };
+    assert_eq!(runtime.data_plane_rejected_connections().await, Some(0));
+    assert!(runtime
+        .metrics()
+        .await
+        .contains_key("data_plane_rejected_connections"));
+    // Overflow the accepted-connection cap: the second stream is rejected.
+    let (_client1, server1) = tokio::io::duplex(1024);
+    manager.accept_stream(Box::new(server1));
+    let (_client2, server2) = tokio::io::duplex(1024);
+    manager.accept_stream(Box::new(server2));
+    assert_eq!(manager.rejected_connections(), 1);
+    let metrics = runtime.metrics().await;
+    assert_eq!(metrics.get("data_plane_rejected_connections"), Some(&1.0));
+    // A colocated-only runtime exposes neither the accessor nor the key.
+    let colocated = JobRuntime::default();
+    assert_eq!(colocated.data_plane_rejected_connections().await, None);
+    assert!(!colocated
+        .metrics()
+        .await
+        .contains_key("data_plane_rejected_connections"));
+}

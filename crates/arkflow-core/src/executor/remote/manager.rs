@@ -31,6 +31,28 @@ pub(crate) struct FailureChannel {
     receiver: flume::Receiver<Error>,
 }
 
+/// Process-wide data-plane liveness backing the local `/metrics` export.
+/// Set when a `NetworkManager` is constructed, cleared at `shutdown()` —
+/// a node whose data plane never bound (colocated-only fallback) exports
+/// no rejection series. The per-manager `rejected_connections()` stays the
+/// exact source for Hub reports; this static only lets the local renderer
+/// reach the cumulative value without a handle to the private manager.
+static PROCESS_DATA_PLANE_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static PROCESS_REJECTED_CONNECTIONS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Whether this process currently runs a data-plane `NetworkManager`.
+pub fn data_plane_active() -> bool {
+    PROCESS_DATA_PLANE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Process-wide cumulative data-plane connection rejections for the local
+/// `/metrics` export.
+pub fn process_rejected_connections() -> u64 {
+    PROCESS_REJECTED_CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Bounded resource and authentication policy for one node's data plane.
 #[derive(Clone)]
 pub struct NetworkManagerConfig {
@@ -728,6 +750,7 @@ impl NetworkManager {
 
     pub fn with_config(config: NetworkManagerConfig) -> Result<Arc<Self>, Error> {
         config.validate()?;
+        PROCESS_DATA_PLANE_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
         let (failure_sender, failure_receiver) = flume::bounded(config.max_failure_queue);
         let accepted = flume::bounded(config.max_connections);
         let handshake_permits = Arc::new(tokio::sync::Semaphore::new(config.max_connections));
@@ -840,6 +863,7 @@ impl NetworkManager {
 
     pub fn shutdown(&self) {
         self.shutdown.cancel();
+        PROCESS_DATA_PLANE_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Registers the local input channel that remote peer quad writes into
@@ -1233,6 +1257,7 @@ impl NetworkManager {
             .rejected_connections
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
+        PROCESS_REJECTED_CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if count == 1 || count.is_multiple_of(100) {
             tracing::warn!(
                 total_rejections = count,
@@ -1240,6 +1265,14 @@ impl NetworkManager {
                 "data-plane connection rejected by a bounded-resource limit"
             );
         }
+    }
+
+    /// Configured inbound-connection capacity of this node's data plane.
+    /// The Agent reports it to the Hub at registration and re-checks it
+    /// before building a split-placement graph, so an oversized placement
+    /// fails at planning time instead of storming the receiver.
+    pub fn max_connections(&self) -> usize {
+        self.config.max_connections
     }
 
     /// Cumulative bounded-resource rejection count (tests and future
