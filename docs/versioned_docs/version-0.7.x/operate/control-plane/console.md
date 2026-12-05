@@ -233,6 +233,44 @@ the selected language.
 Backend-returned messages (API errors, event payloads) are displayed as
 received and are not translated by the console.
 
+## Console walkthrough
+
+The screenshots pair light and dark themes for each workflow. They are
+regenerated whenever the console UI changes (see `docs/DOCUMENTATION.md`).
+
+**Fleet overview (workbench)** — control-plane posture, node health, and
+aggregate metrics at a glance:
+
+![Console overview in dark theme: fleet health cards, an online node with labels and capabilities, and aggregate kernel metrics](/img/console/overview-dark.png)
+
+![Console overview in light theme: the same fleet health view rendered for light mode](/img/console/overview-light.png)
+
+**Jobs list** — desired-state delivery jobs with per-node convergence:
+
+![Jobs page in dark theme listing delivery jobs with desired state, generation, and convergence badges](/img/console/jobs-list-dark.png)
+
+![Jobs page in light theme listing the same jobs](/img/console/jobs-list-light.png)
+
+**Users (RBAC)** — the managed identity directory with roles, scopes, and
+credential actions:
+
+![Users page in dark theme showing managed users, their roles, and credential management actions](/img/console/users-rbac-dark.png)
+
+![Users page in light theme showing the same directory](/img/console/users-rbac-light.png)
+
+**Events** — the live fleet event stream (registrations, rollouts,
+operations):
+
+![Events page in dark theme showing a live-tailing fleet event stream with type and actor filters](/img/console/events-dark.png)
+
+![Events page in light theme showing the same stream](/img/console/events-light.png)
+
+**Approvals** — the configuration approval queue:
+
+![Approvals page in dark theme showing the configuration approval queue with decision actions](/img/console/approvals-dark.png)
+
+![Approvals page in light theme showing the same queue](/img/console/approvals-light.png)
+
 ## Related pages
 
 - [Control-plane operations](./operations.md) — the workflows this console drives.

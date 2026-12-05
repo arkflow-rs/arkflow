@@ -25,14 +25,13 @@ passages and generating over them with an LLM.
 Embed a text column and upsert vectors plus payload into Qdrant:
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: json_to_arrow
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "text"
-    batch_size: 32
+- type: json_to_arrow
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "text"
+  batch_size: 32
 ```
 
 ```yaml validate=fragment wrap=output
@@ -70,29 +69,28 @@ registered alongside it).
 Embed the question, retrieve top-k, compose a prompt, and generate:
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: json_to_arrow
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "text"
-  - type: vector_search
-    url: "http://localhost:6333"
-    collection: documents
-    vector_field: embedding
-    top_k: 5
-    target_field: matches
-  - type: sql
-    query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
-  - type: llm
-    api_base: "http://localhost:9997/v1"
-    model: "gpt-4o-mini"
-    api_key: "${env:OPENAI_API_KEY:-}"
-    field: "rag_prompt"
-    system_prompt: "Answer the user's question using only the provided passages."
-    target_field: "answer"
-  - type: arrow_to_json
+- type: json_to_arrow
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "text"
+- type: vector_search
+  url: "http://localhost:6333"
+  collection: documents
+  vector_field: embedding
+  top_k: 5
+  target_field: matches
+- type: sql
+  query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
+- type: llm
+  api_base: "http://localhost:9997/v1"
+  model: "gpt-4o-mini"
+  api_key: "${env:OPENAI_API_KEY:-}"
+  field: "rag_prompt"
+  system_prompt: "Answer the user's question using only the provided passages."
+  target_field: "answer"
+- type: arrow_to_json
 ```
 
 Expected result: each input row gains `matches` (a JSON array of

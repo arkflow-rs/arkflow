@@ -59,7 +59,7 @@
 ## Phase 6: 视觉与发布
 
 - [x] 6.1 为 `about/product-overview`、`build/architecture`、`concepts/event-time-and-watermarks`、`concepts/delivery-and-durability`、`concepts/distributed-execution`、`operate/control-plane/overview` 增加 mermaid 图（产品总览、DAG、WAL/checkpoint、shuffle/placement、控制面拓扑）。
-- [ ] 6.2 控制台截图：light/dark 各一套（工作台、RBAC、分页、事件、审批、AI Copilot），存入 `docs/static/img/console/`，加 alt text 并嵌入 `console.md`。
+- [x] 6.2 控制台截图：light/dark 各一套（工作台、RBAC、分页、事件、审批、AI Copilot），存入 `docs/static/img/console/`，加 alt text 并嵌入 `console.md`。
 - [x] 6.3 在 `docs/DOCUMENTATION.md` 增加截图命名/更新规则；文档检查校验图片存在与 alt text 非空。
 - [x] 6.4 生成 v0.7.x 文档快照（`pnpm docusaurus docs:version 0.7.x`），校验全页面/链接/示例与版本下拉。
 - [x] 6.5 新建 `docs/docs/releases/0.7.0.md`（What's New、破坏性变更、升级步骤）与发版博客；中英同步，导航与 CHANGELOG 互链。
@@ -69,6 +69,6 @@
 
 - [x] 7.1 `docs/DOCUMENTATION.md` 增加栏目 owner/escalation 表（Build/SQL/Operate/Reference/SDK/Concepts/Release）与新鲜度审查节奏；更新贡献清单。
 - [x] 7.2 扩展 `docs/scripts/i18n-freshness-report.mjs`：增加标题数、YAML fence、链接、front matter 的结构一致性检查；新页无 zh 对照时 `docs:check` 失败。
-- [ ] 7.3 全量门禁：`cd docs && pnpm docs:check && pnpm build`；Rust 片段校验（`cargo test -p arkflow --test docs_snippets_validate`，若存在）；示例 manifest 校验；内部链接检查全绿。
-- [ ] 7.4 视觉/无障碍验收：所有图有 alt text、明暗主题可读、截图无溢出；控制台截图与当前 UI 一致。
+- [x] 7.3 全量门禁：`cd docs && pnpm docs:check && pnpm build`；Rust 片段校验（`cargo test -p arkflow --test docs_snippets_validate`，若存在）；示例 manifest 校验；内部链接检查全绿。
+- [x] 7.4 视觉/无障碍验收：所有图有 alt text、明暗主题可读、截图无溢出；控制台截图与当前 UI 一致。
 - [ ] 7.5 `openspec validate expand-documentation-content --strict` 通过；完成后归档该 change（`openspec archive` 或项目既有流程）。

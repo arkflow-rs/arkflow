@@ -24,14 +24,13 @@ description: 端到端向量 RAG——embedding 文档,存入 Qdrant/Milvus/pgve
 对文本列做 embedding,并把向量加 payload upsert 到 Qdrant:
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: json_to_arrow
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "text"
-    batch_size: 32
+- type: json_to_arrow
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "text"
+  batch_size: 32
 ```
 
 ```yaml validate=fragment wrap=output
@@ -66,29 +65,28 @@ processor 读取的表形状一致,因此摄入与检索共用一张表。**Milv
 对问题做 embedding,检索 top-k,组装提示词并生成:
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: json_to_arrow
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "text"
-  - type: vector_search
-    url: "http://localhost:6333"
-    collection: documents
-    vector_field: embedding
-    top_k: 5
-    target_field: matches
-  - type: sql
-    query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
-  - type: llm
-    api_base: "http://localhost:9997/v1"
-    model: "gpt-4o-mini"
-    api_key: "${env:OPENAI_API_KEY:-}"
-    field: "rag_prompt"
-    system_prompt: "Answer the user's question using only the provided passages."
-    target_field: "answer"
-  - type: arrow_to_json
+- type: json_to_arrow
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "text"
+- type: vector_search
+  url: "http://localhost:6333"
+  collection: documents
+  vector_field: embedding
+  top_k: 5
+  target_field: matches
+- type: sql
+  query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
+- type: llm
+  api_base: "http://localhost:9997/v1"
+  model: "gpt-4o-mini"
+  api_key: "${env:OPENAI_API_KEY:-}"
+  field: "rag_prompt"
+  system_prompt: "Answer the user's question using only the provided passages."
+  target_field: "answer"
+- type: arrow_to_json
 ```
 
 预期结果:每个输入行新增 `matches`(JSON 数组,元素为 `{id, score, payload}`,

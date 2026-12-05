@@ -148,6 +148,41 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 取回。请将 Hub API 与控制台都放在经过认证、受保护的网络边界之后——不要把携带令牌的
 部署暴露在公共互联网上(见[部署](./deploy.md))。
 
+## 控制台演练
+
+以下截图为每个工作流成对提供明暗主题。控制台 UI 变更时会同步重拍(见
+`docs/DOCUMENTATION.md`)。
+
+**舰队概览(工作台)**——控制面态势、节点健康与聚合指标一览:
+
+![深色主题的控制台概览:舰队健康卡片、一个带标签与能力的在线节点,以及聚合的内核指标](/img/console/overview-dark.png)
+
+![浅色主题的控制台概览:同一舰队健康视图的浅色渲染](/img/console/overview-light.png)
+
+**作业列表**——期望状态的投递作业与逐节点收敛:
+
+![深色主题的作业页:列出投递作业及期望状态、generation 与收敛徽标](/img/console/jobs-list-dark.png)
+
+![浅色主题的作业页:列出相同的作业](/img/console/jobs-list-light.png)
+
+**用户(RBAC)**——托管身份目录,含角色、scope 与凭据操作:
+
+![深色主题的用户页:显示托管用户、角色与凭据管理操作](/img/console/users-rbac-dark.png)
+
+![浅色主题的用户页:显示同一目录](/img/console/users-rbac-light.png)
+
+**事件**——实时舰队事件流(注册、发布、操作):
+
+![深色主题的事件页:实时滚动的舰队事件流,带类型与 actor 过滤](/img/console/events-dark.png)
+
+![浅色主题的事件页:同一事件流](/img/console/events-light.png)
+
+**审批**——配置审批队列:
+
+![深色主题的审批页:显示配置审批队列与决定操作](/img/console/approvals-dark.png)
+
+![浅色主题的审批页:同一队列](/img/console/approvals-light.png)
+
 ## 相关页面
 
 - [控制面操作](./operations.md) —— 控制台驱动的运维流程。

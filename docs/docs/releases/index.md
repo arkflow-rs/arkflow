@@ -16,9 +16,9 @@ is the complete record; these pages are the task-oriented summary.
 | --- | --- | --- |
 | [0.7.0](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
 | 0.6.x | Current released line before 0.7 | [0.6.x](/docs/0.6.x/) |
-| 0.5.x | Historical | [0.5.x](/docs/0.5.x/) |
-| 0.3.x | Historical | [0.3.x](/docs/0.3.x/) |
-| 0.2.x | Historical | [0.2.x](/docs/0.2.x/) |
+| 0.5.x | Historical | 0.5.x |
+| 0.3.x | Historical | 0.3.x |
+| 0.2.x | Historical | 0.2.x |
 
 Older snapshots are English-first. The current tree and 0.7.x ship with the
 zh-Hans translations from this release onward.

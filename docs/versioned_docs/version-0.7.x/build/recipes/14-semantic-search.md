@@ -17,19 +17,18 @@ ingestion.
 ## Qdrant retrieval
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "query"
-  - type: vector_search
-    url: "http://localhost:6333"
-    collection: documents
-    vector_field: embedding
-    top_k: 5
-    score_threshold: 0.75
-    target_field: matches
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "query"
+- type: vector_search
+  url: "http://localhost:6333"
+  collection: documents
+  vector_field: embedding
+  top_k: 5
+  score_threshold: 0.75
+  target_field: matches
 ```
 
 - `top_k` bounds the result size; `score_threshold` drops weak matches **at
@@ -43,18 +42,17 @@ processors:
 ## pgvector retrieval
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: embedding
-    api_base: "http://localhost:9997/v1"
-    model: "text-embedding-3-small"
-    api_key: "${env:EMBEDDING_API_KEY:-}"
-    field: "query"
-  - type: pgvector_search
-    url: "postgres://postgres:${env:PG_PASSWORD:-}@localhost:5432/vectors"
-    table: documents
-    metric: cosine
-    top_k: 5
-    target_field: matches
+- type: embedding
+  api_base: "http://localhost:9997/v1"
+  model: "text-embedding-3-small"
+  api_key: "${env:EMBEDDING_API_KEY:-}"
+  field: "query"
+- type: pgvector_search
+  url: "postgres://postgres:${env:PG_PASSWORD:-}@localhost:5432/vectors"
+  table: documents
+  metric: cosine
+  top_k: 5
+  target_field: matches
 ```
 
 Distance semantics — filter on the raw distance, not a percentage:
