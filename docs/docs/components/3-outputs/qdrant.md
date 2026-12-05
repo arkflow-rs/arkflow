@@ -15,7 +15,7 @@ The `qdrant` output upserts each batch's rows as [Qdrant](https://qdrant.tech/) 
 | url | string | yes | — | Qdrant base URL (e.g. `http://localhost:6333`). |
 | collection | string | yes | — | Target collection name. |
 | vector_field | string | no | `embedding` | Column holding the vector. |
-| id_field | string | no | — | Column used as the point id (unsigned integer or string). When omitted, the console generates a random UUID v4 per row — redelivery inserts duplicates, so prefer an id column for at-least-once idempotency. |
+| id_field | string | no | — | Column used as the point id (unsigned integer or string). When omitted, a deterministic UUID is derived from each row's vector and payload content: identical rows share one id, and replays no longer duplicate points. |
 | payload_fields | array | no | all other columns | Columns included in the point payload. |
 | api_key | string | no | — | Sent as `Authorization: Bearer`. Supports [secret references](/docs/reference/configuration#secret-references). |
 | timeout_ms | integer | no | `30000` | HTTP request timeout. |
@@ -24,8 +24,9 @@ The `qdrant` output upserts each batch's rows as [Qdrant](https://qdrant.tech/) 
 
 ## Semantics
 
-- Writes use `PUT /collections/{collection}/points?wait=true` — one bounded request per slice of at most 1,000 points; larger batches are split sequentially.
-- Upserts are idempotent per point id: with an `id_field`, redelivery overwrites the same point (at-least-once friendly); without one, a fresh UUID is generated per row, so every attempt inserts a new point.
+- All messages that share one acknowledgement are merged into one flush: their rows are validated up front (a data error in any message fails the whole batch with **zero HTTP requests sent**), then written through `PUT /collections/{collection}/points?wait=true` — one bounded request per slice of at most 1,000 points. A batch of up to 1,000 points is a single naturally atomic request.
+- Any slice failure aborts immediately — remaining slices are not attempted. If the failure happens after the first slice (only possible above 1,000 points), the error reports the committed prefix (`partial batch written (N of M points in chunks 1..=k of t already committed; safe to replay idempotently)`) and keeps its usual error classification.
+- Upserts are idempotent per point id: with an `id_field`, redelivery overwrites the same point (at-least-once friendly). Without one, the point id is a deterministic UUID derived from the row content (vector bytes plus payload JSON, `-0.0` normalized, keys order-insensitive), so retries, restarts, and replays reuse the same id instead of inserting duplicate points. Two rows with fully identical vector **and** payload map to the same id — configure `id_field` if such rows must stay distinct.
 - The vector's dimension must match the collection's; mismatches are returned by Qdrant as a 4xx and fail the batch (routed to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)).
 - Requests to loopback endpoints (a local Qdrant instance) always bypass the system proxy.
 

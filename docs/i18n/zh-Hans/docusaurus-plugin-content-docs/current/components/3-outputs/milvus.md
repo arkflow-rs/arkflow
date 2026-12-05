@@ -5,7 +5,7 @@ description: ArkFlow Milvus 输出组件。
 
 # Milvus
 
-`milvus` 输出(Output)通过 REST v2 vectordb API(Milvus **2.4+**)将每个批次(Batch)的行 UPSERT 到 [Milvus](https://milvus.io/) 集合(Collection)中。它与 [embedding 处理器](/zh-Hans/docs/components/processors/embedding)配合使用:Float32 列表列成为向量,其余所有列打包进一个 JSON payload 字段,可选的 id 列作为行的键。
+`milvus` 输出(Output)通过 REST v2 vectordb API(Milvus **2.4+**)将每个批次(Batch)的行 UPSERT 到 [Milvus](https://milvus.io/) 集合(Collection)中。它与 [embedding 处理器](/zh-Hans/docs/components/processors/embedding)配合使用:Float32 列表列成为向量,其余所有列打包进一个 JSON payload 字段,必填的 id 列作为行的键。
 
 ## 配置
 
@@ -34,7 +34,7 @@ curl -s http://localhost:19530/v2/vectordb/collections/create -d '{
 }'
 ```
 
-至多 1,000 行的批次产生一个携带全部行的 upsert 请求;更大的批次按序切分为多个 1,000 行请求:
+至多 1,000 行的一次刷写产生一个携带全部行的 upsert 请求;更大的刷写按序切分为多个 1,000 行请求:
 
 ```json
 {"collectionName": "documents", "data": [
@@ -43,7 +43,7 @@ curl -s http://localhost:19530/v2/vectordb/collections/create -d '{
 ```
 
 :::note
-Milvus 会以 HTTP 200 加响应体中非零 `code` 的形式报告失败——本输出将其视为错误,并把 `code` 与 `message` 暴露出来。`id_field` 为必填项:重新投递会覆盖同一行,对至少一次(at-least-once)语义友好(auto-id 集合不受支持)。发往环回端点的请求始终绕过系统代理。
+Milvus 会以 HTTP 200 加响应体中非零 `code` 的形式报告失败——本输出将其视为错误,并把 `code` 与 `message` 暴露出来。共享同一次确认(ack)的所有消息会合并为一次刷写并做前置校验:任何一条消息的数据错误都会让整批失败,且不发出任何 HTTP 请求。任一分片失败都会立即中止;超过 1,000 行时,错误会标明已提交的前缀(`partial batch written (N of M rows in chunks 1..=k of t already committed; safe to replay idempotently via the id_field primary-key upsert)`)。`id_field` 为必填项:重新投递会覆盖同一行,对至少一次(at-least-once)语义友好。发往环回端点的请求始终绕过系统代理。
 :::
 
 ## 示例

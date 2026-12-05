@@ -15,7 +15,7 @@ description: ArkFlow Qdrant 输出组件。
 | url | string | yes | — | Qdrant 基础 URL(例如 `http://localhost:6333`)。 |
 | collection | string | yes | — | 目标集合名称。 |
 | vector_field | string | no | `embedding` | 持有向量的列。 |
-| id_field | string | no | — | 用作点 id 的列(无符号整数或字符串)。省略时,组件会为每行生成一个随机 UUID v4——重投递会插入重复的点,因此为满足至少一次(at-least-once)幂等性,请优先使用 id 列。 |
+| id_field | string | no | — | 用作点 id 的列(无符号整数或字符串)。省略时,组件会从每行的向量与 payload 内容派生一个确定性 UUID:内容完全相同的行共享同一个 id,重放也不会再制造重复点。 |
 | payload_fields | array | no | 其余全部列 | 计入点 payload 的列。 |
 | api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
 | timeout_ms | integer | no | `30000` | HTTP 请求超时。 |
@@ -24,8 +24,9 @@ description: ArkFlow Qdrant 输出组件。
 
 ## 语义
 
-- 写入使用 `PUT /collections/{collection}/points?wait=true`——每至多 1,000 个点为一个有界请求;更大的批次按序切分发送。
-- upsert 按点 id 幂等:配置了 `id_field` 时,重投递会覆盖同一个点(对至少一次投递友好);未配置时每行都会生成新的 UUID,因此每次尝试都会插入一个新点。
+- 共享同一次确认(ack)的所有消息会合并为一次刷写:先对全部行做前置校验(任何一条消息的数据错误都会让整批失败,且**不发出任何 HTTP 请求**),再通过 `PUT /collections/{collection}/points?wait=true` 写入——每至多 1,000 个点为一个有界请求。不超过 1,000 点的批次天然合并为单次原子请求。
+- 任一分片失败都会立即中止——不再尝试后续分片。若失败发生在第 1 个分片之后(仅可能出现在超过 1,000 点时),错误会标明已提交的前缀(`partial batch written (N of M points in chunks 1..=k of t already committed; safe to replay idempotently)`),并保持原有的错误分类。
+- upsert 按点 id 幂等:配置了 `id_field` 时,重投递会覆盖同一个点(对至少一次投递友好)。未配置时,点 id 是从行内容(向量字节加 payload JSON,`-0.0` 归零,键序无关)派生的确定性 UUID,重试、重启与重放都会复用同一 id,不再插入重复点。向量与 payload **完全相同**的两行会映射到同一个 id——若需要保留这样的独立行,请显式配置 `id_field`。
 - 向量维度必须与集合一致;不匹配时 Qdrant 返回 4xx,该批次失败(配置了 `error_output` 时路由到该输出——见[死信队列](/zh-Hans/docs/build/dead-letter-queues))。
 - 发往回环(loopback)端点(本地 Qdrant 实例)的请求始终绕过系统代理。
 

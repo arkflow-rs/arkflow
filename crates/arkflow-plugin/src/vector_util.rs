@@ -24,6 +24,8 @@ use datafusion::arrow::array::{
 };
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// Reads a Float32 vector column (FixedSizeList(Float32) or List(Float32))
 /// into per-row vectors. Null rows and null inner elements are rejected with
@@ -198,6 +200,95 @@ pub(crate) fn escape_identifier(name: &str) -> String {
     crate::sql_ident::QuoteStyle::DoubleQuote.quote(name)
 }
 
+/// Domain separator locking the point-id encoding to this format. If the
+/// encoding ever evolves, move to a `v2` prefix — never change what `v1`
+/// produces.
+const QDRANT_POINT_ID_DOMAIN: &[u8] = b"arkflow:qdrant:point-id:v1\0";
+
+/// Derives a stable Qdrant point id (RFC 4122 v5-shaped UUID string) from
+/// the row content: SHA-256 over a versioned domain prefix, the
+/// `-0.0`-normalized little-endian vector bytes, and a recursively
+/// key-sorted compact payload JSON. The same row content hashes identically
+/// across retries, restarts, and at-least-once replays, so id-less writes no
+/// longer insert duplicate points. Two rows with fully identical vector and
+/// payload intentionally share one id (content-addressed dedup); configure
+/// `id_field` to keep such rows distinct.
+pub(crate) fn deterministic_point_uuid(vector: &[f32], payload: &Value) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(QDRANT_POINT_ID_DOMAIN);
+    hasher.update((vector.len() as u64).to_le_bytes());
+    for value in vector {
+        // Normalize -0.0 to +0.0: they compare equal but hash differently.
+        let normalized = if *value == 0.0 { 0.0f32 } else { *value };
+        hasher.update(normalized.to_le_bytes());
+    }
+    hasher.update([0xFFu8]);
+    let payload_json = canonical_json(payload).to_string();
+    hasher.update((payload_json.len() as u64).to_le_bytes());
+    hasher.update(payload_json.as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50; // RFC 4122 version 5
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Recursively rebuilds `value` with object keys in ascending order.
+/// `serde_json::Map` preserves insertion order (`preserve_order`), so rows
+/// carrying the same payload under different column orders must be
+/// canonicalized explicitly to hash identically. Array order is kept:
+/// element position is semantic.
+fn canonical_json(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut canonical = serde_json::Map::new();
+            for key in keys {
+                canonical.insert(key.clone(), canonical_json(&map[key]));
+            }
+            Value::Object(canonical)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Wraps a mid-batch failure (chunk 2+) of a chunked REST upsert so the
+/// error keeps its variant classification (`structured-dlq` routing is
+/// unchanged) but names how much of the batch is already visible remotely
+/// and how a replay converges. Qdrant/Milvus REST APIs have no
+/// cross-request transaction: the committed prefix cannot be rolled back
+/// client-side, so idempotent upsert replay is the honest contract.
+pub(crate) fn partial_batch_error(
+    error: Error,
+    written: usize,
+    total: usize,
+    chunks_done: usize,
+    total_chunks: usize,
+    unit: &str,
+    replay_hint: &str,
+) -> Error {
+    let context = format!(
+        "partial batch written ({written} of {total} {unit} in chunks 1..={chunks_done} of {total_chunks} already committed; {replay_hint})"
+    );
+    match error {
+        Error::Process(message) => Error::Process(format!("{context}: {message}")),
+        Error::Connection(message) => Error::Connection(format!("{context}: {message}")),
+        // Variant carries no message payload to extend (e.g. Disconnection).
+        other => other,
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::sync::Arc;
@@ -361,5 +452,114 @@ mod tests {
             extract_vectors("test", &batch, "embedding").unwrap(),
             vec![vec![1.0, -2.5]]
         );
+    }
+
+    // ---- deterministic point ids ----
+
+    fn assert_uuid_v5_shape(uuid: &str) {
+        assert_eq!(uuid.len(), 36, "{uuid}");
+        let parts: Vec<&str> = uuid.split('-').collect();
+        assert_eq!(
+            parts.iter().map(|part| part.len()).collect::<Vec<_>>(),
+            vec![8, 4, 4, 4, 12],
+            "{uuid}"
+        );
+        assert!(
+            uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
+            "{uuid}"
+        );
+        assert!(uuid.chars().all(|c| !c.is_ascii_uppercase()), "{uuid}");
+        // version 5 nibble
+        assert_eq!(uuid.as_bytes()[14], b'5', "{uuid}");
+        // RFC 4122 variant nibble
+        assert!(
+            matches!(uuid.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "{uuid}"
+        );
+    }
+
+    #[test]
+    fn deterministic_uuid_is_stable_and_v5_shaped() {
+        let vector = vec![1.5f32, -2.0, 3.25];
+        let payload: Value = serde_json::from_str(r#"{"text":"hello","score":1}"#).unwrap();
+        let first = deterministic_point_uuid(&vector, &payload);
+        let second = deterministic_point_uuid(&vector, &payload);
+        assert_eq!(first, second, "same content must hash identically");
+        assert_uuid_v5_shape(&first);
+    }
+
+    #[test]
+    fn deterministic_uuid_ignores_payload_key_order() {
+        let vector = vec![1.0f32, 2.0];
+        let a: Value =
+            serde_json::from_str(r#"{"text":"hi","lang":"en","nested":{"x":1,"y":2}}"#).unwrap();
+        let b: Value =
+            serde_json::from_str(r#"{"lang":"en","text":"hi","nested":{"y":2,"x":1}}"#).unwrap();
+        assert_eq!(
+            deterministic_point_uuid(&vector, &a),
+            deterministic_point_uuid(&vector, &b),
+            "column order must not change the derived id"
+        );
+    }
+
+    #[test]
+    fn deterministic_uuid_distinguishes_content() {
+        let payload: Value = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        let other_payload: Value = serde_json::from_str(r#"{"text":"bye"}"#).unwrap();
+        assert_ne!(
+            deterministic_point_uuid(&[1.0, 2.0], &payload),
+            deterministic_point_uuid(&[2.0, 1.0], &payload),
+            "different vectors must map to different ids"
+        );
+        assert_ne!(
+            deterministic_point_uuid(&[1.0, 2.0], &payload),
+            deterministic_point_uuid(&[1.0, 2.0], &other_payload),
+            "different payloads must map to different ids"
+        );
+    }
+
+    #[test]
+    fn deterministic_uuid_normalizes_negative_zero() {
+        let payload: Value = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(
+            deterministic_point_uuid(&[0.0, -0.0], &payload),
+            deterministic_point_uuid(&[-0.0, 0.0], &payload),
+            "-0.0 and +0.0 must hash identically"
+        );
+    }
+
+    #[test]
+    fn partial_batch_error_keeps_variant_and_adds_progress() {
+        let wrapped = partial_batch_error(
+            Error::Process("Qdrant returned 500: boom".to_string()),
+            1000,
+            2500,
+            1,
+            3,
+            "points",
+            "safe to replay idempotently",
+        );
+        assert!(matches!(wrapped, Error::Process(_)), "{wrapped:?}");
+        let text = wrapped.to_string();
+        assert!(text.contains("partial batch written"), "{text}");
+        assert!(text.contains("1000 of 2500 points"), "{text}");
+        assert!(text.contains("chunks 1..=1 of 3"), "{text}");
+        assert!(text.contains("Qdrant returned 500: boom"), "{text}");
+
+        let wrapped = partial_batch_error(
+            Error::Connection("transport down".to_string()),
+            2000,
+            3000,
+            2,
+            3,
+            "rows",
+            "replay converges",
+        );
+        assert!(matches!(wrapped, Error::Connection(_)), "{wrapped:?}");
+        assert!(wrapped.to_string().contains("2000 of 3000 rows"));
+
+        // Variants without a message payload pass through untouched.
+        let wrapped = partial_batch_error(Error::Disconnection, 1, 2, 1, 2, "points", "hint");
+        assert!(matches!(wrapped, Error::Disconnection), "{wrapped:?}");
     }
 }

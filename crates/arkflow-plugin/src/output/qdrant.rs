@@ -47,7 +47,7 @@ pub fn init() -> Result<(), Error> {
                 "url": {"type": "string", "description": "Qdrant base URL, e.g. http://localhost:6333."},
                 "collection": {"type": "string", "description": "Target collection name."},
                 "vector_field": {"type": "string", "description": "Name of the vector column (FixedSizeList/List of Float32). Defaults to 'embedding'."},
-                "id_field": {"type": "string", "description": "Column used as the point id (unsigned integer or string). When omitted, Qdrant generates ids."},
+                "id_field": {"type": "string", "description": "Column used as the point id (unsigned integer or string). When omitted, a deterministic UUID is derived from each row's vector and payload content: identical rows share one id, and replays no longer duplicate points."},
                 "payload_fields": {"type": "array", "items": {"type": "string"}, "description": "Columns to include in the point payload. Defaults to every column except the vector and id columns."},
                 "api_key": {"type": "string", "description": "API key sent as 'Authorization: Bearer'; supports secret references."},
                 "timeout_ms": {"type": "integer", "description": "HTTP request timeout in milliseconds. Defaults to 30000."},
@@ -112,44 +112,82 @@ impl Output for QdrantOutput {
     }
 
     async fn write(&self, msg: MessageBatchRef) -> Result<(), Error> {
-        let rows = msg.num_rows();
-        if rows == 0 {
+        self.write_batch(std::slice::from_ref(&msg)).await
+    }
+
+    /// All messages of one ack range in one merged, fail-fast flush: the
+    /// kernel settles the source acknowledgements only after this returns
+    /// `Ok`. At most 1,000 points per request — a batch within that limit is
+    /// a single naturally atomic upsert.
+    async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
+        if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());
         }
-        let vectors =
-            crate::vector_util::extract_vectors("qdrant output", &msg, &self.config.vector_field)?;
-        let ids = extract_ids(&msg, &self.config.id_field)?;
-        let payloads = extract_payloads(&msg, &self.config)?;
-
-        let points: Vec<Value> = (0..rows)
-            .map(|row| {
+        // Extract and validate EVERY message before any HTTP request: a data
+        // error in any message must fail the batch with zero requests sent.
+        let mut points: Vec<Value> = Vec::new();
+        for msg in msgs {
+            let rows = msg.num_rows();
+            if rows == 0 {
+                continue;
+            }
+            let vectors = crate::vector_util::extract_vectors(
+                "qdrant output",
+                msg,
+                &self.config.vector_field,
+            )?;
+            let ids = extract_ids(msg, &self.config.id_field)?;
+            let payloads = extract_payloads(msg, &self.config)?;
+            let empty_payload = Value::Object(Map::new());
+            for (row, vector) in vectors.iter().enumerate() {
                 let mut point = Map::new();
                 match ids.as_ref().and_then(|ids| ids.get(row)) {
                     Some(id) => {
                         point.insert("id".to_string(), id.clone());
                     }
-                    // Qdrant requires every point to carry an id: generate
-                    // a UUID v4 per row so the request is valid. The id is
-                    // generated once per row before the retry loop, so
-                    // retries reuse it — prefer id_field for strong
-                    // at-least-once idempotency.
                     None => {
-                        point.insert("id".to_string(), json!(random_uuid_v4()));
+                        // Qdrant requires every point to carry an id: derive
+                        // a stable UUID from the row content so retries and
+                        // at-least-once replays reuse it instead of inserting
+                        // duplicate points. Identical rows share one id —
+                        // configure id_field to keep them distinct.
+                        let payload = payloads.get(row).unwrap_or(&empty_payload);
+                        let id = crate::vector_util::deterministic_point_uuid(vector, payload);
+                        point.insert("id".to_string(), json!(id));
                     }
                 }
-                point.insert("vector".to_string(), json!(vectors[row]));
+                point.insert("vector".to_string(), json!(vector));
                 if let Some(payload) = payloads.get(row) {
                     point.insert("payload".to_string(), payload.clone());
                 }
-                Value::Object(point)
-            })
-            .collect();
+                points.push(Value::Object(point));
+            }
+        }
 
         // Large batches are split into bounded requests so a single JSON
         // body cannot exceed REST request size limits; slices preserve row
-        // order.
-        for chunk in points.chunks(QDRANT_POINTS_PER_REQUEST) {
-            self.upsert(chunk).await?;
+        // order. Any chunk failure aborts immediately — no
+        // continue-on-error — and a failure after chunk 1 reports how much
+        // of the batch is already visible remotely.
+        let total_chunks = points.len().div_ceil(QDRANT_POINTS_PER_REQUEST);
+        for (chunk_idx, chunk) in points.chunks(QDRANT_POINTS_PER_REQUEST).enumerate() {
+            if let Err(error) = self.upsert(chunk).await {
+                return Err(if chunk_idx == 0 {
+                    error
+                } else {
+                    // chunk_idx (0-based) is also the count of committed
+                    // prefix chunks: chunks 1..=chunk_idx are visible.
+                    crate::vector_util::partial_batch_error(
+                        error,
+                        chunk_idx * QDRANT_POINTS_PER_REQUEST,
+                        points.len(),
+                        chunk_idx,
+                        total_chunks,
+                        "points",
+                        "safe to replay idempotently",
+                    )
+                });
+            }
         }
         Ok(())
     }
@@ -432,24 +470,6 @@ fn find_column<'a>(batch: &'a MessageBatchRef, field: &str) -> Result<&'a Arc<dy
         .ok_or_else(|| Error::Process(format!("qdrant output: column '{}' not found", field)))
 }
 
-/// Formats a random UUID v4 (no uuid crate).
-fn random_uuid_v4() -> String {
-    let mut bytes = [0u8; 16];
-    bytes[0..8].copy_from_slice(&rand::random::<u64>().to_be_bytes());
-    bytes[8..16].copy_from_slice(&rand::random::<u64>().to_be_bytes());
-    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
-    bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
-}
-
 struct QdrantOutputBuilder;
 impl OutputBuilder for QdrantOutputBuilder {
     fn build(
@@ -647,7 +667,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn generates_uuid_ids_when_id_field_not_configured() {
+    async fn generates_deterministic_uuid_ids_when_id_field_not_configured() {
         let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
         let output = build_output(base_config(mock.addr, serde_json::json!({})));
         output.write(sample_batch()).await.unwrap();
@@ -655,7 +675,8 @@ mod tests {
         let parsed: Value = serde_json::from_str(&body).unwrap();
         for point in parsed["points"].as_array().unwrap() {
             let id = point["id"].as_str().expect("uuid string id");
-            assert_eq!(id.len(), 36, "uuid v4 shape: {id}");
+            assert_eq!(id.len(), 36, "uuid shape: {id}");
+            assert_eq!(id.as_bytes()[14], b'5', "deterministic uuid v5: {id}");
         }
     }
 
@@ -758,6 +779,184 @@ mod tests {
         ));
         output.write(batch).await.unwrap();
         assert_eq!(mock.request_count(), 0);
+    }
+
+    /// Builds a `rows`-row batch: an id column, a 2-dim vector column, and a
+    /// text column packed into the payload.
+    fn sample_batch_rows(rows: usize) -> MessageBatchRef {
+        use datafusion::arrow::array::Int64Array;
+        let ids = Int64Array::from((0..rows as i64).collect::<Vec<_>>());
+        let flat = Float32Array::from(
+            (0..rows as i64)
+                .flat_map(|i| vec![i as f32, 1.0])
+                .collect::<Vec<_>>(),
+        );
+        let vectors = Arc::new(FixedSizeListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            2,
+            Arc::new(flat),
+            None,
+        ));
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("doc_id", DataType::Int64, false),
+            Field::new(
+                "embedding",
+                DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 2),
+                false,
+            ),
+            Field::new("text", DataType::Utf8, false),
+        ]));
+        Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(ids),
+                    vectors,
+                    Arc::new(StringArray::from(vec!["t"; rows])),
+                ],
+            )
+            .unwrap(),
+        ))
+    }
+
+    fn point_ids(body: &str) -> Vec<Value> {
+        let parsed: Value = serde_json::from_str(body).unwrap();
+        parsed["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| point["id"].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn write_batch_merges_small_messages_into_one_request() {
+        let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
+        let output = build_output(base_config(
+            mock.addr,
+            serde_json::json!({"id_field": "doc_id"}),
+        ));
+        output
+            .write_batch(&[
+                sample_batch_rows(100),
+                sample_batch_rows(100),
+                sample_batch_rows(100),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            mock.request_count(),
+            1,
+            "300 points must merge into a single PUT"
+        );
+        let (_, body) = mock.last_request();
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        let points = parsed["points"].as_array().unwrap();
+        assert_eq!(points.len(), 300);
+        // Slices preserve message and row order (every helper message numbers
+        // its rows 0..99, so each message boundary restarts the ids).
+        assert_eq!(points[0]["id"], 0);
+        assert_eq!(points[100]["id"], 0, "second message starts here");
+        assert_eq!(points[299]["id"], 99);
+    }
+
+    #[tokio::test]
+    async fn write_batch_validation_error_in_second_message_sends_nothing() {
+        let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
+        let output = build_output(base_config(mock.addr, serde_json::json!({})));
+        let dim = 2i32;
+        let with_null = FixedSizeListArray::from_iter_primitive::<
+            datafusion::arrow::datatypes::Float32Type,
+            _,
+            _,
+        >(vec![Some(vec![Some(1.0), Some(2.0)]), None], dim);
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "embedding",
+            DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), dim),
+            true,
+        )]));
+        let bad = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(schema, vec![Arc::new(with_null)]).unwrap(),
+        ));
+        let err = output
+            .write_batch(&[sample_batch(), bad])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Process(_)), "{err:?}");
+        assert!(err.to_string().contains("null vector at row 1"), "{err}");
+        assert_eq!(
+            mock.request_count(),
+            0,
+            "a data error in any message must fail before any HTTP request"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_batch_mid_chunk_failure_stops_and_reports_partial_progress() {
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = requests.clone();
+        let mock = MockQdrant::spawn(move |_body| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                (200, "{}".to_string())
+            } else {
+                (500, "boom".to_string())
+            }
+        });
+        let output = build_output(base_config(
+            mock.addr,
+            serde_json::json!({"retry_count": 0}),
+        ));
+        // 2,500 rows -> chunks 1,000/1,000/500; chunk 2 fails after retries
+        // are exhausted, so chunk 3 must never be sent.
+        let error = output
+            .write_batch(&[sample_batch_rows(2500)])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Process(_)), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains("partial batch written"), "{text}");
+        assert!(text.contains("1000 of 2500 points"), "{text}");
+        assert!(text.contains("chunks 1..=1 of 3"), "{text}");
+        assert!(text.contains("safe to replay idempotently"), "{text}");
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "chunk 3 must not be sent after chunk 2 failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_batch_replay_sends_identical_point_ids() {
+        // With id_field: the column keys every replay identically.
+        let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
+        let output = build_output(base_config(
+            mock.addr,
+            serde_json::json!({"id_field": "doc_id"}),
+        ));
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        let first = point_ids(&body);
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        assert_eq!(first, point_ids(&body), "id_field replay must be identical");
+        assert_eq!(first, vec![serde_json::json!(10), serde_json::json!(20)]);
+
+        // Without id_field: content-derived ids must repeat across replays.
+        let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
+        let output = build_output(base_config(mock.addr, serde_json::json!({})));
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        let first = point_ids(&body);
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        assert_eq!(first, point_ids(&body), "replay must not mint new ids");
+        for id in &first {
+            let id = id.as_str().expect("deterministic uuid string id");
+            assert_eq!(id.len(), 36, "{id}");
+            assert_eq!(id.as_bytes()[14], b'5', "version 5 nibble: {id}");
+        }
     }
 
     #[test]
@@ -993,26 +1192,32 @@ mod tests {
     }
 
     #[test]
-    fn random_uuid_v4_has_version_and_variant_nibbles() {
-        for _ in 0..64 {
-            let uuid = random_uuid_v4();
-            assert_eq!(uuid.len(), 36, "{uuid}");
-            let parts: Vec<&str> = uuid.split('-').collect();
-            assert_eq!(
-                parts.iter().map(|part| part.len()).collect::<Vec<_>>(),
-                vec![8, 4, 4, 4, 12],
-                "{uuid}"
-            );
-            assert!(uuid.is_ascii(), "{uuid}");
-            // version 4 nibble
-            assert_eq!(uuid.as_bytes()[14], b'4', "{uuid}");
-            // RFC 4122 variant nibble
-            assert!(
-                matches!(uuid.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
-                "{uuid}"
-            );
-        }
-        // Basic uniqueness sanity.
-        assert_ne!(random_uuid_v4(), random_uuid_v4());
+    fn derived_point_ids_are_stable_uuid_v5_strings() {
+        // The deterministic derivation itself is pinned in vector_util; here
+        // the id-less write path must produce RFC 4122 v5-shaped ids that
+        // repeat across calls for the same content.
+        let first = crate::vector_util::deterministic_point_uuid(
+            &[1.0f32, 2.0],
+            &serde_json::json!({"text": "hello"}),
+        );
+        let second = crate::vector_util::deterministic_point_uuid(
+            &[1.0f32, 2.0],
+            &serde_json::json!({"text": "hello"}),
+        );
+        assert_eq!(first, second, "{first}");
+        assert_eq!(first.len(), 36, "{first}");
+        assert_eq!(first.as_bytes()[14], b'5', "version 5 nibble: {first}");
+        assert!(
+            matches!(first.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "RFC 4122 variant nibble: {first}"
+        );
+        assert_ne!(
+            first,
+            crate::vector_util::deterministic_point_uuid(
+                &[3.0f32, 4.0],
+                &serde_json::json!({"text": "hello"}),
+            ),
+            "different content must map to a different id"
+        );
     }
 }

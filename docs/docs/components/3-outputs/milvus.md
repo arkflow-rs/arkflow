@@ -5,7 +5,7 @@ description: ArkFlow documentation page.
 
 # Milvus
 
-The `milvus` output upserts each batch's rows into a [Milvus](https://milvus.io/) collection over the REST v2 vectordb API (Milvus **2.4+**). It pairs with the [embedding processor](/docs/components/processors/embedding): a Float32 list column becomes the vector, every remaining column packs into a JSON payload field, and an optional id column keys the row.
+The `milvus` output upserts each batch's rows into a [Milvus](https://milvus.io/) collection over the REST v2 vectordb API (Milvus **2.4+**). It pairs with the [embedding processor](/docs/components/processors/embedding): a Float32 list column becomes the vector, every remaining column packs into a JSON payload field, and a required id column keys the row.
 
 ## Configuration
 
@@ -35,7 +35,7 @@ curl -s http://localhost:19530/v2/vectordb/collections/create -d '{
 }'
 ```
 
-Each batch of up to 1,000 rows produces one upsert request; larger batches are split into sequential 1,000-row requests:
+Each flush of up to 1,000 rows produces one upsert request carrying all of them; larger flushes are split into sequential 1,000-row requests:
 
 ```json
 {"collectionName": "documents", "data": [
@@ -46,9 +46,14 @@ Each batch of up to 1,000 rows produces one upsert request; larger batches are s
 :::note
 Milvus reports failures as HTTP 200 with a non-zero `code` in the body —
 this output treats that as an error and surfaces `code` plus `message`.
+All messages that share one acknowledgement are merged into one flush and
+validated up front: a data error in any message fails the whole batch with
+zero HTTP requests sent. Any slice failure aborts immediately; above 1,000
+rows the error reports the committed prefix
+(`partial batch written (N of M rows in chunks 1..=k of t already committed;
+safe to replay idempotently via the id_field primary-key upsert)`).
 With `id_field` set, redelivery overwrites the same row (at-least-once
-friendly); without it every attempt inserts a new row (auto-id). Requests
-to loopback endpoints always bypass the system proxy.
+friendly). Requests to loopback endpoints always bypass the system proxy.
 :::
 
 ## Example

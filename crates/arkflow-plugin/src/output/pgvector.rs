@@ -103,7 +103,7 @@ fn default_timeout_ms() -> u64 {
     30000
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum IdValue {
     Int(i64),
     Text(String),
@@ -136,14 +136,39 @@ impl Output for PgVectorOutput {
     }
 
     async fn write(&self, msg: MessageBatchRef) -> Result<(), Error> {
-        let rows = msg.num_rows();
-        if rows == 0 {
+        self.write_batch(std::slice::from_ref(&msg)).await
+    }
+
+    /// One call, ONE Postgres transaction across every message: the kernel
+    /// settles the source acknowledgements only after this returns `Ok`,
+    /// so the whole batch is either fully committed or fully invisible.
+    async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
+        if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());
         }
+        // Extract and validate EVERY message before any database
+        // interaction: a data error in any message must fail the batch with
+        // zero SQL executed and zero rows visible.
+        let mut point_rows: Vec<PointRow> = Vec::new();
+        for msg in msgs {
+            let rows = msg.num_rows();
+            if rows == 0 {
+                continue;
+            }
+            let vectors = extract_vectors(msg, &self.config.vector_field)?;
+            let ids = extract_ids(msg, &self.config.id_field)?;
+            let payloads = extract_payloads(msg, &self.config)?;
+            point_rows.extend((0..rows).map(|row| PointRow {
+                id: ids.as_ref().map(|ids| ids[row].clone()),
+                vector: vectors[row].clone(),
+                payload: payloads.as_ref().map(|payloads| payloads[row].clone()),
+            }));
+        }
+
         if !self.connected.load(Ordering::SeqCst) {
             return Err(Error::Connection("The output is not connected".to_string()));
         }
-        // Hold the pool lock from the connectivity check through the insert:
+        // Hold the pool lock from the connectivity check through the commit:
         // releasing between the two would let a concurrent `close()` swap the
         // pool to `None` and turn the lookup below into a panic instead of a
         // retryable connection error.
@@ -152,47 +177,16 @@ impl Output for PgVectorOutput {
             return Err(Error::Connection("The output is not connected".to_string()));
         };
 
-        let vectors = extract_vectors(&msg, &self.config.vector_field)?;
-        let ids = extract_ids(&msg, &self.config.id_field)?;
-        let payloads = extract_payloads(&msg, &self.config)?;
-
-        let point_rows: Vec<PointRow> = (0..rows)
-            .map(|row| PointRow {
-                id: ids.as_ref().map(|ids| ids[row].clone()),
-                vector: vectors[row].clone(),
-                payload: payloads.as_ref().map(|payloads| payloads[row].clone()),
-            })
-            .collect();
-
-        // A repeated id INSIDE one INSERT statement trips PostgreSQL's
-        // "cannot affect row a second time" (ON CONFLICT cardinality
-        // violation); whether two duplicates shared a chunk was luck of the
-        // bind-count chunking. Keep only the LAST row per id — the upsert
-        // already makes later rows win on replay — and let id-less rows
-        // through unchanged (NULLs never conflict).
-        let point_rows: Vec<PointRow> = if self.config.id_field.is_some() {
-            let mut last_index: std::collections::HashMap<IdValue, usize> =
-                std::collections::HashMap::new();
-            for (index, row) in point_rows.iter().enumerate() {
-                if let Some(id) = &row.id {
-                    last_index.insert(id.clone(), index);
-                }
-            }
-            let keep: std::collections::HashSet<usize> = last_index.into_values().collect();
-            point_rows
-                .into_iter()
-                .enumerate()
-                .filter(|(index, row)| row.id.is_none() || keep.contains(index))
-                .map(|(_, row)| row)
-                .collect()
+        let point_rows = if self.config.id_field.is_some() {
+            dedup_last_row_wins(point_rows)
         } else {
             point_rows
         };
 
         // Postgres caps a statement at 65,535 bind parameters; chunk the rows
-        // so each INSERT stays under it. All chunks run in ONE transaction: a
-        // mid-batch failure rolls the committed prefix back, so the
-        // at-least-once replay re-writes the whole batch instead of
+        // so each INSERT stays under it. All chunks of ALL messages run in ONE
+        // transaction: a mid-batch failure rolls the committed prefix back, so
+        // the at-least-once replay re-writes the whole batch instead of
         // duplicating (plain INSERT) or conflicting (upsert) with rows a
         // failed chunk left behind.
         let mut transaction = pool
@@ -222,6 +216,29 @@ impl Output for PgVectorOutput {
         *self.pool.lock().await = None;
         Ok(())
     }
+}
+
+/// Keeps only the LAST row per id — the upsert already makes later rows win
+/// on replay — and lets id-less rows through unchanged (NULLs never
+/// conflict). A repeated id INSIDE one INSERT statement trips PostgreSQL's
+/// "cannot affect row a second time" (ON CONFLICT cardinality violation);
+/// dedup runs over the WHOLE merged batch, so duplicates spread across
+/// messages of one `write_batch` collapse too.
+fn dedup_last_row_wins(point_rows: Vec<PointRow>) -> Vec<PointRow> {
+    let mut last_index: std::collections::HashMap<IdValue, usize> =
+        std::collections::HashMap::new();
+    for (index, row) in point_rows.iter().enumerate() {
+        if let Some(id) = &row.id {
+            last_index.insert(id.clone(), index);
+        }
+    }
+    let keep: std::collections::HashSet<usize> = last_index.into_values().collect();
+    point_rows
+        .into_iter()
+        .enumerate()
+        .filter(|(index, row)| row.id.is_none() || keep.contains(index))
+        .map(|(_, row)| row)
+        .collect()
 }
 
 /// Builds the parameterized INSERT (with the optional upsert clause).
@@ -846,6 +863,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn write_batch_fails_fast_on_late_message_without_sql() {
+        // Not connected: reaching the connection path would yield
+        // Error::Connection, so observing Error::Process proves validation
+        // rejected the second message before any database interaction.
+        let output = build_output(serde_json::json!({
+            "url": "postgres://postgres:postgres@localhost:5432/vectors",
+            "table": "documents",
+        }));
+        let dim = 2i32;
+        let with_null = FixedSizeListArray::from_iter_primitive::<
+            datafusion::arrow::datatypes::Float32Type,
+            _,
+            _,
+        >(vec![Some(vec![Some(1.0), Some(2.0)]), None], dim);
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "embedding",
+            DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), dim),
+            true,
+        )]));
+        let bad = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(schema, vec![Arc::new(with_null)]).unwrap(),
+        ));
+        let err = output
+            .write_batch(&[sample_batch(), bad])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Process(_)), "{err:?}");
+        assert!(err.to_string().contains("null vector at row 1"), "{err}");
+    }
+
+    #[test]
+    fn cross_message_duplicate_ids_keep_only_the_last_row() {
+        // Rows merged from two messages (a..e mark the original order): the
+        // duplicate ids 42/43 must keep only their last occurrence while the
+        // id-less row passes through and relative order is preserved.
+        let rows = vec![
+            row_of(42, "[1.0,2.0]", r#"{"v":"a"}"#),
+            row_of(43, "[3.0,4.0]", r#"{"v":"b"}"#),
+            row_of(42, "[5.0,6.0]", r#"{"v":"c"}"#),
+            PointRow {
+                id: None,
+                vector: "[7.0,8.0]".to_string(),
+                payload: Some(r#"{"v":"d"}"#.to_string()),
+            },
+            row_of(43, "[9.0,1.5]", r#"{"v":"e"}"#),
+        ];
+        let kept = dedup_last_row_wins(rows);
+        let payloads: Vec<&str> = kept
+            .iter()
+            .map(|row| row.payload.as_deref().unwrap())
+            .collect();
+        assert_eq!(
+            payloads,
+            vec![r#"{"v":"c"}"#, r#"{"v":"d"}"#, r#"{"v":"e"}"#]
+        );
+        assert_eq!(kept[0].id, Some(IdValue::Int(42)));
+        assert_eq!(kept[0].vector, "[5.0,6.0]", "the LAST id-42 row must win");
+        assert_eq!(kept[2].id, Some(IdValue::Int(43)));
+    }
+
+    #[tokio::test]
     async fn write_before_connect_errors() {
         let output = build_output(serde_json::json!({
             "url": "postgres://postgres:postgres@localhost:5432/vectors",
@@ -919,6 +997,138 @@ mod tests {
         // A write after close still reports the connection error.
         let err = output.write(sample_batch()).await.unwrap_err().to_string();
         assert!(err.to_lowercase().contains("not connected"), "{err}");
+    }
+
+    /// A `rows`-row batch with an id column, a 2-dim vector column, and a
+    /// text column packed into the payload.
+    fn sample_batch_rows(rows: usize) -> MessageBatchRef {
+        let ids = Int64Array::from((0..rows as i64).collect::<Vec<_>>());
+        let flat = Float32Array::from(
+            (0..rows as i64)
+                .flat_map(|i| vec![i as f32, 1.0])
+                .collect::<Vec<_>>(),
+        );
+        let vectors = Arc::new(FixedSizeListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            2,
+            Arc::new(flat),
+            None,
+        ));
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("doc_id", DataType::Int64, false),
+            Field::new(
+                "embedding",
+                DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 2),
+                false,
+            ),
+            Field::new("text", DataType::Utf8, false),
+        ]));
+        Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(ids),
+                    vectors,
+                    Arc::new(StringArray::from(vec!["t"; rows])),
+                ],
+            )
+            .unwrap(),
+        ))
+    }
+
+    /// A single row whose vector dimension (3) does not match the table's
+    /// `vector(2)` column: deterministic server-side INSERT failure.
+    fn dim3_batch() -> MessageBatchRef {
+        let vectors = Arc::new(FixedSizeListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            3,
+            Arc::new(Float32Array::from(vec![1.0f32, 2.0, 3.0])),
+            None,
+        ));
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("doc_id", DataType::Int64, false),
+            Field::new(
+                "embedding",
+                DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 3),
+                false,
+            ),
+            Field::new("text", DataType::Utf8, false),
+        ]));
+        Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(Int64Array::from(vec![999_i64])),
+                    vectors,
+                    Arc::new(StringArray::from(vec!["poison"])),
+                ],
+            )
+            .unwrap(),
+        ))
+    }
+
+    /// Live fault injection against a real Postgres with pgvector. Run with:
+    /// `docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16`
+    /// then `cargo test -p arkflow-plugin --lib output::pgvector -- --ignored`
+    #[tokio::test]
+    #[ignore = "requires a live Postgres with the pgvector extension"]
+    async fn live_write_batch_rolls_back_mid_chunk_failures_and_replays_idempotently() {
+        let output = build_output(serde_json::json!({
+            "url": "postgres://postgres:postgres@localhost:5432/postgres",
+            "table": "arkflow_pgvector_batch_test",
+            "id_field": "doc_id",
+        }));
+        output.connect().await.unwrap();
+        let pool = sqlx::PgPool::connect("postgres://postgres:postgres@localhost:5432/postgres")
+            .await
+            .unwrap();
+        sqlx::query("DROP TABLE IF EXISTS arkflow_pgvector_batch_test")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE arkflow_pgvector_batch_test (doc_id BIGINT PRIMARY KEY, embedding vector(2), payload jsonb)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 3 binds per row: 65_000 / 3 = 21,666 rows fill exactly one chunk,
+        // so the one-row second message lands in chunk 2 and its dimension
+        // mismatch fails mid-transaction.
+        let rows_per_chunk = 65_000 / 3;
+        let error = output
+            .write_batch(&[sample_batch_rows(rows_per_chunk), dim3_batch()])
+            .await
+            .expect_err("a mid-chunk dimension mismatch must fail the batch");
+        assert!(error.to_string().contains("insert failed"), "{error}");
+        let (count,) =
+            sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM arkflow_pgvector_batch_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0, "the committed chunk-1 prefix must roll back");
+
+        // The same batch without the poison row: replaying it twice through
+        // write_batch must converge (upsert, no duplicates).
+        output
+            .write_batch(&[sample_batch_rows(rows_per_chunk)])
+            .await
+            .unwrap();
+        output
+            .write_batch(&[sample_batch_rows(rows_per_chunk)])
+            .await
+            .unwrap();
+        let (count,) =
+            sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM arkflow_pgvector_batch_test")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, rows_per_chunk as i64, "replay must stay idempotent");
+        sqlx::query("DROP TABLE arkflow_pgvector_batch_test")
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     // ---- id extraction matrix ----
