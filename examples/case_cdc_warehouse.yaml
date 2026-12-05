@@ -1,0 +1,33 @@
+# CDC to warehouse: Debezium changes into an upserting table.
+# Requires: Kafka with a Debezium connector publishing to `shop.users`,
+# and a PostgreSQL warehouse whose users_current table has PK (id).
+logging:
+  level: info
+streams:
+  - id: cdc-warehouse
+    input:
+      type: kafka
+      brokers: ["localhost:9092"]
+      topics: ["shop.users"]
+      consumer_group: arkflow-cdc
+      start_from_latest: false
+      codec:
+        type: debezium_json
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: sql
+          query: |
+            SELECT op, ts_ms, id, name, email
+            FROM flow
+            WHERE op IN ('c', 'u')
+    output:
+      type: sql
+      output_type:
+        type: postgres
+        uri: "postgres://warehouse:${env:WAREHOUSE_PASSWORD}@localhost:5432/analytics"
+      table_name: users_current
+      upsert: true
+      upsert_keys: ["id"]
+    error_output:
+      type: stdout

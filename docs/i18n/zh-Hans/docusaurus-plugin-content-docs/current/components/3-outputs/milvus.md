@@ -46,6 +46,20 @@ curl -s http://localhost:19530/v2/vectordb/collections/create -d '{
 Milvus 会以 HTTP 200 加响应体中非零 `code` 的形式报告失败——本输出将其视为错误,并把 `code` 与 `message` 暴露出来。`id_field` 为必填项:重新投递会覆盖同一行,对至少一次(at-least-once)语义友好(auto-id 集合不受支持)。发往环回端点的请求始终绕过系统代理。
 :::
 
+### 批次原子性与幂等性 {#batch-atomicity-and-idempotency}
+
+一次 `write_batch` 以**行级 upsert,而非单个原子事务**的方式投递:批次被按序
+拆成 1,000 行的请求,中途失败时更早的请求已生效。该批次随后**不会确认**,
+因此 source 在恢复后重投整个批次。幂等性以行 id 为单位,而不是以批次为单位:
+
+- 配置 `id_field` 时,重新应用批次会覆盖相同的行——最终结果收敛(对至少一次
+  投递友好)。
+- auto-id 集合(无 `id_field`)下,每次重投都会插入新行——每次重试都会产生
+  重复。流式摄入应始终设置 id 列。
+
+本版本没有跨输出或批次级事务;需要 all-or-nothing 语义的消费者必须在下游按
+行 id 去重。
+
 ## 示例
 
 ```yaml validate=fragment wrap=output

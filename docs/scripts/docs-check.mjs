@@ -335,6 +335,8 @@ const LEGACY_STUB_ROUTES = new Set([
   'build-pipelines',
   'operate',
   'intro',
+  // Redirect stubs kept when a maintained page moved within the tree.
+  'sdk/python-sdk',
 ]);
 
 const LEGACY_STUB_PREFIXES = [

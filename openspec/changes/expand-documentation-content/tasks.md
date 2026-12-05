@@ -29,22 +29,22 @@
 
 ## Phase 3: Python SDK 与 AI/向量
 
-- [ ] 3.1 将 `docs/docs/sdk/python-sdk.md` 拆为 `docs/docs/sdk/python/`：`overview`、`install-and-wheels`、`pipeline-builder`、`execution-lifecycle`、`udf-and-arrow`、`state-and-recovery`、`errors`、`graduation-to-server`、`limitations`；旧路由 redirect。
-- [ ] 3.2 每页补实验性 `:::warning`、可运行示例与相关 API 链接；示例登记 example-manifest；`pnpm docs:check` 通过。
-- [ ] 3.3 新建 `docs/docs/build/recipes/13-vector-rag-pipeline.md`（embedding → qdrant/milvus/pgvector）与 `14-semantic-search.md`（vector_search/pgvector_search），登记 `examples/` 与 manifest。
-- [ ] 3.4 新建 `docs/docs/operate/control-plane/ai-copilot.md`：能力边界、proposal-only 安全模型、`ai` 配置、限额、审计与示例。
-- [ ] 3.5 在 qdrant/milvus/pgvector 组件页补 `write_batch` 批量原子性/幂等语义；若 `add-vector-output-batch-atomicity` 未合入，标注版本边界与“以下版本起生效”。
-- [ ] 3.6 Phase 3 新页全部补 zh-Hans 对照；`pnpm docs:check` 与 `pnpm build` 通过。
+- [x] 3.1 将 `docs/docs/sdk/python-sdk.md` 拆为 `docs/docs/sdk/python/`：`overview`、`install-and-wheels`、`pipeline-builder`、`execution-lifecycle`、`udf-and-arrow`、`state-and-recovery`、`errors`、`graduation-to-server`、`limitations`；旧路由 redirect。
+- [x] 3.2 每页补实验性 `:::warning`、可运行示例与相关 API 链接；示例登记 example-manifest；`pnpm docs:check` 通过。
+- [x] 3.3 新建 `docs/docs/build/recipes/13-vector-rag-pipeline.md`（embedding → qdrant/milvus/pgvector）与 `14-semantic-search.md`（vector_search/pgvector_search），登记 `examples/` 与 manifest。
+- [x] 3.4 新建 `docs/docs/operate/control-plane/ai-copilot.md`：能力边界、proposal-only 安全模型、`ai` 配置、限额、审计与示例。
+- [x] 3.5 在 qdrant/milvus/pgvector 组件页补 `write_batch` 批量原子性/幂等语义；若 `add-vector-output-batch-atomicity` 未合入，标注版本边界与“以下版本起生效”。
+- [x] 3.6 Phase 3 新页全部补 zh-Hans 对照；`pnpm docs:check` 与 `pnpm build` 通过。
 
 ## Phase 4: 任务内容与示例
 
-- [ ] 4.1 新建 `docs/docs/sql/cookbook/dedup.md`、`top-n-per-key.md`、`sessionization.md`、`slowly-changing-dimensions.md`、`temporal-join.md`、`late-data.md`；每篇含完整 SQL、输入/输出、manifest 示例。
-- [ ] 4.2 新建 `docs/docs/operate/replay-and-backfill.md`：按 offset/时间回放、savepoint 回滚、下游幂等、验证与成本；区分自动 WAL 重放。
-- [ ] 4.3 新建 `docs/docs/about/comparison.md`（vs Flink / Kafka Streams / Kafka Connect / Vector）与 `docs/docs/migration/from-kafka-connect.md`、`from-flink-sql.md`；更新 landing 的「Migrating from Kafka Connect / Flink」链接到真实指南。
-- [ ] 4.4 生成 `docs/docs/reference/examples.md` 示例画廊：从 `docs/reference/example-manifest.json` 自动生成描述/前置/命令/预期输出；新增 3 个端到端 case（向量 RAG、CDC→warehouse、fleet rollout）并登记。
-- [ ] 4.5 新建三篇 tutorial：`docs/docs/get-started/python-sdk.md`、`control-plane-fleet.md`、`distributed-job.md`；每篇可复现并链接相关参考。
-- [ ] 4.6 新建 `docs/docs/build/feature-gating.md`：feature 组合、瘦身构建、平台矩阵、与 `release.yml` 对应。
-- [ ] 4.7 Phase 4 新页补 zh-Hans；示例 manifest 校验通过。
+- [x] 4.1 新建 `docs/docs/sql/cookbook/dedup.md`、`top-n-per-key.md`、`sessionization.md`、`slowly-changing-dimensions.md`、`temporal-join.md`、`late-data.md`；每篇含完整 SQL、输入/输出、manifest 示例。
+- [x] 4.2 新建 `docs/docs/operate/replay-and-backfill.md`：按 offset/时间回放、savepoint 回滚、下游幂等、验证与成本；区分自动 WAL 重放。
+- [x] 4.3 新建 `docs/docs/about/comparison.md`（vs Flink / Kafka Streams / Kafka Connect / Vector）与 `docs/docs/migration/from-kafka-connect.md`、`from-flink-sql.md`；更新 landing 的「Migrating from Kafka Connect / Flink」链接到真实指南。
+- [x] 4.4 生成 `docs/docs/reference/examples.md` 示例画廊：从 `docs/reference/example-manifest.json` 自动生成描述/前置/命令/预期输出；新增 3 个端到端 case（向量 RAG、CDC→warehouse、fleet rollout）并登记。
+- [x] 4.5 新建三篇 tutorial：`docs/docs/get-started/python-sdk.md`、`control-plane-fleet.md`、`distributed-job.md`；每篇可复现并链接相关参考。
+- [x] 4.6 新建 `docs/docs/build/feature-gating.md`：feature 组合、瘦身构建、平台矩阵、与 `release.yml` 对应。
+- [x] 4.7 Phase 4 新页补 zh-Hans；示例 manifest 校验通过。
 
 ## Phase 5: 参考真相
 

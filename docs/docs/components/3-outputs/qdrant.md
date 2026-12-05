@@ -29,6 +29,22 @@ The `qdrant` output upserts each batch's rows as [Qdrant](https://qdrant.tech/) 
 - The vector's dimension must match the collection's; mismatches are returned by Qdrant as a 4xx and fail the batch (routed to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)).
 - Requests to loopback endpoints (a local Qdrant instance) always bypass the system proxy.
 
+### Batch atomicity and idempotency {#batch-atomicity-and-idempotency}
+
+One `write_batch` is delivered as **row-level upserts, not a single atomic
+transaction**: a batch is sliced into ≤1,000-point requests, and a failure
+mid-batch leaves the earlier slices applied. The batch is then **not
+acknowledged**, so the source redelivers the whole batch after recovery.
+Idempotency is therefore per point id, not per batch:
+
+- With `id_field`, re-applying the batch overwrites the same points — the
+  net result converges to the correct state (at-least-once friendly).
+- Without `id_field`, redelivery inserts new UUID points — duplicates on every
+  retry. Streaming ingestion should always set an id column.
+
+There is no cross-output or batch-level transaction in this version; consumers
+that need all-or-nothing semantics must deduplicate on the point id downstream.
+
 ## Example
 
 ```yaml validate=fragment wrap=output

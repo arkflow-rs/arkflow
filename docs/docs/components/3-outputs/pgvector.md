@@ -49,6 +49,24 @@ every attempt appends a new row. Dimension mismatches between the stream
 and the table's `vector(n)` column fail with the Postgres error surfaced.
 :::
 
+### Batch atomicity and idempotency {#batch-atomicity-and-idempotency}
+
+One `write_batch` is executed as **row-level `INSERT … ON CONFLICT` upserts,
+not a single atomic transaction**: the statements run as ordinary autocommit
+statements (no surrounding transaction), and a failure mid-batch leaves the
+earlier rows applied. The batch is then **not acknowledged**, so the source
+redelivers the whole batch after recovery. Idempotency is per row id, not per
+batch:
+
+- With `id_field` backed by a unique/PK constraint, re-applying the batch
+  overwrites the same rows — the net result converges (at-least-once friendly).
+- Without `id_field`, every redelivery appends new rows — duplicates on every
+  retry. Streaming ingestion should always set an id column.
+
+There is no cross-output or batch-level transaction in this version; consumers
+that need all-or-nothing semantics must deduplicate on the row id downstream
+(or wrap the table in their own transactional loader).
+
 ## Example
 
 ```yaml validate=fragment wrap=output

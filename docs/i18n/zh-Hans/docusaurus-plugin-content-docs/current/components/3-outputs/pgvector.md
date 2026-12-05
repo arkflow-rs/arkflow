@@ -45,6 +45,21 @@ SET "embedding" = EXCLUDED."embedding", "payload" = EXCLUDED."payload"
 设置了 `id_field` 时,目标列必须带有唯一/PK 约束——重新投递会覆盖同一行,对至少一次(at-least-once)语义友好。未设置时,每次尝试都会追加新行。流与表的 `vector(n)` 列之间维度不匹配会失败,并暴露 Postgres 的错误信息。
 :::
 
+### 批次原子性与幂等性 {#batch-atomicity-and-idempotency}
+
+一次 `write_batch` 以**行级 `INSERT … ON CONFLICT` upsert,而非单个原子事务**
+的方式执行:这些语句以普通 autocommit 语句运行(没有外层事务),中途失败时
+更早的行已生效。该批次随后**不会确认**,因此 source 在恢复后重投整个批次。
+幂等性以行 id 为单位,而不是以批次为单位:
+
+- `id_field` 有唯一/PK 约束支撑时,重新应用批次会覆盖相同的行——最终结果
+  收敛(对至少一次投递友好)。
+- 未设置 `id_field` 时,每次重投都会追加新行——每次重试都会产生重复。
+  流式摄入应始终设置 id 列。
+
+本版本没有跨输出或批次级事务;需要 all-or-nothing 语义的消费者必须在下游按
+行 id 去重(或在自己的事务装载器中包装该表)。
+
 ## 示例
 
 ```yaml validate=fragment wrap=output

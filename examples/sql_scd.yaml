@@ -1,0 +1,23 @@
+logging:
+  level: info
+streams:
+  - id: sql-scd2
+    input:
+      type: memory
+      payload: |
+        [
+          {"user": "a", "tier": "silver", "effective_ts": 1000},
+          {"user": "a", "tier": "gold", "effective_ts": 2000}
+        ]
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT user, tier, effective_ts,
+                   lead(effective_ts) OVER (PARTITION BY user ORDER BY effective_ts) AS next_effective_ts
+            FROM flow
+        - type: arrow_to_json
+    output:
+      type: stdout
