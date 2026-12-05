@@ -8431,3 +8431,108 @@ async fn hub_unbound_oidc_session_cookie_returns_401_immediately_after_binding_o
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cookie_get(&session_2).await, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn oversized_rollout_target_list_rejects_with_stable_code() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    hub.create_rollout_with_content(
+        "cfg-bounded".into(),
+        "{}".into(),
+        vec!["node-a".into()],
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let rollouts_before = hub.rollouts().await.unwrap().len();
+    let oversized: Vec<String> = (0..=hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/rollouts",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": oversized, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_rollout");
+    assert_eq!(
+        body["message"], "rollout target count 257 exceeds maximum 256",
+        "{body}"
+    );
+    assert_eq!(
+        hub.rollouts().await.unwrap().len(),
+        rollouts_before,
+        "an oversized request must not persist any rollout"
+    );
+    // At the bound the rollout is accepted.
+    let at_bound: Vec<String> = (0..hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/rollouts",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": at_bound, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}
+
+#[tokio::test]
+async fn oversized_approval_target_list_rejects_with_stable_code() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let mut config = storage_hub_config();
+    config.approval_required = true;
+    let hub = hub::Hub::with_storage(config, storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    hub.create_rollout_with_content(
+        "cfg-bounded".into(),
+        "{}".into(),
+        vec!["node-a".into()],
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let oversized: Vec<String> = (0..=hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config-approvals",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": oversized, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_approval_request");
+    assert_eq!(
+        body["message"], "approval request target count 257 exceeds maximum 256",
+        "{body}"
+    );
+    assert!(
+        hub.config_approvals(None).await.unwrap().is_empty(),
+        "an oversized request must not persist an approval request"
+    );
+    // At the bound the approval request is accepted.
+    let at_bound: Vec<String> = (0..hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config-approvals",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": at_bound, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["targets"].as_array().map(Vec::len), Some(256));
+}

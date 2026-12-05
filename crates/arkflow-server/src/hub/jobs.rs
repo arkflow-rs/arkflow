@@ -1,7 +1,7 @@
 //! Job record store: CRUD, versioned updates, desired-state edits.
 
 use super::error::HubError;
-use super::{now_ms, Hub};
+use super::{now_ms, Hub, MAX_HUB_JOBS};
 use crate::storage::{JobRecord, JobVersionRecord, StorageError};
 
 impl Hub {
@@ -42,6 +42,26 @@ impl Hub {
                     "rebalance policy 'auto' requires an unpinned placement: remove node_ids"
                         .into(),
                 ));
+            }
+        }
+        // New-Job admission is bounded (MAX_HUB_JOBS). An already-existing
+        // Job may always be updated, upgraded, paused, or stopped: only the
+        // creation of a distinct new Job id consumes capacity.
+        let is_new_job = match self.storage.as_ref() {
+            Some(storage) => storage
+                .get_job(job.job_id.clone())
+                .await
+                .map_err(HubError::from)?
+                .is_none(),
+            None => !self.jobs.read().await.contains_key(&job.job_id),
+        };
+        if is_new_job {
+            let job_count = match self.storage.as_ref() {
+                Some(storage) => storage.list_jobs().await.map_err(HubError::from)?.len(),
+                None => self.jobs.read().await.len(),
+            };
+            if job_count >= MAX_HUB_JOBS {
+                return Err(HubError::Capacity);
             }
         }
         let version_record = serde_json::from_str::<arkflow_core::job::JobSpec>(&job.spec_json)

@@ -534,3 +534,34 @@ async fn approval_decisions_are_audited_with_scalar_metadata() {
         );
     }
 }
+
+#[tokio::test]
+async fn submission_target_count_is_bounded_and_borderline_accepted() {
+    let hub = hub_with_node("approval_target_bound", approval_config()).await;
+    let oversized: Vec<String> = (0..=MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let HubError::Invalid(message) = hub
+        .submit_config_approval("cfg-seed".into(), oversized, 1, "alice".into())
+        .await
+        .unwrap_err()
+    else {
+        panic!("expected Invalid for an oversized target list");
+    };
+    assert!(
+        message.contains("257") && message.contains("256"),
+        "error must name the requested count and the maximum: {message}"
+    );
+    assert!(
+        hub.config_approvals(None).await.unwrap().is_empty(),
+        "an oversized request must not persist an approval request"
+    );
+    let at_bound: Vec<String> = (0..MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let request = hub
+        .submit_config_approval("cfg-seed".into(), at_bound, 1, "alice".into())
+        .await
+        .unwrap();
+    assert_eq!(request.targets.len(), MAX_ROLLOUT_TARGETS);
+}

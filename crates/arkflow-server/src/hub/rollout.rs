@@ -2,7 +2,7 @@
 
 use super::error::HubError;
 use super::wire::NodeConnectionState;
-use super::{now_ms, Hub, HUB_SEQUENCE};
+use super::{now_ms, Hub, HUB_SEQUENCE, MAX_ROLLOUT_TARGETS};
 use crate::storage::{DesiredMutation, RolloutRecord, RolloutTargetRecord, RolloutTargetUpdate};
 use arkflow_core::control::NodeMaintenanceState;
 use std::sync::atomic::Ordering;
@@ -23,6 +23,15 @@ impl Hub {
         let mut unique = std::collections::BTreeSet::new();
         if node_ids.iter().any(|id| !unique.insert(id.clone())) {
             return Err(HubError::Invalid("rollout contains duplicate nodes".into()));
+        }
+        // Bounded before any storage access: an oversized list is rejected
+        // with zero DB I/O, naming the requested count and the maximum.
+        if node_ids.len() > MAX_ROLLOUT_TARGETS {
+            return Err(HubError::Invalid(format!(
+                "rollout target count {} exceeds maximum {}",
+                node_ids.len(),
+                MAX_ROLLOUT_TARGETS
+            )));
         }
         let now = now_ms();
         let rollout = RolloutRecord {

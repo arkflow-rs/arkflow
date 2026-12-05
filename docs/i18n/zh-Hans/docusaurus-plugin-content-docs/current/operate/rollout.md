@@ -70,6 +70,11 @@ ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 运维细节——部署、定向到特定节点以及完整的 HTTP API——见
 [控制平面概览](./control-plane/overview.md)与[运维指南](./control-plane/operations.md)。
 
+## 容量上限
+
+- **Rollout 与审批请求的目标列表**上限为 256 个去重节点 id（`MAX_ROLLOUT_TARGETS`，与机群上限 `MAX_NODES` 一致）。超限请求在写任何存储之前即被拒绝，返回 HTTP 400 `invalid_rollout`（审批路径为 `invalid_approval_request`），错误信息同时给出实际数量与上限值。
+- **Hub 作业总数**上限为 1024 个（`MAX_HUB_JOBS`）。仅在新建作业达到上限时被拒（HTTP 503 `capacity`）；对既有作业的更新、升级、暂停与停止永远不受该上限约束。
+
 ## 故障排查
 
 - **作业一直处于 pending** —— 没有健康的 Agent 持有租约;检查 Agent 日志与机群列表。

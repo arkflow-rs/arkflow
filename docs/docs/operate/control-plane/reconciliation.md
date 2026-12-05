@@ -41,6 +41,31 @@ may resume. An expired dispatched Attempt remains ambiguous until a fresh
 Agent report establishes whether the target already took effect. This avoids
 duplicating restart or other one-shot actions.
 
+When a node's lease expires, the Hub moves its in-flight operations
+(`queued`/`dispatched`/`acknowledged`/`running`) to the terminal
+`NodeUnavailable` state with a `"Node lease expired"` error, and writes every
+transition through to durable storage after releasing the in-memory locks. A
+restarted Hub (or HA standby) therefore reloads those operations as
+`NodeUnavailable` instead of resurrecting in-flight ghosts.
+
+## Bounded control-plane state
+
+Several control-plane surfaces carry explicit bounds so a misbehaving client
+or a long-running fleet cannot grow Hub memory or storage without limit:
+
+- **Rollout and approval targets** (`MAX_ROLLOUT_TARGETS = 256`, matching
+  `MAX_NODES`): an oversized target list is rejected with
+  `invalid_rollout` / `invalid_approval_request` before any durable write.
+- **Hub job inventory** (`MAX_HUB_JOBS = 1024`): creating a new distinct Job
+  at the cap fails closed with a capacity error; updating, upgrading,
+  pausing, or stopping an existing Job always remains allowed.
+- **Operation records**: each compute node keeps a bounded in-memory
+  operation table (`MAX_OPERATIONS = 256`) for its lifecycle operations.
+  Eviction considers terminal operations only, in oldest-completion order
+  (never id order), and never evicts an in-flight (`queued`/`running`)
+  operation; if every entry is in flight the table temporarily exceeds the
+  bound and reclaims back under it as operations reach terminal states.
+
 ## Node labels and selector targeting
 
 Nodes carry an optional operator-managed label map (`PUT /api/v1/nodes/{id}/labels`,
