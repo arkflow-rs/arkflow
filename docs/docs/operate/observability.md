@@ -244,3 +244,4 @@ convergence. Alert on its fields rather than scraping raw operations lists.
 
 - [HTTP API reference](../reference/api.md) — every metrics/events route.
 - [Recovery](./recovery.md) — what to do when these signals fire.
+- [Troubleshooting](./troubleshooting.md) — symptom-first diagnosis and log signatures.

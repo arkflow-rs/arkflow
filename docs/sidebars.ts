@@ -65,6 +65,7 @@ const sidebars: SidebarsConfig = {
     ]},
     {type: 'category', label: 'Operate', link: {type: 'doc', id: 'operate/overview'}, items: [
       'operate/docker', 'operate/kubernetes', 'operate/helm', 'operate/rollout', 'operate/observability', 'operate/recovery', 'operate/tls-matrix',
+      'operate/production-readiness', 'operate/troubleshooting', 'operate/faq',
       {type: 'category', label: 'Control Plane', link: {type: 'doc', id: 'operate/control-plane'}, items: [
         'operate/control-plane/overview', 'operate/control-plane/deploy',
         'operate/control-plane/console',
@@ -72,6 +73,11 @@ const sidebars: SidebarsConfig = {
         'operate/control-plane/operations',
         'operate/control-plane/reconciliation', 'operate/control-plane/job-upgrades',
         'operate/control-plane/webhook-alerting',
+        'operate/control-plane/ha-and-failover',
+        'operate/control-plane/backup-restore-dr',
+        'operate/control-plane/rate-limits-and-quotas',
+        'operate/control-plane/node-labels-and-targeting',
+        'operate/control-plane/secrets-and-approvals',
       ]},
     ]},
     {type: 'category', label: 'SDK', link: {type: 'doc', id: 'sdk/python-sdk'}, items: [

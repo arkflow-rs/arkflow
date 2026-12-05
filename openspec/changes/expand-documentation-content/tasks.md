@@ -16,16 +16,16 @@
 
 ## Phase 2: 故障排查与生产运维
 
-- [ ] 2.1 新建 `docs/docs/operate/troubleshooting.md` 启动/配置/WAL 部分：配置解析失败、端口/权限、WAL 本地与 S3（凭证/超时/段缺失）、checkpoint 恢复失败；每节含症状/日志特征、诊断命令、修复、相关页。
-- [ ] 2.2 续写 `troubleshooting.md` 连接器/控制面/SDK 部分：Kafka SASL、MQTT TLS、SQL sslmode、控制面连接与证书、令牌、Python SDK 导入/运行时错误。
-- [ ] 2.3 新建 `docs/docs/operate/faq.md`（或 troubleshooting 内 FAQ 区）：安装、版本、性能、控制面四类高频问题；从 landing 与 Operate 首页互链。
-- [ ] 2.4 新建 `docs/docs/operate/control-plane/ha-and-failover.md`：选主、standby 门控、故障切换、验证与回滚。
-- [ ] 2.5 新建 `docs/docs/operate/control-plane/backup-restore-dr.md`：`arkflow-server backup/restore`、快照校验、跨后端恢复、DR 演练。
-- [ ] 2.6 新建 `docs/docs/operate/control-plane/rate-limits-and-quotas.md`：`ARKFLOW_RATE_LIMIT_*`、job resource requests/headroom、429 与指标排查。
-- [ ] 2.7 新建 `docs/docs/operate/control-plane/node-labels-and-targeting.md`：标签管理、selector rollout、审批与回滚。
-- [ ] 2.8 新建 `docs/docs/operate/control-plane/secrets-and-approvals.md`：`${env:}`/`${file:}`/`${secret:}`、审批工作流、审计与最小权限。
-- [ ] 2.9 新建 `docs/docs/operate/production-readiness.md`：部署/安全/可观测/备份恢复/容量/升级六组 checklist，逐项链接到操作页。
-- [ ] 2.10 从 `operate/recovery.md`、`operate/observability.md`、`reference/api.md`、`operate/control-plane/console.md` 互链 troubleshooting；`pnpm docs:check` 通过。
+- [x] 2.1 新建 `docs/docs/operate/troubleshooting.md` 启动/配置/WAL 部分：配置解析失败、端口/权限、WAL 本地与 S3（凭证/超时/段缺失）、checkpoint 恢复失败；每节含症状/日志特征、诊断命令、修复、相关页。
+- [x] 2.2 续写 `troubleshooting.md` 连接器/控制面/SDK 部分：Kafka SASL、MQTT TLS、SQL sslmode、控制面连接与证书、令牌、Python SDK 导入/运行时错误。
+- [x] 2.3 新建 `docs/docs/operate/faq.md`（或 troubleshooting 内 FAQ 区）：安装、版本、性能、控制面四类高频问题；从 landing 与 Operate 首页互链。
+- [x] 2.4 新建 `docs/docs/operate/control-plane/ha-and-failover.md`：选主、standby 门控、故障切换、验证与回滚。
+- [x] 2.5 新建 `docs/docs/operate/control-plane/backup-restore-dr.md`：`arkflow-server backup/restore`、快照校验、跨后端恢复、DR 演练。
+- [x] 2.6 新建 `docs/docs/operate/control-plane/rate-limits-and-quotas.md`：`ARKFLOW_RATE_LIMIT_*`、job resource requests/headroom、429 与指标排查。
+- [x] 2.7 新建 `docs/docs/operate/control-plane/node-labels-and-targeting.md`：标签管理、selector rollout、审批与回滚。
+- [x] 2.8 新建 `docs/docs/operate/control-plane/secrets-and-approvals.md`：`${env:}`/`${file:}`/`${secret:}`、审批工作流、审计与最小权限。
+- [x] 2.9 新建 `docs/docs/operate/production-readiness.md`：部署/安全/可观测/备份恢复/容量/升级六组 checklist，逐项链接到操作页。
+- [x] 2.10 从 `operate/recovery.md`、`operate/observability.md`、`reference/api.md`、`operate/control-plane/console.md` 互链 troubleshooting；`pnpm docs:check` 通过。
 
 ## Phase 3: Python SDK 与 AI/向量
 

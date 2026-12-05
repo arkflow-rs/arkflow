@@ -147,3 +147,10 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 `localStorage` 或 URL。一次性凭证展示只渲染那一次签发响应中的明文——控制台无法再次
 取回。请将 Hub API 与控制台都放在经过认证、受保护的网络边界之后——不要把携带令牌的
 部署暴露在公共互联网上(见[部署](./deploy.md))。
+
+## 相关页面
+
+- [控制面操作](./operations.md) —— 控制台驱动的运维流程。
+- [节点标签与 selector 定向](./node-labels-and-targeting.md) —— 标签编辑与 rollout 定向。
+- [密钥与审批](./secrets-and-approvals.md) —— 审批决定与审计。
+- [故障排查](/zh-Hans/docs/operate/troubleshooting) —— 控制台无法连接 Hub 时的症状式诊断。

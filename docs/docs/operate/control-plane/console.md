@@ -233,6 +233,13 @@ the selected language.
 Backend-returned messages (API errors, event payloads) are displayed as
 received and are not translated by the console.
 
+## Related pages
+
+- [Control-plane operations](./operations.md) — the workflows this console drives.
+- [Node labels and selector targeting](./node-labels-and-targeting.md) — label editing and rollout targeting.
+- [Secrets and approvals](./secrets-and-approvals.md) — approval decisions and audit.
+- [Troubleshooting](../troubleshooting.md) — symptom-first diagnosis when the console cannot reach the Hub.
+
 ## Security notes
 
 The console is a static bundle that holds no secrets beyond what you enter;
