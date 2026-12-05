@@ -206,6 +206,7 @@ Rules:
 | `ARKFLOW_AI_MAX_TOKENS` | `4096` | Optional `max_tokens` cap forwarded to the upstream model. |
 | `ARKFLOW_AI_REQUESTS_PER_MINUTE` | `20` | Per-principal AI Copilot sustained request rate limit. |
 | `ARKFLOW_AI_BURST` | `5` | Per-principal AI Copilot burst capacity. |
+| `ARKFLOW_RATE_LIMIT_ENABLED` / `_PRINCIPAL_RPS` / `_PRINCIPAL_BURST` / `_NODE_RPS` / `_NODE_BURST` | `true` / `100` / `200` / `500` / `1000` | Per-credential rate limiting for the versioned API; full table in [rate limits](../operate/control-plane/rate-limits-and-quotas.md). |
 
 The `RUST_LOG` environment variable, when set to parseable `EnvFilter`
 directives (e.g. `RUST_LOG=info` or `arkflow=debug`), overrides the static

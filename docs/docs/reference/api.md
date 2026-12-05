@@ -26,6 +26,78 @@ means an Intent was durably accepted — it does not mean a node has executed
 the command or that a stream has converged. Poll the resource or subscribe to
 events to observe convergence.
 
+<!-- API_ROUTE_INVENTORY:START -->
+
+Generated route inventory: **63 paths, 68 operations** under the versioned prefix `/api/v1`, parsed from the router in `crates/arkflow-server/src/api/mod.rs`. The machine-readable form is [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json); `pnpm docs:check` fails when a route exists in one but not the other. Conditional OIDC login routes appear only when OIDC is configured.
+
+| Path | Methods | Plane |
+| --- | --- | --- |
+| `/agent/commands` | `GET` | hub |
+| `/agent/commands/{id}/result` | `POST` | hub |
+| `/agent/heartbeat` | `POST` | hub |
+| `/agent/job-observations` | `POST` | hub |
+| `/agent/register` | `POST` | hub |
+| `/agent/report` | `POST` | hub |
+| `/ai/chat` | `POST` | hub |
+| `/audit` | `GET` | hub |
+| `/auth/oidc/callback` | `GET` | hub |
+| `/auth/oidc/login` | `GET` | hub |
+| `/auth/oidc/logout` | `GET` | hub |
+| `/auth/oidc/status` | `GET` | hub |
+| `/components` | `GET` | local + hub |
+| `/components/{kind}/{name}` | `GET` | local + hub |
+| `/config` | `GET` | local |
+| `/config-approvals/{id}` | `GET` | hub |
+| `/config-approvals/{id}/decide` | `POST` | hub |
+| `/config/apply` | `POST` | local |
+| `/config/rollback/{id}` | `POST` | local |
+| `/config/validate` | `POST` | local |
+| `/config/versions` | `GET` | local |
+| `/configuration` | `GET` | local |
+| `/configuration/apply` | `POST` | local |
+| `/configuration/diff` | `GET` | local |
+| `/configuration/rollback/{id}` | `POST` | local |
+| `/configuration/validate` | `POST` | local |
+| `/configuration/versions` | `GET` | local |
+| `/events` | `GET` | local + hub |
+| `/events/stream` | `GET` | hub |
+| `/jobs` | `GET` `POST` | hub |
+| `/jobs/{id}` | `GET` | hub |
+| `/jobs/{id}/actions/{action}` | `POST` | hub |
+| `/jobs/{id}/desired-state` | `PUT` | hub |
+| `/jobs/{id}/detail` | `GET` | hub |
+| `/jobs/{id}/plan` | `GET` | hub |
+| `/jobs/{id}/status` | `GET` | hub |
+| `/jobs/{id}/upgrades` | `POST` | hub |
+| `/jobs/{id}/versions` | `GET` | hub |
+| `/jobs/validate` | `POST` | hub |
+| `/metrics` | `GET` | local + hub |
+| `/node` | `GET` | local |
+| `/nodes` | `GET` | local + hub |
+| `/nodes/{node_id}/configuration` | `GET` | hub |
+| `/nodes/{node_id}/drain` | `POST` | hub |
+| `/nodes/{node_id}/labels` | `PUT` | hub |
+| `/nodes/{node_id}/streams/{id}` | `GET` | hub |
+| `/operations` | `GET` | local + hub |
+| `/operations/{id}` | `GET` `DELETE` | local + hub |
+| `/operations/status` | `GET` | hub |
+| `/rollouts` | `GET` `POST` | hub |
+| `/rollouts/{id}` | `GET` | hub |
+| `/rollouts/{id}/actions` | `POST` | hub |
+| `/schema` | `GET` | local + hub |
+| `/status` | `GET` | local + hub |
+| `/streams` | `GET` | local + hub |
+| `/streams/{id}` | `GET` | local |
+| `/streams/{id}/restart` | `POST` | local |
+| `/streams/{id}/start` | `POST` | local |
+| `/streams/{id}/stop` | `POST` | local |
+| `/system` | `GET` | local + hub |
+| `/users` | `GET` `POST` | hub |
+| `/webhooks` | `GET` `PUT` | hub |
+| `/webhooks/{webhook_id}/test` | `POST` | hub |
+
+<!-- API_ROUTE_INVENTORY:END -->
+
 ## Conventions
 
 ### Principal echo

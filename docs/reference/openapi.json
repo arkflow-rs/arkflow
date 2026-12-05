@@ -1,0 +1,889 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "ArkFlow control-plane API",
+    "version": "v1",
+    "description": "Route inventory generated from crates/arkflow-server/src/api/mod.rs by docs/scripts/generate-api-reference.mjs. Served under the configured api_prefix (default /api/v1). Request/response shapes are documented in docs/docs/reference/api.md; this document is the machine-checked route set."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "paths": {
+    "/agent/commands": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/agent/commands/{id}/result": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/agent/heartbeat": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/agent/job-observations": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/agent/register": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/agent/report": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "agent"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/ai/chat": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/audit": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/auth/oidc/callback": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/auth/oidc/login": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/auth/oidc/logout": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/auth/oidc/status": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/components": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/components/{kind}/{name}": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config-approvals/{id}": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config-approvals/{id}/decide": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config/apply": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config/rollback/{id}": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config/validate": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/config/versions": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration/apply": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration/diff": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration/rollback/{id}": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration/validate": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/configuration/versions": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/events/stream": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      },
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/actions/{action}": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/desired-state": {
+      "put": {
+        "summary": "PUT Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/detail": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/plan": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/status": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/upgrades": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/{id}/versions": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/jobs/validate": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/node": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/nodes": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/nodes/{node_id}/configuration": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/nodes/{node_id}/drain": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/nodes/{node_id}/labels": {
+      "put": {
+        "summary": "PUT Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/nodes/{node_id}/streams/{id}": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/operations": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/operations/{id}": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      },
+      "delete": {
+        "summary": "DELETE local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/operations/status": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/rollouts": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      },
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/rollouts/{id}": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/rollouts/{id}/actions": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/schema": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/streams": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/streams/{id}": {
+      "get": {
+        "summary": "GET local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/streams/{id}/restart": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/streams/{id}/start": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/streams/{id}/stop": {
+      "post": {
+        "summary": "POST local plane",
+        "tags": [
+          "local"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/system": {
+      "get": {
+        "summary": "GET local plane and Hub",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/users": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      },
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/webhooks": {
+      "get": {
+        "summary": "GET Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      },
+      "put": {
+        "summary": "PUT Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    },
+    "/webhooks/{webhook_id}/test": {
+      "post": {
+        "summary": "POST Hub plane",
+        "tags": [
+          "operator"
+        ],
+        "responses": {
+          "default": {
+            "description": "See the reference page for the response shape."
+          }
+        }
+      }
+    }
+  }
+}

@@ -39,6 +39,7 @@ description: 文档路由迁移映射。
 | `/docs/control-plane/http-api-v1` | `/docs/reference/api` |
 | `/docs/configuration/1-top-level` | `/docs/reference/configuration` |
 | `/docs/configuration/2-ide-schema` | `/docs/reference/ide-schema` |
+| `/docs/sdk/python-sdk` | `/docs/sdk/python/overview` |
 
 组件页面(`/docs/components/...`)与 SQL 语言页面(`/docs/sql/...`)保留了原有 URL,并新增了正式的索引页(`/docs/components`、`/docs/sql`)。
 

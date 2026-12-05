@@ -48,13 +48,13 @@
 
 ## Phase 5: 参考真相
 
-- [ ] 5.1 扩写 `docs/docs/reference/compatibility.md`：版本支持矩阵、组件/配置/API/CLI 引入与弃用、0.2→0.6→0.7 升级路径；更新 `migration/routes.md`。
-- [ ] 5.2 新建 `docs/docs/reference/error-codes.md`：引擎 `Error` 分类、API problem body、控制面错误码、SDK 错误族；每条含含义/处理/相关页。
-- [ ] 5.3 新建 `docs/docs/reference/glossary.md` 与 `docs/docs/reference/known-limitations.md`（从组件页汇总 “not supported”，标注版本与替代方案）。
-- [ ] 5.4 扩写 `docs/docs/operate/helm.md`：全量 values 参考表（key/type/default/说明）覆盖 mode/agent/control-plane/config/secrets。
-- [ ] 5.5 OpenAPI：新增控制面 OpenAPI 导出与 `docs/scripts/generate-api-reference.mjs`，生成/校验 `docs/docs/reference/api.md`；CI 增加路由集合与 OpenAPI 一致性检查。
-- [ ] 5.6 审计 `reference/configuration.md` 与 `reference/cli.md`：补 server config 文件字段、环境变量、优先级、secret 引用，确保与二进制用法一致。
-- [ ] 5.7 Phase 5 新页补 zh-Hans；全部参考页跑 `pnpm docs:check`。
+- [x] 5.1 扩写 `docs/docs/reference/compatibility.md`：版本支持矩阵、组件/配置/API/CLI 引入与弃用、0.2→0.6→0.7 升级路径；更新 `migration/routes.md`。
+- [x] 5.2 新建 `docs/docs/reference/error-codes.md`：引擎 `Error` 分类、API problem body、控制面错误码、SDK 错误族；每条含含义/处理/相关页。
+- [x] 5.3 新建 `docs/docs/reference/glossary.md` 与 `docs/docs/reference/known-limitations.md`（从组件页汇总 “not supported”，标注版本与替代方案）。
+- [x] 5.4 扩写 `docs/docs/operate/helm.md`：全量 values 参考表（key/type/default/说明）覆盖 mode/agent/control-plane/config/secrets。
+- [x] 5.5 OpenAPI：新增控制面 OpenAPI 导出与 `docs/scripts/generate-api-reference.mjs`，生成/校验 `docs/docs/reference/api.md`；CI 增加路由集合与 OpenAPI 一致性检查。
+- [x] 5.6 审计 `reference/configuration.md` 与 `reference/cli.md`：补 server config 文件字段、环境变量、优先级、secret 引用，确保与二进制用法一致。
+- [x] 5.7 Phase 5 新页补 zh-Hans；全部参考页跑 `pnpm docs:check`。
 
 ## Phase 6: 视觉与发布
 
