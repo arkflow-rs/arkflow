@@ -45,6 +45,8 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | Max watermark lag across sources. |
 | `arkflow_job_late_events_total` | counter | `job` | Late events dropped/routed/updated. |
 | `arkflow_job_wal_flush_failures_total` | counter | `job` | Background flush failures of the Job's input WAL (0 without a WAL). |
+| `arkflow_job_restarts_total` | counter | `job` | Restart attempts initiated by `job_failure_policy: restart` for a locally declared Job (0 for healthy jobs). |
+| `arkflow_job_failures_total` | counter | `job` | Startup or runtime failures of a locally declared Job under `job_failure_policy` supervision (0 for healthy jobs). |
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | Legacy Stream counters (names unchanged). |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Background flush failures of the Stream's input WAL (0 without durability). |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | Legacy Stream gauges. |

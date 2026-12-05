@@ -32,6 +32,7 @@ jobs: []      # optional declarative streaming jobs, see "job" below
 |-------|------|----------|---------|-------------|
 | `streams` | array&lt;[stream](#stream)&gt; | 是* | — | 要运行的流。 |
 | `jobs` | array&lt;[job](#job)&gt; | 否 | `[]` | 由统一内核运行的声明式流作业(DAG + 时间 + 状态 + 检查点)。 |
+| `job_failure_policy` | string 或 object | 否 | `fail_fast` | 上述 `jobs` 的失败隔离策略(见 [`job_failure_policy`](#job_failure_policy))。 |
 | `logging` | object | 否 | 见下文 | 日志配置。 |
 | `health_check` | object | 否 | 见下文 | 健康检查与控制平面服务器。 |
 
@@ -256,6 +257,36 @@ jobs:
 
 当前版本中,输出的 JSON Schema 的 **jobs 片段**存在已知不准确之处:算子 `kind` 枚举缺 `filter` 与 `udf`;`edges`/`sources`/`sinks` 被标为必填但实际默认 `[]`;`recovery` 的默认值标为 `fail` 而实际是 `latest_checkpoint`;`max_parallelism` 的默认值标为 `1` 而实际是 `128`;`placement` 类型标为自由 object 而实际是 `colocated|split` 枚举。在 schema 重新生成之前,`jobs` 字段请以**本页**为准。
 
+:::
+
+## job_failure_policy
+
+控制本地声明的作业在启动失败(连接器无法连接)或运行期失败时的行为。该策略仅作用于 standalone 进程的顶层 `jobs:` 声明——经 Hub 部署的分布式作业保留其自身的协调(reconciliation)生命周期,`streams:` 也保持其独立的监管行为。
+
+| 策略 | 行为 |
+|--------|----------|
+| `fail_fast`(默认) | 任一作业启动或运行失败都会中止同进程全部兄弟作业与流,并以错误退出引擎。这是 v1.0 默认值:单容器单作业场景由外部编排器(systemd、Kubernetes)负责重启。 |
+| `isolate` | 失败的作业被标记为终态 `Failed`(记录错误日志、导出计数器),引擎继续运行:兄弟作业与流不受影响。 |
+| `restart` | 失败的作业由其独立的监管循环按有界指数退避自动重启,兄弟作业不会被阻塞或中止。 |
+
+`restart` 支持字符串简写(默认参数),也支持对象形式调参:
+
+```yaml validate=fragment wrap=engine
+job_failure_policy:
+  mode: restart
+  max_restarts: 5          # consecutive restart attempts before the job is terminally Failed
+  initial_backoff_ms: 1000 # first restart delay; doubled per consecutive failure
+  max_backoff_ms: 30000    # backoff ceiling; also the healthy-run window that resets the backoff step
+```
+
+退避时序:`initial_backoff_ms`、`2 × initial_backoff_ms`、`4 × …`,封顶于 `max_backoff_ms`。当某次重启尝试通过启动阶段并健康运行满 `max_backoff_ms`,视为上一次故障已恢复:退避步长与连续失败计数重置。正常完成(有限源到达流末尾)与引擎关停绝不触发重启;退避等待期间收到引擎取消信号会立即退出。连续失败达到 `max_restarts` 后,该作业转为终态 `Failed` 并被隔离——与 `isolate` 的终态一致。
+
+静态校验在所有模式下都先于启动执行:语法错误、重复作业 ID、未知组件以及非法策略参数(`max_restarts: 0`、零退避、`max_backoff_ms < initial_backoff_ms`、或在 `fail_fast`/`isolate` 下携带重启参数)都会在启动前被拒绝。
+
+就绪说明:若配置声明了作业但没有流,且所有作业在 `isolate` 下启动即失败,`/ready` 保持未就绪,同时进程保持存活以便排障。
+
+:::note
+省略 `job_failure_policy` 等价于 `fail_fast`——既有配置的行为与之前完全一致。多作业单进程部署建议显式选择 `restart`(自愈)或 `isolate`(无法按作业外部编排、且不希望单个坏作业拖垮健康作业)。
 :::
 
 ## 运行前先校验

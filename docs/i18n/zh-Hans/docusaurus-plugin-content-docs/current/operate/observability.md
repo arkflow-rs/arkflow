@@ -41,6 +41,8 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据;�
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | 各源中最大的水位线滞后。 |
 | `arkflow_job_late_events_total` | counter | `job` | 被丢弃/路由/更新的迟到事件。 |
 | `arkflow_job_wal_flush_failures_total` | counter | `job` | 作业输入 WAL 的后台刷盘失败次数(无 WAL 时为 0)。 |
+| `arkflow_job_restarts_total` | counter | `job` | 本地声明作业在 `job_failure_policy: restart` 下发起的重启次数(健康作业为 0)。 |
+| `arkflow_job_failures_total` | counter | `job` | 本地声明作业在 `job_failure_policy` 监管下发生的启动或运行失败次数(健康作业为 0)。 |
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | 旧版 Stream 计数器(名称不变)。 |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Stream 输入 WAL 的后台刷盘失败次数(未启用持久化时为 0)。 |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | 旧版 Stream gauge 指标。 |

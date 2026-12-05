@@ -2,13 +2,16 @@
  *    Licensed under the Apache License, Version 2.0 (the "License");
  */
 
-use crate::config::EngineConfig;
+use crate::config::{EngineConfig, JobFailurePolicy, LocalJobRestartConfig};
 use crate::control_plane::ControlPlane;
 use crate::executor::stream_adapter::StreamJobAdapter;
 use crate::runtime::RuntimeManager;
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info};
+use tracing::{error, info, warn};
+
+#[cfg(test)]
+mod policy_tests;
 
 /// Installs the OS signal watchers that cancel the engine's token. Unix gets
 /// SIGINT + SIGTERM; Windows only offers Ctrl+C. The core crate must compile
@@ -184,7 +187,8 @@ impl Engine {
         // to the real resource connection path.
         let mut job_handles = Vec::new();
         // Settlement notifications for EOS-bounded termination: one send per
-        // finished local Job task, counted against `job_handles.len()`.
+        // finished local Job supervision task, counted against
+        // `job_handles.len()`.
         let (job_settle_tx, mut job_settle_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let local_jobs_token = token.child_token();
         // Local Jobs publish their kernel metrics here so the transport layer
@@ -193,40 +197,45 @@ impl Engine {
         let job_metrics_registry = self.runtime_manager.job_metrics();
         let (local_job_failure_tx, mut local_job_failure_rx) =
             tokio::sync::mpsc::unbounded_channel::<String>();
+        let job_status_registry = self.runtime_manager.local_job_statuses();
+        // Register every declared Job up front: the observability export
+        // carries zero-value counters from the start and the readiness gate
+        // below can inspect terminal states even for Jobs whose supervision
+        // already ended while later siblings were still starting.
+        for job in &self.config.jobs {
+            job_status_registry.register(job.id.as_str());
+        }
+        let mut isolated_startup_failures: usize = 0;
         for job in &self.config.jobs {
             let spec = job.clone();
-            let job_token = local_jobs_token.clone();
-            let failure_tx = local_job_failure_tx.clone();
-            let settle_tx = job_settle_tx.clone();
-            let metrics_registry = job_metrics_registry.clone();
+            // The supervision task receives the engine-scoped local-Job token
+            // and mints a fresh per-attempt child for every run attempt — a
+            // shared token here would let one Job's kernel-startup failure
+            // (the runner cancels its attempt token) tear down the siblings.
+            let jobs_token = local_jobs_token.clone();
+            let supervision = LocalJobSupervision {
+                failure_tx: local_job_failure_tx.clone(),
+                settle_tx: job_settle_tx.clone(),
+                metrics_registry: job_metrics_registry.clone(),
+                statuses: job_status_registry.clone(),
+            };
+            let policy = self.config.job_failure_policy.clone();
             let (startup_tx, startup_rx) = tokio::sync::oneshot::channel();
             info!(job_id = %spec.id, "starting local Job on the unified kernel");
-            let handle = tokio::spawn(async move {
-                // Notify EOS-bounded termination whenever this task ends;
-                // the guard fires after the failure report below (drop runs
-                // at block exit), so a failure is observable before the run
-                // is declared settled — and even a panicking task settles.
-                let _settle_guard = JobSettleGuard(settle_tx);
-                let adapter = StreamJobAdapter::new(None)?;
-                let mut resource = crate::Resource {
-                    temporary: std::collections::HashMap::new(),
-                    input_names: std::cell::RefCell::new(Vec::new()),
-                };
-                let result = crate::executor::job_runner_adapter::run_job_with_checkpoints_started(
-                    &spec,
-                    &adapter,
-                    &mut resource,
-                    job_token,
-                    Some(startup_tx),
-                    Some(metrics_registry),
-                )
-                .await;
-                if let Err(error) = &result {
-                    let _ = failure_tx.send(format!("local Job '{}' failed: {error}", spec.id));
-                }
-                result
-            });
+            let handle = tokio::spawn(supervise_local_job(
+                spec.clone(),
+                jobs_token,
+                startup_tx,
+                supervision,
+                policy,
+            ));
             job_handles.push(handle);
+            // Wait for the FIRST startup attempt of this Job so the declared
+            // startup order stays observable. Only `fail_fast` treats a
+            // failure as fatal; under the isolation policies the supervision
+            // task owns retry/isolation from here on and never blocks this
+            // loop again (a `restart` Job signals its first-attempt failure
+            // through this same handshake and retries in the background).
             let startup = tokio::select! {
                 _ = token.cancelled() => {
                     local_jobs_token.cancel();
@@ -241,29 +250,84 @@ impl Engine {
                 result = startup_rx => result,
             };
             match startup {
-                Ok(Ok(())) => {}
-                Ok(Err(message)) => {
-                    local_jobs_token.cancel();
-                    let _ = self.runtime_manager.stop_all().await;
-                    for handle in job_handles {
-                        let _ = handle.await;
-                    }
-                    return Err(Box::new(crate::Error::Process(message)));
+                Ok(Ok(())) => {
+                    job_status_registry.set_running(spec.id.as_str());
                 }
-                Err(_) => {
-                    local_jobs_token.cancel();
-                    let _ = self.runtime_manager.stop_all().await;
-                    for handle in job_handles {
-                        let _ = handle.await;
+                Ok(Err(message)) => match self.config.job_failure_policy {
+                    JobFailurePolicy::FailFast => {
+                        local_jobs_token.cancel();
+                        let _ = self.runtime_manager.stop_all().await;
+                        for handle in job_handles {
+                            let _ = handle.await;
+                        }
+                        return Err(Box::new(crate::Error::Process(message)));
                     }
-                    return Err(Box::new(crate::Error::Process(
-                        "local Job exited before startup completed".into(),
-                    )));
+                    JobFailurePolicy::Isolate => {
+                        error!(
+                            job_id = %spec.id,
+                            "local Job failed during startup; isolated by job_failure_policy=isolate: {message}"
+                        );
+                        isolated_startup_failures += 1;
+                    }
+                    JobFailurePolicy::Restart(_) => {
+                        info!(
+                            job_id = %spec.id,
+                            "local Job failed during startup; its supervision task retries with bounded backoff (job_failure_policy=restart): {message}"
+                        );
+                    }
+                },
+                Err(_) => {
+                    // The supervision task ended before reporting startup
+                    // (panic). `fail_fast` treats this as fatal exactly like
+                    // the previous inline task; the isolation policies mark
+                    // the Job failed and keep the siblings alive.
+                    match self.config.job_failure_policy {
+                        JobFailurePolicy::FailFast => {
+                            local_jobs_token.cancel();
+                            let _ = self.runtime_manager.stop_all().await;
+                            for handle in job_handles {
+                                let _ = handle.await;
+                            }
+                            return Err(Box::new(crate::Error::Process(
+                                "local Job exited before startup completed".into(),
+                            )));
+                        }
+                        _ => {
+                            error!(
+                                job_id = %spec.id,
+                                "local Job supervision task exited before startup completed; marking it failed"
+                            );
+                            job_status_registry.record_failure(
+                                spec.id.as_str(),
+                                "supervision task exited before startup completed",
+                            );
+                            job_status_registry.set_failed(spec.id.as_str());
+                            isolated_startup_failures += 1;
+                        }
+                    }
                 }
             }
         }
 
-        self.control_plane.health().set_ready(true);
+        // Readiness: an engine with no Stream whose every declared local Job
+        // failed terminally at startup must not report ready (reachable only
+        // under `isolate`, where a first-attempt failure is terminal), while
+        // staying alive (`set_running`) for troubleshooting. Tracked here in
+        // the startup loop rather than read back from the status registry:
+        // a supervision task records its failure *after* the runner's
+        // handshake reaches this loop, so a registry read here would race.
+        let all_local_jobs_failed_at_startup = self.config.streams.is_empty()
+            && !self.config.jobs.is_empty()
+            && matches!(self.config.job_failure_policy, JobFailurePolicy::Isolate)
+            && isolated_startup_failures == self.config.jobs.len();
+        if all_local_jobs_failed_at_startup {
+            error!(
+                "every local Job failed during startup and no Stream is configured; readiness stays false"
+            );
+            self.control_plane.health().set_ready(false);
+        } else {
+            self.control_plane.health().set_ready(true);
+        }
         self.control_plane.health().set_running(true);
 
         let mut settled_failure: Option<crate::Error> = None;
@@ -333,6 +397,253 @@ impl Engine {
         self.control_plane.health().set_running(false);
         info!("All flow tasks have been complete");
         Ok(())
+    }
+}
+
+/// One supervised run attempt of a local Job with a fresh `StreamJobAdapter`
+/// and `Resource`, so the previous attempt's WAL/state locks are released
+/// before the next one connects. The attempt runs on a token minted as a
+/// child of the engine-scoped `jobs_token`: a child per attempt is required
+/// because the kernel runner cancels the attempt token when its own startup
+/// fails, and a cancelled token must never leak into a later attempt.
+/// Returns the run result plus the attempt's startup handshake receiver when
+/// this function — not the engine's sequential startup loop — owns it: the
+/// engine owns the first attempt's handshake so the declared startup order
+/// stays observable there.
+async fn run_local_job_attempt(
+    spec: &crate::job::JobSpec,
+    jobs_token: &CancellationToken,
+    metrics_registry: &crate::runtime::JobMetricsRegistry,
+    engine_startup_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+) -> (
+    Result<(), crate::Error>,
+    Option<tokio::sync::oneshot::Receiver<Result<(), String>>>,
+) {
+    let (startup_tx, owned_startup_rx) = match engine_startup_tx {
+        Some(sender) => (sender, None),
+        None => {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            (sender, Some(receiver))
+        }
+    };
+    let adapter = match StreamJobAdapter::new(None) {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            let _ = startup_tx.send(Err(error.to_string()));
+            return (Err(error), owned_startup_rx);
+        }
+    };
+    let mut resource = crate::Resource {
+        temporary: std::collections::HashMap::new(),
+        input_names: std::cell::RefCell::new(Vec::new()),
+    };
+    let result = crate::executor::job_runner_adapter::run_job_with_checkpoints_started(
+        spec,
+        &adapter,
+        &mut resource,
+        jobs_token.child_token(),
+        Some(startup_tx),
+        Some(metrics_registry.clone()),
+    )
+    .await;
+    (result, owned_startup_rx)
+}
+
+/// Bounded exponential backoff before the `consecutive_restarts`-th restart:
+/// the first restart waits `initial_backoff_ms`, every step doubles the
+/// delay, and `max_backoff_ms` caps it (`saturating_mul` so extreme
+/// parameters cannot overflow).
+fn local_job_restart_backoff_ms(config: &LocalJobRestartConfig, consecutive_restarts: u32) -> u64 {
+    let mut delay = config.initial_backoff_ms;
+    for _ in 1..consecutive_restarts {
+        delay = delay.saturating_mul(2);
+        if delay >= config.max_backoff_ms {
+            return config.max_backoff_ms;
+        }
+    }
+    delay.min(config.max_backoff_ms)
+}
+
+/// Per-Job supervision task: exactly one per declared local Job, carrying one
+/// `JobSettleGuard` for its whole lifetime so EOS-bounded termination counts
+/// exactly one settlement per declared Job (even when the task panics). It
+/// applies the configured `job_failure_policy`:
+/// - `fail_fast`: a startup or runtime failure is reported to the engine and
+///   aborts it (previous inline-task behavior, unchanged);
+/// - `isolate`: a failure only marks this Job terminally `Failed` — sibling
+///   Jobs and Streams keep running;
+/// - `restart`: failures drive a bounded exponential-backoff retry loop that
+///   listens for engine cancellation while waiting, resets after a healthy
+///   run window, and isolates the Job once the retry budget is exhausted.
+///
+/// `jobs_token` is the engine-scoped local-Job token shared by every
+/// supervision task; per-attempt tokens are minted as its children so a
+/// kernel-startup failure (which the runner answers by cancelling the
+/// attempt token) can never leak into siblings or later attempts.
+/// Per-Job supervision wiring: the shared registries and notification
+/// channels one supervision task talks to.
+struct LocalJobSupervision {
+    failure_tx: tokio::sync::mpsc::UnboundedSender<String>,
+    settle_tx: tokio::sync::mpsc::UnboundedSender<()>,
+    metrics_registry: crate::runtime::JobMetricsRegistry,
+    statuses: crate::runtime::LocalJobStatusRegistry,
+}
+
+async fn supervise_local_job(
+    spec: crate::job::JobSpec,
+    jobs_token: CancellationToken,
+    startup_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
+    supervision: LocalJobSupervision,
+    policy: JobFailurePolicy,
+) -> Result<(), crate::Error> {
+    let LocalJobSupervision {
+        failure_tx,
+        settle_tx,
+        metrics_registry,
+        statuses,
+    } = supervision;
+    // Notify EOS-bounded termination whenever this task ends; the guard
+    // fires after the failure report below (drop runs at block exit), so a
+    // failure is observable before the run is declared settled — and even a
+    // panicking task settles.
+    let _settle_guard = JobSettleGuard(settle_tx);
+    match policy {
+        JobFailurePolicy::FailFast => {
+            let (result, _) =
+                run_local_job_attempt(&spec, &jobs_token, &metrics_registry, Some(startup_tx))
+                    .await;
+            if let Err(error) = &result {
+                statuses.record_failure(spec.id.as_str(), error.to_string());
+                statuses.set_failed(spec.id.as_str());
+                let _ = failure_tx.send(format!("local Job '{}' failed: {error}", spec.id));
+            } else {
+                statuses.set_succeeded(spec.id.as_str());
+            }
+            result
+        }
+        JobFailurePolicy::Isolate => {
+            let (result, _) =
+                run_local_job_attempt(&spec, &jobs_token, &metrics_registry, Some(startup_tx))
+                    .await;
+            match result {
+                Ok(()) => statuses.set_succeeded(spec.id.as_str()),
+                Err(error) => {
+                    error!(
+                        job_id = %spec.id,
+                        "local Job failed; isolated by job_failure_policy=isolate: {error}"
+                    );
+                    statuses.record_failure(spec.id.as_str(), error.to_string());
+                    statuses.set_failed(spec.id.as_str());
+                }
+            }
+            Ok(())
+        }
+        JobFailurePolicy::Restart(config) => {
+            supervise_local_job_with_restart(
+                spec,
+                jobs_token,
+                startup_tx,
+                metrics_registry,
+                statuses,
+                config,
+            )
+            .await;
+            Ok(())
+        }
+    }
+}
+
+/// The `restart` policy's bounded exponential-backoff supervision loop. The
+/// first attempt's startup handshake is wired to the engine's sequential
+/// startup loop, so a first-attempt failure is (non-fatally) logged there and
+/// sibling startups continue while this task retries; every later attempt is
+/// fully owned — and observed — by this task.
+async fn supervise_local_job_with_restart(
+    spec: crate::job::JobSpec,
+    jobs_token: CancellationToken,
+    startup_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
+    metrics_registry: crate::runtime::JobMetricsRegistry,
+    statuses: crate::runtime::LocalJobStatusRegistry,
+    config: LocalJobRestartConfig,
+) {
+    let mut consecutive_restarts: u32 = 0;
+    // Consumed by the first attempt only: later attempts must not notify the
+    // (already awaited) engine handshake a second time.
+    let mut engine_startup_tx = Some(startup_tx);
+    loop {
+        let attempt_start = tokio::time::Instant::now();
+        let (result, owned_startup_rx) = run_local_job_attempt(
+            &spec,
+            &jobs_token,
+            &metrics_registry,
+            engine_startup_tx.take(),
+        )
+        .await;
+        // An owned attempt's startup handshake resolves as soon as the
+        // attempt ends — the runner sends before returning — so reading it
+        // here cannot block. It feeds the healthy-window reset rule below.
+        let mut startup_ok = true;
+        if let Some(startup_rx) = owned_startup_rx {
+            startup_ok = matches!(startup_rx.await, Ok(Ok(())));
+            if startup_ok {
+                statuses.set_running(spec.id.as_str());
+            }
+        }
+        match result {
+            // A Job stopped by engine cancellation is a normal exit; a clean
+            // EOS (finite source exhausted) is one too. Neither restarts.
+            // The check uses the engine-scoped token: the per-attempt token
+            // is also cancelled by the kernel runner itself when ITS startup
+            // fails, which is a genuine failure and must count as one.
+            Ok(()) => {
+                statuses.set_succeeded(spec.id.as_str());
+                return;
+            }
+            Err(error) => {
+                if jobs_token.is_cancelled() {
+                    statuses.set_succeeded(spec.id.as_str());
+                    return;
+                }
+                warn!(
+                    job_id = %spec.id,
+                    "local Job run attempt failed (job_failure_policy=restart): {error}"
+                );
+                statuses.record_failure(spec.id.as_str(), error.to_string());
+                // A previous fault counts as recovered when the failed
+                // attempt had gotten past startup AND kept running for the
+                // healthy window (`max_backoff_ms`): reset the backoff step
+                // and the consecutive-failure counter.
+                if startup_ok
+                    && attempt_start.elapsed()
+                        >= std::time::Duration::from_millis(config.max_backoff_ms)
+                {
+                    consecutive_restarts = 0;
+                }
+                if consecutive_restarts >= config.max_restarts {
+                    error!(
+                        job_id = %spec.id,
+                        max_restarts = config.max_restarts,
+                        "local Job restart budget exhausted; isolated as terminally failed (job_failure_policy=restart): {error}"
+                    );
+                    statuses.set_failed(spec.id.as_str());
+                    return;
+                }
+                consecutive_restarts += 1;
+                let delay_ms = local_job_restart_backoff_ms(&config, consecutive_restarts);
+                statuses.set_restarting(spec.id.as_str());
+                info!(
+                    job_id = %spec.id,
+                    attempt = consecutive_restarts,
+                    delay_ms,
+                    "restarting local Job with bounded backoff (job_failure_policy=restart)"
+                );
+                tokio::select! {
+                    // The backoff wait must not delay an engine shutdown.
+                    _ = jobs_token.cancelled() => return,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {}
+                }
+            }
+        }
     }
 }
 

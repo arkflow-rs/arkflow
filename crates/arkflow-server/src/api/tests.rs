@@ -155,6 +155,7 @@ async fn configuration_validation_requires_the_operator_token() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -204,6 +205,7 @@ async fn resource_router_exposes_system_nodes_streams_and_health() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -267,6 +269,7 @@ async fn resource_contract_includes_pagination_and_correlation_id() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -340,6 +343,7 @@ async fn protected_routes_reject_missing_credentials() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -584,6 +588,7 @@ async fn standalone_startup_guard_covers_loopback_external_and_insecure_local() 
     let plain_config = |node: NodeConfig| EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node,
     };
@@ -642,6 +647,7 @@ async fn local_plane_requires_bearer_auth_uniformly_across_read_and_write() {
         let engine = Engine::new(EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig {
                 control_api: ControlApiConfig {
@@ -739,6 +745,7 @@ async fn observability_router_serves_metrics_ready_and_live_without_the_api_serv
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -823,6 +830,7 @@ async fn local_router_keeps_legacy_health_paths_and_adds_ready_live() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -856,6 +864,7 @@ async fn resource_api_integration_covers_routes_filters_redaction_and_aliases() 
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -3047,6 +3056,7 @@ fn server_config_from_engine_maps_health_settings_and_rejects_bad_addresses() {
     let config = ServerConfig::from_engine(&EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -3093,6 +3103,7 @@ async fn serve_is_a_no_op_when_disabled_and_serves_until_cancelled() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -3145,6 +3156,7 @@ async fn serve_observability_is_optional_and_never_blocks_the_data_plane() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -3222,6 +3234,7 @@ async fn routers_attach_cors_headers_for_configured_origins() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -6074,6 +6087,7 @@ async fn local_engine_with_stream() -> (ControlPlane, tokio_util::sync::Cancella
     let engine = Engine::new(EngineConfig {
         streams: vec![stream],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -6220,6 +6234,7 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -6345,6 +6360,7 @@ async fn serve_answers_and_resolves_after_graceful_shutdown() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -7168,6 +7184,7 @@ async fn local_lifecycle_and_configuration_routes_cover_conflict_and_unauthorize
     let engine = Engine::new(EngineConfig {
         streams: vec![generate_local_stream("local-orders")],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -7182,6 +7199,7 @@ async fn local_lifecycle_and_configuration_routes_cover_conflict_and_unauthorize
         .replace_config(&EngineConfig {
             streams: vec![generate_local_stream("local-orders")],
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         })

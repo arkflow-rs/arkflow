@@ -227,6 +227,59 @@
       "items": {
         "$ref": "#/$defs/job"
       }
+    },
+    "job_failure_policy": {
+      "description": "Failure isolation policy for the local Jobs above. `fail_fast` (default) tears the engine down with an error when any local Job fails at startup or runtime; `isolate` marks only the failing Job terminally Failed and keeps siblings running; `restart` restarts the failing Job with bounded exponential backoff. The string shorthand picks the defaults of `restart` (max_restarts 5, initial_backoff_ms 1000, max_backoff_ms 30000); the object form tunes them.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "fail_fast",
+            "isolate",
+            "restart"
+          ],
+          "default": "fail_fast"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "fail_fast",
+                "isolate",
+                "restart"
+              ],
+              "description": "Policy mode; restart parameters are only valid with mode 'restart'."
+            },
+            "max_restarts": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 1,
+              "default": 5,
+              "description": "Consecutive restart attempts allowed before the Job becomes terminally Failed."
+            },
+            "initial_backoff_ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 1,
+              "default": 1000,
+              "description": "First restart backoff in milliseconds; doubled per consecutive failure."
+            },
+            "max_backoff_ms": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 1,
+              "default": 30000,
+              "description": "Backoff ceiling in milliseconds; also the healthy-run window that resets the backoff step."
+            }
+          }
+        }
+      ]
     }
   },
   "anyOf": [
