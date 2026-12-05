@@ -5132,3 +5132,35 @@ fn max_connections_accessor_reflects_the_configured_bound() {
     assert_eq!(manager.max_connections(), 7);
     assert_eq!(NetworkManager::new(64).max_connections(), 256);
 }
+
+#[test]
+fn process_liveness_tracks_each_manager_once() {
+    // One manager's shutdown must not hide another's still-active counter,
+    // and repeated shutdowns of the same manager release exactly one slot.
+    // Assert on counter deltas: the suite runs many managers in one
+    // process, so the absolute value depends on test order.
+    use std::sync::atomic::Ordering;
+    let before = manager::PROCESS_ACTIVE_MANAGERS.load(Ordering::Relaxed);
+    let a = NetworkManager::new(64);
+    let b = NetworkManager::new(64);
+    assert_eq!(
+        manager::PROCESS_ACTIVE_MANAGERS.load(Ordering::Relaxed),
+        before + 2
+    );
+    a.shutdown();
+    assert!(
+        data_plane_active(),
+        "b still serves the data plane after a shuts down"
+    );
+    a.shutdown();
+    assert_eq!(
+        manager::PROCESS_ACTIVE_MANAGERS.load(Ordering::Relaxed),
+        before + 1,
+        "a repeated shutdown must release exactly one slot"
+    );
+    b.shutdown();
+    assert_eq!(
+        manager::PROCESS_ACTIVE_MANAGERS.load(Ordering::Relaxed),
+        before
+    );
+}
