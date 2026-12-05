@@ -2893,7 +2893,7 @@ fn split_job_record(job_id: &str, parallelism: u32) -> JobRecord {
     let mut spec: serde_json::Value = serde_json::from_str(&job_spec_json(job_id)).unwrap();
     spec["placement"] = serde_json::json!("split");
     spec["parallelism"] = serde_json::json!(parallelism);
-    let record = JobRecord {
+    JobRecord {
         job_id: job_id.into(),
         version: 1,
         spec_json: spec.to_string(),
@@ -2912,8 +2912,7 @@ fn split_job_record(job_id: &str, parallelism: u32) -> JobRecord {
         pause_retry_count: 0,
         paused_at_ms: None,
         paused_by: None,
-    };
-    record
+    }
 }
 
 /// Upsert runs the placement reconcile inline, so an over-cap placement

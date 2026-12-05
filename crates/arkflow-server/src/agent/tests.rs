@@ -7049,8 +7049,7 @@ async fn oversized_split_assignment_is_rejected_before_the_graph_build() {
     let error = runtime
         .start(plan, assignments, 1, None, false, "node-b", &split)
         .await
-        .err()
-        .expect("the oversized assignment must be rejected");
+        .expect_err("the oversized assignment must be rejected");
     assert!(
         error.contains("Configuration error")
             && error.contains("25 inbound cross-node connections")
