@@ -125,8 +125,9 @@ impl Output for MilvusOutput {
 
     /// All messages of one ack range in one merged, fail-fast flush: the
     /// kernel settles the source acknowledgements only after this returns
-    /// `Ok`. At most 1,000 rows per request — a batch within that limit is a
-    /// single naturally atomic upsert.
+    /// `Ok`. At most 1,000 rows per request; Milvus applies requests
+    /// per-shard, so a failed request can leave partial effects — replaying
+    /// the flush converges through the primary-key upsert.
     async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
         if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());
@@ -161,6 +162,20 @@ impl Output for MilvusOutput {
                 data.push(Value::Object(object));
             }
         }
+
+        // Milvus rejects duplicate primary keys inside ONE upsert request
+        // (and older servers may keep the stale row), so cross-message
+        // duplicates must not survive the merge. Keep only the LAST row per
+        // id — separate per-message requests used to apply both in order,
+        // so later rows already won — preserving the relative order of the
+        // retained rows.
+        let data = dedup_last_row_wins(
+            data,
+            self.config
+                .id_field
+                .as_deref()
+                .expect("builder enforces id_field"),
+        );
 
         // Large batches are split into bounded requests so a single JSON
         // body cannot exceed the REST request size limits; slices preserve
@@ -351,6 +366,26 @@ impl MilvusOutput {
             }
         })
     }
+}
+
+/// Keeps only the LAST row per `id_field` value, preserving the relative
+/// order of the retained rows. Milvus rejects duplicate primary keys inside
+/// one upsert request, so rows merged from different messages must collapse
+/// by id before chunking; the upsert-overwrites semantics make the last row
+/// the winner either way.
+fn dedup_last_row_wins(data: Vec<Value>, id_field: &str) -> Vec<Value> {
+    let mut last_index: HashMap<Value, usize> = HashMap::new();
+    for (index, object) in data.iter().enumerate() {
+        if let Some(id) = object.get(id_field) {
+            last_index.insert(id.clone(), index);
+        }
+    }
+    let keep: std::collections::HashSet<usize> = last_index.into_values().collect();
+    data.into_iter()
+        .enumerate()
+        .filter(|(index, object)| object.get(id_field).is_none() || keep.contains(index))
+        .map(|(_, object)| object)
+        .collect()
 }
 
 fn extract_ids(
@@ -853,9 +888,9 @@ mod tests {
         let output = build_output(base_config(mock.addr(), serde_json::json!({})));
         output
             .write_batch(&[
-                sample_batch_rows(100),
-                sample_batch_rows(100),
-                sample_batch_rows(100),
+                sample_batch_rows_from(0, 100),
+                sample_batch_rows_from(100, 100),
+                sample_batch_rows_from(200, 100),
             ])
             .await
             .unwrap();
@@ -867,15 +902,46 @@ mod tests {
         );
         let (_, body) = mock.last_request();
         assert_eq!(row_ids(&body).len(), 300);
-        // Every helper message numbers its rows 0..99, so each message
-        // boundary restarts the ids while overall order is preserved.
         assert_eq!(row_ids(&body)[0], serde_json::json!(0));
+        assert_eq!(row_ids(&body)[100], serde_json::json!(100));
+        assert_eq!(row_ids(&body)[299], serde_json::json!(299));
+    }
+
+    #[tokio::test]
+    async fn write_batch_dedups_cross_message_primary_keys_keeping_last_row() {
+        // Two messages both carrying doc_id=7: merging must not put the two
+        // rows into one upsert request (Milvus rejects duplicate primary
+        // keys in a single batch); the last row wins, as separate
+        // per-message upserts always did.
+        let mock = MockMilvus::spawn(|_body| (200, r#"{"code":0}"#.to_string()));
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        output
+            .write_batch(&[
+                vector_batch_with_id(
+                    "doc_id",
+                    Arc::new(datafusion::arrow::array::Int64Array::from(vec![7, 7])),
+                    DataType::Int64,
+                ),
+                vector_batch_with_id(
+                    "doc_id",
+                    Arc::new(datafusion::arrow::array::Int64Array::from(vec![7, 7])),
+                    DataType::Int64,
+                ),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(mock.requests().len(), 1);
+        let (_, body) = mock.last_request();
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        let data = parsed["data"].as_array().unwrap();
+        assert_eq!(data.len(), 1, "duplicate ids must collapse to one row");
+        assert_eq!(data[0]["doc_id"], 7);
         assert_eq!(
-            row_ids(&body)[100],
-            serde_json::json!(0),
-            "second message starts here"
+            data[0]["embedding"],
+            serde_json::json!([3.0, 4.0]),
+            "the LAST row's vector must win"
         );
-        assert_eq!(row_ids(&body)[299], serde_json::json!(99));
     }
 
     #[tokio::test]
@@ -976,11 +1042,17 @@ mod tests {
     /// Builds a batch with `rows` rows: an id column, a 2-dim vector column,
     /// and a text column packed into the payload.
     fn sample_batch_rows(rows: usize) -> MessageBatchRef {
+        sample_batch_rows_from(0, rows)
+    }
+
+    /// Same as `sample_batch_rows` but ids run from `start`, so merged
+    /// messages can carry distinct primary keys.
+    fn sample_batch_rows_from(start: i64, rows: usize) -> MessageBatchRef {
         use datafusion::arrow::array::{FixedSizeListArray, Float32Array, Int64Array};
         use datafusion::arrow::datatypes::{DataType, Field as F};
-        let ids = Int64Array::from((0..rows as i64).collect::<Vec<_>>());
+        let ids = Int64Array::from((start..start + rows as i64).collect::<Vec<_>>());
         let flat = Float32Array::from(
-            (0..rows as i64)
+            (start..start + rows as i64)
                 .flat_map(|i| vec![i as f32, 1.0])
                 .collect::<Vec<_>>(),
         );

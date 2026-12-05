@@ -1058,7 +1058,10 @@ mod tests {
             RecordBatch::try_new(
                 schema,
                 vec![
-                    Arc::new(Int64Array::from(vec![999_i64])),
+                    // An id outside sample_batch_rows' 0..n range: a collision
+                    // would be deduped away, shrinking the batch to one chunk
+                    // and defeating the mid-chunk rollback scenario.
+                    Arc::new(Int64Array::from(vec![999_999_i64])),
                     vectors,
                     Arc::new(StringArray::from(vec!["poison"])),
                 ],
