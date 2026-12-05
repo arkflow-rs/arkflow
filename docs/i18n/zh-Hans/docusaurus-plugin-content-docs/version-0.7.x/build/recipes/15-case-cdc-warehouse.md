@@ -32,12 +32,11 @@ input:
 ```
 
 ```yaml validate=fragment wrap=processors
-processors:
-  - type: sql
-    query: |
-      SELECT op, ts_ms, id, name, email
-      FROM flow
-      WHERE op IN ('c', 'u')
+- type: sql
+  query: |
+    SELECT op, ts_ms, id, name, email
+    FROM flow
+    WHERE op IN ('c', 'u')
 ```
 
 ```yaml validate=fragment wrap=output
