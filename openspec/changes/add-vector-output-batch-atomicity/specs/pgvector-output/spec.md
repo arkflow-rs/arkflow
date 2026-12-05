@@ -6,7 +6,7 @@
 
 在调用 `pool.begin()` 开启事务前，`write_batch` SHALL 对全部非空输入消息完成向量、ID 与 payload 提取校验；任一消息校验失败 SHALL 立即返回 `Error::Process`，MUST NOT 执行任何 SQL 语句。当配置 `id_field` 时，`write_batch` SHALL 在合并后的全批行上按 `id` 执行末行胜出（last-row-wins）去重，以防止同 ID 跨消息合并到同一条 `INSERT ... ON CONFLICT DO UPDATE` 分片后触发 PostgreSQL 基数冲突。
 
-所有分片（按 65,000 绑定上限切片）SHALL 在同一个事务内顺序执行并由单次 `transaction.commit()` 原子提交；任一分片执行或提交失败时 SHALL 立即中止并回滚整个事务，MUST NOT 继续执行后续分片，保证故障批在数据库中零行可见。错误分类 SHALL 继续沿用既有 `classify_sqlx_error_ctx` 映射（`Error::Process` / `Error::Connection` / `Error::Disconnection`）。文档 SHALL 明确声明：配置 `id_field` 时跨重启重放经 `ON CONFLICT DO UPDATE` 幂等；省略 `id_field` 时单次 `write_batch` 仍保证无半批提交，但提交后、源位点确认前崩溃引发的重放仍会追加重复行。
+所有分片（按 65,000 绑定上限切片）SHALL 在同一个事务内顺序执行并由单次 `transaction.commit()` 提交。任一分片执行失败（提交发出前）SHALL 立即中止并回滚整个事务，MUST NOT 继续执行后续分片，故障批在数据库中零行可见。若错误发生在提交步骤本身（如超时或连接中断），结局为未知（unknown outcome）：事务可能已经提交，MUST NOT 声称零行可见；该批按 at-least-once 处理——配置 `id_field` 时幂等重放收敛，省略 `id_field` 时重放允许追加重复行。错误分类 SHALL 继续沿用既有 `classify_sqlx_error_ctx` 映射（`Error::Process` / `Error::Connection` / `Error::Disconnection`）。文档 SHALL 明确声明：配置 `id_field` 时跨重启重放经 `ON CONFLICT DO UPDATE` 幂等；省略 `id_field` 时单次 `write_batch` 仍保证提交前失败无半批可见，但提交步骤出错（提交可能已生效）或提交后、源位点确认前崩溃引发的重放仍会追加重复行。
 
 #### Scenario: 后置消息校验失败零 SQL 执行
 

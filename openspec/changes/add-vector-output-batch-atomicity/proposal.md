@@ -19,10 +19,10 @@
   - 将全部行按 65,000 绑定上限分片，在**单个 Postgres 事务**内顺序执行后统一提交；任一分片失败自动回滚整批，确保零部分批可见。
 - **`qdrant` 合并快败 `write_batch` + 确定性内容派生 UUID**：
   - 覆写 `QdrantOutput::write_batch`（`write()` 委托到 `write_batch`）：先对全部 `msgs` 完成提取与校验（任一校验失败零 HTTP 请求），再将所有行合并为连续点列表，按 `QDRANT_POINTS_PER_REQUEST`（1,000）切片顺序发送，**首个切片失败立即中止**（取消 continue-on-error）。
-  - 总点数 `<= 1,000` 时合并为单次 `PUT /collections/{collection}/points?wait=true` 请求，天然整批原子；超过 1,000 时若第 `k > 0` 个切片失败，返回显式标明部分批可见进度与重放安全性的错误，诚实声明 Qdrant REST API 无跨请求事务的降级语义。
+  - 总点数 `<= 1,000` 时合并为单次 `PUT /collections/{collection}/points?wait=true` 请求（单请求在 Qdrant 跨分片时仍可能部分生效，重放收敛依赖确定性 ID 与幂等 upsert）；超过 1,000 时若第 `k > 0` 个切片失败，返回显式标明部分批可见进度与重放安全性的错误，诚实声明 Qdrant REST API 无跨请求事务的降级语义。
   - 当 `id_field` 省略时，以**确定性内容派生 UUID（RFC 4122 v5 形态，基于 workspace 已有 `sha2` 哈希规范化向量与递归键序规范化 payload JSON）**替代 `random_uuid_v4()`，使同批重放在不破坏既有配置的前提下天然幂等、不再产生重复点。
 - **`milvus` 合并快败 `write_batch`**：
-  - 覆写 `MilvusOutput::write_batch`（`write()` 委托到 `write_batch`）：先对全部 `msgs` 完成提取与校验（零请求快败），再合并所有行按 `MILVUS_ROWS_PER_REQUEST`（1,000）切片顺序发送，**首个切片失败立即中止**。
+  - 覆写 `MilvusOutput::write_batch`（`write()` 委托到 `write_batch`）：先对全部 `msgs` 完成提取与校验（零请求快败），再合并所有行、按必填 `id_field` 执行末行胜出去重（Milvus 拒绝单个 upsert 请求中的重复主键），按 `MILVUS_ROWS_PER_REQUEST`（1,000）切片顺序发送，**首个切片失败立即中止**。
   - 总行数 `<= 1,000` 时合并为单次 upsert 请求；超过 1,000 且中途切片失败时返回显式标明部分批可见进度与依赖 `id_field` 幂等重放的错误。
 - **元数据、依赖与双语文档对齐**：
   - `crates/arkflow-plugin/Cargo.toml` 复用 workspace 既有 `sha2`（`optional = true`），挂入 `ai-vector` 与 `ai-vector-rustls` 两个 feature（零新增外部 crate，不污染 `engine-minimal`）。

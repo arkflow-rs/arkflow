@@ -43,18 +43,8 @@ SET "embedding" = EXCLUDED."embedding", "payload" = EXCLUDED."payload"
 ```
 
 :::note
-Every flush is **all-or-nothing**: all messages that share one
-acknowledgement are validated up front (a data error in any message fails
-the batch with zero SQL executed), then every chunk of every message
-commits in a **single Postgres transaction** — a mid-batch failure rolls
-the whole batch back, leaving zero rows visible.
-With `id_field` set, the target column must carry a unique/PK constraint —
-replayed batches overwrite the same rows (at-least-once friendly), and
-duplicate ids within one flush keep only the last row. Without `id_field`,
-a flush still commits atomically, but a replay after a crash between
-commit and source acknowledgement appends duplicate rows — plain INSERTs
-have no key to converge on. Dimension mismatches between the stream and
-the table's `vector(n)` column fail with the Postgres error surfaced.
+Every flush commits in **one Postgres transaction covering all messages**: all messages that share one acknowledgement are validated up front (a data error in any message fails the batch with zero SQL executed), then every chunk of every message runs inside a **single transaction**. A failure before the commit rolls the whole batch back, leaving zero rows visible. An error raised during the commit step (a timeout or lost connection) leaves the outcome unknown: the transaction may already be committed — treat the flush as at-least-once.
+With `id_field` set, the target column must carry a unique/PK constraint — replayed batches overwrite the same rows (at-least-once friendly), and duplicate ids within one flush keep only the last row. Without `id_field`, a flush still has no partial commit before the commit point, but a replay after a commit-step error or a crash between commit and source acknowledgement appends duplicate rows — plain INSERTs have no key to converge on. Dimension mismatches between the stream and the table's `vector(n)` column fail with the Postgres error surfaced.
 :::
 
 ## Example

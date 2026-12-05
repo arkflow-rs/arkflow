@@ -140,8 +140,10 @@ impl Output for PgVectorOutput {
     }
 
     /// One call, ONE Postgres transaction across every message: the kernel
-    /// settles the source acknowledgements only after this returns `Ok`,
-    /// so the whole batch is either fully committed or fully invisible.
+    /// settles the source acknowledgements only after this returns `Ok`. A
+    /// failure before the commit leaves the batch fully invisible; an error
+    /// during the commit step leaves the outcome unknown (the transaction
+    /// may have committed — the replay is at-least-once).
     async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
         if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());

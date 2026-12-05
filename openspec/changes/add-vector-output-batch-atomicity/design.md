@@ -4,7 +4,7 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 
 三者底层存储事务能力不同：
 - **PostgreSQL (`pgvector`)** 支持标准 ACID 事务，单个连接事务可包裹任意多个参数化 `INSERT` 分片；
-- **Qdrant (`PUT /collections/{collection}/points?wait=true`)** 与 **Milvus (`POST /v2/vectordb/entities/upsert`)** 均为无跨请求事务的 REST upsert 接口，每次请求受单请求行数上限（1,000）约束，且均按主键/点 ID 提供幂等覆盖语义。
+- **Qdrant (`PUT /collections/{collection}/points?wait=true`)** 与 **Milvus (`POST /v2/vectordb/entities/upsert`)** 均为无跨请求事务的 REST upsert 接口，每次请求受单请求行数上限（1,000）约束，且均按主键/点 ID 提供幂等覆盖语义；单请求自身在服务端跨分片时仍可能部分生效（如 Qdrant 的 `InconsistentShardFailure`），不存在跨分片回滚。
 
 本设计追求**最小外科手术式改动**：不改核心 `Output` trait、不新增配置字段、不引入新第三方依赖，按三者各自的能力边界提供最强的真实原子性与重放幂等性，并对无法跨越的存储边界给出诚实的错误与文档契约。
 
@@ -14,8 +14,8 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 1. 三个向量输出全部覆写 `write_batch(&self, msgs: &[MessageBatchRef])`，并将 `write(&self, msg)` 委托到 `write_batch(std::slice::from_ref(&msg))`，消灭两套路径分叉。
 2. 三个输出均执行**"全消息预提取与校验 → 再发起任何 I/O"**两阶段流程，杜绝后一条消息的数据错误导致前一条消息已落库。
 3. 消除默认的 continue-on-error：任何分片/SQL 失败立即中止并返回错误。
-4. `pgvector` 将整个 `write_batch` 全部消息与全部分片收口进**单个 Postgres 事务**，实现真正的全有或全无提交。
-5. `qdrant` 与 `milvus` 将 `msgs` 合并后统一按 1,000 行分片发送（`<= 1,000` 行即单请求原子）；`> 1,000` 行在中途分片失败时，错误消息明确包含已成功写入的前序分片/点数与补偿（重放幂等）语义。
+4. `pgvector` 将整个 `write_batch` 全部消息与全部分片收口进**单个 Postgres 事务**，实现真正的全有或全无提交（提交步骤本身错误的未知结局边界见 Decision 1）。
+5. `qdrant` 与 `milvus` 将 `msgs` 合并后统一按 1,000 行分片发送（`<= 1,000` 行即单次请求；单请求在服务端跨分片时仍可能部分生效，重放经主键/确定性 ID 幂等收敛）；`> 1,000` 行在中途分片失败时，错误消息明确包含已成功写入的前序分片/点数与补偿（重放幂等）语义。
 6. `qdrant` 在省略 `id_field` 时改为确定性内容派生 UUID，彻底消除 at-least-once 重放导致的向量库重复点污染。
 
 ### Non-Goals
@@ -28,12 +28,12 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 
 ### Decision 1: `pgvector` 单事务 `write_batch` 与跨消息去重
 
-- **流程**：
+- **流程**（实施采用以下顺序，两条不变量：全部消息的提取与校验先于任何数据库交互；任一消息校验失败零 SQL 执行、零事务开启，既有"未连接返回 `Error::Connection`"单测语义因既有测试均使用合法数据而不受影响）：
   1. 若 `msgs` 为空或所有 `msg.num_rows() == 0`，直接返回 `Ok(())`（不拿池锁、不开启事务）。
-  2. 先做连接状态检查（保持与当前 `pgvector.rs:143-153` 一致；先预校验数据或先查连接？保持与现有行为兼容：先查 `connected` 与池存在性，或先校验空批再校验连接再提取全部 `msgs`——注意：**提取所有 `msgs` 必须在 `pool.begin()` 之前**，且若仅需验证未连接错误行为与既有测试一致，先检查空批 → 检查连接/获取池 → 提取全部 `msgs` 的 `PointRow` → `pool.begin()`，这样既保留既有"未连接返回 `Error::Connection`"单测语义，又保证任意一条消息的数据错误零 SQL 执行、零事务开启）。
-  3. 遍历 `msgs` 跳过 0 行消息，将每条消息提取出的 `PointRow` 顺序追加到同一个 `Vec<PointRow>`。
-  4. 当 `self.config.id_field.is_some()` 时，对合并后的整个 `Vec<PointRow>` 执行既有"同 ID 保留最后一行、保留其余行相对顺序"的去重逻辑（`pgvector.rs:173-190`），防止跨消息同 ID 被合并到同一条 `INSERT ... ON CONFLICT DO UPDATE` 分片触发 Postgres 基数冲突错误（SQLSTATE 21000）。
-  5. 开启单个事务 `pool.begin()`，按 `rows_per_chunk = (65_000 / binds_per_row).max(1)` 切片循环执行 `build_insert(...).execute(&mut *transaction)`；任一分片失败立即 `?` 返回（sqlx `Transaction` Drop 自动回滚），全部成功后 `transaction.commit()`。
+  2. 遍历 `msgs` 跳过 0 行消息，对每条消息完成提取与校验，将提取出的 `PointRow` 顺序追加到同一个 `Vec<PointRow>`（先于连接检查与 `pool.begin()`）。
+  3. 检查 `connected` 状态与池存在性（未连接返回 `Error::Connection`），并按现有实现持有池锁直到提交。
+  4. 当 `self.config.id_field.is_some()` 时，对合并后的整个 `Vec<PointRow>` 执行"同 ID 保留最后一行、保留其余行相对顺序"的去重逻辑，防止跨消息同 ID 被合并到同一条 `INSERT ... ON CONFLICT DO UPDATE` 分片触发 Postgres 基数冲突错误（SQLSTATE 21000）。
+  5. 开启单个事务 `pool.begin()`，按 `rows_per_chunk = (65_000 / binds_per_row).max(1)` 切片循环执行 `build_insert(...).execute(&mut *transaction)`；任一分片失败立即 `?` 返回（sqlx `Transaction` Drop 自动回滚），全部成功后 `transaction.commit()`。提交步骤本身的错误（超时/断连）结局未知：事务可能已提交，不得声称零行可见，按 at-least-once 处理。
 - **替代方案**：按每条 `msg` 在同一事务内各自发 `INSERT` 而不合并。
   - **否决理由**：多条小消息（如 10 条 × 50 行）合并后只需 1 条 `INSERT` 往返而非 10 条，减少 RTT 且实现同样简单。
 
@@ -60,18 +60,18 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 
 - **流程（两者对称）**：
   1. 若 `msgs` 为空或全为 0 行，直接返回 `Ok(())`（零 HTTP 请求）。
-  2. 先对所有非空 `msg` 完成向量/ID/payload 提取并组装所有行对象（`Vec<Value>`）。任何一条消息失败（列缺失、null/空/非有限向量、null/负/非法 ID、payload 序列化失败）立即返回 `Error::Process`，**不发起任何 HTTP 请求**。
+  2. 先对所有非空 `msg` 完成向量/ID/payload 提取并组装所有行对象（`Vec<Value>`）。任何一条消息失败（列缺失、null/空/非有限向量、null/负/非法 ID、payload 序列化失败）立即返回 `Error::Process`，**不发起任何 HTTP 请求**。`milvus` 在合并后还需按必填 `id_field` 执行末行胜出去重（保留各保留行相对顺序）：Milvus 拒绝单个 upsert 请求中的重复主键（旧版服务器可能保留旧行），去重后的最终结果与既有逐消息 upsert 的 last-write-wins 一致，语义与 Decision 1 的 pgvector 去重相同。
   3. 将全部行合并后按 1,000 行（`QDRANT_POINTS_PER_REQUEST` / `MILVUS_ROWS_PER_REQUEST`）切片，顺序调用既有 `self.upsert(chunk).await`（保留既有 `retry_count` 有界退避重试与 4xx 快败语义）。
   4. 任一切片失败时**立即返回错误**，不再尝试后续切片（终结默认 `write_batch` 的 continue-on-error）。
   5. **部分批可见标注**：
-     - 若失败发生在第 1 个切片（`chunk_idx == 0`，包括所有 `total_rows <= 1000` 的单请求批）：没有任何数据写入远端，保持既有错误文本与变体不变。
+     - 若失败发生在第 1 个切片（`chunk_idx == 0`，包括所有 `total_rows <= 1000` 的单请求批）：失败发生在请求发出之前时零数据写入远端；若传输错误发生在请求已发出之后（如服务端已接收后超时），结局未知——该请求可能已部分或全部生效（REST upsert 无跨分片回滚）。两种情况均保持既有错误文本与变体不变。
      - 若失败发生在后续切片（`chunk_idx > 0`，即 `total_rows > 1000` 的多请求批）：保留原始 `Error` 变体（`Error::Connection` 或 `Error::Process`，确保 `structured-dlq` 错误分类不变），但在错误消息中附加部分批上下文，例如：
        `partial batch written ({written} of {total} points/rows in chunks 1..={chunk_idx} of {total_chunks} already committed; safe to replay idempotently): <inner error>`。
 
 ### Decision 4: `milvus` 元数据与文档口径修正
 
 - `crates/arkflow-plugin/src/output/milvus.rs:46` 将摘要中的 `"and an optional id column keys the row."` 修正为 `"and a required id column keys the row."`；
-- `docs/docs/components/3-outputs/milvus.md` 与中文对应页同步移除过期的 "optional id column" / "auto-id" 误导描述，并与 `qdrant.md`、`pgvector.md` 一起补充 `write_batch` 原子性/部分批边界与重放幂等说明。
+- `docs/docs/components/3-outputs/milvus.md` 与中文对应页同步移除过期的 "optional id column" / "auto-id" 误导描述，并与 `qdrant.md`、`pgvector.md` 一起补充 `write_batch` 合并/部分批边界、单请求跨分片可部分生效、结局未知口径与重放幂等说明。
 
 ## Risks / Trade-offs
 

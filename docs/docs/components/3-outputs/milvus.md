@@ -48,12 +48,16 @@ Milvus reports failures as HTTP 200 with a non-zero `code` in the body —
 this output treats that as an error and surfaces `code` plus `message`.
 All messages that share one acknowledgement are merged into one flush and
 validated up front: a data error in any message fails the whole batch with
-zero HTTP requests sent. Any slice failure aborts immediately; above 1,000
-rows the error reports the committed prefix
-(`partial batch written (N of M rows in chunks 1..=k of t already committed;
-safe to replay idempotently via the id_field primary-key upsert)`).
-With `id_field` set, redelivery overwrites the same row (at-least-once
-friendly). Requests to loopback endpoints always bypass the system proxy.
+zero HTTP requests sent, and duplicate primary keys across messages keep
+only the last row (Milvus rejects duplicate keys in a single request).
+Any slice failure aborts immediately; above 1,000 rows the error reports
+the committed prefix (`partial batch written (N of M rows in chunks
+1..=k of t already committed; safe to replay idempotently via the
+id_field primary-key upsert)`). Milvus applies upserts per shard, so even
+a within-limit request can be partially applied, and a transport failure
+while a request is in flight leaves the outcome unknown — treat flushes
+as at-least-once and replay by primary key. Requests to loopback
+endpoints always bypass the system proxy.
 :::
 
 ## Example

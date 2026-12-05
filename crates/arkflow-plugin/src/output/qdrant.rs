@@ -117,8 +117,9 @@ impl Output for QdrantOutput {
 
     /// All messages of one ack range in one merged, fail-fast flush: the
     /// kernel settles the source acknowledgements only after this returns
-    /// `Ok`. At most 1,000 points per request — a batch within that limit is
-    /// a single naturally atomic upsert.
+    /// `Ok`. At most 1,000 points per request; Qdrant applies requests per
+    /// shard, so even a within-limit request can be partially applied —
+    /// replays converge via the point ids and idempotent upsert.
     async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
         if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());
