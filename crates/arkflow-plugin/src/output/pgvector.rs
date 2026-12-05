@@ -103,7 +103,7 @@ fn default_timeout_ms() -> u64 {
     30000
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum IdValue {
     Int(i64),
     Text(String),
@@ -918,9 +918,9 @@ mod tests {
             payloads,
             vec![r#"{"v":"c"}"#, r#"{"v":"d"}"#, r#"{"v":"e"}"#]
         );
-        assert_eq!(kept[0].id, Some(IdValue::Int(42)));
+        assert!(matches!(kept[0].id, Some(IdValue::Int(42))));
         assert_eq!(kept[0].vector, "[5.0,6.0]", "the LAST id-42 row must win");
-        assert_eq!(kept[2].id, Some(IdValue::Int(43)));
+        assert!(matches!(kept[2].id, Some(IdValue::Int(43))));
     }
 
     #[tokio::test]
