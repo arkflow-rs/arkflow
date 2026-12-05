@@ -23,7 +23,7 @@
 
 - 抽取私有辅助 `fn evict_terminal_to_capacity(operations: &mut BTreeMap<String, OperationRecord>, target_len: usize)`：
   - 当 `operations.len() >= MAX_OPERATIONS` 时，在插入新操作前把表内终态操作裁剪到 `MAX_OPERATIONS - 1`（若存在足够终态记录）；
-  - 候选集仅包含 `matches!(record.state, OperationState::Succeeded | OperationState::Failed | OperationState::Cancelled)`；
+  - 候选集仅包含 `matches!(record.state, OperationState::Succeeded | OperationState::Failed | OperationState::Cancelled | OperationState::TimedOut)`（`TimedOut` 是生产可达的终态——生命周期操作超时路径会写入该状态且带 `finished_at_ms`，排除它会让全 `TimedOut` 表失去任何可回收候选、破坏自收敛有界；产品裁决 2026-12-06 确认按终态全集处理）；
   - 排序键：`(record.finished_at_ms.unwrap_or(record.created_at_ms), record.created_at_ms, record.id.as_str())` 升序，确保时间最旧的终态操作最先被驱逐（而非 `"op-10" < "op-2"` 的字典序）；
   - 若所有现有条目均为 `Queued` 或 `Running`（无任何终态可驱逐），允许集合暂时超出 `MAX_OPERATIONS` 而不删除活跃操作；待后续有操作结束且有新插入（或达到上限）时，`while operations.len() >= MAX_OPERATIONS` 循环一次性把多余终态清回到 `MAX_OPERATIONS - 1`，实现自收敛有界。
 - 同时核查 `OperationStore::complete` / `fail` / `cancel` 路径：若当前 `operations.len() > MAX_OPERATIONS`（之前因全活跃短暂溢出），在操作转为终态时顺手调用一次 `evict_terminal_to_capacity(operations, MAX_OPERATIONS)`，避免溢出在无新创建时长期滞留内存。
@@ -48,7 +48,8 @@
   - `api/rollouts.rs:61` 自动映射为 `400 Bad Request` + `code: "invalid_rollout"`；`api/config_approvals.rs:66` 自动映射为 `400 Bad Request` + `code: "invalid_approval_request"`。
   - 顺手删除 `hub/approval.rs:63-73` 与 `41-49` 重复的空/去重检查。
 - **Hub Job 总数上限**：
-  - 在 `Hub::upsert_job_as`（`hub/jobs.rs`）写存储/写内存前检查：若目标 `job.job_id` 尚不存在（新建路径）且当前已有 Job 数 `>= MAX_HUB_JOBS`，返回 `HubError::Capacity`（或带上限说明的 `HubError::Invalid`？经检查 `HubError::Capacity` 映射到 `503`/`429` 或 `too_many_jobs`，而对既有 `MAX_NODES` 超限 `hub/nodes.rs` 使用 `HubError::Capacity`——保持一致返回 `HubError::Capacity` 并记录告警；更新已有 `job_id` 永远放行，确保已有作业可升级、暂停与停止）。
+  - 在 `Hub::upsert_job_as`（`hub/jobs.rs`）写存储/写内存前检查：若目标 `job.job_id` 尚不存在（新建路径）且当前已有 Job 数 `>= MAX_HUB_JOBS`，返回 `HubError::Capacity`（对既有 `MAX_NODES` 超限 `hub/nodes.rs` 使用 `HubError::Capacity`——保持一致返回 `HubError::Capacity` 并记录告警；更新已有 `job_id` 永远放行，确保已有作业可升级、暂停与停止）。
+  - **准入原子性边界（产品裁决 2026-12-06，选 A）**：no-storage（易失内存）分支把「存在性检查 + 容量计数 + 插入」放进同一把 `jobs` 写锁临界区，原子成立；storage-backed 分支的存在性检查与计数是两次独立的 actor 往返，无法在不改写 `StorageBackend` trait / SQL 语义（本变更非目标）的前提下事务化，故为 **best-effort 预检**：并发的两个不同新 Job 创建可短暂使总数超过 1024。该上限是防失控库存的安全边界，不是硬配额；超出部分随既有 Job 生命周期自然收敛，不做主动清理。
 
 ### Decision 3: `Hub::mark_stale` 持久化 `NodeUnavailable`
 
@@ -58,15 +59,32 @@
     - 遍历收集到的 `updated_ops`，逐条调用 `persist_operation(storage, &operation).await`；
     - 单条持久化失败时记录 `tracing::warn!`（不中断其余操作的持久化，因为 `mark_stale` 运行在周期性后台 tick 且无返回值）。
   - 同步检查节点 stale 状态本身是否需要持久化：当前节点重启加载走 `list_nodes`，`mark_stale` 已更新内存节点状态，若存储层无单独 `mark_node_stale` 方法则聚焦操作持久化不扩大写放大（节点重连自然重写，而操作一旦不持久化重启后会永久卡在 `Dispatched`/`Running`）。
+  - **持久化失败语义（best-effort，产品裁决 2026-12-06，选 A）**：单条 `persist_operation` 失败仅记 `warn` 不重试、不入待重试队列。此时内存持有 `NodeUnavailable` 而存储保留旧的在途态；Hub 重启后 `restore_persisted_operations` 会把加载出的非终态记录 settle 为 `TimedOut`（"Hub restarted before the command completed"），差异仅为终态标签与错误文案，操作不会被复活为在途幽灵，生命周期调和仍会重驱动。因此 design 不承诺 `NodeUnavailable` 持久化的原子性，重启一致性保证按 best-effort 理解。
 
 ## Risks / Trade-offs
 
 - **Risk 1: `mark_stale` 在持锁与释放锁后做异步 DB 写，可能与迟到的 Agent `command_result` 竞争**
-  - Mitigation: `mark_stale` 仅在节点租约过期后触发；若 Agent 并发重注册，旧 session token 已失效，不会覆盖同一次操作结果；若采用既有 `persist_operation`（`upsert_operation`），与 `invalidate_job_starts_on_boot_change` 路径完全一致。
+  - Mitigation（产品裁决 2026-12-06，授权扩边界修复）：`command_result` 的持久化步骤（`hub/operations.rs`）在写存储前**持读锁重读当前内存记录、释放读锁后再 `persist_operation` 该最新快照**，绝不持锁跨存储 I/O：进度上报（`Acknowledged`/`Running`）在 `mark_stale` 翻转之后落盘时，写入的是内存当前真值（`NodeUnavailable`），而不是翻转前捕获的旧快照，存储不再被旧进度快照回退（否则重启会重新加载出在途幽灵）。终态 `Succeeded` 方向本就安全——`mark_stale` 只选在途态翻转，`NodeUnavailable` 记录会拒绝迟到的终态结果且该路径不重写存储。配套交错回归测试：进度上报在 `mark_stale` 之后落盘，存储终态必须是 `NodeUnavailable` 而非 `Acknowledged`/`Running`。
 - **Risk 2: 现有测试若在 `OperationStore` 依赖 `op-0` 被首先驱逐的顺序假设**
   - Mitigation: 实施时核查 `runtime.rs` 单测；正常按时间创建的终态操作 `op-0` 依然最早完成，新测试显式构造 `op-1..op-260` 跨位数 ID 与活跃 `Running` 条目验证时间序与不驱逐活跃项。
 
 ## Migration Plan
 
 - 零破坏性变更、零数据库迁移；重启后自动生效。
-- 已有超过 256 个目标的 rollout 不会在正常集群中出现（集群上限本身就是 `MAX_NODES = 256`）。
+- **升级前存量超限目标列表处置（产品裁决 2026-12-06，按事实修订）**：本上限引入前，rollout/approval 的目标列表从不做数量校验，也不要求目标节点已注册，因此升级前可能已存在超过 256 个目标的 pending approval 请求与已存储 rollout。升级后这些记录的行为：
+  - 批准一个超限 pending 请求会在 `create_rollout` 处被 `MAX_ROLLOUT_TARGETS` 拒绝，请求被重置回 `pending` 并记录失败原因——每次重试都同样失败；只能 reject、等待 TTL 过期，或由提交者改用 ≤256 目标重新提交。
+  - 对超限已存储 rollout 执行 rollback 会读取其存量目标并进入 `create_rollout`，同样被拒绝（原 rollout 保持非终态、可重试，但重试必然失败）。
+  - **运维处置步骤**：升级前检查并处理超限项（reject/过期/重新提交）：
+    ```sql
+    -- SQLite：超限的 pending 审批请求
+    SELECT request_id, json_array_length(targets_json) AS targets
+    FROM cp_config_approval_requests
+    WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+    -- SQLite：超限的已存储 rollout
+    SELECT rollout_id, COUNT(*) AS targets
+    FROM cp_rollout_targets
+    GROUP BY rollout_id HAVING COUNT(*) > 256;
+    ```
+    PostgreSQL 后端等价查询：`targets` 列为 JSON 数组时用 `jsonb_array_length(targets_json)` 替换 `json_array_length`，其余相同。
+- 除此之外的既有 rollout 目标数与集群上限无必然关系（历史路径从未把目标限制在已注册节点内），不存在其他迁移步骤。

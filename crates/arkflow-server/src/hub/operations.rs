@@ -850,9 +850,19 @@ impl Hub {
                 .map_err(HubError::from)?;
         }
         if let Some(storage) = self.storage.as_ref() {
-            persist_operation(storage, &updated)
-                .await
-                .map_err(HubError::from)?;
+            // Persist the CURRENT in-memory record, not the snapshot captured
+            // before the locks dropped: the lease-expiry sweep (mark_stale)
+            // may have moved this operation to the terminal NodeUnavailable
+            // while this result was awaiting storage, and writing the older
+            // snapshot would regress the stored row behind memory — a restart
+            // would reload the operation as in-flight. The read lock is
+            // released before the storage round trip.
+            let current = self.operations.read().await.get(&updated.id).cloned();
+            if let Some(current) = current {
+                persist_operation(storage, &current)
+                    .await
+                    .map_err(HubError::from)?;
+            }
         }
         if updated.state.is_terminal()
             && !self

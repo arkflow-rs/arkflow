@@ -15,7 +15,7 @@
 ## What Changes
 
 - **修复 `OperationStore` 驱逐语义（按状态 + 时间，永不驱逐活跃操作）**：
-  - 将 `crates/arkflow-core/src/runtime.rs` 中 `find_or_create` 与 `create` 的驱逐逻辑统一抽为 `evict_terminal_if_needed`：仅从终态记录（`Succeeded | Failed | Cancelled`）中选择最旧的一条（按 `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)` 升序）驱逐。
+  - 将 `crates/arkflow-core/src/runtime.rs` 中 `find_or_create` 与 `create` 的驱逐逻辑统一抽为 `evict_terminal_if_needed`：仅从终态记录（`Succeeded | Failed | Cancelled | TimedOut`）中选择最旧的一条（按 `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)` 升序）驱逐。
   - `Queued` 与 `Running` 操作**永不被驱逐**；若瞬时活跃操作数超过 `MAX_OPERATIONS`（256），允许短时超额保留而不丢失在途操作，并在后续操作进入终态后逐步回收至 `MAX_OPERATIONS` 以内。
 - **为 Rollout / Approval 目标数与 Hub Job 总数设显式上界**：
   - 在 Hub 侧定义 `MAX_ROLLOUT_TARGETS: usize = MAX_NODES`（256，与舰队上限一致）：`Hub::create_rollout`（`hub/rollout.rs`）与 `Hub::submit_config_approval`（`hub/approval.rs`）在 `node_ids.len() > MAX_ROLLOUT_TARGETS` 时于写存储前 fail-closed 返回 `HubError::Invalid`（分别经既有映射返回 HTTP 400 `invalid_rollout` 与 `invalid_approval_request`，错误信息明确给出实际数量与上限 `256`）；同时清理 `hub/approval.rs:63-73` 的重复空/去重校验。

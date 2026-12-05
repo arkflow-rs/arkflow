@@ -44,23 +44,22 @@ impl Hub {
                 ));
             }
         }
-        // New-Job admission is bounded (MAX_HUB_JOBS). An already-existing
-        // Job may always be updated, upgraded, paused, or stopped: only the
-        // creation of a distinct new Job id consumes capacity.
-        let is_new_job = match self.storage.as_ref() {
-            Some(storage) => storage
+        // New-Job admission is bounded (MAX_HUB_JOBS); an already-existing
+        // Job may always be updated, upgraded, paused, or stopped. On the
+        // storage-backed path the existence check and the count are separate
+        // actor round trips, so concurrent creations of distinct new Jobs can
+        // transiently overshoot the bound — it is a safety limit against
+        // runaway inventory, not a hard quota (see design.md). The in-memory
+        // branch checks and inserts under one write lock, so it is atomic.
+        if let Some(storage) = self.storage.as_ref() {
+            let is_new_job = storage
                 .get_job(job.job_id.clone())
                 .await
                 .map_err(HubError::from)?
-                .is_none(),
-            None => !self.jobs.read().await.contains_key(&job.job_id),
-        };
-        if is_new_job {
-            let job_count = match self.storage.as_ref() {
-                Some(storage) => storage.list_jobs().await.map_err(HubError::from)?.len(),
-                None => self.jobs.read().await.len(),
-            };
-            if job_count >= MAX_HUB_JOBS {
+                .is_none();
+            if is_new_job
+                && storage.list_jobs().await.map_err(HubError::from)?.len() >= MAX_HUB_JOBS
+            {
                 return Err(HubError::Capacity);
             }
         }
@@ -91,6 +90,12 @@ impl Hub {
             }
         } else {
             let mut jobs = self.jobs.write().await;
+            // Same bound as the storage path, checked under the write lock
+            // that performs the insert so concurrent new-Job creations cannot
+            // overshoot the bound.
+            if !jobs.contains_key(&job.job_id) && jobs.len() >= MAX_HUB_JOBS {
+                return Err(HubError::Capacity);
+            }
             job.generation = jobs
                 .get(&job.job_id)
                 .map(|current| current.generation.saturating_add(1))

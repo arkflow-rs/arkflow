@@ -2,7 +2,7 @@
 
 ### Requirement: Bounded operation eviction preserves active operations
 
-`OperationStore` SHALL bound its retained entries around `MAX_OPERATIONS` (256) by evicting only terminal operations (`Succeeded`, `Failed`, `Cancelled`) in oldest-first completion order `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)`, MUST NOT evict by lexicographic ID order, and MUST NOT evict any `Queued` or `Running` operation. When active operations temporarily fill or exceed `MAX_OPERATIONS`, the store SHALL retain all active operations and reclaim excess terminal entries back to `MAX_OPERATIONS` once operations reach terminal states.
+`OperationStore` SHALL bound its retained entries around `MAX_OPERATIONS` (256) by evicting only terminal operations (`Succeeded`, `Failed`, `Cancelled`, `TimedOut`) in oldest-first completion order `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)`, MUST NOT evict by lexicographic ID order, and MUST NOT evict any `Queued` or `Running` operation. When active operations temporarily fill or exceed `MAX_OPERATIONS`, the store SHALL retain all active operations and reclaim excess terminal entries back to `MAX_OPERATIONS` once operations reach terminal states.
 
 #### Scenario: Running and Queued operations survive capacity pressure
 

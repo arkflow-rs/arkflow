@@ -1,7 +1,7 @@
 ## Phase 1: `OperationStore` 状态 + 时间驱逐修复
 
-- [ ] 1.1 在 `crates/arkflow-core/src/runtime.rs` 抽取 `evict_terminal_to_capacity`，修改 `OperationStore::find_or_create`、`OperationStore::create` 以及终态转换路径（`complete`/`fail`/`cancel`）：仅驱逐终态操作（`Succeeded | Failed | Cancelled`），按 `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)` 升序驱逐最旧记录；`Queued` 与 `Running` 永不被驱逐。
-- [ ] 1.2 在 `crates/arkflow-core/src/runtime.rs` 补充单测：表满（256 条）且存在 `Queued`/`Running` 操作时继续创建新操作，`Queued`/`Running` 均保留不被驱逐；存在跨位数 ID（如 `op-2` 与 `op-10`）的终态记录时按完成时间而非字典序驱逐最旧终态；临时溢出后随操作进入终态自动回收至 `MAX_OPERATIONS`。
+- [x] 1.1 在 `crates/arkflow-core/src/runtime.rs` 抽取 `evict_terminal_to_capacity`，修改 `OperationStore::find_or_create`、`OperationStore::create` 以及终态转换路径（`complete`/`fail`/`cancel`）：仅驱逐终态操作（`Succeeded | Failed | Cancelled | TimedOut`），按 `(finished_at_ms.unwrap_or(created_at_ms), created_at_ms, id)` 升序驱逐最旧记录；`Queued` 与 `Running` 永不被驱逐。
+- [x] 1.2 在 `crates/arkflow-core/src/runtime.rs` 补充单测：表满（256 条）且存在 `Queued`/`Running` 操作时继续创建新操作，`Queued`/`Running` 均保留不被驱逐；存在跨位数 ID（如 `op-2` 与 `op-10`）的终态记录时按完成时间而非字典序驱逐最旧终态；`TimedOut` 是最旧终态时同样被优先驱逐且活跃操作不受影响；临时溢出后随操作进入终态自动回收至 `MAX_OPERATIONS`。
 
 ## Phase 2: Hub Rollout / Approval 目标上限与 Job 总数上限
 

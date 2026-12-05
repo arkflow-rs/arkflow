@@ -66,6 +66,34 @@ or a long-running fleet cannot grow Hub memory or storage without limit:
   operation; if every entry is in flight the table temporarily exceeds the
   bound and reclaims back under it as operations reach terminal states.
 
+:::note
+
+**Upgrading from a release without the target cap.** Target lists were never
+length-checked before this bound existed (and never required the targets to
+be registered), so pending approval requests and stored rollouts with more
+than 256 targets can already exist. After the upgrade, approving such a
+request fails repeatedly — it returns to pending with a failure note until it
+is rejected or expires — and rolling back an oversized rollout fails the same
+way. Find and settle them (reject, let expire, or re-submit with at most 256
+targets) before or during the upgrade:
+
+```sql
+-- SQLite: pending approval requests over the cap
+SELECT request_id, json_array_length(targets_json) AS targets
+FROM cp_config_approval_requests
+WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+-- SQLite: stored rollouts over the cap
+SELECT rollout_id, COUNT(*) AS targets
+FROM cp_rollout_targets
+GROUP BY rollout_id HAVING COUNT(*) > 256;
+```
+
+On a PostgreSQL backend, replace `json_array_length(targets_json)` with
+`jsonb_array_length(targets_json)`; the rest is identical.
+
+:::
+
 ## Node labels and selector targeting
 
 Nodes carry an optional operator-managed label map (`PUT /api/v1/nodes/{id}/labels`,

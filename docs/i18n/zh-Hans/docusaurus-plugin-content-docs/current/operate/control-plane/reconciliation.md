@@ -47,6 +47,32 @@ Hub 的内存或存储:
   (绝不按 id 字典序),且绝不驱逐在途(`queued`/`running`)操作;若全部条目
   都在途,表允许暂时超出上限,并随操作进入终态逐步回收到上限以内。
 
+:::note
+
+**从没有目标上限的版本升级。**在本上限存在之前,目标列表从不做数量校验
+(也从不要求目标节点已注册),因此可能已存在超过 256 个目标的 pending
+审批请求与已存储 rollout。升级后,批准这类请求会反复失败——请求回到
+pending 并记录失败原因,直到被拒绝或过期;回滚超限 rollout 同样失败。
+请在升级前或升级期间找出并处置它们(拒绝、等过期,或改用 ≤256 个目标
+重新提交):
+
+```sql
+-- SQLite:超限的 pending 审批请求
+SELECT request_id, json_array_length(targets_json) AS targets
+FROM cp_config_approval_requests
+WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+-- SQLite:超限的已存储 rollout
+SELECT rollout_id, COUNT(*) AS targets
+FROM cp_rollout_targets
+GROUP BY rollout_id HAVING COUNT(*) > 256;
+```
+
+PostgreSQL 后端请把 `json_array_length(targets_json)` 换成
+`jsonb_array_length(targets_json)`,其余相同。
+
+:::
+
 ## 节点标签与选择器目标
 
 节点可携带一组由操作者管理的标签映射(`PUT /api/v1/nodes/{id}/labels`,整体替换,每节点最多 16 条、每段 1-63 字符)。标签是 Hub 的持久状态:Agent 重注册与 Hub 重启都不会改变标签,每次替换都落审计。控制台在集群总览提供标签编辑,并支持按标签创建 rollout。
