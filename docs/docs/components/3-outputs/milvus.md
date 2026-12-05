@@ -46,12 +46,12 @@ Each flush of up to 1,000 rows produces one upsert request carrying all of them;
 :::note
 Milvus reports failures as HTTP 200 with a non-zero `code` in the body —
 this output treats that as an error and surfaces `code` plus `message`.
-All messages that share one acknowledgement are merged into one flush and
-validated up front: a locally detected data error in any message fails the
-whole batch with zero HTTP requests sent, and duplicate primary keys across
-messages keep only the last row (Milvus rejects duplicate keys in a single
-request). Server-side schema errors, such as a vector dimension mismatch,
-can reject a request after earlier requests succeed.
+Each `write_batch` call is one flush: all of its messages are validated
+locally up front, so a locally detected data error in any message fails
+the whole flush with zero HTTP requests sent, and duplicate primary keys
+across its messages keep only the last row (Milvus rejects duplicate keys
+in a single request). Server-side schema errors, such as a vector
+dimension mismatch, can reject a request after earlier requests succeed.
 Any slice failure aborts immediately; above 1,000 rows the error reports
 the committed prefix (`partial batch written (N of M rows in chunks
 1..=k of t already committed; safe to replay idempotently via the
