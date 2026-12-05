@@ -4,14 +4,14 @@
 
 ## Phase 1: 信息架构与产品入口
 
-- [ ] 1.1 `docs/sidebars.ts` 增加 Concepts 分组（事件时间/水位线、流连接、投递与持久化、背压与缓冲、分布式执行）与 Configuration 分组；保留 `docs/docs/concepts/*` moved stub 作为 redirect，不删除旧路由；`pnpm docs:check` 通过。
-- [ ] 1.2 新建 `docs/docs/concepts/event-time-and-watermarks.md`：定义、watermark 推进、idle partition、late/invalid 事件、与 `build/jobs` 和 `build/distributed-jobs` 的互链；含 1 张 mermaid 图。
-- [ ] 1.3 新建 `docs/docs/concepts/stream-joins.md`：keyed interval join、inner/left/right/full、`ttl_ms`、`max_per_key`、事件时间窗口界、重放恢复；互链 `distributed-jobs#stream-stream-join`。
-- [ ] 1.4 新建 `docs/docs/concepts/delivery-and-durability.md`：at-least-once / exactly-once、WAL、ack、checkpoint 的关系与选择指南；互链 `delivery-semantics`、`exactly-once`、`wal`。
-- [ ] 1.5 新建 `docs/docs/concepts/backpressure-and-buffering.md`：1024 消息通道阈值、buffer 类型、窗口触发、背压表现与诊断；互链 `build/backpressure` 与 buffers 组件页。
-- [ ] 1.6 新建 `docs/docs/concepts/distributed-execution.md`：split placement、shuffle、网络边重连与 fail-closed、故障/恢复；互链 `distributed-jobs`。
-- [ ] 1.7 新建 `docs/docs/about/product-overview.md`（What/Why、适用场景、架构一图、与 Flink/Kafka 一句话定位），并更新 `docs/docs/index.md` 的「Pick your path」增加 Python SDK、Vector/AI、Fleet operator 三条路径。
-- [ ] 1.8 新增 Release Notes 顶级导航与 `docs/docs/releases/index.md`（链接 `CHANGELOG.md` 与各版本 What's New）；更新 `docs/sidebars.ts`。
+- [x] 1.1 `docs/sidebars.ts` 增加 Concepts 分组（事件时间/水位线、流连接、投递与持久化、背压与缓冲、分布式执行）与 Configuration 分组；保留 `docs/docs/concepts/*` moved stub 作为 redirect，不删除旧路由；`pnpm docs:check` 通过。
+- [x] 1.2 新建 `docs/docs/concepts/event-time-and-watermarks.md`：定义、watermark 推进、idle partition、late/invalid 事件、与 `build/jobs` 和 `build/distributed-jobs` 的互链；含 1 张 mermaid 图。
+- [x] 1.3 新建 `docs/docs/concepts/stream-joins.md`：keyed interval join、inner/left/right/full、`ttl_ms`、`max_per_key`、事件时间窗口界、重放恢复；互链 `distributed-jobs#stream-stream-join`。
+- [x] 1.4 新建 `docs/docs/concepts/delivery-and-durability.md`：at-least-once / exactly-once、WAL、ack、checkpoint 的关系与选择指南；互链 `delivery-semantics`、`exactly-once`、`wal`。
+- [x] 1.5 新建 `docs/docs/concepts/backpressure-and-buffering.md`：1024 消息通道阈值、buffer 类型、窗口触发、背压表现与诊断；互链 `build/backpressure` 与 buffers 组件页。
+- [x] 1.6 新建 `docs/docs/concepts/distributed-execution.md`：split placement、shuffle、网络边重连与 fail-closed、故障/恢复；互链 `distributed-jobs`。
+- [x] 1.7 新建 `docs/docs/about/product-overview.md`（What/Why、适用场景、架构一图、与 Flink/Kafka 一句话定位），并更新 `docs/docs/index.md` 的「Pick your path」增加 Python SDK、Vector/AI、Fleet operator 三条路径。
+- [x] 1.8 新增 Release Notes 顶级导航与 `docs/docs/releases/index.md`（链接 `CHANGELOG.md` 与各版本 What's New）；更新 `docs/sidebars.ts`。
 - [ ] 1.9 Phase 1 全部门禁：`cd docs && pnpm docs:check` 与 `pnpm build`；检查 redirect 旧路由可达。
 
 ## Phase 2: 故障排查与生产运维

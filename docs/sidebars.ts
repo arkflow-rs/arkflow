@@ -43,6 +43,20 @@ const sidebars: SidebarsConfig = {
         'build/recipes/case-order-stream-sql',
         'build/recipes/case-telemetry-windows',
       ]},
+      'build/feature-gating',
+    ]},
+    {type: 'category', label: 'Concepts', items: [
+      'concepts/event-time-and-watermarks',
+      'concepts/stream-joins',
+      'concepts/delivery-and-durability',
+      'concepts/backpressure-and-buffering',
+      'concepts/distributed-execution',
+    ]},
+    {type: 'category', label: 'Configuration', items: [
+      {type: 'link', label: 'Engine configuration', href: '/docs/reference/configuration'},
+      {type: 'link', label: 'Feature gating', href: '/docs/build/feature-gating'},
+      {type: 'link', label: 'Secret references', href: '/docs/reference/configuration#secret-references'},
+      {type: 'link', label: 'Control-plane startup configuration', href: '/docs/operate/control-plane/deploy#startup-configuration-file'},
     ]},
     {type: 'category', label: 'SQL Reference', link: {type: 'doc', id: 'sql'}, items: [
       'sql/data-types', 'sql/operators', 'sql/select', 'sql/subqueries',
@@ -72,8 +86,13 @@ const sidebars: SidebarsConfig = {
       'develop/kernel', 'develop/plugins', 'develop/s3-wal-performance',
       'develop/benchmark',
     ]},
+    {type: 'category', label: 'Release Notes', items: [
+      'releases/index',
+      'releases/0.7.0',
+    ]},
     {type: 'category', label: 'Migration', items: ['migration/routes']},
-    {type: 'category', label: 'About', link: {type: 'doc', id: 'about/logo'}, items: [
+    {type: 'category', label: 'About', link: {type: 'doc', id: 'about/product-overview'}, items: [
+      'about/product-overview',
       'about/logo',
     ]},
     'contribute',

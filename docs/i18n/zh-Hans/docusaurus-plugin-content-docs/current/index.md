@@ -63,9 +63,11 @@ ArkFlow 是一个用 Rust 编写的高性能流处理引擎。它从任意数据
 
 | 你是…… | 从这里开始 |
 |------------|------------|
-| 正在评估 ArkFlow | [快速入门](/zh-Hans/docs/get-started/quickstart) → [架构](/zh-Hans/docs/build/architecture) |
+| 正在评估 ArkFlow | [产品概览](/zh-Hans/docs/about/product-overview) → [快速入门](/zh-Hans/docs/get-started/quickstart) → [架构](/zh-Hans/docs/build/architecture) |
 | 正在编写流水线 | [流](/zh-Hans/docs/build/streams) → [组件](./components/) → [实战配方](./build/recipes/) |
-| 正从 Kafka Connect / Flink 迁移 | [兼容性策略](/zh-Hans/docs/reference/compatibility) → [投递语义](/zh-Hans/docs/build/delivery-semantics) |
-| 正在生产环境运行 | [Kubernetes](/zh-Hans/docs/operate/kubernetes) → [可观测性](/zh-Hans/docs/operate/observability) → [恢复](/zh-Hans/docs/operate/recovery) |
-| 正在运行机群 | [控制平面](/zh-Hans/docs/operate/control-plane/overview) → [Web 控制台](/zh-Hans/docs/operate/control-plane/console) |
+| 使用 Python 或嵌入引擎 | [Python SDK 概览](/zh-Hans/docs/sdk/python/overview) → [Pipeline builder](/zh-Hans/docs/sdk/python/pipeline-builder) |
+| 构建向量检索或 AI 流水线 | [向量 RAG 流水线](/zh-Hans/docs/build/recipes/vector-rag-pipeline) → [语义检索](/zh-Hans/docs/build/recipes/semantic-search) |
+| 正从 Kafka Connect / Flink 迁移 | [对比](/zh-Hans/docs/about/comparison) → [从 Kafka Connect 迁移](/zh-Hans/docs/migration/from-kafka-connect) → [从 Flink SQL 迁移](/zh-Hans/docs/migration/from-flink-sql) |
+| 正在生产环境运行 | [生产就绪](/zh-Hans/docs/operate/production-readiness) → [Kubernetes](/zh-Hans/docs/operate/kubernetes) → [故障排查](/zh-Hans/docs/operate/troubleshooting) |
+| 正在运行机群 | [舰队教程](/zh-Hans/docs/get-started/control-plane-fleet) → [控制平面](/zh-Hans/docs/operate/control-plane/overview) → [Web 控制台](/zh-Hans/docs/operate/control-plane/console) |
 | 正在扩展引擎 | [编写插件](/zh-Hans/docs/develop/plugins) → [执行内核](/zh-Hans/docs/develop/kernel) |
