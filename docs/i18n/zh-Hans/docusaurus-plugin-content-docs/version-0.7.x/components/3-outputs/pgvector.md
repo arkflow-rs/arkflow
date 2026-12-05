@@ -12,7 +12,7 @@ description: ArkFlow pgvector 输出组件。
 | Field | Type | Required | Default | 描述 |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `pgvector` |
-| url | string | yes | — | Postgres 连接字符串。支持 [secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| url | string | yes | — | Postgres 连接字符串。支持 [secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | table | string | yes | — | 目标表(必须已存在)。 |
 | vector_field | string | no | `embedding` | 存放向量的列(Float32 组成的 `FixedSizeList`/`List`)。 |
 | id_field | string | no | — | 用作 UPSERT 冲突键的列(整数或字符串)。省略时写入普通 INSERT。 |

@@ -52,7 +52,7 @@ except ArkFlowError as error:
 
 ## 相关页面
 
-- [故障排查:Python SDK](/zh-Hans/docs/operate/troubleshooting#python-sdk)
+- [故障排查:Python SDK](/zh-Hans/docs/operate/troubleshooting)
 - [执行生命周期](/zh-Hans/docs/sdk/python/execution-lifecycle)
 - [状态与恢复](/zh-Hans/docs/sdk/python/state-and-recovery)
 - [引擎错误码](/zh-Hans/docs/reference/error-codes)

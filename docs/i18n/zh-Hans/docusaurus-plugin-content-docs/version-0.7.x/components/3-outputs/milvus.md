@@ -17,7 +17,7 @@ description: ArkFlow Milvus 输出组件。
 | vector_field | string | no | `embedding` | 存放向量的字段(Float32 组成的 `FixedSizeList`/`List`)。 |
 | id_field | string | yes | — | 存放行 id 的字段(整数或字符串)。必填:REST v2 upsert API 要求每行携带主键,auto-id 集合不受支持(缺失时 builder 拒绝)。 |
 | payload_field | string | no | `payload` | 接收其余所有列(按行打包为对象)的 JSON 字段。设为 `""` 可禁用。 |
-| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送;Milvus 惯例为 `<user>:<password>`。支持 [secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送;Milvus 惯例为 `<user>:<password>`。支持 [secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | timeout_ms | integer | no | `30000` | HTTP 请求超时。 |
 | retry_count | integer | no | `0` | 连接错误与 5xx 响应的重试次数(从 100ms 起指数退避)。超过 1000 行的批次无论如何都会拆分为多个请求。 |
 | headers | map | no | — | 额外的 HTTP 头。 |

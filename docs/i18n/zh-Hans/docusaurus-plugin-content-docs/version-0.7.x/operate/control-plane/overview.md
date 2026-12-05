@@ -24,7 +24,7 @@ flowchart LR
 `health_check.api_prefix` 配置绑定地址和带版本前缀的路径;可选的 `health_check.api_token`
 为整个带版本前缀的控制 API 启用 Bearer 认证(读写端点一致,见下文)。请将该监听保持在本地,
 或置于经过认证的反向代理之后。
-当 `health_check.hub_urls` 为空(或缺省)时,ArkFlow 以独立(standalone)模式运行,只提供兼容性健康路由;列表非空即启用 Agent 模式并支持多 Hub 故障转移(参见[部署](/zh-Hans/docs/operate/control-plane/deploy#agent-multi-hub-failover))。
+当 `health_check.hub_urls` 为空(或缺省)时,ArkFlow 以独立(standalone)模式运行,只提供兼容性健康路由;列表非空即启用 Agent 模式并支持多 Hub 故障转移(参见[部署](/zh-Hans/docs/operate/control-plane/deploy))。
 
 ## 独立引擎安全
 

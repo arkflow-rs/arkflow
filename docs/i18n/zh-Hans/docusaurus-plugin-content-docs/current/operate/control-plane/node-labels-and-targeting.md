@@ -83,7 +83,7 @@ description: 为节点打标签,并用 selector 定向 rollout。
 
 ## 相关页面
 
-- [Reconciliation:节点标签与 selector 定向](/zh-Hans/docs/operate/control-plane/reconciliation#node-labels-and-selector-targeting)
+- [Reconciliation:节点标签与 selector 定向](/zh-Hans/docs/operate/control-plane/reconciliation)
 - [密钥与审批](/zh-Hans/docs/operate/control-plane/secrets-and-approvals)
 - [控制面操作](/zh-Hans/docs/operate/control-plane/operations)
 - [控制台演练](/zh-Hans/docs/operate/control-plane/console)

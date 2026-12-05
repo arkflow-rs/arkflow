@@ -108,7 +108,7 @@ arkflow-server restore --from /backups/hub-2026-12-05.sqlite \
 
 ## 相关页面
 
-- [控制面部署:备份与恢复](/zh-Hans/docs/operate/control-plane/deploy#backup-and-restore)
+- [控制面部署:备份与恢复](/zh-Hans/docs/operate/control-plane/deploy)
 - [Hub HA 与故障切换](/zh-Hans/docs/operate/control-plane/ha-and-failover)
 - [生产就绪](/zh-Hans/docs/operate/production-readiness)
 - [0.7.0 升级步骤](/zh-Hans/docs/releases/0.7.0)

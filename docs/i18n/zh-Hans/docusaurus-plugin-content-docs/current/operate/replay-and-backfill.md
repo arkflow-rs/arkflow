@@ -62,17 +62,17 @@ WAL 在保留期内保存消息;重放会回退到存储的位置:
 2. 停止 Job,修复或重置所需内容。
 3. 把 Job 固定到该 savepoint 启动;它从产物恢复状态与位置。跨重跑改变并行度
    需要 `rescale: true`(参见
-   [恢复时的重新缩放](/zh-Hans/docs/build/distributed-jobs#rescaling-on-recovery))。
+   [恢复时的重新缩放](/zh-Hans/docs/build/distributed-jobs))。
 
 pause/resume 使用相同的产物路径——参见
-[暂停的 Job](/zh-Hans/docs/build/distributed-jobs#paused-jobs-desired-state-convergence-and-replay)。
+[暂停的 Job](/zh-Hans/docs/build/distributed-jobs)。
 
 ## 下游幂等
 
 | Sink | 幂等机制 |
 | --- | --- |
 | SQL(UPSERT 模式) | `upsert_keys` 冲突子句 |
-| Qdrant / Milvus / pgvector | point/行 id 覆盖(参见[批次原子性](/zh-Hans/docs/components/outputs/qdrant#batch-atomicity-and-idempotency)) |
+| Qdrant / Milvus / pgvector | point/行 id 覆盖(参见[批次原子性](/zh-Hans/docs/components/outputs/qdrant)) |
 | Kafka | 下游按 key 去重;或为 Kafka→Kafka 启用 L3 配对 |
 | HTTP | 接收端幂等键 |
 | InfluxDB | 时间戳 + tag 的天然幂等 |

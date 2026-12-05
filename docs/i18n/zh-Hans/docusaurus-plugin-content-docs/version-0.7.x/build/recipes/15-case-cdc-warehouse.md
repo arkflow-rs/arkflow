@@ -57,7 +57,7 @@ output:
 - `WHERE op IN ('c','u')` 只保留插入与更新;删除可以路由到第二条流做墓碑
   处理,或落一个删除标记列。
 - `upsert: true` + `upsert_keys: ["id"]` 让表在重投下收敛——正是
-  [重放指南](/zh-Hans/docs/operate/replay-and-backfill#downstream-idempotency)
+  [重放指南](/zh-Hans/docs/operate/replay-and-backfill)
   依赖的幂等性。
 
 ## 预期结果

@@ -20,16 +20,16 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
   一致;资源 requests/limits 已定。参见 [Kubernetes](/zh-Hans/docs/operate/kubernetes)
   与 [Helm](/zh-Hans/docs/operate/helm)。
 - [ ] **混合版本顺序已知。** 先 Hub 后 Agent;受支持窗口有文档。参见
-  [升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet)。
+  [升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy)。
 
 ## 安全
 
 - [ ] **fail-closed 边界已验证。** 非回环 Hub 具备持久存储与 operator/node
   凭据;非回环单机 API 有令牌或显式 `insecure_local` 确认。参见
-  [启动安全](/zh-Hans/docs/reference/configuration#standalone-hub-startup-safety)。
+  [启动安全](/zh-Hans/docs/reference/configuration)。
 - [ ] **TLS/mTLS 已按需配置。** Hub 监听器、Agent CA、节点 SAN 绑定,以及使用
   `split` 时的数据面 mTLS。参见
-  [控制面 TLS](/zh-Hans/docs/operate/control-plane/deploy#tls)。
+  [控制面 TLS](/zh-Hans/docs/operate/control-plane/deploy)。
 - [ ] **Secret 使用引用而非明文。** 每个凭据都用 `${secret:}`、`${env:}` 或
   `${file:}`;Git 中无 secret。参见
   [密钥与审批](/zh-Hans/docs/operate/control-plane/secrets-and-approvals)。
@@ -38,7 +38,7 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
   [用户与凭据](/zh-Hans/docs/operate/control-plane/users-and-credentials)。
 - [ ] **审批门禁决定已记录。** `approval_required` 开或关及原因;开启时至少有
   两个 operator 身份。参见
-  [配置审批](/zh-Hans/docs/operate/control-plane/reconciliation#configuration-approval-gate)。
+  [配置审批](/zh-Hans/docs/operate/control-plane/reconciliation)。
 
 ## 可观测性
 
@@ -46,12 +46,12 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
   `/liveness`、`/metrics`;对 hub standby、限流拒绝、审计写失败与 checkpoint
   失败告警。参见[可观测性](/zh-Hans/docs/operate/observability)。
 - [ ] **日志级别与保留已设置。** `logging.level`、格式与输出已配置;日志不含
-  secret。参见[配置:logging](/zh-Hans/docs/reference/configuration#logging)。
+  secret。参见[配置:logging](/zh-Hans/docs/reference/configuration)。
 - [ ] **事件流已消费。** 舰队事件(leadership、rollout、operations)进入告警。
   参见[控制面操作](/zh-Hans/docs/operate/control-plane/operations)。
 - [ ] **Tracing 决定已记录。** 启用 OTLP 或明确不启用;endpoint 与 service
   name 已设置。参见
-  [配置:observability](/zh-Hans/docs/reference/configuration#health_checkobservability)。
+  [配置:observability](/zh-Hans/docs/reference/configuration)。
 
 ## 备份与恢复
 
@@ -61,7 +61,7 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
 - [ ] **恢复演练已完成。** 快照已恢复到临时存储,Hub 成功启动并通过校验。
 - [ ] **每个 Job 的恢复策略已选定。** `latest_checkpoint`、
   `latest_savepoint` 或 `fail`;pause/resume 影响已理解。参见
-  [分布式 Job](/zh-Hans/docs/build/distributed-jobs#paused-jobs-desired-state-convergence-and-replay)。
+  [分布式 Job](/zh-Hans/docs/build/distributed-jobs)。
 - [ ] **每条流的 WAL 决定已记录。** 可重放 source(无 WAL)或不可重放 source
   配本地/对象存储 WAL。参见
   [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)。
@@ -69,7 +69,7 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
 ## 容量
 
 - [ ] **舰队规模在限制内。** 每个 Hub ≤ 256 个 Agent;低于上限时实测扩展仍有
-  余量。参见[运行限制](/zh-Hans/docs/build/distributed-jobs#operational-limits)。
+  余量。参见[运行限制](/zh-Hans/docs/build/distributed-jobs)。
 - [ ] **Job 资源与余量已核算。** 每任务 `resources` 请求适配节点;余量覆盖单
   节点故障与重放置。参见
   [限流与配额](/zh-Hans/docs/operate/control-plane/rate-limits-and-quotas)。

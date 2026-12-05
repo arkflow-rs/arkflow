@@ -72,7 +72,7 @@ flowchart LR
 ## 配置方式
 
 算子配置与完整可运行 YAML 见
-[流-流连接](/zh-Hans/docs/build/distributed-jobs#stream-stream-join)。
+[流-流连接](/zh-Hans/docs/build/distributed-jobs)。
 决定外连接行何时发出的水位线机制见
 [事件时间与水位线](/zh-Hans/docs/concepts/event-time-and-watermarks)。
 

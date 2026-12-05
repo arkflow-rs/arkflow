@@ -62,7 +62,7 @@ jobs: []      # optional declarative streaming jobs, see "job" below
 | `cors_origins` | array&lt;string&gt; | 否 | `[]` | 允许调用控制 API 的浏览器来源。为空则拒绝跨域调用。 |
 | `approval_required` | boolean | 否 | `false` | 任何配置 rollout 创建前都需第二个身份审批:全部创建路由(批量创建、节点级 apply 与回滚)拒绝直接创建,发布改走 `/api/v1/config-approvals`(见[审批闸门](/zh-Hans/docs/operate/control-plane/reconciliation#配置审批闸门))。需要至少两个 operator 身份——单条凭据无法自批自提。 |
 | `approval_ttl_ms` | integer | 否 | `86400000` | 待审批请求的可决策时长(毫秒),超时过期。 |
-| `hub_urls` | array&lt;string&gt; | 否 | `[]` | 计算节点 Agent 模式使用的 Hub 地址列表,按序作为故障转移候选(参见 [Agent 多 Hub 故障转移](/zh-Hans/docs/operate/control-plane/deploy#agent-multi-hub-failover))。空列表即为独立(standalone)模式。**破坏性变更:** 取代原先单字符串的 `hub_url` 字段;仍声明 `hub_url` 的配置会在校验时报错并附迁移指引——把 `hub_url: "http://hub:8080"` 改写为 `hub_urls: ["http://hub:8080"]`。 |
+| `hub_urls` | array&lt;string&gt; | 否 | `[]` | 计算节点 Agent 模式使用的 Hub 地址列表,按序作为故障转移候选(参见 [Agent 多 Hub 故障转移](/zh-Hans/docs/operate/control-plane/deploy))。空列表即为独立(standalone)模式。**破坏性变更:** 取代原先单字符串的 `hub_url` 字段;仍声明 `hub_url` 的配置会在校验时报错并附迁移指引——把 `hub_url: "http://hub:8080"` 改写为 `hub_urls: ["http://hub:8080"]`。 |
 | `node_id` | string | 否 | — | 本进程向其 Hub 上报的稳定身份。 |
 | `node_token` | string | 否 | — | 共享的节点注册凭据。绝不会包含在报告中。 |
 | `agent_lease_ttl_ms` | integer | 否 | `15000` | 计算节点向其 Hub 通告的租约时长(毫秒)。 |
@@ -97,7 +97,7 @@ jobs: []      # optional declarative streaming jobs, see "job" below
 | `metrics_path` | string | 否 | `/metrics` | Prometheus 暴露端点(格式 0.0.4)。 |
 | `ready_path` | string | 否 | `/ready` | 就绪探针:引擎完成启动所配置的流与作业后即成功。 |
 | `live_path` | string | 否 | `/live` | 存活探针:进程运行期间即成功。 |
-| `tracing` | object | 否 | — | OTel 追踪导出(OTLP HTTP-JSON;默认关闭):`enabled`、`endpoint`、`service_name`。参见[追踪](/zh-Hans/docs/operate/observability#tracing)。 |
+| `tracing` | object | 否 | — | OTel 追踪导出(OTLP HTTP-JSON;默认关闭):`enabled`、`endpoint`、`service_name`。参见[追踪](/zh-Hans/docs/operate/observability)。 |
 
 ### 独立 Hub 的启动安全
 

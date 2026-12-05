@@ -35,7 +35,7 @@ description: 版本支持矩阵、引入与弃用的接口面,以及 0.2 → 0.7
 | 连接器 cargo feature | 0.7.0 | — | 默认特性集合与 0.6 一致 |
 | `arkflow-server` CLI 用法错误 | 0.7.0 | 未知参数/坏配置现在退出 `2`,不再静默启动 | 破坏性;见发布说明 |
 | 审计访问控制 | 0.7.0 | `GET /audit` 强制 `ReadAudit` + `audit` scope | operator 角色得到 `403` |
-| 向量输出批次语义 | 0.7.0 | 文档化的行级 upsert/幂等契约 | 见 [qdrant 原子性](/zh-Hans/docs/components/outputs/qdrant#batch-atomicity-and-idempotency) |
+| 向量输出批次语义 | 0.7.0 | 文档化的行级 upsert/幂等契约 | 见 [qdrant 原子性](/zh-Hans/docs/components/outputs/qdrant) |
 | Python SDK | 0.7.0 | 实验性——任何版本都可能破坏 | 固定版本 |
 
 ## 升级路径

@@ -74,7 +74,7 @@ jobs:
 ```
 
 该示例以 [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml) 维护。
-逐字段参考:[顶层配置 → job](/zh-Hans/docs/reference/configuration#job)。
+逐字段参考:[顶层配置 → job](/zh-Hans/docs/reference/configuration)。
 
 要点:
 
@@ -196,9 +196,9 @@ curl -s -H "$A" -X PUT $H/jobs/sensor-window-job/desired-state \
 | 失败 | 工件失败或五分钟的落工件超时(Hub 重启后允许有界的重派轮次)会中止暂停:作业回到 `desired_state = running`,恢复暂停前的恢复指针,并在 `last_error` 写入 `pause_savepoint_failed` 或 `pause_savepoint_timeout`。 |
 | 恢复 | `resume` 只在 `paused` 相位被接受:提升世代,恢复指针保持指向暂停工件,并走普通恢复启动;只有作业收敛到观测 `running` 后相位才被清除。 |
 | 重放窗口 | 暂停工件屏障之后、teardown 完成之前处理的事件会在 resume 时重放:事务型 sink 精确一次,非事务型 sink 至少一次。没有 checkpoint 配置的作业没有工件,resume 即冷启动。 |
-| 升级 | 暂停相位存在时拒绝升级(`job_paused`);升级编排活跃时拒绝暂停(`orchestration_in_progress`)。参见[原子作业升级 → 暂停:编排暂停与作业暂停](/zh-Hans/docs/operate/control-plane/job-upgrades#pause-orchestration-vs-job)。 |
+| 升级 | 暂停相位存在时拒绝升级(`job_paused`);升级编排活跃时拒绝暂停(`orchestration_in_progress`)。参见[原子作业升级 → 暂停:编排暂停与作业暂停](/zh-Hans/docs/operate/control-plane/job-upgrades)。 |
 
-暂停与恢复要求 Hub 配置了持久化存储:volatile Hub 返回 `503 pause_requires_durable_storage`。作业记录暴露增量字段 `pause_phase`、`pause_artifact_id`、`pause_prev_checkpoint_id`、`pause_retry_count`、`paused_at_ms` 与 `paused_by`;相位转移也会以 `job.pause_requested`、`job.paused`、`job.resume_requested`、`job.resumed`、`job.pause_failed` 出现在 `GET /events/stream` 上。作业处于暂停态时,`start` 与 `restart` 等价于 `resume`,`stop` 则把它落回 stopped。路由与错误码参考:[HTTP API → 作业暂停与恢复](/zh-Hans/docs/reference/api#job-pause-and-resume)。
+暂停与恢复要求 Hub 配置了持久化存储:volatile Hub 返回 `503 pause_requires_durable_storage`。作业记录暴露增量字段 `pause_phase`、`pause_artifact_id`、`pause_prev_checkpoint_id`、`pause_retry_count`、`paused_at_ms` 与 `paused_by`;相位转移也会以 `job.pause_requested`、`job.paused`、`job.resume_requested`、`job.resumed`、`job.pause_failed` 出现在 `GET /events/stream` 上。作业处于暂停态时,`start` 与 `restart` 等价于 `resume`,`stop` 则把它落回 stopped。路由与错误码参考:[HTTP API → 作业暂停与恢复](/zh-Hans/docs/reference/api)。
 
 ## 哪些场景能扩展,以及如何扩展 {#what-scales--and-how}
 

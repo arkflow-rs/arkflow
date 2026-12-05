@@ -18,8 +18,8 @@ ArkFlow 的每一层都以结构化方式报告错误。本页映射每个错误
 | 配置解析 | `YAML parsing error`、`Configuration parsing error: …` | 配置文件不可解析。修正语法;用 `--validate` 校验。 |
 | 未知键/组件 | `Unknown configuration keys: adress`、`Unknown input type: kafka (requires the 'connectors-kafka' feature)` | 拼写错误,或精简构建缺少特性。修正键名或带特性重建。 |
 | Secret 解析 | `Failed to resolve secret reference at <path>: …` | 引用的变量/文件缺失。设置它或提供文件;错误绝不包含值。 |
-| 组件构建/连接 | `… connection refused`、`authentication failed`、维度不匹配 4xx | 连接器无法构建或连接。检查端点、凭据、TLS。见[故障排查](/zh-Hans/docs/operate/troubleshooting#connector-authentication-and-tls)。 |
-| WAL 打开/重放 | `WAL meta read failed`、`opening a corrupted WAL must surface an error` | fail-fast 恢复拒绝。恢复 WAL 或接受丢失边界。见 [WAL 排查](/zh-Hans/docs/operate/troubleshooting#wal-failures)。 |
+| 组件构建/连接 | `… connection refused`、`authentication failed`、维度不匹配 4xx | 连接器无法构建或连接。检查端点、凭据、TLS。见[故障排查](/zh-Hans/docs/operate/troubleshooting)。 |
+| WAL 打开/重放 | `WAL meta read failed`、`opening a corrupted WAL must surface an error` | fail-fast 恢复拒绝。恢复 WAL 或接受丢失边界。见 [WAL 排查](/zh-Hans/docs/operate/troubleshooting)。 |
 | 状态/checkpoint | `checkpoint '<id>' task set does not match the planned assignment` | 恢复产物与编译计划不一致。恢复并行度或 `rescale: true`。 |
 | Job 编译 | `invalid job plan …`、join 侧多子任务 | DAG 非法(未知算子、join 侧多子任务)。修正 spec。 |
 | 处理 | 路由到 `error_output` 的批次、DLQ 信封 | 行级失败被隔离到死信路径。检查 `__dlq_*` 列。 |
@@ -80,6 +80,6 @@ ArkFlow 的每一层都以结构化方式报告错误。本页映射每个错误
 ## 相关页面
 
 - [故障排查](/zh-Hans/docs/operate/troubleshooting)
-- [用户与凭据:错误码](/zh-Hans/docs/operate/control-plane/users-and-credentials#error-codes)
+- [用户与凭据:错误码](/zh-Hans/docs/operate/control-plane/users-and-credentials#错误码)
 - [HTTP API 参考](/zh-Hans/docs/reference/api)
 - [SDK 错误](/zh-Hans/docs/sdk/python/errors)

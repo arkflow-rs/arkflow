@@ -20,7 +20,7 @@ description: ArkFlow Milvus Search 处理器组件。
 | payload_field | string | no | `payload` | 作为 payload 对象包含在每个匹配中的集合字段。设为 `""` 可禁用。 |
 | metric | string | no | `COSINE` | 度量类型(`COSINE`、`L2`、`IP`);必须与集合 schema 一致。 |
 | top_k | integer | no | `5` | 每行的邻居数量。 |
-| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送(Milvus 约定:`<user>:<password>`)。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送(Milvus 约定:`<user>:<password>`)。支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | timeout_ms | integer | no | `30000` | HTTP 请求超时。 |
 | retry_count | integer | no | `3` | 暂态失败(429/5xx/传输错误)的重试次数。`0` 表示不重试。 |
 | concurrency | integer | no | `4` | 最大并发搜索请求数。 |

@@ -30,7 +30,7 @@ arkflow --config examples/jobs_local.yaml
 
 ## 2. 理解将要提交的 spec
 
-关键字段(完整参考:[配置 → job](/zh-Hans/docs/reference/configuration#job)):
+关键字段(完整参考:[配置 → job](/zh-Hans/docs/reference/configuration)):
 
 | 字段 | 含义 |
 | --- | --- |

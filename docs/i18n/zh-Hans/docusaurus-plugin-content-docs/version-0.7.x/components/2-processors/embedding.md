@@ -16,7 +16,7 @@ description: ArkFlow Embedding 处理器组件。
 | type | string | yes | — | `embedding` |
 | api_base | string | yes | — | API 基础 URL;请求路径为 `{api_base}/embeddings`。 |
 | model | string | yes | — | 嵌入模型名称(如 `text-embedding-3-small`)。 |
-| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | field | string | yes | — | 待向量化的输入 UTF-8 列。各行必须非 null。 |
 | target_field | string | no | `embedding` | 追加的向量列名称。 |
 | batch_size | integer | no | `32` | 每个 HTTP 请求的最大行数。 |

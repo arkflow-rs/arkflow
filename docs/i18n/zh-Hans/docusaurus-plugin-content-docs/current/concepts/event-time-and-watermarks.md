@@ -62,10 +62,10 @@ flowchart LR
 
 事件时间声明在 Job 的 source 上(`jobs[].sources[].time`),而不是 processor 上。
 字段参考见
-[`time`(source 事件时间声明)](/zh-Hans/docs/reference/configuration#time-source-event-time-declaration),
+[`time`(source 事件时间声明)](/zh-Hans/docs/reference/configuration),
 端到端演练见[流式 Job](/zh-Hans/docs/build/jobs)。分布式 Job 语义一致;
 水位线聚合、checkpoint 恢复与 `max_buffered_keys` 驱逐边界见
-[事件时间语义](/zh-Hans/docs/build/distributed-jobs#event-time-semantics)。
+[事件时间语义](/zh-Hans/docs/build/distributed-jobs)。
 
 ## 常见误解
 

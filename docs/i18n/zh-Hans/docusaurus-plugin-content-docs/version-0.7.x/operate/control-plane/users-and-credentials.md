@@ -213,7 +213,7 @@ OIDC 登录流会创建 8 小时的服务端会话 cookie(`arkflow_session`)。H
 | `503` | `identity_store_unavailable` | Hub 没有持久化存储。 |
 
 完整路由表、请求/响应形状与 `manage_users` 动作见
-[HTTP API 参考](/zh-Hans/docs/reference/api#users-and-credentials)。
+[HTTP API 参考](/zh-Hans/docs/reference/api)。
 
 ## 控制台
 
@@ -244,6 +244,6 @@ token——交互细节与 token 存储边界见
 
 - [控制平面概览](./overview.md) —— Hub 架构与认证层次。
 - [部署](./deploy.md) —— OIDC 配置、存储、备份/恢复。
-- [HTTP API 参考](/zh-Hans/docs/reference/api#users-and-credentials) —— 路由与
+- [HTTP API 参考](/zh-Hans/docs/reference/api) —— 路由与
   问题码。
 - [Web 控制台](./console.md) —— 管理界面。

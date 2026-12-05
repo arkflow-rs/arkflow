@@ -22,7 +22,7 @@ description: ArkFlow Lookup 处理器组件。
 | backend | object | yes | — | 当前仅支持 `http`(见下)。 |
 | backend.http.url | string | yes | — | 含 `{{key}}` 占位符的 URL 模板,按查找键替换。 |
 | backend.http.method | string | no | `GET` | HTTP 方法(`GET`、`POST`、`PUT`、`DELETE`)。 |
-| backend.http.headers | map | no | — | 额外的 HTTP 头。值支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| backend.http.headers | map | no | — | 额外的 HTTP 头。值支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | backend.http.encode_key | boolean | no | `true` | 对替换的键做百分号编码(RFC 3986 非保留字符保持字面),防止键值改写 URL 结构。 |
 | ttl_ms | integer | no | `60000` | 已解析记录的缓存 TTL。 |
 | negative_ttl_ms | integer | no | `ttl_ms` | 未命中(负缓存)的缓存 TTL。 |

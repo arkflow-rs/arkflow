@@ -77,7 +77,7 @@ print(arkflow.Pipeline().from_iter([{"v": 1}]).to_stdout().take(1))
 ```
 
 预期输出:一个包含 `{"v": 1}` 的批次。导入失败时参见
-[故障排查:Python SDK](/zh-Hans/docs/operate/troubleshooting#python-sdk)。
+[故障排查:Python SDK](/zh-Hans/docs/operate/troubleshooting)。
 
 ## 相关页面
 

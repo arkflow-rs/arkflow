@@ -12,7 +12,7 @@ description: ArkFlow pgvector Search 处理器组件。
 | Field | Type | Required | Default | 描述 |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `pgvector_search` |
-| url | string | yes | — | Postgres 连接串。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| url | string | yes | — | Postgres 连接串。支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | table | string | yes | — | 要搜索的表(必须已存在)。 |
 | vector_field | string | no | `embedding` | 持有查询向量的批次列(Float32 的 `FixedSizeList`/`List`)。 |
 | target_field | string | no | `matches` | 追加的匹配结果列名称。 |

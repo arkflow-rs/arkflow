@@ -18,7 +18,7 @@ Hub 自带可选的 **AI Copilot**:一个由任意 OpenAI 兼容 API 支持的�
 - **Proposal-only。** 产出配置的工具调用会返回经过校验的 proposal
   (`stream_config` 或 `job_spec`),在控制台渲染为卡片;应用它是另一个由人工
   确认的动作,走常规配置/rollout 路径——启用时也包括
-  [审批门禁](/zh-Hans/docs/operate/control-plane/reconciliation#configuration-approval-gate)。
+  [审批门禁](/zh-Hans/docs/operate/control-plane/reconciliation)。
 - **RBAC 范围内的工具。** 工具列表按调用者 principal 过滤:viewer 无法让
   Copilot 做 viewer 看不到的事。工具执行会在服务端再次校验 RBAC/scope;
   模型无法提权。
@@ -31,7 +31,7 @@ Hub 自带可选的 **AI Copilot**:一个由任意 OpenAI 兼容 API 支持的�
 ## 配置
 
 Copilot 仅限 Hub,默认关闭。在启动文件的 `ai:` 段或用 `ARKFLOW_AI_*` 环境变量
-配置([CLI 参考](/zh-Hans/docs/reference/cli#arkflow-server)):
+配置([CLI 参考](/zh-Hans/docs/reference/cli)):
 
 | 键 | 环境变量 | 默认 | 含义 |
 | --- | --- | --- | --- |
@@ -95,5 +95,5 @@ ai:
 
 - [控制台演练](/zh-Hans/docs/operate/control-plane/console)
 - [用户与凭据](/zh-Hans/docs/operate/control-plane/users-and-credentials)
-- [CLI 参考:arkflow-server](/zh-Hans/docs/reference/cli#arkflow-server)
+- [CLI 参考:arkflow-server](/zh-Hans/docs/reference/cli)
 - [故障排查](/zh-Hans/docs/operate/troubleshooting)

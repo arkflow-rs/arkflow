@@ -221,7 +221,7 @@ PUT /api/v1/jobs/{job_id}/desired-state
 | `paused_at_ms` | integer | 暂停请求发起时间。 |
 | `paused_by` | string | 发起暂停的主体 id。 |
 
-暂停作业的收敛由相位定义:只有当 `pause_phase` 为 `paused` 且所有目标分配都被观测为 `stopped` 时才收敛;`capturing`、`stopping` 与 `resuming` 报告 `reconciling`,离线节点会让暂停保持 reconciling 而不是误报收敛。resume 提升世代、保持恢复指针指向暂停工件,并走普通恢复启动;工件屏障之后、teardown 完成之前处理的事件会重放(事务型 sink 精确一次,非事务型 sink 至少一次),没有 checkpoint 配置的作业则冷启动。暂停相位存在时原子模式与停止模式升级都会被拒绝,升级编排拥有作业期间暂停/恢复也会被拒绝(见[原子作业升级](/zh-Hans/docs/operate/control-plane/job-upgrades#pause-orchestration-vs-job))。
+暂停作业的收敛由相位定义:只有当 `pause_phase` 为 `paused` 且所有目标分配都被观测为 `stopped` 时才收敛;`capturing`、`stopping` 与 `resuming` 报告 `reconciling`,离线节点会让暂停保持 reconciling 而不是误报收敛。resume 提升世代、保持恢复指针指向暂停工件,并走普通恢复启动;工件屏障之后、teardown 完成之前处理的事件会重放(事务型 sink 精确一次,非事务型 sink 至少一次),没有 checkpoint 配置的作业则冷启动。暂停相位存在时原子模式与停止模式升级都会被拒绝,升级编排拥有作业期间暂停/恢复也会被拒绝(见[原子作业升级](/zh-Hans/docs/operate/control-plane/job-upgrades))。
 
 | 状态码 | 错误码 | 触发条件 |
 | --- | --- | --- |
@@ -426,7 +426,7 @@ subject 的联邦令牌若 `iat` 更早(60 秒时钟偏斜容差)会被拒绝。
 
 ### 登录会话(OIDC)
 
-当 Hub 配置了 OIDC 提供方时(参见[部署](/zh-Hans/docs/operate/control-plane/deploy#oidc-jwt-federation)),操作员 API 还会提供一个浏览器登录流:
+当 Hub 配置了 OIDC 提供方时(参见[部署](/zh-Hans/docs/operate/control-plane/deploy)),操作员 API 还会提供一个浏览器登录流:
 
 | 方法 | 路由 | 用途 |
 |--------|-------|---------|

@@ -43,7 +43,7 @@ control-plane 模式。
 ### 如何升级舰队?
 
 先升级 Hub,再升级 Agent,并遵守
-[升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet)
+[升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy)
 描述的混合版本窗口。升级前先备份控制面存储。当前升级路径见
 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)。
 

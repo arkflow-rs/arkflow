@@ -17,7 +17,7 @@ description: ArkFlow Qdrant 输出组件。
 | vector_field | string | no | `embedding` | 持有向量的列。 |
 | id_field | string | no | — | 用作点 id 的列(无符号整数或字符串)。省略时,组件会为每行生成一个随机 UUID v4——重投递会插入重复的点,因此为满足至少一次(at-least-once)幂等性,请优先使用 id 列。 |
 | payload_fields | array | no | 其余全部列 | 计入点 payload 的列。 |
-| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | timeout_ms | integer | no | `30000` | HTTP 请求超时。 |
 | retry_count | integer | no | `3` | 连接错误与 5xx 响应的重试次数;4xx 响应立即失败。 |
 | headers | map | no | — | 额外的 HTTP 头。 |

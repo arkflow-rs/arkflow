@@ -43,7 +43,7 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 
 ## 作业暂停与恢复
 
-作业列表与详情面板对已收敛的运行中作业提供**暂停**入口,对暂停中的作业提供**恢复**入口,并以相位徽标把过渡状态显示出来(`capturing`、`stopping`、`paused`、`resuming`),而不是把它并入「已停止」。暂停或恢复过渡在进行的期间,操作按钮会被禁用;暂停行的任务列表把任务显示为「未观测」,而不是沿用陈旧的 running 状态。这些控件与启动/停止一样需要 `operate` 动作。确认文案会说明暂停会先落恢复工件再停机,以及 resume 会重放工件之后处理的事件;被拒绝的过渡会原样展示服务端的问题码(`pause_in_progress`、`job_already_paused`、`job_paused`、`orchestration_in_progress` 等)。在暂停中的作业上,`start` 与 `restart` 等价于 resume,`stop` 则把它落回 stopped。作业筛选器提供 `paused` 选项。服务端语义与重放边界参见[流式作业 → 暂停与恢复](/zh-Hans/docs/build/jobs#pause-and-resume)。
+作业列表与详情面板对已收敛的运行中作业提供**暂停**入口,对暂停中的作业提供**恢复**入口,并以相位徽标把过渡状态显示出来(`capturing`、`stopping`、`paused`、`resuming`),而不是把它并入「已停止」。暂停或恢复过渡在进行的期间,操作按钮会被禁用;暂停行的任务列表把任务显示为「未观测」,而不是沿用陈旧的 running 状态。这些控件与启动/停止一样需要 `operate` 动作。确认文案会说明暂停会先落恢复工件再停机,以及 resume 会重放工件之后处理的事件;被拒绝的过渡会原样展示服务端的问题码(`pause_in_progress`、`job_already_paused`、`job_paused`、`orchestration_in_progress` 等)。在暂停中的作业上,`start` 与 `restart` 等价于 resume,`stop` 则把它落回 stopped。作业筛选器提供 `paused` 选项。服务端语义与重放边界参见[流式作业 → 暂停与恢复](/zh-Hans/docs/build/jobs)。
 
 ## 节点维护操作
 
@@ -81,7 +81,7 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 
 在具备持久化存储的 Hub 上,控制台提供独立的**用户**页(`/users`),仅对持有
 `manage_users` 动作(admin)的主体出现在导航中。它是
-[用户与凭证 API](/zh-Hans/docs/reference/api#users-and-credentials)在控制台侧的对应物:
+[用户与凭证 API](/zh-Hans/docs/reference/api)在控制台侧的对应物:
 
 - **用户**:列出目录、创建用户(id、display name、逐项编辑的角色与 scope、可选 OIDC
   subject)、编辑、禁用/启用以及删除。每个变更动作都走标准确认对话框。

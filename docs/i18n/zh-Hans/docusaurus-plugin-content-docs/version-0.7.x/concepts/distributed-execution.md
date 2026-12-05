@@ -69,8 +69,8 @@ fail-closed,除非用 `rescale: true` 选择 key-group 重分配。
 空间隔离。checkpoint 把状态快照、source 位置与水位线写入共享对象存储中的
 带校验 manifest;恢复时先恢复它们再读取输入。只有**每个**计划任务都在切面内,
 Hub 才会封装 manifest。参见
-[嵌入式状态与 checkpoint](/zh-Hans/docs/build/distributed-jobs#embedded-state-and-checkpoints)
-与[已确认切面](/zh-Hans/docs/build/distributed-jobs#acknowledged-cut)。
+[嵌入式状态与 checkpoint](/zh-Hans/docs/build/distributed-jobs)
+与[已确认切面](/zh-Hans/docs/build/distributed-jobs)。
 
 ## 运行限制
 
@@ -78,7 +78,7 @@ Hub 才会封装 manifest。参见
 - `split` 要求每个目标节点都有数据面。
 - 连接算子及其上游边保持同节点;不支持跨节点 shuffle 连接。
 
-测量规模结果见[运行限制](/zh-Hans/docs/build/distributed-jobs#operational-limits)。
+测量规模结果见[运行限制](/zh-Hans/docs/build/distributed-jobs)。
 
 ## 相关页面
 

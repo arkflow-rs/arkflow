@@ -102,7 +102,7 @@ output:
 
 ## 相关页面
 
-- [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)
-- [配置审批门禁](/zh-Hans/docs/operate/control-plane/reconciliation#configuration-approval-gate)
+- [Secret 引用](/zh-Hans/docs/reference/configuration)
+- [配置审批门禁](/zh-Hans/docs/operate/control-plane/reconciliation)
 - [用户与凭据](/zh-Hans/docs/operate/control-plane/users-and-credentials)
 - [节点标签与 selector 定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting)

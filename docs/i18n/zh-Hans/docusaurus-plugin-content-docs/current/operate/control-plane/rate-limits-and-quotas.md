@@ -92,7 +92,7 @@ flatten 进 `health_check`,因此键与 `enabled` 并列:
 
 ## 相关页面
 
-- [控制面部署:限流](/zh-Hans/docs/operate/control-plane/deploy#rate-limiting)
-- [分布式 Job:资源感知放置](/zh-Hans/docs/build/distributed-jobs#resource-aware-placement-and-rebalancing)
+- [控制面部署:限流](/zh-Hans/docs/operate/control-plane/deploy)
+- [分布式 Job:资源感知放置](/zh-Hans/docs/build/distributed-jobs)
 - [生产就绪](/zh-Hans/docs/operate/production-readiness)
 - [故障排查](/zh-Hans/docs/operate/troubleshooting)

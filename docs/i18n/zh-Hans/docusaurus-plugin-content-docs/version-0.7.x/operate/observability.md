@@ -61,7 +61,7 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据;�
 启用控制平面 API 服务时,它会在自己的地址上提供相同的端点;为了兼容,旧版 `/health`、`/readiness`
 与 `/liveness` 路径保留原有语义。禁用 API 服务时,一个专用监听器(默认 `127.0.0.1:8081`)会继续提供
 `/metrics`、`/ready` 与 `/live`——因此纯数据平面部署仍然可以被抓取和探测。参见
-[`health_check.observability`](/zh-Hans/docs/reference/configuration#health_checkobservability)。
+[`health_check.observability`](/zh-Hans/docs/reference/configuration)。
 
 ### Hub 机群导出
 

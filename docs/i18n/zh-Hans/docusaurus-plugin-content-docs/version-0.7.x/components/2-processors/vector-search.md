@@ -19,7 +19,7 @@ description: ArkFlow Vector Search 处理器组件。
 | top_k | integer | no | `5` | 每行的邻居数量。 |
 | score_threshold | number | no | — | 最小相似度得分;未设置时不随请求发送。 |
 | concurrency | integer | no | `4` | 最大并发请求数;结果始终按行序回填。 |
-| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。 |
+| api_key | string | no | — | 以 `Authorization: Bearer` 形式发送。支持 [Secret 引用](/zh-Hans/docs/reference/configuration)。 |
 | timeout_ms | integer | no | `30000` | HTTP 请求超时。 |
 | retry_count | integer | no | `3` | 暂态失败(429/5xx/传输错误)的重试次数。`0` 表示不重试。 |
 | headers | map | no | — | 额外的 HTTP 头。 |

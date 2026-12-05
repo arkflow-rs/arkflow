@@ -87,7 +87,7 @@ description: 以 HA 对运行 Hub——选举、故障切换、验证与回滚�
 
 ## 相关页面
 
-- [控制面部署](/zh-Hans/docs/operate/control-plane/deploy#hub-high-availability-lease-election)
+- [控制面部署](/zh-Hans/docs/operate/control-plane/deploy)
 - [备份与恢复](/zh-Hans/docs/operate/control-plane/backup-restore-dr)
 - [限流与配额](/zh-Hans/docs/operate/control-plane/rate-limits-and-quotas)
 - [故障排查:控制面](/zh-Hans/docs/operate/troubleshooting)

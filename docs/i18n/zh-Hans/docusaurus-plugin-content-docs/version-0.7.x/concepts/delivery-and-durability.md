@@ -64,8 +64,8 @@ source 位置、每分区水位线、算子状态与 barrier 都来自同一边�
 状态与位置再读取输入,因此重放输出不会被重复应用。
 
 分布式 Job 要求计划中的每个任务都在切面内;部分 checkpoint 永远不会发布。
-参见[已确认切面](/zh-Hans/docs/build/distributed-jobs#acknowledged-cut)与
-[checkpoint 恢复](/zh-Hans/docs/build/distributed-jobs#embedded-state-and-checkpoints)。
+参见[已确认切面](/zh-Hans/docs/build/distributed-jobs)与
+[checkpoint 恢复](/zh-Hans/docs/build/distributed-jobs)。
 
 ## 精确一次效果
 

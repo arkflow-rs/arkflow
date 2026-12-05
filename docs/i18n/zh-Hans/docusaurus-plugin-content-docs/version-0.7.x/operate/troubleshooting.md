@@ -64,7 +64,7 @@ keys` 或 `Unknown input type: …`。
 **修复。** 这是有意的 fail-closed 启动。设置 `ARKFLOW_HUB_STORAGE`、
 `ARKFLOW_OPERATOR_TOKEN`、`ARKFLOW_NODE_TOKEN`,或在回环地址上显式启用
 `insecure_local` 用于开发。参见
-[控制面部署](/zh-Hans/docs/operate/control-plane/deploy#startup-configuration-file)。
+[控制面部署](/zh-Hans/docs/operate/control-plane/deploy)。
 
 ## WAL 故障
 
@@ -125,7 +125,7 @@ WAL。流运行期间绝不要删除其 WAL。
 `rescale: true`。删除有状态算子不可 rescale;请从新的 checkpoint/savepoint
 重新开始。
 
-**相关。**[恢复时的重新缩放](/zh-Hans/docs/build/distributed-jobs#rescaling-on-recovery)。
+**相关。**[恢复时的重新缩放](/zh-Hans/docs/build/distributed-jobs)。
 
 ### 不完整或缺失的 checkpoint
 
@@ -138,7 +138,7 @@ WAL。流运行期间绝不要删除其 WAL。
 **修复。** 恢复节点或让 Job 重新放置故障槽位;不要强行使用部分 manifest。
 如果 Job 因背压卡住,先解决 sink。
 
-**相关。**[已确认切面](/zh-Hans/docs/build/distributed-jobs#acknowledged-cut)、
+**相关。**[已确认切面](/zh-Hans/docs/build/distributed-jobs)、
 [背压与缓冲](/zh-Hans/docs/concepts/backpressure-and-buffering)。
 
 :::warning 不要用删除状态来「修复」恢复
@@ -186,7 +186,7 @@ WAL。流运行期间绝不要删除其 WAL。
 监听器混用(或相反)。
 
 **相关。**[Kafka 输入](/zh-Hans/docs/components/inputs/kafka)、
-[Secret 引用](/zh-Hans/docs/reference/configuration#secret-references)。
+[Secret 引用](/zh-Hans/docs/reference/configuration)。
 
 ### MQTT TLS 失败
 
@@ -237,7 +237,7 @@ TLS 错误,或 Agent 在多个 Hub 地址间循环。
 让重连循环重新注册。`stale_leader` 表示写入与接管竞争——请对选出的 leader
 重试。
 
-**相关。**[Hub 高可用](/zh-Hans/docs/operate/control-plane/deploy#hub-high-availability-lease-election)、
+**相关。**[Hub 高可用](/zh-Hans/docs/operate/control-plane/deploy)、
 [HA 与故障切换 runbook](/zh-Hans/docs/operate/control-plane/ha-and-failover)。
 
 ### 控制 API 返回 401/403
