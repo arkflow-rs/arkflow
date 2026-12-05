@@ -472,6 +472,15 @@ impl JobMetricsRegistry {
     }
 }
 
+/// Lifecycle tracking for the standalone local Jobs declared in the engine
+/// configuration: state machine, counters, and snapshot accessor. Kept in its
+/// own module (see `runtime/local_job_status.rs`) within this file's size
+/// budget; the types stay re-exported here so `crate::runtime::LocalJob*`
+/// paths are stable.
+mod local_job_status;
+
+pub use local_job_status::{LocalJobState, LocalJobStatus, LocalJobStatusRegistry};
+
 /// Process-local registry of independently managed Stream runtimes.
 #[derive(Clone)]
 pub struct RuntimeManager {
@@ -479,6 +488,7 @@ pub struct RuntimeManager {
     events: EventStore,
     observed_config_version: Arc<RwLock<Option<String>>>,
     job_metrics: JobMetricsRegistry,
+    local_job_statuses: LocalJobStatusRegistry,
     /// Monotonically increasing stream-index counter: never reused after
     /// de-registration, so derived job IDs / state namespaces / checkpoint
     /// paths cannot collide across the registry's lifetime.
@@ -519,6 +529,7 @@ impl Default for RuntimeManager {
             events: EventStore::default(),
             observed_config_version: Arc::new(RwLock::new(None)),
             job_metrics: JobMetricsRegistry::default(),
+            local_job_statuses: LocalJobStatusRegistry::default(),
             next_index: Arc::new(AtomicU64::new(0)),
             settlement: Arc::new(StreamSettlement::default()),
         }
@@ -533,6 +544,12 @@ impl RuntimeManager {
     /// Metrics registry for locally running kernel Jobs (observability).
     pub fn job_metrics(&self) -> JobMetricsRegistry {
         self.job_metrics.clone()
+    }
+
+    /// Lifecycle registry of the standalone local Jobs declared in the
+    /// engine configuration (observability).
+    pub fn local_job_statuses(&self) -> LocalJobStatusRegistry {
+        self.local_job_statuses.clone()
     }
 
     /// Register a Stream without awaiting while holding the registry lock.
@@ -1806,6 +1823,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: crate::config::LoggingConfig::default(),
             node: crate::config::NodeConfig::default(),
         };
@@ -1823,6 +1841,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1845,6 +1864,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![invalid],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1858,6 +1878,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![stream_config()],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };

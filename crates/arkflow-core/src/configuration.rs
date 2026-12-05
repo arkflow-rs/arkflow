@@ -333,6 +333,12 @@ pub fn validate_config(config: &EngineConfig) -> ConfigValidationReport {
             message: error.to_string(),
         });
     }
+    if let Err(error) = config.job_failure_policy.validate() {
+        errors.push(ConfigIssue {
+            path: "job_failure_policy".to_string(),
+            message: error.to_string(),
+        });
+    }
 
     for (index, stream) in config.streams.iter().enumerate() {
         // Kernel-equivalent validation: compile to a JobSpec, then dry-run

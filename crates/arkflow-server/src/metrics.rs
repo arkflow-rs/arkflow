@@ -266,6 +266,41 @@ pub fn stream_families(
     families
 }
 
+/// Prometheus families for the standalone local Jobs' lifecycle statuses
+/// (`job_failure_policy` supervision): two low-cardinality counters per
+/// declared Job, labeled only by the Job id. Error text never becomes a
+/// label; isolated failures stay visible through `arkflow_job_failures_total`
+/// and the engine logs.
+pub fn local_job_families(
+    statuses: &BTreeMap<String, arkflow_core::runtime::LocalJobStatus>,
+) -> Vec<MetricFamily> {
+    let series = |value: &dyn Fn(&arkflow_core::runtime::LocalJobStatus) -> u64| {
+        statuses
+            .values()
+            .map(|status| (vec![("job", status.job_id.clone())], value(status)))
+            .collect::<Vec<(Vec<Label>, u64)>>()
+    };
+    let restarts = series(&|status: &arkflow_core::runtime::LocalJobStatus| status.restarts);
+    let failures = series(&|status: &arkflow_core::runtime::LocalJobStatus| status.failures);
+    vec![
+        family(
+            "arkflow_job_restarts_total",
+            "Restart attempts initiated by job_failure_policy: restart.",
+            MetricType::COUNTER,
+            restarts,
+        ),
+        family(
+            "arkflow_job_failures_total",
+            "Startup or runtime failures of the Job under job_failure_policy supervision.",
+            MetricType::COUNTER,
+            failures,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Render the full local data-plane exposition: legacy Stream series plus
 /// every locally running kernel Job. Streams sort by id, jobs by id, and
 /// chain series follow the snapshot's (sorted) chain map order.
@@ -413,6 +448,7 @@ pub fn encode_families(families: Vec<MetricFamily>) -> String {
 mod tests {
     use super::*;
     use arkflow_core::executor::metrics::ChainMetricsSnapshot;
+    use arkflow_core::runtime::LocalJobStatus;
     use std::collections::BTreeMap;
 
     fn chain(batches_in: u64, errors: u64, in_flight: u64) -> ChainMetricsSnapshot {
@@ -689,6 +725,107 @@ mod tests {
         assert!(
             !text.contains("credential") && !text.contains("cred-"),
             "labels must never carry credential-derived values: {text}"
+        );
+    }
+
+    fn local_status(job_id: &str, restarts: u64, failures: u64) -> LocalJobStatus {
+        LocalJobStatus {
+            job_id: job_id.to_string(),
+            state: arkflow_core::runtime::LocalJobState::Restarting,
+            restarts,
+            failures,
+            last_error: Some("injected".to_string()),
+        }
+    }
+
+    #[test]
+    fn local_job_counters_declare_help_type_and_job_label_only() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert("ingest-a".to_string(), local_status("ingest-a", 2, 3));
+        let text = encode_families(local_job_families(&statuses));
+        assert!(
+            text.contains("# TYPE arkflow_job_restarts_total counter"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# TYPE arkflow_job_failures_total counter"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# HELP arkflow_job_restarts_total "),
+            "{text}"
+        );
+        assert!(
+            text.contains("# HELP arkflow_job_failures_total "),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_restarts_total{job=\"ingest-a\"} 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_failures_total{job=\"ingest-a\"} 3"),
+            "{text}"
+        );
+        for line in text.lines().filter(|line| !line.starts_with('#')) {
+            let (_, rest) = line.split_once('{').expect("sample line with labels");
+            for label in rest.trim_end_matches('}').split("\",") {
+                let key = label.split('=').next().unwrap_or("").trim_matches('"');
+                assert!(
+                    matches!(key, "job" | ""),
+                    "local Job counters must be labeled by `job` only: `{line}`"
+                );
+            }
+        }
+        // The error text never leaks into the exposition.
+        assert!(!text.contains("injected"), "{text}");
+    }
+
+    #[test]
+    fn healthy_local_job_exports_zero_value_counters_and_empty_registry_exports_none() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert(
+            "healthy-job".to_string(),
+            LocalJobStatus {
+                job_id: "healthy-job".to_string(),
+                state: arkflow_core::runtime::LocalJobState::Running,
+                restarts: 0,
+                failures: 0,
+                last_error: None,
+            },
+        );
+        let text = encode_families(local_job_families(&statuses));
+        assert!(
+            text.contains("arkflow_job_restarts_total{job=\"healthy-job\"} 0"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_failures_total{job=\"healthy-job\"} 0"),
+            "{text}"
+        );
+        // No declared local Jobs: no families at all.
+        assert!(local_job_families(&BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn multi_job_local_counters_share_one_family_declaration() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert("job-a".to_string(), local_status("job-a", 1, 1));
+        statuses.insert("job-b".to_string(), local_status("job-b", 0, 2));
+        let text = encode_families(local_job_families(&statuses));
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("# HELP arkflow_job_restarts_total "))
+                .count(),
+            1,
+            "one HELP header per family:\n{text}"
+        );
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("arkflow_job_failures_total{"))
+                .count(),
+            2,
+            "samples from both jobs stay in the same family:\n{text}"
         );
     }
 }

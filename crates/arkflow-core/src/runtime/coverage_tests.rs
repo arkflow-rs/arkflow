@@ -39,6 +39,7 @@ fn engine_config(streams: Vec<StreamConfig>) -> EngineConfig {
     EngineConfig {
         streams,
         jobs: Vec::new(),
+        job_failure_policy: crate::config::JobFailurePolicy::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     }

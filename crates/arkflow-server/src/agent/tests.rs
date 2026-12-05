@@ -876,6 +876,7 @@ fn agent_mode_requires_hub_and_stable_identity() {
     let config = EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     };
@@ -906,6 +907,7 @@ fn data_plane_port_flows_from_config_into_capabilities() {
     let config = EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health.clone(),
     };
@@ -916,6 +918,7 @@ fn data_plane_port_flows_from_config_into_capabilities() {
     let config = EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     };
@@ -3707,6 +3710,7 @@ fn engine_config_with_stream(stream_id: &str) -> EngineConfig {
     EngineConfig {
         streams: vec![generate_drop_stream(stream_id)],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     }
@@ -4082,6 +4086,7 @@ async fn terminal_results_survive_delivery_failures() {
         EngineConfig {
             streams: Vec::new(),
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         },
@@ -4147,6 +4152,7 @@ fn empty_control_plane() -> ControlPlane {
         EngineConfig {
             streams: Vec::new(),
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         },

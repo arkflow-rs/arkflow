@@ -647,6 +647,7 @@ mod retraction_tests {
         crate::engine::Engine::new(EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: crate::config::LoggingConfig::default(),
             node: NodeConfig::default(),
         })

@@ -403,6 +403,197 @@ impl AgentConfig {
     }
 }
 
+/// Bounded-retry parameters of the `restart` local Job failure policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalJobRestartConfig {
+    /// Consecutive restart attempts allowed before the Job becomes
+    /// terminally `Failed` (and isolated, like the `isolate` policy).
+    #[serde(default = "default_local_job_max_restarts")]
+    pub max_restarts: u32,
+    /// First restart backoff in milliseconds; doubled per consecutive failure.
+    #[serde(default = "default_local_job_initial_backoff_ms")]
+    pub initial_backoff_ms: u64,
+    /// Backoff ceiling in milliseconds; also the healthy-run window that
+    /// resets the backoff step and the consecutive-failure counter.
+    #[serde(default = "default_local_job_max_backoff_ms")]
+    pub max_backoff_ms: u64,
+}
+
+fn default_local_job_max_restarts() -> u32 {
+    5
+}
+
+fn default_local_job_initial_backoff_ms() -> u64 {
+    1_000
+}
+
+fn default_local_job_max_backoff_ms() -> u64 {
+    30_000
+}
+
+impl Default for LocalJobRestartConfig {
+    fn default() -> Self {
+        Self {
+            max_restarts: default_local_job_max_restarts(),
+            initial_backoff_ms: default_local_job_initial_backoff_ms(),
+            max_backoff_ms: default_local_job_max_backoff_ms(),
+        }
+    }
+}
+
+/// Failure isolation policy for the standalone local Jobs declared in the
+/// top-level `jobs:` section. Accepts the string shorthand
+/// (`fail_fast` / `isolate` / `restart`) or the tuning object
+/// `{ mode: restart, max_restarts, initial_backoff_ms, max_backoff_ms }`.
+/// Defaults to `fail_fast` — 100% backward compatible, and the v1.0 default
+/// (a single-container Job is restarted by the external orchestrator).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum JobFailurePolicy {
+    /// Default: any local Job startup or runtime failure tears down the
+    /// engine with an error (current behavior, byte-for-byte).
+    #[default]
+    FailFast,
+    /// A failing local Job is marked terminally `Failed` and isolated; its
+    /// sibling Jobs and Streams keep running.
+    Isolate,
+    /// A failing local Job is restarted by its own supervision task with
+    /// bounded exponential backoff; siblings are never blocked or torn down.
+    Restart(LocalJobRestartConfig),
+}
+
+impl serde::Serialize for JobFailurePolicy {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::FailFast => serializer.serialize_str("fail_fast"),
+            Self::Isolate => serializer.serialize_str("isolate"),
+            Self::Restart(config) => {
+                use serde::ser::SerializeStruct;
+                let mut state = serializer.serialize_struct("JobFailurePolicy", 4)?;
+                state.serialize_field("mode", "restart")?;
+                state.serialize_field("max_restarts", &config.max_restarts)?;
+                state.serialize_field("initial_backoff_ms", &config.initial_backoff_ms)?;
+                state.serialize_field("max_backoff_ms", &config.max_backoff_ms)?;
+                state.end()
+            }
+        }
+    }
+}
+
+impl JobFailurePolicy {
+    /// Numeric constraint checks applied by `validate_config` before any
+    /// component starts. Structural rules (restart parameters under
+    /// `fail_fast`/`isolate`, unknown object fields) are rejected at
+    /// deserialization time.
+    pub fn validate(&self) -> Result<(), Error> {
+        let Self::Restart(config) = self else {
+            return Ok(());
+        };
+        if config.max_restarts == 0 {
+            return Err(Error::Config(
+                "job_failure_policy.restart.max_restarts must be at least 1; use the 'isolate' or 'fail_fast' policy when restarts are not wanted".into(),
+            ));
+        }
+        if config.initial_backoff_ms == 0 {
+            return Err(Error::Config(
+                "job_failure_policy.restart.initial_backoff_ms must be greater than 0".into(),
+            ));
+        }
+        if config.max_backoff_ms == 0 {
+            return Err(Error::Config(
+                "job_failure_policy.restart.max_backoff_ms must be greater than 0".into(),
+            ));
+        }
+        if config.max_backoff_ms < config.initial_backoff_ms {
+            return Err(Error::Config(format!(
+                "job_failure_policy.restart.max_backoff_ms ({}) must not be less than initial_backoff_ms ({})",
+                config.max_backoff_ms, config.initial_backoff_ms
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for JobFailurePolicy {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum JobFailurePolicyRepr {
+            Mode(JobFailurePolicyMode),
+            Detailed(JobFailurePolicyDetailed),
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum JobFailurePolicyMode {
+            FailFast,
+            Isolate,
+            Restart,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct JobFailurePolicyDetailed {
+            mode: JobFailurePolicyMode,
+            #[serde(default)]
+            max_restarts: Option<u32>,
+            #[serde(default)]
+            initial_backoff_ms: Option<u64>,
+            #[serde(default)]
+            max_backoff_ms: Option<u64>,
+        }
+
+        let repr = JobFailurePolicyRepr::deserialize(deserializer).map_err(|_| {
+            serde::de::Error::custom(
+                "job_failure_policy must be \"fail_fast\", \"isolate\", \"restart\", or an object `{mode: restart, max_restarts, initial_backoff_ms, max_backoff_ms}`",
+            )
+        })?;
+        match repr {
+            JobFailurePolicyRepr::Mode(mode) => Ok(match mode {
+                JobFailurePolicyMode::FailFast => Self::FailFast,
+                JobFailurePolicyMode::Isolate => Self::Isolate,
+                JobFailurePolicyMode::Restart => Self::Restart(LocalJobRestartConfig::default()),
+            }),
+            JobFailurePolicyRepr::Detailed(detailed) => {
+                let restart_params = [
+                    detailed.max_restarts.is_some(),
+                    detailed.initial_backoff_ms.is_some(),
+                    detailed.max_backoff_ms.is_some(),
+                ];
+                match detailed.mode {
+                    JobFailurePolicyMode::Restart => Ok(Self::Restart(LocalJobRestartConfig {
+                        max_restarts: detailed
+                            .max_restarts
+                            .unwrap_or_else(default_local_job_max_restarts),
+                        initial_backoff_ms: detailed
+                            .initial_backoff_ms
+                            .unwrap_or_else(default_local_job_initial_backoff_ms),
+                        max_backoff_ms: detailed
+                            .max_backoff_ms
+                            .unwrap_or_else(default_local_job_max_backoff_ms),
+                    })),
+                    mode => {
+                        if restart_params.iter().any(|present| *present) {
+                            Err(serde::de::Error::custom(
+                                "job_failure_policy object rejects max_restarts / initial_backoff_ms / max_backoff_ms unless mode is 'restart'",
+                            ))
+                        } else {
+                            Ok(match mode {
+                                JobFailurePolicyMode::FailFast => Self::FailFast,
+                                JobFailurePolicyMode::Isolate => Self::Isolate,
+                                // Unreachable: the restart arm matched above.
+                                JobFailurePolicyMode::Restart => unreachable!(),
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Engine configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineConfig {
@@ -413,6 +604,10 @@ pub struct EngineConfig {
     /// kernel without a Hub).
     #[serde(default)]
     pub jobs: Vec<crate::job::JobSpec>,
+    /// Failure isolation policy for the local Jobs above. Defaults to
+    /// `fail_fast` (current engine behavior).
+    #[serde(default)]
+    pub job_failure_policy: JobFailurePolicy,
     /// Logging configuration (optional)
     #[serde(default)]
     pub logging: LoggingConfig,
@@ -1139,6 +1334,7 @@ type = "stdout"
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1186,6 +1382,7 @@ type = "stdout"
         let config = EngineConfig {
             streams: vec![test_stream(None), test_stream(None)],
             jobs: Vec::new(),
+            job_failure_policy: JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1198,6 +1395,7 @@ type = "stdout"
         let invalid = EngineConfig {
             streams: vec![test_stream(Some("bad id"))],
             jobs: Vec::new(),
+            job_failure_policy: JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1206,6 +1404,7 @@ type = "stdout"
         let duplicate = EngineConfig {
             streams: vec![test_stream(Some("orders")), test_stream(Some("orders"))],
             jobs: Vec::new(),
+            job_failure_policy: JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
