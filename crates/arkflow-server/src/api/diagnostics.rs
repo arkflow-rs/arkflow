@@ -525,6 +525,10 @@ pub(super) async fn metrics(State(cp): State<ControlPlane>) -> Response {
     streams.sort_by(|left, right| left.0.cmp(&right.0));
     let jobs = runtime.job_metrics().snapshots();
     let mut body = crate::metrics::data_plane_exposition(&streams, &jobs);
+    let local_job_statuses = runtime.local_job_statuses().snapshot();
+    body.push_str(&crate::metrics::encode_families(
+        crate::metrics::local_job_families(&local_job_statuses),
+    ));
     body.push_str(&crate::metrics::encode_families(
         crate::metrics::rate_limit_families(),
     ));

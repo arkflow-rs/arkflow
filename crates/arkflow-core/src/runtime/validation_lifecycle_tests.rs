@@ -86,6 +86,7 @@ async fn validation_releases_resources_before_real_startup() {
     let report = crate::configuration::validate_config(&crate::config::EngineConfig {
         streams: vec![config.clone()],
         jobs: Vec::new(),
+        job_failure_policy: crate::config::JobFailurePolicy::default(),
         logging: crate::config::LoggingConfig::default(),
         node: crate::config::NodeConfig::default(),
     });

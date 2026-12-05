@@ -428,6 +428,112 @@ impl JobMetricsRegistry {
     }
 }
 
+/// Lifecycle state of one standalone local Job under the engine's
+/// `job_failure_policy` supervision. `Succeeded` also covers a Job stopped
+/// by engine cancellation (a normal exit, never a failure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalJobState {
+    Starting,
+    Running,
+    Restarting,
+    Succeeded,
+    Failed,
+}
+
+/// Lightweight lifecycle snapshot of one local Job: state plus the restart /
+/// failure counters the Prometheus export renders. Error text is kept out of
+/// metrics labels; it lives only in `last_error`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LocalJobStatus {
+    pub job_id: String,
+    pub state: LocalJobState,
+    pub restarts: u64,
+    pub failures: u64,
+    pub last_error: Option<String>,
+}
+
+impl LocalJobStatus {
+    fn new(job_id: impl Into<String>) -> Self {
+        Self {
+            job_id: job_id.into(),
+            state: LocalJobState::Starting,
+            restarts: 0,
+            failures: 0,
+            last_error: None,
+        }
+    }
+}
+
+/// Registry of local Job lifecycle statuses keyed by Job id, mirrored after
+/// [`JobMetricsRegistry`]: the engine's per-Job supervision tasks record
+/// state transitions and the observability export snapshots them. Locks are
+/// never held across awaits; entries are created at engine startup for every
+/// declared Job, so a healthy Job exports zero-value counters.
+#[derive(Clone, Default)]
+pub struct LocalJobStatusRegistry {
+    jobs: Arc<std::sync::Mutex<BTreeMap<String, LocalJobStatus>>>,
+}
+
+impl LocalJobStatusRegistry {
+    /// Create the entry for a declared Job (no-op when it already exists —
+    /// counters are never reset by re-registration).
+    pub fn register(&self, job_id: impl Into<String>) {
+        let job_id = job_id.into();
+        self.jobs
+            .lock()
+            .unwrap()
+            .entry(job_id.clone())
+            .or_insert_with(|| LocalJobStatus::new(job_id));
+    }
+
+    pub fn set_running(&self, job_id: &str) {
+        self.transition(job_id, LocalJobState::Running);
+    }
+
+    /// Count one failed startup or run attempt and remember its error.
+    pub fn record_failure(&self, job_id: &str, error: impl Into<String>) {
+        let mut jobs = self.jobs.lock().unwrap();
+        let status = jobs
+            .entry(job_id.to_string())
+            .or_insert_with(|| LocalJobStatus::new(job_id.to_string()));
+        status.failures += 1;
+        status.last_error = Some(error.into());
+    }
+
+    /// Enter a bounded-backoff restart wait (counts the restart).
+    pub fn set_restarting(&self, job_id: &str) {
+        let mut jobs = self.jobs.lock().unwrap();
+        let status = jobs
+            .entry(job_id.to_string())
+            .or_insert_with(|| LocalJobStatus::new(job_id.to_string()));
+        status.restarts += 1;
+        status.state = LocalJobState::Restarting;
+    }
+
+    pub fn set_succeeded(&self, job_id: &str) {
+        self.transition(job_id, LocalJobState::Succeeded);
+    }
+
+    /// Terminal isolated failure: the Job stops retrying (restart budget
+    /// exhausted) or never started under the `isolate` policy.
+    pub fn set_failed(&self, job_id: &str) {
+        self.transition(job_id, LocalJobState::Failed);
+    }
+
+    fn transition(&self, job_id: &str, state: LocalJobState) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(status) = jobs.get_mut(job_id) {
+            status.state = state;
+        }
+    }
+
+    /// Snapshot every registered Job's lifecycle status, sorted by Job id.
+    pub fn snapshot(&self) -> BTreeMap<String, LocalJobStatus> {
+        self.jobs.lock().unwrap().clone()
+    }
+}
+
 /// Process-local registry of independently managed Stream runtimes.
 #[derive(Clone)]
 pub struct RuntimeManager {
@@ -435,6 +541,7 @@ pub struct RuntimeManager {
     events: EventStore,
     observed_config_version: Arc<RwLock<Option<String>>>,
     job_metrics: JobMetricsRegistry,
+    local_job_statuses: LocalJobStatusRegistry,
     /// Monotonically increasing stream-index counter: never reused after
     /// de-registration, so derived job IDs / state namespaces / checkpoint
     /// paths cannot collide across the registry's lifetime.
@@ -475,6 +582,7 @@ impl Default for RuntimeManager {
             events: EventStore::default(),
             observed_config_version: Arc::new(RwLock::new(None)),
             job_metrics: JobMetricsRegistry::default(),
+            local_job_statuses: LocalJobStatusRegistry::default(),
             next_index: Arc::new(AtomicU64::new(0)),
             settlement: Arc::new(StreamSettlement::default()),
         }
@@ -489,6 +597,12 @@ impl RuntimeManager {
     /// Metrics registry for locally running kernel Jobs (observability).
     pub fn job_metrics(&self) -> JobMetricsRegistry {
         self.job_metrics.clone()
+    }
+
+    /// Lifecycle registry of the standalone local Jobs declared in the
+    /// engine configuration (observability).
+    pub fn local_job_statuses(&self) -> LocalJobStatusRegistry {
+        self.local_job_statuses.clone()
     }
 
     /// Register a Stream without awaiting while holding the registry lock.
@@ -1640,6 +1754,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: crate::config::LoggingConfig::default(),
             node: crate::config::NodeConfig::default(),
         };
@@ -1657,6 +1772,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1679,6 +1795,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![invalid],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1692,6 +1809,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![stream_config()],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };

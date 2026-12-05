@@ -18,6 +18,7 @@ fn empty_control_plane() -> ControlPlane {
         EngineConfig {
             streams: Vec::new(),
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         },
