@@ -110,4 +110,4 @@ curl -s -H 'Content-Type: application/json' \
 - [分布式 Job 教程](/zh-Hans/docs/get-started/distributed-job)——真正的 DAG job
 - [Hub HA 与故障切换](/zh-Hans/docs/operate/control-plane/ha-and-failover)
 - [生产就绪](/zh-Hans/docs/operate/production-readiness)
-- [舰队 rollout 案例](/zh-Hans/docs/build/recipes/fleet-rollout)
+- [舰队 rollout 案例](/zh-Hans/docs/build/recipes/case-fleet-rollout)

@@ -4,7 +4,7 @@ description: Supported component inventory used by documentation checks.
 
 # Component inventory
 
-This page is generated from [`component-inventory.json`](../../reference/component-inventory.json). It is the review point for component coverage, not a replacement for the detailed component pages.
+This page is generated from [`component-inventory.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/component-inventory.json). It is the review point for component coverage, not a replacement for the detailed component pages.
 
 <!-- COMPONENT_INVENTORY_START -->
 

@@ -113,4 +113,4 @@ Stop the node process, then the Hub. State lives in
 - [Distributed job tutorial](/docs/get-started/distributed-job) — a real DAG job
 - [Hub HA and failover](/docs/operate/control-plane/ha-and-failover)
 - [Production readiness](/docs/operate/production-readiness)
-- [Fleet rollout case](/docs/build/recipes/fleet-rollout)
+- [Fleet rollout case](/docs/build/recipes/case-fleet-rollout)

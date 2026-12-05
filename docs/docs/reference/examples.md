@@ -10,7 +10,7 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 
 - **[Vector RAG](/docs/build/recipes/vector-rag-pipeline)** — embed, store,
   retrieve, and answer (recipes `vector-rag-pipeline` / `semantic-search`).
-- **[CDC to warehouse](/docs/build/recipes/cdc-warehouse)** — Debezium CDC into
+- **[CDC to warehouse](/docs/build/recipes/case-cdc-warehouse)** — Debezium CDC into
   an upserting warehouse table (recipe `cdc-warehouse`).
 - **[Fleet rollout](/docs/get-started/control-plane-fleet)** — Hub + Agents,
   submit and roll out a distributed job (tutorial).

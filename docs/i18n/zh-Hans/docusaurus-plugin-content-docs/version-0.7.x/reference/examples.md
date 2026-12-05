@@ -9,7 +9,7 @@ description: 从示例 manifest 生成的 ArkFlow 端到端示例目录。
 
 - **[向量 RAG](/zh-Hans/docs/build/recipes/vector-rag-pipeline)**——embedding、
   存储、检索与回答(recipes `vector-rag-pipeline` / `semantic-search`)。
-- **[CDC 进数仓](/zh-Hans/docs/build/recipes/cdc-warehouse)**——Debezium CDC
+- **[CDC 进数仓](/zh-Hans/docs/build/recipes/case-cdc-warehouse)**——Debezium CDC
   写入 UPSERT 数仓表(recipe `cdc-warehouse`)。
 - **[舰队 rollout](/zh-Hans/docs/get-started/control-plane-fleet)**——Hub +
   Agent,提交并发布分布式 Job(教程)。
