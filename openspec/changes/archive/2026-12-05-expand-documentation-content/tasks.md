@@ -12,7 +12,7 @@
 - [x] 1.6 新建 `docs/docs/concepts/distributed-execution.md`：split placement、shuffle、网络边重连与 fail-closed、故障/恢复；互链 `distributed-jobs`。
 - [x] 1.7 新建 `docs/docs/about/product-overview.md`（What/Why、适用场景、架构一图、与 Flink/Kafka 一句话定位），并更新 `docs/docs/index.md` 的「Pick your path」增加 Python SDK、Vector/AI、Fleet operator 三条路径。
 - [x] 1.8 新增 Release Notes 顶级导航与 `docs/docs/releases/index.md`（链接 `CHANGELOG.md` 与各版本 What's New）；更新 `docs/sidebars.ts`。
-- [ ] 1.9 Phase 1 全部门禁：`cd docs && pnpm docs:check` 与 `pnpm build`；检查 redirect 旧路由可达。
+- [x] 1.9 Phase 1 全部门禁：`cd docs && pnpm docs:check` 与 `pnpm build`；检查 redirect 旧路由可达。
 
 ## Phase 2: 故障排查与生产运维
 
