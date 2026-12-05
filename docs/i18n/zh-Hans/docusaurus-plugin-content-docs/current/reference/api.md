@@ -14,6 +14,9 @@ description: 节点 API 与 Hub 操作员/Agent API(/api/v1)的完整路由参�
 | Hub 操作员 API | `/api/v1` | 集群(fleet)操作员与 Web 控制台:作业、节点、灰度发布(rollout)、审计。 |
 | Hub Agent API | `/api/v1/agent/*` | 计算节点(Agent):注册、心跳、报告、命令拉取。 |
 
+版本化前缀下的完整路由清单由 CI 从路由器源码生成并校验;机器可读形态见
+[`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json)。
+
 健康、就绪与存活探针(路径可配置)以及 `GET
 /metrics`(Prometheus 文本格式)在节点服务上提供。Hub 上 `/metrics` 只存在于版本化前缀之下
 (`GET /api/v1/metrics`)且要求 operator 认证——Hub 外层路由仅提供健康探针。

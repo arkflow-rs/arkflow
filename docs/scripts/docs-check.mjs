@@ -251,6 +251,29 @@ try {
 }
 
 // ---------------------------------------------------------------------------
+// Images: every Markdown image reference must carry non-empty alternative
+// text and resolve to an existing file under docs/static (see
+// docs/DOCUMENTATION.md — console screenshots live in static/img/console).
+// ---------------------------------------------------------------------------
+
+for (const file of markdown) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const match of text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    const alt = match[1].trim();
+    const src = match[2].replace(/^<|>$/g, '').trim();
+    const where = path.relative(root, file);
+    if (!alt) {
+      errors.push(`${where}: image ${src || '(empty target)'} has empty alternative text`);
+    }
+    if (src.startsWith('http://') || src.startsWith('https://') || src.startsWith('/')) continue;
+    const base = path.resolve(path.dirname(file), src);
+    if (!fs.existsSync(base)) {
+      errors.push(`${where}: image ${src} does not exist (console screenshots live under docs/static/img/console)`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Inline YAML classification. Every ```yaml block must carry a classification
 // marker in its fence metastring (see docs/DOCUMENTATION.md). The vocabulary
 // here MUST stay in sync with crates/arkflow/tests/docs_snippets_validate.rs;

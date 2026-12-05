@@ -87,6 +87,43 @@ input:
 ```
 ```
 
+## Area owners and freshness review
+
+Each maintained area has a named owner responsible for review when a
+component, configuration key, or behavior changes. The openspec change
+workflow requires docs tasks to name the affected pages; reviewers route them
+to the area owner. A quarterly freshness review runs
+`pnpm docs:i18n-report` and triages stale or structurally drifted pages into
+the owner's queue.
+
+| Area | Pages | Owner | Escalation |
+| --- | --- | --- | --- |
+| Build (streams, jobs, durability) | `docs/build/**` | engine maintainers | open a `docs:` issue tagged `area/build` |
+| SQL language + cookbook | `docs/sql/**` | engine maintainers | `area/sql` |
+| Operate + control plane runbooks | `docs/operate/**` | control-plane maintainers | `area/operate` |
+| Reference (CLI, API, configuration, compatibility) | `docs/reference/**` | control-plane maintainers | `area/reference` |
+| SDK (Python) | `docs/sdk/**` | SDK maintainers | `area/sdk` |
+| Concepts | `docs/concepts/**` | engine maintainers | `area/concepts` |
+| Release notes | `docs/releases/**` | release manager (rotating) | `area/release` |
+
+(Owner aliases resolve to the maintainer team in
+`CODEOWNERS`/GitHub review routing; when in doubt, open the issue and let
+triage assign it.)
+
+## Screenshots and diagrams
+
+- Architecture, data-flow, state, and topology figures use **mermaid**, kept
+  in the same page and same PR as the prose they illustrate, with a lead-in
+  sentence before each figure.
+- Console screenshots live under `static/img/console/<page>-<theme>.png`
+  (deterministic names; one light and one dark file per workflow). Every
+  image reference must carry non-empty alternative text and a caption
+  stating the workflow shown — `pnpm docs:check` enforces existence and alt
+  text.
+- **Screenshots follow the UI.** A console change that alters a screenshotted
+  workflow re-shoots the affected pair in the same PR; the release checklist
+  includes a screenshot review before publication.
+
 ## Change coverage
 
 `pnpm docs:check` and the snippet tests validate structure and snippet parseability — they cannot detect a shipped feature that no page documents, or a prose assertion the implementation has superseded (e.g. a "future work" note whose feature has landed). The change workflow closes that gap: an openspec change with a user-visible surface (a new config field, a new component, changed runtime semantics) carries docs tasks covering both `docs/docs/` and the zh-Hans counterpart before it archives; stale prose found later is fixed directly under the same validation gates.
@@ -101,7 +138,14 @@ When a page moves, keep a redirect or compatibility stub until the route migrati
 
 English is the canonical documentation locale, served at the site root. Simplified Chinese (`zh-Hans`) is a progressive translation layer under `/zh-Hans/`: untranslated routes render the English content with localized chrome, so partial coverage is a supported steady state.
 
-- **Never translated:** versioned trees (`versioned_docs/`) and blog posts. The first-mile translation set is `get-started/`, `getting-started/`, `concepts/`, and the core build pages (`build/index`, `build/architecture`, `build/streams`, `build/jobs`).
+- **Never translated:** versioned trees (`versioned_docs/`). Blog posts are
+  translated on release announcements only. The first-mile translation set is
+  `get-started/`, `getting-started/`, `concepts/`, and the core build pages
+  (`build/index`, `build/architecture`, `build/streams`, `build/jobs`).
+- **Old snapshots are English-first** (recorded decision, 0.7.0): zh-Hans
+  ships for the current tree and 0.7.x; 0.6.x-and-older snapshots stay
+  English-first and state this on the [release index](#). Translating them is
+  a P2 evaluation, not a commitment.
 - **Translations may lag.** English is the single upstream: when you change an English page that has a counterpart under `docs/i18n/zh-Hans/docusaurus-plugin-content-docs/current/`, update the translation in the same PR when practical, or accept that it lags. Content staleness never fails a gate; structure does (below).
 - **What a translation must preserve** (enforced by `pnpm docs:check`): the English counterpart must exist at the mirrored path; front-matter identity (`id`, `slug`, `sidebar_position`, `sidebar_label`) and the `components:` list must be byte-equal to the English page; and every ` ```yaml ` fence — both the classification metastring and its content — must be byte-identical to the English fence. Only `title`, `description`, headings, and prose are the translation surface.
 - **Linking rules** (a Docusaurus constraint: a localized build resolves file-relative links only within its own locale tree): in translated pages, file-relative links may only target pages that also exist in the localized tree; link untranslated pages by their locale-prefixed absolute route, e.g. `[配置参考](/zh-Hans/docs/reference/configuration)` — the route renders the English fallback content. Conversely, an English page that has no translation must NOT use file-relative links to pages that are translated; link them by their absolute route (`/docs/build/streams`) instead — `pnpm docs:check` pre-detects violations of both directions, since the localized build would otherwise fail with an unresolved-link error. Site chrome (navbar, footer, sidebar categories) is translated in `docs/i18n/zh-Hans/*.json`; config-level strings (tagline, announcement bar) live in `docs/docusaurus.config.localized.json` keyed by locale. Directory number prefixes (`0-inputs/`, `2-processors/`) are stripped from routes — absolute links must use the unprefixed path (`/zh-Hans/docs/components/outputs/qdrant`, not `/zh-Hans/docs/components/3-outputs/qdrant`).
@@ -114,4 +158,6 @@ English is the canonical documentation locale, served at the site root. Simplifi
 - [ ] `pnpm build` passes with no new broken-link warnings.
 - [ ] Quickstart and release-sensitive examples are validated by the workspace example test.
 - [ ] Supported versions and version dropdown are correct.
+- [ ] Console screenshots referenced by maintained pages match the released
+  console UI (light/dark pairs render legibly; alt text non-empty).
 - [ ] The build command, lockfile, and result are recorded in CI artifacts.

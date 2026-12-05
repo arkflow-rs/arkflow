@@ -14,9 +14,15 @@ ArkFlow 是一个流处理引擎:它从数据源读取数据,经过一串处理�
 
 **流**是数据处理的单元。它把以下部件连接在一起:
 
-```
-Input → Buffer → [Processor → Processor → …] → Output
-                                              ↘ Error output (optional)
+```mermaid
+flowchart LR
+    I["输入<br/>(Kafka、MQTT、HTTP 等)"] --> W["WAL<br/>(可选持久化)"]
+    W --> B["缓冲 / 窗口"]
+    B --> P1["处理器"] --> P2["处理器"] --> Pn["…"]
+    Pn --> O["输出<br/>(有序、有界通道)"]
+    P1 -. 失败 .-> E["error_output / DLQ"]
+    O -->|确认| A["ack:WAL 游标 + source offset"]
+    A -. 推进 .-> W
 ```
 
 - **输入(Input)** —— 从数据源读取原始消息(Kafka、MQTT、HTTP、文件等)。

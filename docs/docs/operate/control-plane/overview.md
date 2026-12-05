@@ -12,6 +12,17 @@ configured with a shuffle data plane advertises `network_shuffle` plus a
 routable data address, which placement uses to decide which jobs it can
 accept.
 
+```mermaid
+flowchart LR
+    OP["Operator / console"] -->|desired state| HUB["Hub<br/>(durable store, lease, audit)"]
+    HUB -->|"job_start / config apply<br/>(outbox → command)"| A1["Agent node-a"]
+    HUB --> A2["Agent node-b"]
+    A1 -->|"heartbeat · report · observations"| HUB
+    A2 --> HUB
+    A1 <-->|"bounded network edge<br/>(split placement only)"| A2
+    HUB -. leadership lease .-> HUBB["Hub standby"]
+```
+
 The control plane shares the same HTTP server as the health checks. Configure
 its bind address and versioned prefix with `health_check.address` and
 `health_check.api_prefix`; an optional `health_check.api_token` enables Bearer

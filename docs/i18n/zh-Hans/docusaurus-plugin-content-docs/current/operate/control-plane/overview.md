@@ -9,6 +9,17 @@ ArkFlow 提供一个可选的控制平面,用于把多个计算节点当作机�
 以及 Web **控制台**。Agent 在注册时声明自己的能力——例如,配置了 shuffle 数据平面的节点会宣告
 `network_shuffle` 能力以及一个可路由的数据地址,放置(placement)逻辑据此决定它可以接受哪些作业。
 
+```mermaid
+flowchart LR
+    OP["运维者 / 控制台"] -->|期望状态| HUB["Hub<br/>(持久存储、租约、审计)"]
+    HUB -->|"job_start / 配置应用<br/>(outbox → 命令)"| A1["Agent node-a"]
+    HUB --> A2["Agent node-b"]
+    A1 -->|"心跳 · 上报 · 观察"| HUB
+    A2 --> HUB
+    A1 <-->|"有界网络边<br/>(仅 split 放置)"| A2
+    HUB -. leader 租约 .-> HUBB["Hub standby"]
+```
+
 控制平面与健康检查共用同一个 HTTP 服务。通过 `health_check.address` 与
 `health_check.api_prefix` 配置绑定地址和带版本前缀的路径;可选的 `health_check.api_token`
 为整个带版本前缀的控制 API 启用 Bearer 认证(读写端点一致,见下文)。请将该监听保持在本地,

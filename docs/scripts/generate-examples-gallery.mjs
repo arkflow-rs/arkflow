@@ -49,16 +49,46 @@ if (startAt === -1 || endAt === -1 || endAt < startAt) {
 }
 const updated = existing.slice(0, startAt) + gallery + existing.slice(endAt + END.length);
 
+// The zh-Hans counterpart carries the same generated table between its own
+// markers (prose differs; the table's GitHub links are locale-independent).
+const zhPagePath = path.join(
+  root,
+  'i18n',
+  'zh-Hans',
+  'docusaurus-plugin-content-docs',
+  'current',
+  'reference',
+  'examples.md',
+);
+let zhUpdated = null;
+if (fs.existsSync(zhPagePath)) {
+  const zhExisting = fs.readFileSync(zhPagePath, 'utf8');
+  const zhStart = zhExisting.indexOf(START);
+  const zhEnd = zhExisting.indexOf(END);
+  if (zhStart === -1 || zhEnd === -1 || zhEnd < zhStart) {
+    console.error(
+      `${path.relative(root, zhPagePath)}: missing EXAMPLES_GALLERY markers — add the START/END comments around the generated table.`,
+    );
+    process.exit(1);
+  }
+  zhUpdated = zhExisting.slice(0, zhStart) + gallery + zhExisting.slice(zhEnd + END.length);
+}
+
 const check = process.argv.includes('--check');
 if (check) {
-  if (updated !== existing) {
+  const stale = [];
+  if (updated !== existing) stale.push('docs/reference/examples.md');
+  if (zhUpdated !== null && zhUpdated !== fs.readFileSync(zhPagePath, 'utf8'))
+    stale.push(path.relative(root, zhPagePath));
+  if (stale.length) {
     console.error(
-      'docs/reference/examples.md: gallery is stale — run `pnpm components:examples-gallery` (node scripts/generate-examples-gallery.mjs) and commit.',
+      `examples gallery is stale for: ${stale.join(', ')} — run \`node scripts/generate-examples-gallery.mjs\` and commit.`,
     );
     process.exit(1);
   }
   console.log(`examples gallery is up to date (${examples.length} examples)`);
 } else {
   fs.writeFileSync(pagePath, updated);
+  if (zhUpdated !== null) fs.writeFileSync(zhPagePath, zhUpdated);
   console.log(`examples gallery regenerated (${examples.length} examples)`);
 }
