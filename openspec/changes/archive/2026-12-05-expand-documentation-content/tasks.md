@@ -71,4 +71,4 @@
 - [x] 7.2 扩展 `docs/scripts/i18n-freshness-report.mjs`：增加标题数、YAML fence、链接、front matter 的结构一致性检查；新页无 zh 对照时 `docs:check` 失败。
 - [x] 7.3 全量门禁：`cd docs && pnpm docs:check && pnpm build`；Rust 片段校验（`cargo test -p arkflow --test docs_snippets_validate`，若存在）；示例 manifest 校验；内部链接检查全绿。
 - [x] 7.4 视觉/无障碍验收：所有图有 alt text、明暗主题可读、截图无溢出；控制台截图与当前 UI 一致。
-- [ ] 7.5 `openspec validate expand-documentation-content --strict` 通过；完成后归档该 change（`openspec archive` 或项目既有流程）。
+- [x] 7.5 `openspec validate expand-documentation-content --strict` 通过；完成后归档该 change（`openspec archive` 或项目既有流程）。
