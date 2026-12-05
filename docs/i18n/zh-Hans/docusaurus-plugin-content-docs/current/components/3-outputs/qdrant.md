@@ -24,8 +24,8 @@ description: ArkFlow Qdrant 输出组件。
 
 ## 语义
 
-- 共享同一次确认(ack)的所有消息会合并为一次刷写:先对全部行做前置校验(任何一条消息的数据错误都会让整批失败,且**不发出任何 HTTP 请求**),再通过 `PUT /collections/{collection}/points?wait=true` 写入——每至多 1,000 个点为一个有界请求。不超过 1,000 点的批次合并为单次请求;Qdrant 按分片应用请求,单次请求在跨分片时仍可能部分生效(如分片间失败不一致)——通过点 id(确定性派生或来自 `id_field`)与幂等 upsert,重放即可收敛。
-- 任一分片失败都会立即中止——不再尝试后续分片。若失败发生在第 1 个分片之后(仅可能出现在超过 1,000 点时),错误会标明已提交的前缀(`partial batch written (N of M points in chunks 1..=k of t already committed; safe to replay idempotently)`),并保持原有的错误分类。若传输错误发生在请求已发出之后(如服务端已接收后超时),结局未知——该请求可能已生效,请把刷写当作 at-least-once 处理并重放。
+- 共享同一次确认(ack)的所有消息会合并为一次刷写:先对全部行做本地前置校验(任何一条消息的本地校验错误都会让整批失败,且**不发出任何 HTTP 请求**;只有 Qdrant 能发现的错误——如向量维度不匹配——需要发出请求并以 4xx 返回),再通过 `PUT /collections/{collection}/points?wait=true` 写入——每至多 1,000 个点为一个有界请求块。不超过 1,000 点的批次合并为单次请求;Qdrant 按分片应用请求,单次请求在跨分片时仍可能部分生效(如分片间失败不一致)——通过点 id(确定性派生或来自 `id_field`)与幂等 upsert,重放即可收敛。在此确定性 ID 行为**之前**未配置 `id_field` 写入的行保留其随机 id:升级后重放这类行会在内容派生 id 下插入新点,而不是覆盖旧点。
+- 任一请求块失败都会立即中止——不再尝试后续请求块。若失败发生在第 1 个请求块之后(仅可能出现在超过 1,000 点时)且错误由本组件返回,错误会标明已提交的前缀(`partial batch written (N of M points in chunks 1..=k of t already committed; safe to replay idempotently)`),并保持原有的错误分类;内核 sink 写超时可能取消刷写并返回不含该计数的通用错误。若传输错误发生在请求已发出之后(如服务端已接收后超时),结局未知——该请求可能已生效,请把刷写当作 at-least-once 处理并重放。
 - upsert 按点 id 幂等:配置了 `id_field` 时,重投递会覆盖同一个点(对至少一次投递友好)。未配置时,点 id 是从行内容(向量字节加 payload JSON,`-0.0` 归零,键序无关)派生的确定性 UUID,重试、重启与重放都会复用同一 id,不再插入重复点。向量与 payload **完全相同**的两行会映射到同一个 id——若需要保留这样的独立行,请显式配置 `id_field`。
 - 向量维度必须与集合一致;不匹配时 Qdrant 返回 4xx,该批次失败(配置了 `error_output` 时路由到该输出——见[死信队列](/zh-Hans/docs/build/dead-letter-queues))。
 - 发往回环(loopback)端点(本地 Qdrant 实例)的请求始终绕过系统代理。

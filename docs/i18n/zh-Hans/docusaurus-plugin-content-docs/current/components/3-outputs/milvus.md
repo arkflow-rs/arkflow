@@ -43,7 +43,7 @@ curl -s http://localhost:19530/v2/vectordb/collections/create -d '{
 ```
 
 :::note
-Milvus 会以 HTTP 200 加响应体中非零 `code` 的形式报告失败——本输出将其视为错误,并把 `code` 与 `message` 暴露出来。共享同一次确认(ack)的所有消息会合并为一次刷写并做前置校验:任何一条消息的数据错误都会让整批失败,且不发出任何 HTTP 请求;跨消息重复的主键只保留末行(Milvus 拒绝单请求内的重复主键)。任一分片失败都会立即中止;超过 1,000 行时,错误会标明已提交的前缀(`partial batch written (N of M rows in chunks 1..=k of t already committed; safe to replay idempotently via the id_field primary-key upsert)`)。Milvus 按分片应用 upsert,单次请求在跨分片时仍可能部分生效;传输错误发生在请求已发出之后时结局未知——请把刷写当作 at-least-once 处理并按主键重放。发往环回端点的请求始终绕过系统代理。
+Milvus 会以 HTTP 200 加响应体中非零 `code` 的形式报告失败——本输出将其视为错误,并把 `code` 与 `message` 暴露出来。共享同一次确认(ack)的所有消息会合并为一次刷写并做前置校验:任何一条消息的本地校验错误都会让整批失败,且不发出任何 HTTP 请求;跨消息重复的主键只保留末行(Milvus 拒绝单请求内的重复主键)。服务端 schema 错误(如向量维度不匹配)可能在先前请求已成功后拒绝后续请求。任一分块失败都会立即中止;超过 1,000 行时,错误会标明已提交的前缀(`partial batch written (N of M rows in chunks 1..=k of t already committed; safe to replay idempotently via the id_field primary-key upsert)`)。Milvus 按分片应用 upsert,单次请求在跨分片时仍可能部分生效;传输错误发生在请求已发出之后时结局未知——请把刷写当作 at-least-once 处理并按主键重放。发往环回端点的请求始终绕过系统代理。
 :::
 
 ## 示例

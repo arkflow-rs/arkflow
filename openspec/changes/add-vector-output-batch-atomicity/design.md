@@ -60,7 +60,7 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 
 - **流程（两者对称）**：
   1. 若 `msgs` 为空或全为 0 行，直接返回 `Ok(())`（零 HTTP 请求）。
-  2. 先对所有非空 `msg` 完成向量/ID/payload 提取并组装所有行对象（`Vec<Value>`）。任何一条消息失败（列缺失、null/空/非有限向量、null/负/非法 ID、payload 序列化失败）立即返回 `Error::Process`，**不发起任何 HTTP 请求**。`milvus` 在合并后还需按必填 `id_field` 执行末行胜出去重（保留各保留行相对顺序）：Milvus 拒绝单个 upsert 请求中的重复主键（旧版服务器可能保留旧行），去重后的最终结果与既有逐消息 upsert 的 last-write-wins 一致，语义与 Decision 1 的 pgvector 去重相同。
+  2. 先对所有非空 `msg` 完成向量/ID/payload 提取并组装所有行对象（`Vec<Value>`）。任何一条消息失败（列缺失、null/空/非有限向量、payload 序列化失败、ID null/类型非法）立即返回 `Error::Process`，**不发起任何 HTTP 请求**。ID 数值校验按输出各自既有口径：`qdrant` 与 `pgvector` 额外拒绝负数 ID；`milvus` 接受并原样发送负数整数 ID（沿用 Milvus 主键语义）。`milvus` 在合并后还需按必填 `id_field` 执行末行胜出去重（保留各保留行相对顺序）：Milvus 拒绝单个 upsert 请求中的重复主键（旧版服务器可能保留旧行），去重后的最终结果与既有逐消息 upsert 的 last-write-wins 一致，语义与 Decision 1 的 pgvector 去重相同。
   3. 将全部行合并后按 1,000 行（`QDRANT_POINTS_PER_REQUEST` / `MILVUS_ROWS_PER_REQUEST`）切片，顺序调用既有 `self.upsert(chunk).await`（保留既有 `retry_count` 有界退避重试与 4xx 快败语义）。
   4. 任一切片失败时**立即返回错误**，不再尝试后续切片（终结默认 `write_batch` 的 continue-on-error）。
   5. **部分批可见标注**：
@@ -87,5 +87,5 @@ ArkFlow 统一执行内核在一个 ack 范围结算时向 sink 调用一次 `Ou
 ## Migration Plan
 
 - 零破坏性变更：所有既有 YAML 配置原样可用。
-- Qdrant 未配置 `id_field` 的存量用户升级后：历史已写入的随机 UUID 点保持不动，新写入与后续重放自动转为内容确定性 UUID 幂等写入，不再新增重放重复点。
+- Qdrant 未配置 `id_field` 的存量用户升级后：历史已写入的随机 UUID 点保持不动，新写入与后续重放自动转为内容确定性 UUID 幂等写入，不再新增重放重复点。注意过渡边界：对升级**前**以随机 UUID 写入的源行，升级后重放会在新的内容派生 UUID 下生成第二个点而非覆盖旧点；若业务要求无重复迁移，需要对历史点做一次性对账清理。
 - 若需回滚：直接回退对应 PR 即可，不涉及控制面存储表结构或 WAL 格式变更。
