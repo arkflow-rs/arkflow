@@ -45,7 +45,7 @@ output:
   type: sql
   output_type:
     type: postgres
-    uri: "postgres://warehouse:${secret:WAREHOUSE_PASSWORD}@db:5432/analytics"
+    uri: "postgres://warehouse:${secret:WAREHOUSE_PASSWORD:-}@db:5432/analytics"
   table_name: users_current
   upsert: true
   upsert_keys: ["id"]

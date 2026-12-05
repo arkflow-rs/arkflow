@@ -9,7 +9,7 @@ health_check:
   enabled: false
   hub_urls: ["http://hub-a:8080"]
   node_id: "edge-node-a"
-  node_token: "${env:ARKFLOW_NODE_TOKEN}"
+  node_token: "${env:ARKFLOW_NODE_TOKEN:-}"
 streams:
   - id: edge-events
     input:

@@ -61,7 +61,7 @@ ai:
   enabled: true
   api_base: https://api.openai.com/v1
   model: gpt-4o-mini
-  api_key: "${secret:OPENAI_API_KEY}"
+  api_key: "${secret:OPENAI_API_KEY:-}"
   timeout_ms: 45000
   max_tool_rounds: 6
 ```

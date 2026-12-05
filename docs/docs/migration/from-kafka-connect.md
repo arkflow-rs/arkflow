@@ -79,7 +79,7 @@ output:
   type: sql
   output_type:
     type: postgres
-    uri: "postgres://user:${secret:PG_PASSWORD}@db:5432/app"
+    uri: "postgres://user:${secret:PG_PASSWORD:-}@db:5432/app"
   table_name: users
   upsert: true
   upsert_keys: ["id"]

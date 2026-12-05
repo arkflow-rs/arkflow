@@ -46,8 +46,8 @@ output:
     protocol: sasl_ssl
     sasl:
       mechanism: scram-sha-512
-      username: "${secret:KAFKA_USER}"
-      password: "${secret:KAFKA_PASSWORD}"
+      username: "${secret:KAFKA_USER:-}"
+      password: "${secret:KAFKA_PASSWORD:-}"
     tls:
       ca: /etc/arkflow/certs/ca.crt
 ```
