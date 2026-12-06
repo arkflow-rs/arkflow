@@ -155,6 +155,10 @@ const config: Config = {
   themeConfig: {
     // Replace with your project's social card
     image: 'img/arkflow.svg',
+    docs: {
+      // Desktop sidebar can be collapsed to a rail and reopened (direction D).
+      sidebar: {hideable: true},
+    },
     navbar: {
       title: 'ArkFlow',
       hideOnScroll: true,

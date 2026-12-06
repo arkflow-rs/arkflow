@@ -2353,5 +2353,36 @@ article .markdown h1 {
 }
 
 .theme-doc-sidebar-container {
-  width: 272px !important;
+  position: relative;
+}
+
+/* Stock hideable-sidebar collapse control, restyled as the prototype's
+ * small square in the sidebar header. */
+button[class*='collapseSidebarButton'] {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  color: var(--afh-faint);
+  box-shadow: none;
+}
+
+button[class*='collapseSidebarButton']:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+button[class*='collapseSidebarButton'] span {
+  display: none;
+}
+
+button[class*='collapseSidebarButton'] svg {
+  width: 12px;
+  height: 12px;
 }

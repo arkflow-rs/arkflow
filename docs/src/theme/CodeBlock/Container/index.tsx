@@ -61,8 +61,11 @@ function CodeFoot({language}: {language: string}): ReactNode {
     }
 
     const code = block.querySelector('pre code');
-    const text = code?.textContent?.replace(/\n$/, '') ?? '';
-    const lineCount = text === '' ? 0 : text.split('\n').length;
+    // Prism renders one span.token-line per source line with no newline text
+    // nodes between them, so count elements rather than splitting textContent.
+    const lineCount = code
+      ? code.querySelectorAll(':scope > .token-line').length
+      : 0;
     linesEl.textContent =
       lineCount === 1
         ? translate({
