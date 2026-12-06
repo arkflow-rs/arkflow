@@ -1556,7 +1556,10 @@ body:has(.af-home-page) div[class*='announcementBar'] {
 }
 
 /* ---- Breadcrumbs ---- */
-.theme-doc-breadcrumbs {
+/* nav. prefix outranks the theme's CSS-module rule (.breadcrumbsContainer,
+ * margin-bottom: .8rem), which is bundled after this file and silently
+ * overrides a bare class selector. */
+nav.theme-doc-breadcrumbs {
   margin-bottom: 18px;
 }
 
@@ -1572,10 +1575,18 @@ body:has(.af-home-page) div[class*='announcementBar'] {
   font-weight: 500;
 }
 
+/* Infima draws its chevron as a background image inside a fixed-size box on
+ * this same ::after element, so overriding only `content` leaves both glyphs
+ * visible. Clear the artwork, the box and the dark-mode filter.
+ * https://github.com/facebookincubator/infima/blob/main/packages/core/styles/components/breadcrumb.pcss */
 .breadcrumbs__item:not(:last-child)::after {
   content: '/';
   color: var(--afh-border-strong);
   opacity: 1;
+  width: auto;
+  height: auto;
+  background: none;
+  filter: none;
 }
 
 /* ---- Article ---- */
