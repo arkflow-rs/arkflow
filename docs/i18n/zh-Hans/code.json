@@ -745,7 +745,7 @@
     "description": "Exactly-once item title"
   },
   "home.capabilities.reliability.eosBody": {
-    "message": "SQL {upsert}、Kafka L2/L3 事务，或带水位去重的 Iceberg 原子追加。Iceberg 只写已有表，不自动建表。",
+    "message": "SQL {upsert}、Kafka L3 事务化位点，或带水位去重的 Iceberg 原子追加。Iceberg 只写已有表，不自动建表。",
     "description": "Exactly-once item body"
   },
   "home.capabilities.reliability.dlq": {
@@ -861,7 +861,7 @@
     "description": "Note 2 title"
   },
   "home.code.notes.2Body": {
-    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：SQL UPSERT、Kafka L2/L3 事务，或带水位去重的 Iceberg 原子追加。",
+    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：SQL UPSERT、Kafka L3 事务化位点，或带水位去重的 Iceberg 原子追加。",
     "description": "Note 2 body"
   },
   "home.code.notes.3Title": {

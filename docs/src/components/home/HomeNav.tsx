@@ -78,15 +78,23 @@ export function HomeNav(): ReactNode {
 
   const closeMenu = () => setOpen(false);
 
-  // Cross-locale link for this page. The default locale is served at
-  // baseUrl, every other locale under baseUrl/<locale>/.
+  // Cross-locale link for this page. Docusaurus scopes siteConfig.baseUrl to
+  // the current locale ('/' for the default locale, '/zh-Hans/' on the
+  // translated build), so strip the current locale segment before appending
+  // the target one.
   const otherLocale =
     i18n.locales.find((locale) => locale !== i18n.currentLocale) ??
     i18n.defaultLocale;
+  const currentSegment =
+    i18n.currentLocale === i18n.defaultLocale ? '' : `${i18n.currentLocale}/`;
+  const rootBase =
+    currentSegment && siteConfig.baseUrl.endsWith(currentSegment)
+      ? siteConfig.baseUrl.slice(0, -currentSegment.length)
+      : siteConfig.baseUrl;
   const localeHref =
     otherLocale === i18n.defaultLocale
-      ? siteConfig.baseUrl
-      : `${siteConfig.baseUrl}${otherLocale}/`;
+      ? rootBase
+      : `${rootBase}${otherLocale}/`;
   const localeLabel = otherLocale === 'zh-Hans' ? '中文' : 'English';
 
   const links = (

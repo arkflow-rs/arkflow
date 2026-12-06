@@ -406,7 +406,7 @@ function Capabilities(): ReactNode {
                     values={{upsert: <code>UPSERT</code>}}
                     description="Exactly-once item body">
                     {
-                      'SQL {upsert}, Kafka L2/L3 transactions, or Iceberg atomic append with watermark dedup. Iceberg writes existing tables; it does not create them.'
+                      'SQL {upsert}, Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup. Iceberg writes existing tables; it does not create them.'
                     }
                   </Translate>
                 </p>
@@ -780,7 +780,7 @@ function CodeSection(): ReactNode {
                     values={{enabled: <code>durability.enabled: true</code>}}
                     description="Note 2 body">
                     {
-                      'WAL requires {enabled}; without it the default is at-least-once. Exactly-once is opt-in too: SQL UPSERT, Kafka L2/L3 transactions, or Iceberg atomic append with watermark dedup.'
+                      'WAL requires {enabled}; without it the default is at-least-once. Exactly-once is opt-in too: SQL UPSERT, Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup.'
                     }
                   </Translate>
                 </p>
