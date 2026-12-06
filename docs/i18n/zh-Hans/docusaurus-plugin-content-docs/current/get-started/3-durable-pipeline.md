@@ -12,7 +12,7 @@ description: 体验 WAL 支撑的持久化接入——在崩溃中不丢失任�
 
 ## 你将构建什么
 
-```
+```text title="pipeline"
 ┌────────┐   persist    ┌─────┐   process   ┌────────┐  ack   ┌────────┐
 │ Input  │─────────────▶│ WAL │────────────▶│ Output │───────▶│ Replay │
 └────────┘   first      └─────┘             └────────┘  only  └────────┘
@@ -25,7 +25,7 @@ description: 体验 WAL 支撑的持久化接入——在崩溃中不丢失任�
 
 创建 `durable.yaml`:
 
-```yaml validate=fragment wrap=engine
+```yaml title="durable.yaml" validate=fragment wrap=engine
 logging:
   level: info
 
@@ -56,7 +56,7 @@ streams:
 
 ## 2. 校验,然后运行
 
-```bash
+```bash title="terminal"
 ./target/release/arkflow --config durable.yaml --validate
 ./target/release/arkflow --config durable.yaml
 ```
@@ -69,13 +69,13 @@ streams:
 
 在另一个终端里找到进程,毫不留情地杀掉:
 
-```bash
+```bash title="terminal"
 pkill -9 arkflow
 ```
 
 重新启动引擎:
 
-```bash
+```bash title="terminal"
 ./target/release/arkflow --config durable.yaml
 ```
 

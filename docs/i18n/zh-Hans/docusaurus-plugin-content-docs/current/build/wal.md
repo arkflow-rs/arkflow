@@ -12,7 +12,7 @@ ArkFlow 的 WAL(预写日志,Write-Ahead Log)在输入边界持久化消息,使�
 
 最小的持久化配置使用默认(均衡)策略、单个 PUT 工作者且不压缩:
 
-```yaml validate=full
+```yaml title="wal.yaml" validate=full
 streams:
   - id: durable-orders
     input:
@@ -62,7 +62,7 @@ streams:
 | `balanced`(默认) | 1000 | 1 MB | 1 s | 通用流 |
 | `low_latency` | 100 | 100 KB | 100 ms | 实时、最小数据丢失 |
 
-```yaml validate=fragment wrap=durability
+```yaml title="durability.yaml" validate=fragment wrap=durability
 durability:
   backend:
     type: object_store
@@ -118,7 +118,7 @@ replay_window ≈ min(
 
 `parallel_put` 块为并发 S3 上传工作者预留配置空间。每个工作者将拥有一个独立的有界通道(16 个段),提供每工作者的背压(backpressure)而无全局争用。
 
-```yaml validate=fragment wrap=durability
+```yaml title="durability.yaml" validate=fragment wrap=durability
 durability:
   backend:
     type: object_store

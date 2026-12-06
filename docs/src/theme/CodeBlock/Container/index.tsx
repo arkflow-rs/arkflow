@@ -13,7 +13,6 @@
  */
 
 import React, {
-  isValidElement,
   useEffect,
   useRef,
   type ComponentPropsWithoutRef,
@@ -36,16 +35,6 @@ function languageFromClassName(className?: string): string | undefined {
     ?.split(' ')
     .find((cls) => cls.startsWith('language-'))
     ?.slice('language-'.length);
-}
-
-function hasTitleChild(children: ReactNode): boolean {
-  return React.Children.toArray(children).some((child) => {
-    if (!isValidElement(child)) {
-      return false;
-    }
-    const className: unknown = (child.props as {className?: unknown}).className;
-    return typeof className === 'string' && className.startsWith('codeBlockTitle');
-  });
 }
 
 function CodeFoot({language}: {language: string}): ReactNode {
@@ -139,11 +128,10 @@ function CodeFoot({language}: {language: string}): ReactNode {
 
 export default function CodeBlockContainerWrapper(props: Props): ReactNode {
   const language = languageFromClassName(props.className);
-  const titled = hasTitleChild(props.children);
 
   return (
     <Container {...props} {...(language ? {'data-language': language} : {})}>
-      {language && !titled ? (
+      {language ? (
         <span className="af-code-lang" aria-hidden="true">
           {language}
         </span>

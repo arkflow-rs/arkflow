@@ -17,7 +17,7 @@ stdout).
 
 ## What you will build
 
-```
+```text title="pipeline"
 ┌────────┐   persist    ┌─────┐   process   ┌────────┐  ack   ┌────────┐
 │ Input  │─────────────▶│ WAL │────────────▶│ Output │───────▶│ Replay │
 └────────┘   first      └─────┘             └────────┘  only  └────────┘
@@ -33,7 +33,7 @@ replayed from the WAL on restart — that is *at-least-once* delivery.
 
 Create `durable.yaml`:
 
-```yaml validate=fragment wrap=engine
+```yaml title="durable.yaml" validate=fragment wrap=engine
 logging:
   level: info
 
@@ -67,7 +67,7 @@ immediately).
 
 ## 2. Validate, then run
 
-```bash
+```bash title="terminal"
 ./target/release/arkflow --config durable.yaml --validate
 ./target/release/arkflow --config durable.yaml
 ```
@@ -81,13 +81,13 @@ directory appear. A variant of this configuration ships as
 
 In another terminal, find the process and kill it without mercy:
 
-```bash
+```bash title="terminal"
 pkill -9 arkflow
 ```
 
 Restart the engine:
 
-```bash
+```bash title="terminal"
 ./target/release/arkflow --config durable.yaml
 ```
 

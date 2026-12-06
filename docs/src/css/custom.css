@@ -433,7 +433,7 @@ code {
 .markdown table td:first-child,
 .markdown table th:first-child {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.88em;
+  font-size: max(12px, 0.88em);
 }
 
 .markdown table tr:nth-child(2n) {
@@ -2348,19 +2348,25 @@ article .markdown h1 {
   display: none;
 }
 
-:root {
+.theme-doc-sidebar-container {
+  /* Element-level var beats the theme module's :root value regardless of
+   * stylesheet order. */
   --doc-sidebar-width: 272px;
+  position: relative;
 }
 
-.theme-doc-sidebar-container {
-  position: relative;
+/* hideOnScroll removes the stock sidebar top padding, which put the logo and
+ * the collapse control underneath the fixed navbar. Restore it so the
+ * sidebar header starts below the 60px bar. */
+.theme-doc-sidebar-container [class*='sidebarWithHideableNavbar'] {
+  padding-top: var(--ifm-navbar-height);
 }
 
 /* Stock hideable-sidebar collapse control, restyled as the prototype's
  * small square in the sidebar header. */
 button[class*='collapseSidebarButton'] {
   position: absolute;
-  top: 12px;
+  top: calc(var(--ifm-navbar-height) + 12px);
   right: 12px;
   width: 26px;
   min-width: 26px;

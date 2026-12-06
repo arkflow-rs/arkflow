@@ -2536,17 +2536,12 @@
     align-items: flex-start;
   }
 
-  /* Phones: one scrollable line beats five wrapped lines with mid-token
-   * breaks. The whole command is still copied intact. */
+  /* Phones: wrap the install command so no part is clipped; the copied
+   * payload is still the one-line command. */
   .afHome .cliCmd {
-    white-space: pre;
-    overflow-x: auto;
-    overflow-wrap: normal;
-    scrollbar-width: none;
-  }
-
-  .cliCmd::-webkit-scrollbar {
-    display: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
   }
 
   .trustInner {
