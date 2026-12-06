@@ -31,6 +31,30 @@ pub(crate) struct FailureChannel {
     receiver: flume::Receiver<Error>,
 }
 
+/// Process-wide data-plane liveness backing the local `/metrics` export:
+/// the count of live `NetworkManager`s. Incremented at construction,
+/// decremented at `shutdown()` — a node whose data plane never bound
+/// (colocated-only fallback) exports no rejection series, and one manager
+/// shutting down never hides another's still-active counter. The
+/// per-manager `rejected_connections()` stays the exact source for Hub
+/// reports; this static only lets the local renderer reach the cumulative
+/// value without a handle to the private manager.
+pub(crate) static PROCESS_ACTIVE_MANAGERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static PROCESS_REJECTED_CONNECTIONS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Whether this process currently runs a data-plane `NetworkManager`.
+pub fn data_plane_active() -> bool {
+    PROCESS_ACTIVE_MANAGERS.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// Process-wide cumulative data-plane connection rejections for the local
+/// `/metrics` export.
+pub fn process_rejected_connections() -> u64 {
+    PROCESS_REJECTED_CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Bounded resource and authentication policy for one node's data plane.
 #[derive(Clone)]
 pub struct NetworkManagerConfig {
@@ -581,6 +605,10 @@ pub struct NetworkManager {
     #[cfg(test)]
     pre_registration_wait_notify: Arc<tokio::sync::Notify>,
     pub(crate) shutdown: tokio_util::sync::CancellationToken,
+    /// Whether this instance currently holds one slot in
+    /// `PROCESS_ACTIVE_MANAGERS`; the swap in `shutdown()` releases it
+    /// exactly once however many times shutdown is called.
+    process_registered: std::sync::atomic::AtomicBool,
 }
 
 /// One session's receipt route: the queue RemoteAcks send into, plus the
@@ -737,6 +765,7 @@ impl NetworkManager {
             (config.max_connections / 2).max(1)
         };
         let pre_registration_permits = Arc::new(tokio::sync::Semaphore::new(pre_registration_cap));
+        PROCESS_ACTIVE_MANAGERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Arc::new(Self {
             inbound: std::sync::RwLock::new(BTreeMap::new()),
             outbound: std::sync::RwLock::new(BTreeMap::new()),
@@ -761,6 +790,7 @@ impl NetworkManager {
             pre_registration_wait_notify: Arc::new(tokio::sync::Notify::new()),
             config,
             shutdown: tokio_util::sync::CancellationToken::new(),
+            process_registered: std::sync::atomic::AtomicBool::new(true),
         }))
     }
 
@@ -840,6 +870,14 @@ impl NetworkManager {
 
     pub fn shutdown(&self) {
         self.shutdown.cancel();
+        // Release this instance's process-liveness slot exactly once,
+        // however many times shutdown is called.
+        if self
+            .process_registered
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            PROCESS_ACTIVE_MANAGERS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Registers the local input channel that remote peer quad writes into
@@ -1233,6 +1271,7 @@ impl NetworkManager {
             .rejected_connections
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
+        PROCESS_REJECTED_CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if count == 1 || count.is_multiple_of(100) {
             tracing::warn!(
                 total_rejections = count,
@@ -1240,6 +1279,14 @@ impl NetworkManager {
                 "data-plane connection rejected by a bounded-resource limit"
             );
         }
+    }
+
+    /// Configured inbound-connection capacity of this node's data plane.
+    /// The Agent reports it to the Hub at registration and re-checks it
+    /// before building a split-placement graph, so an oversized placement
+    /// fails at planning time instead of storming the receiver.
+    pub fn max_connections(&self) -> usize {
+        self.config.max_connections
     }
 
     /// Cumulative bounded-resource rejection count (tests and future

@@ -194,7 +194,17 @@ pub async fn run(
             client = build_agent_client_with_tls(&active_config)?;
             failover_counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        match register(&client, &active_config, data_address.clone()).await {
+        match register(
+            &client,
+            &active_config,
+            data_address.clone(),
+            job_runtime
+                .data_plane
+                .as_ref()
+                .map(|manager| manager.max_connections()),
+        )
+        .await
+        {
             Ok(mut session) => {
                 let mut enrolled_token: Option<String> = None;
                 if let Some(issued_credential) = session.node_credential.take() {
@@ -531,6 +541,7 @@ pub(super) async fn register(
     client: &Client,
     config: &NodeAgentConfig,
     data_address: Option<String>,
+    data_plane_max_connections: Option<usize>,
 ) -> Result<RegisterResponse, RegisterFailure> {
     let response = client
         .post(format!(
@@ -546,6 +557,9 @@ pub(super) async fn register(
             capabilities: agent_capabilities(data_address.is_some()),
             boot_id: Some(config.boot_id.clone()),
             data_address,
+            // Reported only alongside a bound data plane; older Hubs ignore
+            // the unknown field and colocated-only nodes leave it None.
+            data_plane_max_connections,
         })
         .send()
         .await

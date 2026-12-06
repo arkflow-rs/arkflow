@@ -59,6 +59,9 @@ const ALLOWED_NODE_METRICS: &[&str] = &[
     "jobs_running",
     "jobs_ephemeral_state",
     "jobs_recovery_required",
+    // Cumulative data-plane connection rejections from the node's shuffle
+    // listener (colocated-only nodes never report it).
+    "data_plane_rejected_connections",
     // Host resource gauges sampled by the Agent (see agent.rs
     // ResourceSampler): ephemeral registry state, exported as-is.
     "node_cpu_usage_percent",
@@ -1026,6 +1029,7 @@ impl Hub {
                 .data_address
                 .clone()
                 .filter(|address| !address.trim().is_empty()),
+            data_plane_max_connections: request.data_plane_max_connections,
             labels,
         };
         let mut nodes = self.nodes.write().await;

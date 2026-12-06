@@ -368,6 +368,65 @@ impl Hub {
         allocations
     }
 
+    /// Stateless recompute of inbound cross-node quad demand from every
+    /// other desired-running split Job: how many remote shuffle connections
+    /// each node already accepts for them, under their current placement
+    /// view (dispatch-order memory, else successful-start nodes). The split
+    /// admission gate adds a new placement's demand on top before comparing
+    /// against the node's reported `max_connections`. Storage failures
+    /// propagate: admission is fail-closed, so an unavailable demand
+    /// snapshot must not read as an empty fleet.
+    async fn existing_split_inbound_quads(
+        &self,
+        exclude_job: &str,
+    ) -> Result<BTreeMap<String, usize>, HubError> {
+        let jobs = self.jobs().await?;
+        let mut inbound = BTreeMap::new();
+        for job in jobs {
+            if job.job_id == exclude_job || job.desired_state != "running" {
+                continue;
+            }
+            let Some(plan) = self.cached_plan(&job.spec_json) else {
+                continue;
+            };
+            if plan.spec.placement != arkflow_core::job::PlacementStrategy::Split {
+                continue;
+            }
+            let order = {
+                let remembered = self
+                    .placement_order
+                    .read()
+                    .await
+                    .get(&job.job_id)
+                    .cloned()
+                    .unwrap_or_default();
+                if remembered.is_empty() {
+                    self.successful_start_nodes(&job.job_id, job.generation)
+                        .await
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                } else {
+                    remembered
+                }
+            };
+            if order.is_empty() {
+                continue;
+            }
+            let Ok(assignments) = plan.assignments_for_nodes(&order, job.generation) else {
+                continue;
+            };
+            let mut task_nodes = BTreeMap::new();
+            for assignment in &assignments {
+                task_nodes.insert(assignment.task_id.clone(), assignment.node_id.clone());
+            }
+            for (node_id, demand) in arkflow_core::job::count_remote_edge_quads(&plan, &task_nodes)
+            {
+                *inbound.entry(node_id).or_insert(0) += demand.inbound_quads;
+            }
+        }
+        Ok(inbound)
+    }
+
     /// Feasibility gate for declared Jobs: (allocated + this Job's share)
     /// must fit the node's declared capacity (CPU millicores within
     /// cores x 1000; memory within 90% of total, keeping a system
@@ -1003,6 +1062,32 @@ impl Hub {
             let mut task_nodes = BTreeMap::new();
             for assignment in &assignments {
                 task_nodes.insert(assignment.task_id.clone(), assignment.node_id.clone());
+            }
+            // Split admission: a node's inbound cross-node connections
+            // (this Job's demand plus every other running split Job's) must
+            // stay within its reported data-plane cap, or the placement
+            // fails closed here — never as a runtime connection storm.
+            if operation == AgentOperation::JobStart {
+                let demand = arkflow_core::job::count_remote_edge_quads(&plan, &task_nodes);
+                let existing_inbound = self.existing_split_inbound_quads(&job.job_id).await?;
+                let nodes = self.nodes.read().await;
+                for (node_id, node_demand) in &demand {
+                    let limit = nodes
+                        .get(node_id)
+                        .and_then(|record| record.resource.data_plane_max_connections)
+                        .unwrap_or(
+                            arkflow_core::executor::remote::NetworkManagerConfig::default()
+                                .max_connections,
+                        );
+                    let existing = existing_inbound.get(node_id).copied().unwrap_or(0);
+                    let needed = existing.saturating_add(node_demand.inbound_quads);
+                    if needed > limit {
+                        return Err(HubError::Invalid(format!(
+                            "split placement exceeds data-plane max_connections on node '{node_id}': requires {needed} inbound connections ({} for job '{}' + {existing} existing), limit is {limit}; reduce parallelism, add nodes, or raise ARKFLOW_DATA_PLANE_MAX_CONNECTIONS",
+                            node_demand.inbound_quads, job.job_id
+                        )));
+                    }
+                }
             }
             if operation == AgentOperation::JobStart {
                 let mut cross_edges: std::collections::BTreeSet<(String, String)> =

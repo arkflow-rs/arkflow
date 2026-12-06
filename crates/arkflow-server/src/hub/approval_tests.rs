@@ -28,6 +28,7 @@ async fn hub_with_node(label: &str, config: HubConfig) -> Hub {
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -317,6 +318,7 @@ async fn pending_requests_survive_a_hub_restart_and_policy_toggle() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -349,6 +351,7 @@ async fn pending_requests_survive_a_hub_restart_and_policy_toggle() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();

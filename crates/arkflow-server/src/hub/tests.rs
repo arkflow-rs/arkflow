@@ -153,6 +153,7 @@ async fn session_tokens_are_random_and_unique() {
                 protocol_version: "v1".into(),
                 capabilities: vec!["stream_lifecycle".into()],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -182,6 +183,7 @@ async fn session_tokens_are_random_and_unique() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -207,6 +209,7 @@ async fn terminal_failure_intent_reenqueues_a_fresh_command_on_retry() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -269,6 +272,7 @@ async fn terminal_failure_intent_reenqueues_a_fresh_command_on_retry() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -305,6 +309,7 @@ async fn restart_restores_persisted_operations_and_skips_satisfied_starts() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -386,6 +391,7 @@ async fn restart_restores_persisted_operations_and_skips_satisfied_starts() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -444,6 +450,7 @@ async fn declared_resources_over_capacity_fail_the_reconcile_loudly() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -548,6 +555,7 @@ async fn declared_resources_within_capacity_dispatch_normally() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -628,6 +636,7 @@ async fn durable_replacement_without_checkpoint_fails_closed_before_dispatch() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -735,6 +744,7 @@ async fn current_generation_recovery_required_failure_overrides_running_observat
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: Some("boot-a".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -855,6 +865,7 @@ async fn a_stopped_job_is_not_recommanded_once_its_stop_succeeds() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -953,6 +964,7 @@ async fn one_jobs_dispatch_failure_does_not_stall_the_scan() {
                 "state_backend".into(),
             ],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1233,6 +1245,7 @@ async fn replaced_placement_supersedes_abandoned_start_and_stops_it() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1306,6 +1319,7 @@ async fn replaced_placement_supersedes_abandoned_start_and_stops_it() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1412,6 +1426,7 @@ async fn secure_hub_fails_closed_for_missing_credentials_without_mutation() {
             capabilities: vec![],
             boot_id: None,
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await;
     assert!(matches!(result, Err(HubError::Unauthorized)));
@@ -1469,6 +1484,7 @@ async fn register_and_report_resources_with_token(
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1548,6 +1564,7 @@ async fn resource_gauges_are_ephemeral_across_a_hub_restart() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1805,6 +1822,7 @@ async fn persisted_intent_survives_hub_restart_before_dispatch() {
         protocol_version: "v1".into(),
         capabilities: vec!["stream_lifecycle".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1922,6 +1940,7 @@ async fn rollout_dispatch_keeps_reference_when_secret_missing() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1970,6 +1989,7 @@ async fn rollout_dispatch_preresolves_secret_references() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2033,6 +2053,7 @@ async fn reconcile_once_pre_resolution_failure_blocks_the_intent() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2114,6 +2135,7 @@ async fn rollout_reconciler_dispatches_only_the_current_batch() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2164,6 +2186,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2240,6 +2263,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2250,6 +2274,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2440,6 +2465,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
                 protocol_version: "v1".into(),
                 capabilities: vec!["configuration".into()],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2535,6 +2561,7 @@ async fn dispatched_attempt_waits_for_fresh_report_after_hub_restart() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2572,6 +2599,7 @@ async fn dispatched_attempt_waits_for_fresh_report_after_hub_restart() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2622,6 +2650,7 @@ async fn registers_reports_and_dispatches_targeted_commands() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await,
         Err(HubError::Unauthorized)
@@ -2634,6 +2663,7 @@ async fn registers_reports_and_dispatches_targeted_commands() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2731,6 +2761,7 @@ async fn expired_lease_is_not_commandable() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2778,6 +2809,7 @@ async fn report_without_job_snapshots_exports_no_data_plane_series() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2822,6 +2854,7 @@ async fn reported_job_metrics_carry_node_and_job_labels() {
                 protocol_version: "v1".into(),
                 capabilities: vec![],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2886,6 +2919,7 @@ async fn expired_lease_stops_data_plane_export() {
                 protocol_version: "v1".into(),
                 capabilities: vec![],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2954,17 +2988,18 @@ async fn unsupported_capability_is_rejected_before_dispatch() {
     let storage = crate::storage::StorageActor::start(store, 8);
     let hub = Hub::with_storage(config(), storage.clone());
     assert!(matches!(
-        hub.register(RegisterRequest {
-            data_address: None,
-            node_id: "incompatible".into(),
-            node_token: "node-secret".into(),
-            protocol_version: "v0".into(),
-            capabilities: vec![],
-            boot_id: None,
-        })
-        .await,
-        Err(HubError::Invalid(message)) if message.contains("protocol")
-    ));
+            hub.register(RegisterRequest {
+                data_address: None,
+                node_id: "incompatible".into(),
+                node_token: "node-secret".into(),
+                protocol_version: "v0".into(),
+                capabilities: vec![],
+                boot_id: None,
+                        data_plane_max_connections: None,
+    })
+            .await,
+            Err(HubError::Invalid(message)) if message.contains("protocol")
+        ));
     let protocol_audit = hub.audit(Some("incompatible")).await.unwrap();
     assert_eq!(
         protocol_audit[0].failure_code.as_deref(),
@@ -2977,6 +3012,7 @@ async fn unsupported_capability_is_rejected_before_dispatch() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -3005,6 +3041,7 @@ async fn ignores_replayed_reports_from_the_same_boot() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3071,6 +3108,7 @@ async fn reconciler_dispatches_persisted_intent_with_generation() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3150,6 +3188,7 @@ async fn reconnect_replaces_session_but_preserves_node_resources() {
             protocol_version: "v1".into(),
             capabilities: vec!["first".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3161,6 +3200,7 @@ async fn reconnect_replaces_session_but_preserves_node_resources() {
             protocol_version: "v1".into(),
             capabilities: vec!["second".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3206,6 +3246,7 @@ async fn command_queues_are_bounded_and_isolated_per_node() {
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -3217,6 +3258,7 @@ async fn command_queues_are_bounded_and_isolated_per_node() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap()
@@ -3431,6 +3473,7 @@ async fn running_job_is_dispatched_to_compatible_agent() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3708,6 +3751,7 @@ async fn running_job_is_dispatched_to_compatible_agent() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: Some("boot-after-process-restart".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3746,6 +3790,7 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3757,6 +3802,7 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3969,6 +4015,7 @@ async fn job_observed_state_reports_failed_when_a_peer_permanently_fails() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3980,6 +4027,7 @@ async fn job_observed_state_reports_failed_when_a_peer_permanently_fails() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4107,6 +4155,7 @@ async fn periodic_job_reconciliation_retries_a_failed_runtime() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4213,6 +4262,7 @@ async fn periodic_job_reconciliation_stops_persisted_divergence_after_recovery()
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4261,6 +4311,7 @@ async fn periodic_job_reconciliation_stops_persisted_divergence_after_recovery()
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4300,6 +4351,7 @@ async fn audited_job_hub(secret_marker: &str) -> (Hub, crate::hub::RegisterRespo
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4601,6 +4653,7 @@ async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -5207,6 +5260,7 @@ async fn atomic_upgrade_fixture(job_id: &str) -> (Hub, AgentAuth) {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -5603,6 +5657,7 @@ async fn orchestration_survives_hub_restart_and_keeps_the_fence() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();

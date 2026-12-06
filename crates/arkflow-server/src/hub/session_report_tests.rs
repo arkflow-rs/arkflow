@@ -68,6 +68,7 @@ async fn registered_hub() -> (Hub, crate::hub::RegisterResponse) {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -114,6 +115,7 @@ async fn new_session_resets_the_report_cursor() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -161,6 +163,7 @@ async fn register_with_boot(hub: &Hub, boot_id: &str) -> RegisterResponse {
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: Some(boot_id.to_owned()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap()
@@ -279,6 +282,7 @@ async fn expired_session_mid_command_still_settles_one_terminal_result() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -346,6 +350,7 @@ async fn expired_session_mid_command_still_settles_one_terminal_result() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -371,6 +376,7 @@ async fn expired_session_mid_command_still_settles_one_terminal_result() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -502,6 +508,7 @@ async fn delayed_report_from_an_old_session_is_ignored() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -808,6 +815,7 @@ fn rank_candidates_is_deterministic_and_prefers_headroom() {
                 streams_failed: 0,
                 maintenance_state: NodeMaintenanceState::Active,
                 data_address: None,
+                data_plane_max_connections: None,
                 labels: BTreeMap::new(),
             },
             session_token: String::new(),
@@ -881,6 +889,7 @@ async fn first_placement_lands_on_the_higher_headroom_node() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -892,6 +901,7 @@ async fn first_placement_lands_on_the_higher_headroom_node() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -957,6 +967,7 @@ async fn gauge_less_fleet_keeps_id_order_placement() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -967,6 +978,7 @@ async fn gauge_less_fleet_keeps_id_order_placement() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1008,6 +1020,7 @@ async fn pressure_streak_counts_consecutive_pressuring_reports() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1068,6 +1081,7 @@ async fn opt_in_pressure_rebalance_relocates_with_fencing() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1078,6 +1092,7 @@ async fn opt_in_pressure_rebalance_relocates_with_fencing() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1170,6 +1185,7 @@ async fn default_off_policy_never_disturbs_a_pressured_placement() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1227,6 +1243,7 @@ async fn single_node_fleet_skips_relocation_under_pressure() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1283,6 +1300,7 @@ async fn stale_gauges_freeze_pressure_out_of_eviction() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1293,6 +1311,7 @@ async fn stale_gauges_freeze_pressure_out_of_eviction() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1381,6 +1400,7 @@ async fn retained_replacement_reproduces_the_dispatch_order() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1392,6 +1412,7 @@ async fn retained_replacement_reproduces_the_dispatch_order() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1517,6 +1538,7 @@ async fn eviction_keeps_the_placement_when_survivors_cannot_host_split() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -1579,6 +1601,7 @@ async fn eviction_keeps_the_placement_when_survivors_cannot_host_split() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1641,6 +1664,7 @@ async fn failed_validation_does_not_corrupt_the_remembered_dispatch_order() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -1705,6 +1729,7 @@ async fn failed_validation_does_not_corrupt_the_remembered_dispatch_order() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1786,6 +1811,7 @@ async fn checkpoint_payload_assignments_match_the_live_mapping() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -1890,6 +1916,7 @@ async fn pinned_placement_rejects_auto_rebalance() {
         protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
         capabilities: vec![],
         boot_id: Some("boot".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1930,6 +1957,7 @@ async fn rebalance_cooldown_blocks_a_move_inside_the_window() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2001,6 +2029,7 @@ async fn partial_node_failure_moves_only_the_failed_tasks() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2057,6 +2086,7 @@ async fn partial_node_failure_moves_only_the_failed_tasks() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: shuffle_capabilities(),
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2161,6 +2191,7 @@ async fn no_replacement_candidate_concentrates_the_failed_slot() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2252,6 +2283,7 @@ async fn lost_fingerprint_memory_supersedes_and_redispatches_once() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2340,6 +2372,7 @@ async fn failed_observation_redispatches_the_nodes_start() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2429,6 +2462,7 @@ async fn declared_cpu_beyond_capacity_fails_explicitly() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2481,6 +2515,7 @@ async fn declared_job_lands_on_effective_headroom() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: vec![],
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2591,6 +2626,7 @@ async fn undeclared_jobs_bypass_the_resource_gate() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2647,6 +2683,7 @@ async fn split_l3_pair_stays_pinned_across_incremental_replacement() {
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: shuffle_capabilities(),
                 boot_id: Some("boot".into()),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2750,6 +2787,7 @@ async fn split_l3_pair_stays_pinned_across_incremental_replacement() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: shuffle_capabilities(),
             boot_id: Some("boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2807,4 +2845,292 @@ async fn split_l3_pair_stays_pinned_across_incremental_replacement() {
         .collect();
     assert_eq!(task_ids, tasks_b);
     assert_eq!(payload["node_data_ports"]["node-e"], "node-e:9100");
+}
+
+// ----- split-placement data-plane connection capacity admission -----
+
+/// Two shuffle-capable nodes; `node_b_cap` is what node-b reports at
+/// registration (`None` = an older Agent, admission assumes 256).
+async fn shuffle_pair_hub(node_b_cap: Option<usize>) -> (Hub, BTreeMap<String, String>) {
+    let hub = Hub::new(config());
+    let mut sessions = BTreeMap::new();
+    for node_id in ["node-a", "node-b"] {
+        let cap = if node_id == "node-b" {
+            node_b_cap
+        } else {
+            None
+        };
+        let session = hub
+            .register(RegisterRequest {
+                data_address: Some(format!("{node_id}:9100")),
+                node_id: node_id.into(),
+                node_token: "node-secret".into(),
+                protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+                capabilities: shuffle_capabilities(),
+                boot_id: Some("boot".into()),
+                data_plane_max_connections: cap,
+            })
+            .await
+            .unwrap();
+        sessions.insert(node_id.to_string(), session.session_token.clone());
+    }
+    let auth_a = AgentAuth {
+        node_id: "node-a".into(),
+        session_token: sessions["node-a"].clone(),
+    };
+    let auth_b = AgentAuth {
+        node_id: "node-b".into(),
+        session_token: sessions["node-b"].clone(),
+    };
+    // Fresh gauges rank node-a first, so the split round-robin maps the
+    // task slots in [node-a, node-b] order deterministically.
+    report_shuffle_node(&hub, &auth_a, 0.1, 10.0, 1).await;
+    report_shuffle_node(&hub, &auth_b, 0.3, 10.0, 1).await;
+    (hub, sessions)
+}
+
+fn split_job_record(job_id: &str, parallelism: u32) -> JobRecord {
+    let mut spec: serde_json::Value = serde_json::from_str(&job_spec_json(job_id)).unwrap();
+    spec["placement"] = serde_json::json!("split");
+    spec["parallelism"] = serde_json::json!(parallelism);
+    JobRecord {
+        job_id: job_id.into(),
+        version: 1,
+        spec_json: spec.to_string(),
+        desired_state: "running".into(),
+        observed_state: "validated".into(),
+        convergence: "pending".into(),
+        generation: 1,
+        node_ids: vec![],
+        checkpoint_id: None,
+        last_error: None,
+        updated_at_ms: 0,
+
+        pause_phase: None,
+        pause_artifact_id: None,
+        pause_prev_checkpoint_id: None,
+        pause_retry_count: 0,
+        paused_at_ms: None,
+        paused_by: None,
+    }
+}
+
+/// Upsert runs the placement reconcile inline, so an over-cap placement
+/// surfaces its admission failure straight out of the upsert (the API 400
+/// path) while the record stays stored as desired-running.
+async fn upsert_split_job(hub: &Hub, job_id: &str, parallelism: u32) -> JobRecord {
+    let record = split_job_record(job_id, parallelism);
+    hub.upsert_job(record.clone()).await.unwrap();
+    record
+}
+
+/// Parallelism-5 source→sink over [node-a, node-b]: every odd mapping
+/// leaves node-b receiving from 3 node-a sources into its 3 sinks —
+/// exactly 9 inbound cross-node quad connections.
+#[tokio::test]
+async fn oversized_split_placement_is_rejected_with_node_numbers_and_limit() {
+    let (hub, sessions) = shuffle_pair_hub(Some(4)).await;
+    let error = hub
+        .upsert_job(split_job_record("wide-orders", 5))
+        .await
+        .expect_err("a placement over node-b's cap must fail closed");
+    let message = error.to_string();
+    assert!(
+        message.contains("node-b") && message.contains("9") && message.contains("limit is 4"),
+        "the rejection must name the node, demand, and limit: {message}"
+    );
+    assert!(
+        message.contains("ARKFLOW_DATA_PLANE_MAX_CONNECTIONS"),
+        "the rejection must carry the tuning guidance: {message}"
+    );
+    assert!(
+        start_operations(&hub, "wide-orders").await.is_empty(),
+        "no job_start may be dispatched past the admission failure"
+    );
+    assert!(hub
+        .commands(AgentAuth {
+            node_id: "node-b".into(),
+            session_token: sessions["node-b"].clone(),
+        })
+        .await
+        .unwrap()
+        .iter()
+        .all(|command| command.operation.as_str() != "job_start"));
+}
+
+/// Raising the same node's reported cap admits the identical placement.
+#[tokio::test]
+async fn raising_the_node_cap_admits_the_same_job() {
+    let (hub, mut sessions) = shuffle_pair_hub(Some(4)).await;
+    let record = split_job_record("wide-orders", 5);
+    assert!(hub.upsert_job(record.clone()).await.is_err());
+    let stored = hub
+        .jobs()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|job| job.job_id == "wide-orders")
+        .expect("the rejected Job stays stored as desired-running");
+    // The operator raises node-b's ARKFLOW_DATA_PLANE_MAX_CONNECTIONS and
+    // the Agent re-registers reporting the new bound (16 covers the 9).
+    let session = hub
+        .register(RegisterRequest {
+            data_address: Some("node-b:9100".into()),
+            node_id: "node-b".into(),
+            node_token: "node-secret".into(),
+            protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+            capabilities: shuffle_capabilities(),
+            boot_id: Some("boot".into()),
+            data_plane_max_connections: Some(16),
+        })
+        .await
+        .unwrap();
+    sessions.insert("node-b".into(), session.session_token.clone());
+    drop(stored);
+    hub.reconcile_job(&record).await.unwrap();
+    assert_eq!(
+        start_operations(&hub, "wide-orders")
+            .await
+            .into_iter()
+            .filter(|operation_record| operation_record.state == HubOperationState::Succeeded)
+            .count(),
+        0,
+        "starts are dispatched but not yet acknowledged"
+    );
+    assert!(
+        !start_operations(&hub, "wide-orders").await.is_empty(),
+        "the admitted placement dispatches job_start commands"
+    );
+}
+
+/// A second split Job whose demand stacks on an already-placed Job's
+/// inbound connections is rejected when the sum crosses the node cap.
+#[tokio::test]
+async fn stacked_split_jobs_exceeding_a_node_cap_are_rejected() {
+    let (hub, _sessions) = shuffle_pair_hub(Some(8)).await;
+    // First Job (parallelism 3 over [a, b]): node-b takes 2×2 = 4 inbound.
+    let first = upsert_split_job(&hub, "first", 3).await;
+    hub.reconcile_job(&first).await.unwrap();
+    let starts = start_operations(&hub, "first").await;
+    assert_eq!(starts.len(), 2, "both nodes host the first placement");
+    for operation_record in &starts {
+        hub.command_result(
+            AgentAuth {
+                node_id: operation_record.node_id.clone(),
+                session_token: _sessions[&operation_record.node_id].clone(),
+            },
+            CommandResult {
+                command_id: operation_record.command_id.clone(),
+                operation_id: operation_record.id.clone(),
+                state: HubOperationState::Succeeded,
+                progress: 100,
+                error: None,
+                correlation_id: None,
+                generation: operation_record.generation,
+                observed_generation: None,
+                action_id: None,
+                failure_class: None,
+                config_version_id: None,
+                rollout_id: None,
+                observed_checkpoint_id: None,
+                checkpoint_manifest_uri: None,
+                result: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    // Second Job (parallelism 5) needs 9 more inbound on node-b:
+    // 4 existing + 9 new = 13 > 8. The error names both contributions.
+    let error = hub
+        .upsert_job(split_job_record("second", 5))
+        .await
+        .expect_err("the stacked placement must fail closed");
+    let message = error.to_string();
+    assert!(
+        message.contains("node-b")
+            && message.contains("requires 13 inbound connections")
+            && message.contains("4 existing")
+            && message.contains("limit is 8"),
+        "the rejection must show new demand, existing usage, and the limit: {message}"
+    );
+}
+
+/// An older Agent that does not report a cap is admitted against the
+/// historical default of 256 (9 needed inbound fits comfortably).
+#[tokio::test]
+async fn agents_without_a_reported_cap_are_admitted_against_the_default() {
+    let (hub, _sessions) = shuffle_pair_hub(None).await;
+    let record = upsert_split_job(&hub, "wide-orders", 5).await;
+    hub.reconcile_job(&record).await.unwrap();
+    assert!(
+        !start_operations(&hub, "wide-orders").await.is_empty(),
+        "the default cap of 256 must admit a 9-inbound placement"
+    );
+}
+
+/// An expired lease stops the Hub's rejection-counter export for the node,
+/// exactly like the rest of its per-node metric series (the Hub exporter
+/// reads through `metrics_by_node`, whose live-lease filter this asserts).
+#[tokio::test]
+async fn expired_lease_stops_the_rejection_counter_export() {
+    let hub = Hub::new(config());
+    let session = hub
+        .register(RegisterRequest {
+            data_address: Some("node-1:9100".into()),
+            node_id: "node-1".into(),
+            node_token: "node-secret".into(),
+            protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+            capabilities: shuffle_capabilities(),
+            boot_id: Some("boot".into()),
+            data_plane_max_connections: Some(256),
+        })
+        .await
+        .unwrap();
+    hub.report(NodeReport {
+        auth: AgentAuth {
+            node_id: "node-1".into(),
+            session_token: session.session_token.clone(),
+        },
+        version: "test".into(),
+        state: "online".into(),
+        capabilities: shuffle_capabilities(),
+        streams: vec![],
+        operations: vec![],
+        events: vec![],
+        metrics: BTreeMap::from([("data_plane_rejected_connections".to_string(), 3.0)]),
+        jobs: BTreeMap::new(),
+        configuration: None,
+        configuration_version: None,
+        boot_id: Some("boot".into()),
+        connected_hub: None,
+        report_seq: 1,
+        config_versions: Vec::new(),
+        job_tasks: BTreeMap::new(),
+    })
+    .await
+    .unwrap();
+    let exported = hub
+        .metrics_by_node(Some("node-1"))
+        .await
+        .into_iter()
+        .next()
+        .and_then(|node| node.metrics.get("data_plane_rejected_connections").copied());
+    assert_eq!(exported, Some(3.0));
+    // The lease lapses (partitioned or deregistered node): the series
+    // drops with the node's other per-node metrics.
+    hub.nodes
+        .write()
+        .await
+        .get_mut("node-1")
+        .unwrap()
+        .resource
+        .lease_expires_at_ms = now_ms();
+    let after_expiry = hub
+        .metrics_by_node(Some("node-1"))
+        .await
+        .into_iter()
+        .next()
+        .and_then(|node| node.metrics.get("data_plane_rejected_connections").copied());
+    assert_eq!(after_expiry, None);
 }

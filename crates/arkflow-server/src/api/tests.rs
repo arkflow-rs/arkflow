@@ -1352,6 +1352,7 @@ async fn job_action_route_leaves_an_audit_trail() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1809,6 +1810,7 @@ async fn configuration_apply_persists_target_and_reconciles_offline_write() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -5011,6 +5013,58 @@ async fn sse_stream_replays_the_gap_marker_and_delivers_live_events() {
     }
     assert!(saw_replayed, "the durable replay must arrive");
     assert!(saw_live, "a live event must follow the replay");
+}
+
+#[tokio::test]
+async fn hub_metrics_exports_per_node_data_plane_rejection_counters() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let session = register_hub_node(&app, "node-1").await;
+    let mut report = agent_report_body(&session);
+    // A colocated-only node's report carries no rejection key, so the Hub
+    // exports no series for it yet.
+    report["metrics"] = serde_json::json!({"input_batches": 5.0});
+    report_node_raw(&app, report.clone()).await;
+    let text = scrape_hub_metrics(&app).await;
+    assert!(
+        !text.contains("arkflow_data_plane_rejected_connections_total"),
+        "a colocated-only node must not export the family:\n{text}"
+    );
+
+    // The data-plane-enabled node reports its cumulative rejections; the
+    // Hub re-exports them labeled with the closed `node` vocabulary.
+    report["metrics"] = serde_json::json!(
+        {"input_batches": 5.0, "data_plane_rejected_connections": 2.0}
+    );
+    report_node_raw(&app, report).await;
+    let text = scrape_hub_metrics(&app).await;
+    assert!(
+        text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"),
+        "{text}"
+    );
+    assert!(
+        text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-1\"} 2"),
+        "{text}"
+    );
+}
+
+async fn scrape_hub_metrics(app: &Router) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/v1/metrics")
+                .header("authorization", "Bearer operator")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
 }
 
 #[tokio::test]

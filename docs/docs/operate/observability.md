@@ -45,6 +45,7 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | Max watermark lag across sources. |
 | `arkflow_job_late_events_total` | counter | `job` | Late events dropped/routed/updated. |
 | `arkflow_job_wal_flush_failures_total` | counter | `job` | Background flush failures of the Job's input WAL (0 without a WAL). |
+| `arkflow_data_plane_rejected_connections_total` | counter | — (Hub: `node`) | Cumulative shuffle connections rejected by a node's bounded-resource limits (connection cap, queue full, handshake permits). Exported only while the node runs a data plane; a colocated-only node exports no series. |
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | Legacy Stream counters (names unchanged). |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Background flush failures of the Stream's input WAL (0 without durability). |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | Legacy Stream gauges. |
@@ -102,6 +103,7 @@ Hub-side metric families:
 | `arkflow_intents_state{state}` / `arkflow_attempts_state{state}` / `arkflow_rollouts_state{state}` | Intent/attempt/rollout counts by state. |
 | `arkflow_node_compatibility{...}` / `arkflow_node_capability{...}` | Per-node protocol compatibility and declared capabilities (e.g. `network_shuffle`). |
 | `arkflow_node_metric{node_id,metric}` | Last stream/processing metric value reported by each node. |
+| `arkflow_data_plane_rejected_connections_total{node}` | Data-plane connection rejections per reporting node (live lease required; the series drops when the lease expires). |
 | `arkflow_job_*{node,job,chain}` | The data-plane vocabulary above, per reporting node. |
 
 ## Events
@@ -239,6 +241,13 @@ convergence. Alert on its fields rather than scraping raw operations lists.
   crash. Isolated increments during a storage blip are retried automatically;
   a sustained increase (the process also escalates its log to error level
   after 8 consecutive failures) means the store is not making progress.
+- `arkflow_data_plane_rejected_connections_total` increasing: the node's
+  shuffle data plane is refusing connections at a bounded-resource limit —
+  usually a split placement sized past the node's
+  `ARKFLOW_DATA_PLANE_MAX_CONNECTIONS`. The Hub admission gate normally
+  rejects oversized placements before dispatch, so sustained growth here
+  points at runtime pressure (or a stale assignment); re-check the
+  [sizing formula](/docs/build/distributed-jobs#sizing-the-shuffle-data-plane).
 
 ## Related pages
 

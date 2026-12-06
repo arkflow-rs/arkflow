@@ -1503,6 +1503,7 @@ mod tests {
                 capabilities: vec![],
                 boot_id: None,
                 data_address: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();

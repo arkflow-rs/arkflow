@@ -41,6 +41,7 @@ async fn register_with_token(
             capabilities: capabilities.iter().map(|value| (*value).into()).collect(),
             data_address: None,
             boot_id: Some("actor-test-boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();

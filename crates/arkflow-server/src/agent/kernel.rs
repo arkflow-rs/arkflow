@@ -182,6 +182,14 @@ impl JobRuntime {
             .collect()
     }
 
+    /// Cumulative data-plane connection rejections for the local `/metrics`
+    /// export. `None` when the node runs colocated-only (no listener).
+    pub(super) async fn data_plane_rejected_connections(&self) -> Option<u64> {
+        self.data_plane
+            .as_ref()
+            .map(|manager| manager.rejected_connections())
+    }
+
     /// Aggregate unified-kernel counters for the Agent report.  A JobTask owns
     /// one kernel handle even when its assigned subgraph has several chains;
     /// summing throughput while taking the maximum latency/lag keeps the
@@ -226,7 +234,7 @@ impl JobRuntime {
             late_events = late_events.saturating_add(snapshot.late_events);
         }
 
-        BTreeMap::from([
+        let mut metrics = BTreeMap::from([
             ("kernel_batches_in".into(), batches_in as f64),
             ("kernel_batches_out".into(), batches_out as f64),
             ("kernel_rows".into(), rows as f64),
@@ -247,7 +255,11 @@ impl JobRuntime {
                 "jobs_recovery_required".into(),
                 recovery_required_jobs as f64,
             ),
-        ])
+        ]);
+        if let Some(rejected) = self.data_plane_rejected_connections().await {
+            metrics.insert("data_plane_rejected_connections".into(), rejected as f64);
+        }
+        metrics
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -265,6 +277,29 @@ impl JobRuntime {
         let job_id = plan.spec.id.to_string();
         if assignments.is_empty() {
             return Err("Job command contains no task assignments".into());
+        }
+        // Split-placement re-check before any graph build: a hand-crafted or
+        // stale assignment that would drive more inbound cross-node
+        // connections than the local data plane accepts must fail as a
+        // configuration error instead of storming the receiver at runtime.
+        // The Hub admits placements with the same count function; this
+        // guard closes the gap for bypassed or expired mappings.
+        if plan.spec.placement == arkflow_core::job::PlacementStrategy::Split {
+            if let (Some(manager), Some(task_nodes)) =
+                (self.data_plane.as_ref(), split.task_nodes.as_ref())
+            {
+                let local_inbound = arkflow_core::job::count_remote_edge_quads(&plan, task_nodes)
+                    .remove(node_id)
+                    .map(|demand| demand.inbound_quads)
+                    .unwrap_or(0);
+                let limit = manager.max_connections();
+                if local_inbound > limit {
+                    return Err(arkflow_core::Error::Config(format!(
+                        "split job '{job_id}' needs {local_inbound} inbound cross-node connections on node '{node_id}' but the local data plane caps at {limit}; reduce parallelism or raise ARKFLOW_DATA_PLANE_MAX_CONNECTIONS"
+                    ))
+                    .to_string());
+                }
+            }
         }
         if split.recovery_required && recovery_id.is_none() {
             return Err(format!(

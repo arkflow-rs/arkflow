@@ -41,6 +41,7 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据;�
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | 各源中最大的水位线滞后。 |
 | `arkflow_job_late_events_total` | counter | `job` | 被丢弃/路由/更新的迟到事件。 |
 | `arkflow_job_wal_flush_failures_total` | counter | `job` | 作业输入 WAL 的后台刷盘失败次数(无 WAL 时为 0)。 |
+| `arkflow_data_plane_rejected_connections_total` | counter | —(Hub 侧: `node`) | 节点因有界资源上限(连接数上限、队列满、握手许可)拒绝的 shuffle 连接累计数。仅在节点运行数据面时导出;仅共置(colocated)的节点不导出该序列。 |
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | 旧版 Stream 计数器(名称不变)。 |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Stream 输入 WAL 的后台刷盘失败次数(未启用持久化时为 0)。 |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | 旧版 Stream gauge 指标。 |
@@ -85,6 +86,7 @@ Hub 侧的指标族:
 | `arkflow_intents_state{state}` / `arkflow_attempts_state{state}` / `arkflow_rollouts_state{state}` | 按状态统计的 Intent/Attempt/灰度发布数量。 |
 | `arkflow_node_compatibility{...}` / `arkflow_node_capability{...}` | 每节点的协议兼容性与声明的能力(如 `network_shuffle`)。 |
 | `arkflow_node_metric{node_id,metric}` | 每个节点上报的最近一个流/处理指标值。 |
+| `arkflow_data_plane_rejected_connections_total{node}` | 每个上报节点的数据面连接拒绝数(要求有效租约;租约过期后序列随之消失)。 |
 | `arkflow_job_*{node,job,chain}` | 上述数据平面指标,按上报节点区分。 |
 
 ## 事件
@@ -202,6 +204,10 @@ OTel 对象、不发起 OTLP 请求。当 collector 同时接收引擎 trace 时
 - `arkflow_job_wal_flush_failures_total` 或 `arkflow_stream_wal_flush_failures_total`
   增长:WAL 追加未能写入存储,暂存条目并不持久,崩溃时会丢失。存储短暂抖动时的零星增长会自动重试;
   持续增长(连续 8 次失败后进程还会把日志升级为 error 级)说明存储已无法推进。
+- `arkflow_data_plane_rejected_connections_total` 增长:节点的 shuffle 数据面正在按有界资源上限
+  拒绝连接——通常是 split 放置的规模超出了节点的 `ARKFLOW_DATA_PLANE_MAX_CONNECTIONS`。
+  Hub 的准入闸门正常情况下会在派发前拒绝超限放置,因此这里的持续增长指向运行期压力(或过期的
+  assignment);请复核[容量估算公式](/zh-Hans/docs/build/distributed-jobs#数据面容量估算sizing)。
 
 ## 相关页面
 

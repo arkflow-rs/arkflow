@@ -297,9 +297,44 @@ pub fn storage_families() -> Vec<MetricFamily> {
     .collect()
 }
 
+/// Single-node data-plane connection-rejection counter, backed by the
+/// process's `NetworkManager`. Renders only while a data plane runs in this
+/// process (a colocated-only node exports no series); the value starts at 0
+/// so scrapes can alert on the family's presence.
+pub fn data_plane_rejection_family(active: bool, rejected: u64) -> Vec<MetricFamily> {
+    if !active {
+        return Vec::new();
+    }
+    family(
+        "arkflow_data_plane_rejected_connections_total",
+        "Cumulative data-plane shuffle connections rejected by bounded-resource limits.",
+        MetricType::COUNTER,
+        vec![(vec![], rejected)],
+    )
+    .into_iter()
+    .collect()
+}
+
+/// Hub export of the data-plane connection-rejection counter: one
+/// `{node="<id>"}` series per reporting node. Nodes running colocated-only
+/// never report the metric, and an expired lease drops a node's series with
+/// the rest of its report. No labels beyond the closed `node` vocabulary.
+pub fn hub_data_plane_rejection_families(nodes: &[(String, u64)]) -> Vec<MetricFamily> {
+    family(
+        "arkflow_data_plane_rejected_connections_total",
+        "Cumulative data-plane shuffle connections rejected by bounded-resource limits.",
+        MetricType::COUNTER,
+        nodes
+            .iter()
+            .map(|(node_id, value)| (vec![("node", node_id.clone())], *value))
+            .collect(),
+    )
+    .into_iter()
+    .collect()
+}
+
 /// Control-plane rate-limit rejection counters (`control-plane-rate-limiting`
-/// capability): one series per plane and bucket class. Series render only
-/// after their first rejection, so a fresh process (and the observability-only
+/// capability): one series per plane and bucket class. Series render only/// after their first rejection, so a fresh process (and the observability-only
 /// router, where no API is served) exports an empty exposition; labels are a
 /// closed vocabulary and never carry credential-derived values.
 pub fn rate_limit_families() -> Vec<MetricFamily> {
@@ -588,6 +623,52 @@ mod tests {
             ),
             "the WAL counter must carry the reporting node's label on the Hub export"
         );
+    }
+
+    #[test]
+    fn data_plane_rejection_counter_renders_only_for_an_active_data_plane() {
+        // Colocated-only process: no family at all.
+        assert!(data_plane_rejection_family(false, 0).is_empty());
+        // Active data plane: the family renders from zero, typed counter.
+        let text = encode_families(data_plane_rejection_family(true, 0));
+        assert!(text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"));
+        assert!(text.contains("# HELP arkflow_data_plane_rejected_connections_total "));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total 0"),
+            "{text}"
+        );
+        let text = encode_families(data_plane_rejection_family(true, 2));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total 2"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn hub_rejection_counter_carries_only_the_node_label() {
+        let text = encode_families(hub_data_plane_rejection_families(&[
+            ("node-a".to_string(), 2),
+            ("node-b".to_string(), 7),
+        ]));
+        assert!(text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-a\"} 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-b\"} 7"),
+            "{text}"
+        );
+        // One HELP header for the merged family.
+        assert_eq!(
+            text.lines()
+                .filter(|line| line
+                    .starts_with("# HELP arkflow_data_plane_rejected_connections_total "))
+                .count(),
+            1
+        );
+        // No reporting nodes: no family.
+        assert!(hub_data_plane_rejection_families(&[]).is_empty());
     }
 
     #[test]
