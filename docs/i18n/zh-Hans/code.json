@@ -1029,7 +1029,7 @@
     "description": "DAG node kind: sink"
   },
   "home.hero.cliNote": {
-    "message": "运行前需准备 config.yaml——完整步骤见 Docker 指南。",
+    "message": "运行前需准备 config.yaml——完整步骤见{guide}。",
     "description": "Note under the hero install command: a config file is required"
   },
   "home.hero.dockerGuide": {

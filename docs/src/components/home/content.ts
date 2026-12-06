@@ -123,7 +123,7 @@ export const TRUST_ITEMS: Array<{label: string; sub: string}> = [
 // The image's CMD is `arkflow --config /app/etc/config.yaml`, and the image
 // ships no config, so the install command must mount one (same form as the
 // README's Docker section). A mount-less command exits immediately.
-export const DOCKER_INSTALL_COMMAND = `docker run -d --name arkflow -p 8080:8080 -v $PWD/config.yaml:/app/etc/config.yaml:ro ghcr.io/arkflow-rs/arkflow:${ARKFLOW_VERSION}`;
+export const DOCKER_INSTALL_COMMAND = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:${ARKFLOW_VERSION}`;
 
 export const CLI_EXAMPLE = [
   'arkflow --config config.yaml --validate',

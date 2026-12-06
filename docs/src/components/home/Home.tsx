@@ -956,7 +956,7 @@ function HubSection(): ReactNode {
         <Translate
           id="home.hub.spec.approvalsBody"
           values={{
-            flag: <code>control_api.approval_required: true</code>,
+            flag: <code>ARKFLOW_APPROVAL_REQUIRED=true</code>,
             gate: (
               <Link
                 className={styles.inlineLink}
@@ -969,7 +969,7 @@ function HubSection(): ReactNode {
               </Link>
             ),
           }}
-          description="Hub spec body: approvals">
+          description="Hub spec body: approvals (Hub env var)">
           {
             'Two-person approval is opt-in ({flag}). When enabled, config changes and rollouts pass an {gate}, with OIDC, RBAC, and an audit trail behind it.'
           }
