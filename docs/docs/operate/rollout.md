@@ -84,6 +84,18 @@ Operator details — deployment, targeting a specific node, and the full
 HTTP API — are in the [control plane overview](./control-plane/overview.md)
 and the [operations guide](./control-plane/operations.md).
 
+## Limits
+
+- **Rollout and approval target lists** are capped at 256 distinct node ids
+  (`MAX_ROLLOUT_TARGETS`, matching the fleet ceiling `MAX_NODES`). A larger
+  list is rejected with HTTP 400 `invalid_rollout` (or
+  `invalid_approval_request` on the approval path) before any storage write;
+  the error names the requested count and the maximum.
+- **Hub job inventory** is capped at 1024 distinct jobs (`MAX_HUB_JOBS`).
+  Only new job creation is rejected at the cap (HTTP 503 `capacity`);
+  updating, upgrading, pausing, or stopping an existing job is never
+  capacity-rejected.
+
 ## Troubleshooting
 
 - **Job stays pending** — no healthy agent holds a lease; check agent logs

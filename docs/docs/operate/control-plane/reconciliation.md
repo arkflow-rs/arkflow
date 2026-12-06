@@ -41,6 +41,59 @@ may resume. An expired dispatched Attempt remains ambiguous until a fresh
 Agent report establishes whether the target already took effect. This avoids
 duplicating restart or other one-shot actions.
 
+When a node's lease expires, the Hub moves its in-flight operations
+(`queued`/`dispatched`/`acknowledged`/`running`) to the terminal
+`NodeUnavailable` state with a `"Node lease expired"` error, and writes every
+transition through to durable storage after releasing the in-memory locks. A
+restarted Hub (or HA standby) therefore reloads those operations as
+`NodeUnavailable` instead of resurrecting in-flight ghosts.
+
+## Bounded control-plane state
+
+Several control-plane surfaces carry explicit bounds so a misbehaving client
+or a long-running fleet cannot grow Hub memory or storage without limit:
+
+- **Rollout and approval targets** (`MAX_ROLLOUT_TARGETS = 256`, matching
+  `MAX_NODES`): an oversized target list is rejected with
+  `invalid_rollout` / `invalid_approval_request` before any durable write.
+- **Hub job inventory** (`MAX_HUB_JOBS = 1024`): creating a new distinct Job
+  at the cap fails closed with a capacity error; updating, upgrading,
+  pausing, or stopping an existing Job always remains allowed.
+- **Operation records**: each compute node keeps a bounded in-memory
+  operation table (`MAX_OPERATIONS = 256`) for its lifecycle operations.
+  Eviction considers terminal operations only, in oldest-completion order
+  (never id order), and never evicts an in-flight (`queued`/`running`)
+  operation; if every entry is in flight the table temporarily exceeds the
+  bound and reclaims back under it as operations reach terminal states.
+
+:::note
+
+**Upgrading from a release without the target cap.** Target lists were never
+length-checked before this bound existed (and never required the targets to
+be registered), so pending approval requests and stored rollouts with more
+than 256 targets can already exist. After the upgrade, approving such a
+request fails repeatedly — it returns to pending with a failure note until it
+is rejected or expires — and rolling back an oversized rollout fails the same
+way. Find and settle them (reject, let expire, or re-submit with at most 256
+targets) before or during the upgrade:
+
+```sql
+-- SQLite: pending approval requests over the cap
+SELECT request_id, json_array_length(targets_json) AS targets
+FROM cp_config_approval_requests
+WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+-- SQLite: stored rollouts over the cap
+SELECT rollout_id, COUNT(*) AS targets
+FROM cp_rollout_targets
+GROUP BY rollout_id HAVING COUNT(*) > 256;
+```
+
+On a PostgreSQL backend, replace `json_array_length(targets_json)` with
+`jsonb_array_length(targets_json)`; the rest is identical.
+
+:::
+
 ## Node labels and selector targeting
 
 Nodes carry an optional operator-managed label map (`PUT /api/v1/nodes/{id}/labels`,

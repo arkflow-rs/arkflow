@@ -7,8 +7,8 @@ use super::wire::{
     HubOperationState, NodeConnectionState, NodeReport, RegisterRequest,
 };
 use super::{
-    default_session_ttl_ms, now_ms, Hub, HubConfig, MAX_COMMANDS_PER_NODE,
-    SUPPORTED_PROTOCOL_VERSION,
+    default_session_ttl_ms, now_ms, Hub, HubConfig, MAX_COMMANDS_PER_NODE, MAX_HUB_JOBS,
+    MAX_ROLLOUT_TARGETS, SUPPORTED_PROTOCOL_VERSION,
 };
 use crate::api_contract::OperatorAction;
 use crate::storage::{
@@ -6184,4 +6184,299 @@ fn label_filter_terms_parse_or_reject() {
     assert!(parse_label_term("env=-prod").is_err());
     assert!(parse_label_term("=prod").is_err());
     assert!(parse_label_term("env=").is_err());
+}
+
+#[tokio::test]
+async fn rollout_target_count_is_bounded_and_borderline_accepted() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    store
+        .with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO cp_config_versions (config_version_id, content_digest, content_ref, format, created_at_ms) VALUES ('cfg-bounded', 'digest', '{}', 'json', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    let oversized: Vec<String> = (0..=MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let HubError::Invalid(message) = hub
+        .create_rollout("cfg-bounded".into(), oversized, 1, None, None)
+        .await
+        .unwrap_err()
+    else {
+        panic!("expected Invalid for an oversized target list");
+    };
+    assert!(
+        message.contains("257") && message.contains("256"),
+        "error must name the requested count and the maximum: {message}"
+    );
+    assert!(
+        hub.rollouts().await.unwrap().is_empty(),
+        "an oversized request must not persist any rollout"
+    );
+    let at_bound: Vec<String> = (0..MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let rollout = hub
+        .create_rollout("cfg-bounded".into(), at_bound, 1, None, None)
+        .await
+        .unwrap();
+    assert_eq!(rollout.total_targets as usize, MAX_ROLLOUT_TARGETS);
+}
+
+#[tokio::test]
+async fn job_creation_is_bounded_but_existing_jobs_remain_updatable() {
+    let hub = Hub::with_storage(
+        config(),
+        StorageActor::start(crate::storage::ControlPlaneStore::in_memory().unwrap(), 8),
+    );
+    let job = |job_id: &str, version: u64| JobRecord {
+        job_id: job_id.into(),
+        version,
+        spec_json: "not-a-job-spec".into(),
+        desired_state: "stopped".into(),
+        observed_state: "stopped".into(),
+        convergence: "pending".into(),
+        generation: 1,
+        node_ids: vec![],
+        checkpoint_id: None,
+        last_error: None,
+        updated_at_ms: 0,
+        pause_phase: None,
+        pause_artifact_id: None,
+        pause_prev_checkpoint_id: None,
+        pause_retry_count: 0,
+        paused_at_ms: None,
+        paused_by: None,
+    };
+    for index in 0..MAX_HUB_JOBS {
+        hub.upsert_job(job(&format!("job-{index}"), 1))
+            .await
+            .unwrap();
+    }
+    let rejected = hub.upsert_job(job("job-over", 1)).await.unwrap_err();
+    assert!(matches!(rejected, HubError::Capacity));
+    // An already-existing Job is never capacity-rejected: versions may
+    // advance and desired-state edits must keep working at the bound.
+    let updated = hub.upsert_job(job("job-0", 2)).await.unwrap();
+    assert_eq!(updated.version, 2);
+}
+
+/// Regression: `mark_stale` used to flip in-flight operations to
+/// `NodeUnavailable` in memory only, so a Hub restart (or HA failover)
+/// reloaded them as `Dispatched`/`Running` ghosts. The sweep must write
+/// every transition through `persist_operation`.
+#[tokio::test]
+async fn mark_stale_persists_node_unavailable_across_restart() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store.clone(), 8));
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "node-a".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec![],
+            boot_id: None,
+        })
+        .await
+        .unwrap();
+    let operation = hub
+        .enqueue(
+            "node-a".into(),
+            AgentOperation::parse("start"),
+            "orders".into(),
+            Some("corr".into()),
+        )
+        .await
+        .unwrap();
+    let commands = hub
+        .commands(AgentAuth {
+            node_id: "node-a".into(),
+            session_token: session.session_token,
+        })
+        .await
+        .unwrap();
+    assert_eq!(commands.len(), 1);
+
+    // The node loses its lease (partition); the expiry sweep must move the
+    // in-flight operation to NodeUnavailable in memory AND in storage.
+    hub.nodes
+        .write()
+        .await
+        .get_mut("node-a")
+        .unwrap()
+        .resource
+        .lease_expires_at_ms = now_ms();
+    hub.mark_stale().await;
+    let persisted = crate::storage::StorageBackend::list_operations(&store, None)
+        .await
+        .unwrap();
+    assert!(persisted.iter().any(|record| {
+        record.operation_id == operation.id && record.state == "node_unavailable"
+    }));
+
+    // Restart from the same store: the reloaded operation must keep the
+    // persisted terminal state instead of reverting to an in-flight ghost.
+    let restarted = Hub::with_storage(config(), StorageActor::start(store, 8));
+    restarted.recover_persisted_state().await.unwrap();
+    restarted.restore_persisted_operations().await.unwrap();
+    let reloaded = restarted
+        .operations(None)
+        .await
+        .into_iter()
+        .find(|reloaded| reloaded.id == operation.id)
+        .expect("operation must survive the restart");
+    assert_eq!(reloaded.state, HubOperationState::NodeUnavailable);
+    assert!(reloaded.finished_at_ms.is_some());
+    assert_eq!(reloaded.error.as_deref(), Some("Node lease expired"));
+}
+
+/// The in-memory branch admits and inserts under one write lock, so the
+/// MAX_HUB_JOBS bound is atomic there (unlike the best-effort storage path).
+#[tokio::test]
+async fn volatile_hub_job_creation_is_bounded_but_existing_jobs_remain_updatable() {
+    let hub = Hub::new(config());
+    let job = |job_id: &str, version: u64| JobRecord {
+        job_id: job_id.into(),
+        version,
+        spec_json: "not-a-job-spec".into(),
+        desired_state: "stopped".into(),
+        observed_state: "stopped".into(),
+        convergence: "pending".into(),
+        generation: 1,
+        node_ids: vec![],
+        checkpoint_id: None,
+        last_error: None,
+        updated_at_ms: 0,
+        pause_phase: None,
+        pause_artifact_id: None,
+        pause_prev_checkpoint_id: None,
+        pause_retry_count: 0,
+        paused_at_ms: None,
+        paused_by: None,
+    };
+    for index in 0..MAX_HUB_JOBS {
+        hub.upsert_job(job(&format!("job-{index}"), 1))
+            .await
+            .unwrap();
+    }
+    let rejected = hub.upsert_job(job("job-over", 1)).await.unwrap_err();
+    assert!(matches!(rejected, HubError::Capacity));
+    let updated = hub.upsert_job(job("job-0", 2)).await.unwrap();
+    assert_eq!(updated.version, 2);
+}
+
+/// Regression: a progress report that mutates the operation BEFORE the
+/// lease-expiry sweep runs must not persist its pre-sweep snapshot AFTER the
+/// sweep persisted `NodeUnavailable` — the stored row would regress behind
+/// memory and a restart would reload the operation as in-flight. The result
+/// path must persist the CURRENT in-memory record.
+#[tokio::test]
+async fn command_result_persists_the_current_state_not_a_stale_snapshot() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store.clone(), 8));
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "node-a".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec!["stream_lifecycle".into()],
+            boot_id: None,
+        })
+        .await
+        .unwrap();
+    let auth = AgentAuth {
+        node_id: "node-a".into(),
+        session_token: session.session_token.clone(),
+    };
+    // An attempt-bearing operation: its result path parks in the
+    // complete_attempt storage round trip between the in-memory mutation and
+    // the persist — exactly the window the sweep can interleave in.
+    let operation = hub
+        .enqueue_attempt(crate::storage::AttemptRecord {
+            attempt_id: "attempt-1".into(),
+            intent_id: "intent-1".into(),
+            command_id: "cmd-1".into(),
+            state: "dispatched".into(),
+            failure_class: None,
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            generation: 1,
+            operation: "start".into(),
+            action_id: None,
+            config_version_id: None,
+            payload_json: None,
+        })
+        .await
+        .unwrap();
+    // The node's lease expires; the sweep is armed.
+    hub.nodes
+        .write()
+        .await
+        .get_mut("node-a")
+        .unwrap()
+        .resource
+        .lease_expires_at_ms = now_ms();
+
+    let writer = {
+        let hub = hub.clone();
+        let auth = auth.clone();
+        let operation_id = operation.id.clone();
+        tokio::spawn(async move {
+            hub.command_result(
+                auth,
+                CommandResult {
+                    command_id: "cmd-1".into(),
+                    operation_id,
+                    state: HubOperationState::Acknowledged,
+                    progress: 25,
+                    error: None,
+                    correlation_id: Some("corr".into()),
+                    generation: 1,
+                    observed_generation: None,
+                    action_id: None,
+                    failure_class: None,
+                    config_version_id: None,
+                    rollout_id: None,
+                    observed_checkpoint_id: None,
+                    checkpoint_manifest_uri: None,
+                    result: None,
+                },
+            )
+            .await
+        })
+    };
+    // Wait until the report is applied in memory (the writer is parked in its
+    // storage round trip), then run the sweep into that window.
+    loop {
+        let state = hub
+            .operations
+            .read()
+            .await
+            .get(&operation.id)
+            .map(|operation| operation.state);
+        if state == Some(HubOperationState::Acknowledged) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    hub.mark_stale().await;
+    writer.await.unwrap().unwrap();
+
+    let persisted = crate::storage::StorageBackend::list_operations(&store, None)
+        .await
+        .unwrap();
+    let row = persisted
+        .iter()
+        .find(|row| row.operation_id == operation.id)
+        .expect("the operation is persisted");
+    assert_eq!(
+        row.state, "node_unavailable",
+        "storage must hold the sweep's terminal state, not the stale progress snapshot"
+    );
 }

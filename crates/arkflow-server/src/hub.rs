@@ -73,6 +73,15 @@ const MAX_OPERATIONS: usize = 1024;
 const MAX_EVENTS: usize = 2048;
 const SUPPORTED_PROTOCOL_VERSION: &str = "v1";
 
+/// Rollout/approval target-list ceiling, aligned with the fleet limit: a
+/// target list larger than the fleet can never converge, and an unbounded
+/// list would let one request write unbounded `cp_rollout_targets` rows.
+pub const MAX_ROLLOUT_TARGETS: usize = MAX_NODES;
+/// Upper bound on the number of distinct Jobs stored in the Hub. Only new
+/// Job creation is rejected at the bound; existing Jobs may always be
+/// updated, upgraded, paused, or stopped.
+pub const MAX_HUB_JOBS: usize = 1024;
+
 /// Dispatched-assignment fingerprints by (job id, node id, generation).
 type StartDispatchFingerprints = BTreeMap<(String, String, u64), u64>;
 

@@ -1797,20 +1797,42 @@ impl Hub {
         if stale_ids.is_empty() {
             return;
         }
-        let mut operations = self.operations.write().await;
-        for operation in operations.values_mut() {
-            if stale_ids.iter().any(|id| id == &operation.node_id)
-                && matches!(
-                    operation.state,
-                    HubOperationState::Queued
-                        | HubOperationState::Dispatched
-                        | HubOperationState::Acknowledged
-                        | HubOperationState::Running
-                )
-            {
-                operation.state = HubOperationState::NodeUnavailable;
-                operation.finished_at_ms = Some(now);
-                operation.error = Some("Node lease expired".into());
+        let mut updated_operations: Vec<HubOperation> = Vec::new();
+        {
+            let mut operations = self.operations.write().await;
+            for operation in operations.values_mut() {
+                if stale_ids.iter().any(|id| id == &operation.node_id)
+                    && matches!(
+                        operation.state,
+                        HubOperationState::Queued
+                            | HubOperationState::Dispatched
+                            | HubOperationState::Acknowledged
+                            | HubOperationState::Running
+                    )
+                {
+                    operation.state = HubOperationState::NodeUnavailable;
+                    operation.finished_at_ms = Some(now);
+                    operation.error = Some("Node lease expired".into());
+                    updated_operations.push(operation.clone());
+                }
+            }
+        }
+        drop(nodes);
+        // Write the terminal transitions back to the durable store AFTER
+        // releasing the in-memory locks (never hold a lock across storage
+        // I/O): otherwise a Hub restart or leader failover reloads the
+        // operations as Dispatched/Running and memory and storage diverge.
+        // mark_stale runs on the periodic sweep with no return path, so a
+        // failed write is logged and the remaining operations still persist.
+        if let Some(storage) = self.storage.as_ref() {
+            for operation in &updated_operations {
+                if let Err(error) = persist_operation(storage, operation).await {
+                    tracing::warn!(
+                        operation_id = %operation.id,
+                        %error,
+                        "failed to persist stale-node operation invalidation"
+                    );
+                }
             }
         }
     }

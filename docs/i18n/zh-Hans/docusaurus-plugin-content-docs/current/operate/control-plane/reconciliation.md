@@ -27,6 +27,52 @@ Hub 重启时,持久化的 Intent 与 outbox 行会被恢复。排队的工作�
 已过期分发的 Attempt 保持模糊状态,直到新的 Agent 上报确认目标是否已经生效。
 这样可以避免重复执行重启或其他一次性动作。
 
+当节点租约过期时,Hub 会把该节点所有在途操作(`queued`/`dispatched`/`acknowledged`/`running`)
+迁移到终态 `NodeUnavailable` 并附带 `"Node lease expired"` 错误,且在释放内存锁之后
+把每一次迁移都写回持久化存储。因此重启后的 Hub(或 HA 备节点)加载出的这些操作
+保持 `NodeUnavailable`,不会复活成在途幽灵记录。
+
+## 控制面有界状态
+
+控制面的多个表面都带有显式上限,确保异常客户端或长期运行的机群不会无界增长
+Hub 的内存或存储:
+
+- **Rollout 与审批目标数**(`MAX_ROLLOUT_TARGETS = 256`,与 `MAX_NODES` 一致):
+  超限目标列表在任何持久化写入之前即以 `invalid_rollout` /
+  `invalid_approval_request` 拒绝。
+- **Hub 作业总数**(`MAX_HUB_JOBS = 1024`):达到上限后新建作业按“失败即关闭”
+  以容量错误拒绝;对既有作业的更新、升级、暂停与停止永远允许。
+- **操作记录**:每个计算节点为生命周期操作维护有界的内存操作表
+  (`MAX_OPERATIONS = 256`)。驱逐只考虑终态操作,按完成时间最旧优先
+  (绝不按 id 字典序),且绝不驱逐在途(`queued`/`running`)操作;若全部条目
+  都在途,表允许暂时超出上限,并随操作进入终态逐步回收到上限以内。
+
+:::note
+
+**从没有目标上限的版本升级。**在本上限存在之前,目标列表从不做数量校验
+(也从不要求目标节点已注册),因此可能已存在超过 256 个目标的 pending
+审批请求与已存储 rollout。升级后,批准这类请求会反复失败——请求回到
+pending 并记录失败原因,直到被拒绝或过期;回滚超限 rollout 同样失败。
+请在升级前或升级期间找出并处置它们(拒绝、等过期,或改用 ≤256 个目标
+重新提交):
+
+```sql
+-- SQLite:超限的 pending 审批请求
+SELECT request_id, json_array_length(targets_json) AS targets
+FROM cp_config_approval_requests
+WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+-- SQLite:超限的已存储 rollout
+SELECT rollout_id, COUNT(*) AS targets
+FROM cp_rollout_targets
+GROUP BY rollout_id HAVING COUNT(*) > 256;
+```
+
+PostgreSQL 后端请把 `json_array_length(targets_json)` 换成
+`jsonb_array_length(targets_json)`,其余相同。
+
+:::
+
 ## 节点标签与选择器目标
 
 节点可携带一组由操作者管理的标签映射(`PUT /api/v1/nodes/{id}/labels`,整体替换,每节点最多 16 条、每段 1-63 字符)。标签是 Hub 的持久状态:Agent 重注册与 Hub 重启都不会改变标签,每次替换都落审计。控制台在集群总览提供标签编辑,并支持按标签创建 rollout。

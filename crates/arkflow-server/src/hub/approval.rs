@@ -9,7 +9,7 @@
 //! most one rollout ever exists per request.
 
 use super::error::HubError;
-use super::{now_ms, Hub, HUB_SEQUENCE};
+use super::{now_ms, Hub, HUB_SEQUENCE, MAX_ROLLOUT_TARGETS};
 use crate::storage::{AuditRecord, ConfigApprovalRequest, ConfigApprovalStatus};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -47,6 +47,16 @@ impl Hub {
                 "approval request contains duplicate nodes".into(),
             ));
         }
+        // Same target-count bound as direct rollout creation, enforced
+        // before any storage access so oversized requests fail with zero
+        // DB I/O.
+        if node_ids.len() > MAX_ROLLOUT_TARGETS {
+            return Err(HubError::Invalid(format!(
+                "approval request target count {} exceeds maximum {}",
+                node_ids.len(),
+                MAX_ROLLOUT_TARGETS
+            )));
+        }
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         if storage
             .get_config_version_content(config_version_id.clone())
@@ -56,21 +66,10 @@ impl Hub {
         {
             return Err(HubError::Invalid("configuration version not found".into()));
         }
-        // Match direct rollout creation: reject empty/duplicate target lists
-        // but do not require the node to be re-registered in this process.
-        // Label resolution reads durable labels, so a Hub restart legitimately
-        // produces targets that have not re-registered yet.
-        if node_ids.is_empty() {
-            return Err(HubError::Invalid(
-                "approval request requires at least one target node".into(),
-            ));
-        }
-        let unique: std::collections::BTreeSet<&String> = node_ids.iter().collect();
-        if unique.len() != node_ids.len() {
-            return Err(HubError::Invalid(
-                "approval request targets contain duplicate node ids".into(),
-            ));
-        }
+        // Match direct rollout creation: targets are not required to be
+        // re-registered in this process — label resolution reads durable
+        // labels, so a Hub restart legitimately produces targets that have
+        // not re-registered yet.
         let now = now_ms();
         let request = ConfigApprovalRequest {
             request_id: format!("approval-{}", HUB_SEQUENCE.fetch_add(1, Ordering::Relaxed)),

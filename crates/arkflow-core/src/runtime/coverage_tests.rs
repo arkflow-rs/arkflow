@@ -191,12 +191,17 @@ async fn find_or_create_starts_fresh_after_the_active_operation_finishes() {
 }
 
 #[tokio::test]
-async fn find_or_create_evicts_beyond_the_registry_bound() {
+async fn find_or_create_evicts_terminal_records_beyond_the_registry_bound() {
     let store = OperationStore::default();
     let mut created = Vec::new();
     for index in 0..=(MAX_OPERATIONS + 4) {
         let record = store
             .find_or_create("restart", "stream", format!("stream-{index}"), None)
+            .await;
+        // Every record reaches a terminal state, so the registry can always
+        // reclaim an eviction candidate and stays exactly bounded.
+        store
+            .update(&record.id, OperationState::Succeeded, 100, None)
             .await;
         created.push(record.id);
     }
@@ -212,7 +217,7 @@ async fn find_or_create_evicts_beyond_the_registry_bound() {
 }
 
 #[tokio::test]
-async fn operation_store_bounds_its_registered_records() {
+async fn operation_store_keeps_every_active_record_beyond_the_bound() {
     let store = OperationStore::default();
     let mut created = Vec::new();
     for index in 0..=(MAX_OPERATIONS + 4) {
@@ -221,17 +226,20 @@ async fn operation_store_bounds_its_registered_records() {
             .await;
         created.push(record.id);
     }
-    let records = store.list().await;
-    assert_eq!(records.len(), MAX_OPERATIONS, "the registry is bounded");
-    // The registry evicts by key order; exactly five of the created
-    // records were dropped and the rest remain retrievable.
-    let mut missing = 0;
+    // Every entry is still active (Queued): nothing may be evicted, and the
+    // registry temporarily exceeds MAX_OPERATIONS instead of losing work.
+    assert_eq!(store.list().await.len(), MAX_OPERATIONS + 5);
     for id in &created {
-        if store.get(id).await.is_none() {
-            missing += 1;
-        }
+        assert!(store.get(id).await.is_some(), "active records survive");
     }
-    assert_eq!(missing, 5, "the overflow was evicted");
+    // Reclaim starts once operations reach terminal states.
+    for id in &created {
+        store.update(id, OperationState::Succeeded, 100, None).await;
+    }
+    assert!(
+        store.list().await.len() <= MAX_OPERATIONS,
+        "the overflow is reclaimed"
+    );
 }
 
 #[tokio::test]
