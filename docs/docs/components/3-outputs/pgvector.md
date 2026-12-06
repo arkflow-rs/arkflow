@@ -43,10 +43,22 @@ SET "embedding" = EXCLUDED."embedding", "payload" = EXCLUDED."payload"
 ```
 
 :::note
+Every `write_batch` call — one flush — commits in **one Postgres transaction
+covering all of its messages**: its messages are validated locally up front
+(a data error in any message fails the flush with zero SQL executed), then
+every chunk of every message runs inside that **single transaction**. A
+failure before the commit rolls the whole flush back, leaving zero rows
+visible. An error raised during the commit step (a timeout or lost
+connection) leaves the outcome unknown: the transaction may already be
+committed — treat the flush as at-least-once.
 With `id_field` set, the target column must carry a unique/PK constraint —
-redelivery overwrites the same row (at-least-once friendly). Without it,
-every attempt appends a new row. Dimension mismatches between the stream
-and the table's `vector(n)` column fail with the Postgres error surfaced.
+replayed batches overwrite the same rows (at-least-once friendly), and
+duplicate ids within one flush keep only the last row. Without `id_field`,
+a flush still has no partial commit before the commit point, but a replay
+after a commit-step error or a crash between commit and source
+acknowledgement appends duplicate rows — plain INSERTs have no key to
+converge on. Dimension mismatches between the stream and the table's
+`vector(n)` column fail with the Postgres error surfaced.
 :::
 
 ### Batch atomicity and idempotency {#batch-atomicity-and-idempotency}

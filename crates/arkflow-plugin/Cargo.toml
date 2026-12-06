@@ -77,6 +77,8 @@ vrl = { version = "0.37", optional = true, features = ["value", "compiler", "std
 arkflow-core = { workspace = true }
 sqlx = { workspace = true, optional = true }
 mongodb = { workspace = true, optional = true }
+# Deterministic point-id derivation for the qdrant output (ai-vector family).
+sha2 = { workspace = true, optional = true }
 
 # Websocket
 tokio-tungstenite = { version = "0.30", optional = true, features = ["native-tls"] }
@@ -176,13 +178,13 @@ connectors-websocket = ["dep:tokio-tungstenite"]
 connectors-modbus = ["dep:tokio-modbus"]
 # AI/vector processors (embedding/llm/vector_search/milvus_search/pgvector_search)
 # and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector.
-ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls"]
+ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls", "dep:sha2"]
 # rustls twin for embedded hosts whose build graph has no OpenSSL (the Python
 # SDK wheel): enables the same AI/vector components as `ai-vector` (cfg guards
 # accept either feature) but selects sqlx TLS through rustls. Never enabled
 # together with `ai-vector` by any default set (sqlx prefers native when both
 # are unified, keeping default binary behavior unchanged).
-ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls"]
+ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls", "dep:sha2"]
 # VRL processor
 processors-vrl = ["dep:vrl"]
 # Protobuf & schema_registry codecs + arrow<->protobuf processors
