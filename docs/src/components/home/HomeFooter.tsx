@@ -174,16 +174,6 @@ export function HomeFooter(): ReactNode {
           <span className={styles.sep} aria-hidden="true">
             ·
           </span>
-          <span>
-            <Translate
-              id="home.footer.adopter"
-              description="Footer bottom: the only publicly declared adopter">
-              {'Publicly adopted by Conalog (South Korea)'}
-            </Translate>
-          </span>
-          <span className={styles.sep} aria-hidden="true">
-            ·
-          </span>
           <a
             href="https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow"
             target="_blank"
