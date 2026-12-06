@@ -106,7 +106,7 @@ bytes = "1"
 iceberg = { version = "0.11", default-features = false }
 reqsign-core = "3"
 arrow-select = "58.4"
-arrow-cast = "58.4"
+arrow-cast = "60.2"
 iceberg-catalog-rest = { version = "0.11", default-features = false }
 iceberg-storage-opendal = { version = "0.11", default-features = false, features = [
     "opendal-s3",
