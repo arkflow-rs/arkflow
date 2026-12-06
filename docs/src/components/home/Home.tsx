@@ -1110,7 +1110,7 @@ function Cta(): ReactNode {
 export default function Home(): ReactNode {
   useHomeCanvas();
   return (
-    <div className={styles.afHome}>
+    <div className={`${styles.afHome} af-home-page`}>
       <HomeNav />
       <main>
         <Hero />

@@ -80,7 +80,10 @@ const config: Config = {
     {
       tagName: 'script',
       attributes: {},
-      innerHTML: `(function(){try{var p=location.pathname.replace(/\/index\.html$/,'/').replace(/\/+$/,'/')||'/';var homes=${JSON.stringify(
+      // No regex literals here: the head-tag serializer strips backslashes
+      // from inline scripts, which previously broke the whole IIFE. Plain
+      // indexOf/slice keeps the emitted source valid.
+      innerHTML: `(function(){try{var p=location.pathname;var i=p.indexOf('/index.html');if(i!==-1){p=p.slice(0,i)+'/';}if(p.charAt(p.length-1)!=='/'){p=p+'/';}var homes=${JSON.stringify(
         homePaths,
       )};if(homes.indexOf(p)!==-1){document.documentElement.setAttribute('data-af-home','true');}}catch(e){}})();`,
     },

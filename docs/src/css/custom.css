@@ -1376,3 +1376,11 @@ html[data-af-home] .navbar,
 html[data-af-home] div[class*='announcementBar'] {
   display: none;
 }
+
+/* No-JS / pre-hydration fallback: the landing page's static DOM carries the
+ * af-home-page marker, so the theme chrome stays hidden even when the
+ * pre-paint script has not run. */
+body:has(.af-home-page) .navbar,
+body:has(.af-home-page) div[class*='announcementBar'] {
+  display: none;
+}
