@@ -2145,26 +2145,6 @@
   margin-top: 14px;
 }
 
-.wxGroup {
-  margin-top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.wxGroup img {
-  width: 96px;
-  height: 96px;
-  border-radius: 8px;
-  border: 1px solid var(--afh-border);
-  background: #fff;
-}
-
-.wxGroup figcaption {
-  font-size: 12px;
-  color: var(--afh-faint);
-}
-
 .footer h3 {
   font-family: var(--afh-mono);
   font-size: 12px;

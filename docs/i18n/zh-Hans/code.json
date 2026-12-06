@@ -500,10 +500,6 @@
     "message": "插件示例",
     "description": "Footer project column"
   },
-  "home.footer.wxAlt": {
-    "message": "ArkFlow 微信交流群二维码",
-    "description": "Alt text of the WeChat community QR code"
-  },
   "home.footer.benchCopy": {
     "message": "复制 benchmark 命令",
     "description": "Aria label of the benchmark copy button"
@@ -951,10 +947,6 @@
   "home.footer.brandLine": {
     "message": "用 Rust 构建的列式流处理引擎，基于 Apache Arrow 与 DataFusion。",
     "description": "Footer brand one-liner"
-  },
-  "home.footer.wx": {
-    "message": "微信交流群",
-    "description": "WeChat community label in the zh-Hans footer"
   },
   "home.footer.col.docs": {
     "message": "文档",

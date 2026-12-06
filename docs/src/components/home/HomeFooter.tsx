@@ -14,7 +14,6 @@
 
 import type {ReactNode} from 'react';
 import Link from '@docusaurus/Link';
-import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Translate, {translate} from '@docusaurus/Translate';
 
 import {CopyButton, ReceiptLine, useReceipt, COPY_FAILED} from './CopyButton';
@@ -27,11 +26,9 @@ import styles from './home.module.css';
  * Site footer, shared by the homepage and (via the Footer swizzle) docs and
  * blog pages. On the homepage the components column jumps to in-page
  * anchors; elsewhere it opens the component catalog. Link localizes routes
- * per locale. The zh-Hans locale adds the WeChat community QR.
+ * per locale.
  */
 export function HomeFooter({context = 'home'}: {context?: 'home' | 'docs'} = {}): ReactNode {
-  const {i18n} = useDocusaurusContext();
-  const zhHans = i18n.currentLocale === 'zh-Hans';
   const {receipt, show} = useReceipt();
 
   const docsLinks = [
@@ -69,28 +66,6 @@ export function HomeFooter({context = 'home'}: {context?: 'home' | 'docs'} = {})
               </Translate>
             </p>
             <span className={styles.version}>v{ARKFLOW_VERSION} · Apache-2.0</span>
-            {zhHans && (
-              <figure className={styles.wxGroup}>
-                <img
-                  src="/img/wx-group.png"
-                  alt={translate({
-                    id: 'home.footer.wxAlt',
-                    message: 'ArkFlow WeChat community group QR code',
-                    description: 'Alt text of the WeChat community QR code',
-                  })}
-                  width={96}
-                  height={96}
-                  loading="lazy"
-                />
-                <figcaption>
-                  <Translate
-                    id="home.footer.wx"
-                    description="WeChat community label in the zh-Hans footer">
-                    {'WeChat community'}
-                  </Translate>
-                </figcaption>
-              </figure>
-            )}
           </div>
           <div className={styles.footerCol}>
             <h3>
