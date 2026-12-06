@@ -250,10 +250,10 @@ function Trust(): ReactNode {
 }
 
 /* ============================================================
- * Bento capability grid
+ * Capability grid (uneven card sizes)
  * ============================================================ */
 
-function Bento(): ReactNode {
+function Capabilities(): ReactNode {
   const count = (kind: string) =>
     HOME_COMPONENT_GROUPS.find((group) => group.kind === kind)?.chips.length ?? 0;
 
@@ -264,24 +264,24 @@ function Bento(): ReactNode {
           id="home-kernel-title"
           kickerNum="01"
           kickerText={
-            <Translate id="home.bento.kicker" description="Bento section kicker">
+            <Translate id="home.capabilities.kicker" description="Capabilities section kicker">
               {'One engine'}
             </Translate>
           }
           title={
-            <Translate id="home.bento.title" description="Bento section heading">
+            <Translate id="home.capabilities.title" description="Capabilities section heading">
               {'Built from the kernel outward.'}
             </Translate>
           }
           sub={
-            <Translate id="home.bento.sub" description="Bento section lead">
+            <Translate id="home.capabilities.sub" description="Capabilities section lead">
               {
                 'Streams and Jobs compile to the same JobSpec and run on one columnar engine. Reliability, the component catalog, the Python SDK — everything sits on that core.'
               }
             </Translate>
           }
         />
-        <div className={styles.bento}>
+        <div className={styles.capabilityGrid}>
           <Reveal className={clsx(styles.card, styles.cardKernel)}>
             <div className={styles.cardTop}>
               <span className={styles.cardIcon} aria-hidden="true">
@@ -290,14 +290,14 @@ function Bento(): ReactNode {
               <span className={styles.cardLabel}>Kernel</span>
             </div>
             <h3>
-              <Translate id="home.bento.kernel.title" description="Kernel card heading">
+              <Translate id="home.capabilities.kernel.title" description="Kernel card heading">
                 {'One columnar core'}
               </Translate>
             </h3>
             <div className={styles.cardBody}>
               <p>
                 <Translate
-                  id="home.bento.kernel.body"
+                  id="home.capabilities.kernel.body"
                   values={{
                     jobspec: <code>JobSpec</code>,
                     flume: <code>flume</code>,
@@ -312,7 +312,7 @@ function Bento(): ReactNode {
               <div
                 className={styles.flowline}
                 aria-label={translate({
-                  id: 'home.bento.kernel.flowLabel',
+                  id: 'home.capabilities.kernel.flowLabel',
                   message: 'Streams and Jobs compile to JobSpec and run on the executor',
                   description: 'Aria label of the kernel compile-flow strip',
                 })}>
@@ -341,13 +341,13 @@ function Bento(): ReactNode {
                 <IconShield />
               </span>
               <span className={styles.cardLabel}>
-                <Translate id="home.bento.reliability.label" description="Reliability card label">
+                <Translate id="home.capabilities.reliability.label" description="Reliability card label">
                   {'Reliability'}
                 </Translate>
               </span>
             </div>
             <h3>
-              <Translate id="home.bento.reliability.title" description="Reliability card heading">
+              <Translate id="home.capabilities.reliability.title" description="Reliability card heading">
                 {'Reliability, spelled out'}
               </Translate>
             </h3>
@@ -355,7 +355,7 @@ function Bento(): ReactNode {
               <div className={styles.relItem}>
                 <div className={styles.relHead}>
                   <h4>
-                    <Translate id="home.bento.reliability.wal" description="WAL item title">
+                    <Translate id="home.capabilities.reliability.wal" description="WAL item title">
                       {'Opt-in WAL'}
                     </Translate>
                   </h4>
@@ -368,7 +368,7 @@ function Bento(): ReactNode {
                 </div>
                 <p>
                   <Translate
-                    id="home.bento.reliability.walBody"
+                    id="home.capabilities.reliability.walBody"
                     values={{
                       perEntry: <code>per_entry</code>,
                       groupCommit: <code>group_commit</code>,
@@ -381,7 +381,7 @@ function Bento(): ReactNode {
                   </Translate>
                 </p>
                 <p className={styles.micro}>
-                  <Translate id="home.bento.reliability.walMicro" description="WAL default delivery note">
+                  <Translate id="home.capabilities.reliability.walMicro" description="WAL default delivery note">
                     {'Default delivery: at-least-once.'}
                   </Translate>
                 </p>
@@ -389,7 +389,7 @@ function Bento(): ReactNode {
               <div className={styles.relItem}>
                 <div className={styles.relHead}>
                   <h4>
-                    <Translate id="home.bento.reliability.eos" description="Exactly-once item title">
+                    <Translate id="home.capabilities.reliability.eos" description="Exactly-once item title">
                       {'End-to-end exactly-once'}
                     </Translate>
                   </h4>
@@ -402,7 +402,7 @@ function Bento(): ReactNode {
                 </div>
                 <p>
                   <Translate
-                    id="home.bento.reliability.eosBody"
+                    id="home.capabilities.reliability.eosBody"
                     values={{upsert: <code>UPSERT</code>}}
                     description="Exactly-once item body">
                     {
@@ -414,7 +414,7 @@ function Bento(): ReactNode {
               <div className={styles.relItem}>
                 <div className={styles.relHead}>
                   <h4>
-                    <Translate id="home.bento.reliability.dlq" description="DLQ item title">
+                    <Translate id="home.capabilities.reliability.dlq" description="DLQ item title">
                       {'Structured DLQ'}
                     </Translate>
                   </h4>
@@ -426,7 +426,7 @@ function Bento(): ReactNode {
                 </div>
                 <p>
                   <Translate
-                    id="home.bento.reliability.dlqBody"
+                    id="home.capabilities.reliability.dlqBody"
                     values={{
                       onError: <code>on_error: fail | dlq | drop | error_column</code>,
                       dlqCols: <code>__dlq_*</code>,
@@ -439,7 +439,7 @@ function Bento(): ReactNode {
                   </Translate>
                 </p>
                 <p className={styles.micro}>
-                  <Translate id="home.bento.reliability.dlqMicro" description="DLQ fatal-errors note">
+                  <Translate id="home.capabilities.reliability.dlqMicro" description="DLQ fatal-errors note">
                     {'Connection, auth, and timeout errors stay fatal.'}
                   </Translate>
                 </p>
@@ -453,14 +453,14 @@ function Bento(): ReactNode {
                 <IconGrid />
               </span>
               <span className={styles.cardLabel}>
-                <Translate id="home.bento.ecosystem.label" description="Ecosystem card label">
+                <Translate id="home.capabilities.ecosystem.label" description="Ecosystem card label">
                   {'Ecosystem'}
                 </Translate>
               </span>
             </div>
             <h3>
               <Translate
-                id="home.bento.ecosystem.title"
+                id="home.capabilities.ecosystem.title"
                 values={{count: String(HOME_COMPONENT_TOTAL)}}
                 description="Ecosystem card heading; count comes from the generated inventory data">
                 {'{count} components, zero glue'}
@@ -468,7 +468,7 @@ function Bento(): ReactNode {
             </h3>
             <p>
               <Translate
-                id="home.bento.ecosystem.body"
+                id="home.capabilities.ecosystem.body"
                 values={{
                   inputs: String(count('input')),
                   outputs: String(count('output')),
@@ -483,7 +483,7 @@ function Bento(): ReactNode {
                 }
               </Translate>
             </p>
-            <div className={styles.compStats} aria-label={translate({id: 'home.bento.ecosystem.statsLabel', message: 'Component counts', description: 'Aria label of the component count grid'})}>
+            <div className={styles.compStats} aria-label={translate({id: 'home.capabilities.ecosystem.statsLabel', message: 'Component counts', description: 'Aria label of the component count grid'})}>
               {HOME_COMPONENT_GROUPS.map((group) => (
                 <div key={group.kind} className={styles.compStat}>
                   <b>{group.chips.length}</b>
@@ -496,7 +496,7 @@ function Bento(): ReactNode {
               <span className={styles.tag}>qdrant · milvus · pgvector · iceberg</span>
             </div>
             <a className={styles.cardLink} href="#components">
-              <Translate id="home.bento.ecosystem.link" description="Ecosystem card link">
+              <Translate id="home.capabilities.ecosystem.link" description="Ecosystem card link">
                 {'Browse the catalog'}
               </Translate>
               <IconArrowRight />
@@ -523,14 +523,14 @@ function Bento(): ReactNode {
               </span>
             </div>
             <h3>
-              <Translate id="home.bento.python.title" description="Python card heading">
+              <Translate id="home.capabilities.python.title" description="Python card heading">
                 {'Python, embedded.'}
               </Translate>
             </h3>
             <div className={styles.cardBody}>
               <p>
                 <Translate
-                  id="home.bento.python.body"
+                  id="home.capabilities.python.body"
                   values={{
                     arkflowPy: <code>arkflow-py</code>,
                     pipInstall: <code>pip install arkflow</code>,
@@ -545,7 +545,7 @@ function Bento(): ReactNode {
               <pre
                 className={styles.miniCode}
                 aria-label={translate({
-                  id: 'home.bento.python.codeLabel',
+                  id: 'home.capabilities.python.codeLabel',
                   message: 'Zero-copy batch interchange with Polars and DuckDB',
                   description: 'Aria label of the PyCapsule mini code block',
                 })}>
@@ -558,7 +558,7 @@ function Bento(): ReactNode {
               <span className={styles.tag}>to_yaml()</span>
             </div>
             <Link className={styles.cardLink} to="/docs/sdk/python/overview">
-              <Translate id="home.bento.python.link" description="Python card link">
+              <Translate id="home.capabilities.python.link" description="Python card link">
                 {'Read the SDK docs'}
               </Translate>
               <IconArrowRight />
@@ -579,13 +579,13 @@ function Bento(): ReactNode {
                 </span>
               </div>
               <h3>
-                <Translate id="home.bento.hub.title" description="Hub card heading">
+                <Translate id="home.capabilities.hub.title" description="Hub card heading">
                   {'The fleet is optional.'}
                 </Translate>
               </h3>
               <p>
                 <Translate
-                  id="home.bento.hub.body"
+                  id="home.capabilities.hub.body"
                   values={{
                     arkn: <code>arkn_</code>,
                     aiCopilot: <code>ai_copilot</code>,
@@ -597,16 +597,16 @@ function Bento(): ReactNode {
                 </Translate>
               </p>
               <a className={styles.cardLink} href="#hub">
-                <Translate id="home.bento.hub.link" description="Hub card link">
+                <Translate id="home.capabilities.hub.link" description="Hub card link">
                   {'See the control plane'}
                 </Translate>
                 <IconArrowRight />
               </a>
             </div>
-            <div className={styles.hubMiniGrid} aria-label={translate({id: 'home.bento.hub.gridLabel', message: 'Hub capabilities', description: 'Aria label of the hub mini grid'})}>
+            <div className={styles.hubMiniGrid} aria-label={translate({id: 'home.capabilities.hub.gridLabel', message: 'Hub capabilities', description: 'Aria label of the hub mini grid'})}>
               <div className={styles.hubMini}>
                 <span>
-                  <Translate id="home.bento.hub.mini.ha" description="Hub mini grid: HA label">
+                  <Translate id="home.capabilities.hub.mini.ha" description="Hub mini grid: HA label">
                     {'HA'}
                   </Translate>
                 </span>
@@ -614,7 +614,7 @@ function Bento(): ReactNode {
               </div>
               <div className={styles.hubMini}>
                 <span>
-                  <Translate id="home.bento.hub.mini.security" description="Hub mini grid: security label">
+                  <Translate id="home.capabilities.hub.mini.security" description="Hub mini grid: security label">
                     {'Security'}
                   </Translate>
                 </span>
@@ -622,24 +622,24 @@ function Bento(): ReactNode {
               </div>
               <div className={styles.hubMini}>
                 <span>
-                  <Translate id="home.bento.hub.mini.change" description="Hub mini grid: change label">
+                  <Translate id="home.capabilities.hub.mini.change" description="Hub mini grid: change label">
                     {'Change'}
                   </Translate>
                 </span>
                 <b>
-                  <Translate id="home.bento.hub.mini.changeValue" description="Hub mini grid: two-person approval">
+                  <Translate id="home.capabilities.hub.mini.changeValue" description="Hub mini grid: two-person approval">
                     {'Two-person approval'}
                   </Translate>
                 </b>
               </div>
               <div className={styles.hubMini}>
                 <span>
-                  <Translate id="home.bento.hub.mini.console" description="Hub mini grid: console label">
+                  <Translate id="home.capabilities.hub.mini.console" description="Hub mini grid: console label">
                     {'Console'}
                   </Translate>
                 </span>
                 <b>
-                  <Translate id="home.bento.hub.mini.consoleValue" description="Hub mini grid: console views">
+                  <Translate id="home.capabilities.hub.mini.consoleValue" description="Hub mini grid: console views">
                     {'11 views · xyflow DAG'}
                   </Translate>
                 </b>
@@ -1047,7 +1047,7 @@ export default function Home(): ReactNode {
       <Hero />
       <main>
         <Trust />
-        <Bento />
+        <Capabilities />
         <CodeSection />
         <ComponentsSection />
         <HubSection />

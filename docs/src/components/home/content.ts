@@ -22,7 +22,7 @@ import {translate} from '@docusaurus/Translate';
 
 import {ARKFLOW_VERSION} from './homeData.generated';
 
-// Component-kind display names (catalog groups, bento stats, footer).
+// Component-kind display names (catalog groups, capability-grid stats, footer).
 export const KIND_LABELS: Record<string, string> = {
   input: translate({
     id: 'home.kind.input',

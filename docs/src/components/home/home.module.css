@@ -1064,10 +1064,10 @@
 }
 
 /* ============================================================
- * Bento
+ * Capability grid
  * ============================================================ */
 
-.bento {
+.capabilityGrid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
@@ -2282,7 +2282,7 @@
  * ============================================================ */
 
 @media (max-width: 1040px) {
-  .bento {
+  .capabilityGrid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 

@@ -108,7 +108,7 @@ const fenceEnd = sdkOverview.indexOf('```', fenceContentStart);
 if (fenceEnd === -1) throw new Error(`${sdkOverviewPath}: unterminated python fence`);
 const pythonExample = sdkOverview.slice(fenceContentStart, fenceEnd).replace(/\n$/, '');
 
-// The two-line zero-copy interchange snippet (bento Python card).
+// The two-line zero-copy interchange snippet (capability-grid Python card).
 const udfArrowPath = path.join(docsContentRoot, 'sdk', 'python', 'udf-and-arrow.md');
 const udfArrow = fs.readFileSync(udfArrowPath, 'utf8').replace(/\r\n/g, '\n');
 const interchangeAt = udfArrow.indexOf('## Zero-copy interchange');
