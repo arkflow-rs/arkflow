@@ -17,4 +17,4 @@
 ## Phase 4: 文档与全量门禁
 
 - [x] 4.1 更新中英文文档 `docs/docs/operate/rollout.md`、`docs/docs/operate/control-plane/reconciliation.md` 及 `zh-Hans` 对应页，写明 Rollout/Approval 目标上限（256）、Hub Job 容量上限（1024）与操作表有界驱逐语义。
-- [ ] 4.2 运行全量门禁：`cargo test -p arkflow-core --lib runtime`、`cargo test -p arkflow-server`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`pnpm docs:check`。
+- [x] 4.2 运行全量门禁：`cargo test -p arkflow-core --lib runtime`、`cargo test -p arkflow-server`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`、`pnpm docs:check`。（PR #1431 CI 全绿：Build and Test / Clippy / Rustfmt / Feature Matrix / docs-check / CodeRabbit 通过）
