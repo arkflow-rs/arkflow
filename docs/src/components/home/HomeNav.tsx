@@ -62,17 +62,19 @@ export function HomeNav(): ReactNode {
         setOpen(false);
       }
     };
-    const wide = window.matchMedia('(min-width: 821px)');
-    const onWide = (e: MediaQueryListEvent) => {
-      if (e.matches) setOpen(false);
+    // Mirror the CSS breakpoint exactly; a 821px query would leave an
+    // 820–821px gap where the menu stays open across a resize.
+    const mobile = window.matchMedia('(max-width: 820px)');
+    const onMobileChange = (e: MediaQueryListEvent) => {
+      if (!e.matches) setOpen(false);
     };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', onClick);
-    wide.addEventListener('change', onWide);
+    mobile.addEventListener('change', onMobileChange);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('click', onClick);
-      wide.removeEventListener('change', onWide);
+      mobile.removeEventListener('change', onMobileChange);
     };
   }, [open]);
 

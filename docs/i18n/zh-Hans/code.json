@@ -745,7 +745,7 @@
     "description": "Exactly-once item title"
   },
   "home.capabilities.reliability.eosBody": {
-    "message": "SQL {upsert}、Kafka L3 事务化位点，或带水位去重的 Iceberg 原子追加。Iceberg 只写已有表，不自动建表。",
+    "message": "Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。Iceberg 只写已有表，不自动建表。",
     "description": "Exactly-once item body"
   },
   "home.capabilities.reliability.dlq": {
@@ -801,7 +801,7 @@
     "description": "Hub card heading"
   },
   "home.capabilities.hub.body": {
-    "message": "可选的 Hub–Agent 控制平面：PostgreSQL 租约 HA、mTLS、每节点 {arkn} 凭据，以及双人审批的 Rollout。11 视图控制台包含 xyflow Job DAG 编辑器与仅提案（Proposal-only）的 AI Copilot；只有 Hub 启用 {aiCopilot} 时才会显示。",
+    "message": "可选的 Hub–Agent 控制平面：PostgreSQL 租约 HA、mTLS、每节点 {arkn} 凭据，以及可选开启的双人 Rollout 审批。11 视图控制台包含 xyflow Job DAG 编辑器与仅提案（Proposal-only）的 AI Copilot；只有 Hub 启用 {aiCopilot} 时才会显示。",
     "description": "Hub card body"
   },
   "home.capabilities.hub.link": {
@@ -821,8 +821,8 @@
     "description": "Hub mini grid: change label"
   },
   "home.capabilities.hub.mini.changeValue": {
-    "message": "双人审批",
-    "description": "Hub mini grid: two-person approval"
+    "message": "双人审批（可选）",
+    "description": "Hub mini grid: opt-in two-person approval"
   },
   "home.capabilities.hub.mini.console": {
     "message": "控制台",
@@ -861,7 +861,7 @@
     "description": "Note 2 title"
   },
   "home.code.notes.2Body": {
-    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：SQL UPSERT、Kafka L3 事务化位点，或带水位去重的 Iceberg 原子追加。",
+    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。",
     "description": "Note 2 body"
   },
   "home.code.notes.3Title": {
@@ -901,15 +901,15 @@
     "description": "Hub spec: mTLS"
   },
   "home.hub.spec.mtlsBody": {
-    "message": "Hub、Agent 与数据面流量均走 mTLS。每个节点获得一个 {arkn} 凭据，并按凭据限流。",
+    "message": "Hub、Agent 与数据面流量可走 mTLS（{matrix}；Helm 默认启用）。每个节点获得一个 {arkn} 凭据，并按凭据限流。",
     "description": "Hub spec body: mTLS"
   },
   "home.hub.spec.approvals": {
-    "message": "双人审批 Rollout",
-    "description": "Hub spec: two-person rollouts"
+    "message": "双人审批（可选）",
+    "description": "Hub spec: opt-in two-person approval"
   },
   "home.hub.spec.approvalsBody": {
-    "message": "配置变更与 Rollout 需通过审批门禁，背后是 OIDC、RBAC 与审计追踪。",
+    "message": "双人审批为可选开启（{flag}）。启用后，配置变更与 Rollout 需通过{gate}，背后是 OIDC、RBAC 与审计追踪。",
     "description": "Hub spec body: approvals"
   },
   "home.hub.spec.observability": {
@@ -1027,5 +1027,25 @@
   "home.window.hub.node.sink": {
     "message": "sink",
     "description": "DAG node kind: sink"
+  },
+  "home.hero.cliNote": {
+    "message": "运行前需准备 config.yaml——完整步骤见 Docker 指南。",
+    "description": "Note under the hero install command: a config file is required"
+  },
+  "home.hero.dockerGuide": {
+    "message": "Docker 指南",
+    "description": "Link text to the Docker operations guide"
+  },
+  "home.eos.icebergRequirements": {
+    "message": "文档所述条件",
+    "description": "Link text: the Iceberg output's documented exactly-once requirements"
+  },
+  "home.hub.tlsMatrix": {
+    "message": "TLS 矩阵",
+    "description": "Link text to the TLS matrix doc"
+  },
+  "home.hub.approvalGate": {
+    "message": "审批门禁",
+    "description": "Link text to the configuration approval-gate docs"
   }
 }

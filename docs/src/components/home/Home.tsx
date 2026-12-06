@@ -171,6 +171,24 @@ function Hero(): ReactNode {
               />
             </div>
             <ReceiptLine receipt={receipt} />
+            <p className={styles.cliNote}>
+              <Translate
+                id="home.hero.cliNote"
+                values={{
+                  guide: (
+                    <Link className={styles.inlineLink} to="/docs/operate/docker">
+                      <Translate
+                        id="home.hero.dockerGuide"
+                        description="Link text to the Docker operations guide">
+                        {'Docker guide'}
+                      </Translate>
+                    </Link>
+                  ),
+                }}
+                description="Note under the hero install command: a config file is required">
+                {'Needs a config.yaml before it runs — full steps in the {guide}.'}
+              </Translate>
+            </p>
           </div>
           <ul className={styles.facts} aria-label={translate({id: 'home.hero.factsLabel', message: 'ArkFlow at a glance', description: 'Aria label of the hero facts list'})}>
             <li>
@@ -403,10 +421,22 @@ function Capabilities(): ReactNode {
                 <p>
                   <Translate
                     id="home.capabilities.reliability.eosBody"
-                    values={{upsert: <code>UPSERT</code>}}
+                    values={{
+                      requirements: (
+                        <Link
+                          className={styles.inlineLink}
+                          to="/docs/components/outputs/iceberg">
+                          <Translate
+                            id="home.eos.icebergRequirements"
+                            description="Link text: the Iceberg output's documented exactly-once requirements">
+                            {'documented requirements'}
+                          </Translate>
+                        </Link>
+                      ),
+                    }}
                     description="Exactly-once item body">
                     {
-                      'SQL {upsert}, Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup. Iceberg writes existing tables; it does not create them.'
+                      'Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup under its {requirements}. Other sinks stay at-least-once; absorb duplicates with an idempotent sink such as UPSERT. Iceberg writes existing tables; it does not create them.'
                     }
                   </Translate>
                 </p>
@@ -592,7 +622,7 @@ function Capabilities(): ReactNode {
                   }}
                   description="Hub card body">
                   {
-                    'An optional Hub–Agent control plane with PostgreSQL lease HA, mTLS, per-node {arkn} credentials, and two-person rollout approvals. The 11-view console includes an xyflow Job DAG editor and a proposal-only AI Copilot, visible only when the Hub enables {aiCopilot}.'
+                    'An optional Hub–Agent control plane with PostgreSQL lease HA, mTLS, per-node {arkn} credentials, and opt-in two-person rollout approvals. The 11-view console includes an xyflow Job DAG editor and a proposal-only AI Copilot, visible only when the Hub enables {aiCopilot}.'
                   }
                 </Translate>
               </p>
@@ -627,8 +657,8 @@ function Capabilities(): ReactNode {
                   </Translate>
                 </span>
                 <b>
-                  <Translate id="home.capabilities.hub.mini.changeValue" description="Hub mini grid: two-person approval">
-                    {'Two-person approval'}
+                  <Translate id="home.capabilities.hub.mini.changeValue" description="Hub mini grid: opt-in two-person approval">
+                    {'Opt-in two-person approval'}
                   </Translate>
                 </b>
               </div>
@@ -777,10 +807,23 @@ function CodeSection(): ReactNode {
                   </b>
                   <Translate
                     id="home.code.notes.2Body"
-                    values={{enabled: <code>durability.enabled: true</code>}}
+                    values={{
+                      enabled: <code>durability.enabled: true</code>,
+                      requirements: (
+                        <Link
+                          className={styles.inlineLink}
+                          to="/docs/components/outputs/iceberg">
+                          <Translate
+                            id="home.eos.icebergRequirements"
+                            description="Link text: the Iceberg output's documented exactly-once requirements">
+                            {'documented requirements'}
+                          </Translate>
+                        </Link>
+                      ),
+                    }}
                     description="Note 2 body">
                     {
-                      'WAL requires {enabled}; without it the default is at-least-once. Exactly-once is opt-in too: SQL UPSERT, Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup.'
+                      'WAL requires {enabled}; without it the default is at-least-once. Exactly-once is opt-in too: Kafka L3 transactional offsets, or Iceberg atomic append with watermark dedup under its {requirements}. Other sinks stay at-least-once; absorb duplicates with an idempotent sink such as UPSERT.'
                     }
                   </Translate>
                 </p>
@@ -883,10 +926,21 @@ function HubSection(): ReactNode {
       body: (
         <Translate
           id="home.hub.spec.mtlsBody"
-          values={{arkn: <code>arkn_</code>}}
+          values={{
+            arkn: <code>arkn_</code>,
+            matrix: (
+              <Link className={styles.inlineLink} to="/docs/operate/tls-matrix">
+                <Translate
+                  id="home.hub.tlsMatrix"
+                  description="Link text to the TLS matrix doc">
+                  {'see the TLS matrix'}
+                </Translate>
+              </Link>
+            ),
+          }}
           description="Hub spec body: mTLS">
           {
-            'Hub, Agent, and data-plane traffic over mTLS. Each node gets an {arkn} credential with per-credential rate limits.'
+            'Hub, Agent, and data-plane traffic can run over mTLS ({matrix}; Helm enables it by default). Each node gets an {arkn} credential with per-credential rate limits.'
           }
         </Translate>
       ),
@@ -894,16 +948,30 @@ function HubSection(): ReactNode {
     {
       icon: <IconApproval />,
       title: (
-        <Translate id="home.hub.spec.approvals" description="Hub spec: two-person rollouts">
-          {'Two-person rollouts'}
+        <Translate id="home.hub.spec.approvals" description="Hub spec: opt-in two-person approval">
+          {'Two-person approval, opt-in'}
         </Translate>
       ),
       body: (
         <Translate
           id="home.hub.spec.approvalsBody"
+          values={{
+            flag: <code>control_api.approval_required: true</code>,
+            gate: (
+              <Link
+                className={styles.inlineLink}
+                to="/docs/operate/control-plane/reconciliation">
+                <Translate
+                  id="home.hub.approvalGate"
+                  description="Link text to the configuration approval-gate docs">
+                  {'approval gate'}
+                </Translate>
+              </Link>
+            ),
+          }}
           description="Hub spec body: approvals">
           {
-            'Config changes and rollouts pass an approval gate, with OIDC, RBAC, and an audit trail behind it.'
+            'Two-person approval is opt-in ({flag}). When enabled, config changes and rollouts pass an {gate}, with OIDC, RBAC, and an audit trail behind it.'
           }
         </Translate>
       ),
@@ -1044,8 +1112,8 @@ export default function Home(): ReactNode {
   return (
     <div className={styles.afHome}>
       <HomeNav />
-      <Hero />
       <main>
+        <Hero />
         <Trust />
         <Capabilities />
         <CodeSection />

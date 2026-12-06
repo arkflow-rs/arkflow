@@ -35,19 +35,13 @@
   display: none !important;
 }
 
-.afHome h1,
-.afHome h2,
-.afHome h3,
-.afHome h4,
-.afHome p,
-.afHome ul,
-.afHome ol,
-.afHome figure {
+/* Zero-specificity resets so component classes keep their own spacing
+ * (.afHome ul would otherwise out-rank .facts and drop its margin). */
+.afHome :where(h1, h2, h3, h4, p, ul, ol, figure) {
   margin: 0;
 }
 
-.afHome ul,
-.afHome ol {
+.afHome :where(ul, ol) {
   padding: 0;
   list-style: none;
 }
@@ -579,7 +573,9 @@
   flex: none;
 }
 
-.cliCmd {
+/* Out-rank the generic inline-code chip (.afHome :not(pre) > code) so the
+ * install command is plain text inside the capsule, not a nested chip. */
+.afHome .cliCmd {
   background: none;
   border: 0;
   border-radius: 0;
@@ -588,9 +584,32 @@
   font-size: 12.5px;
   color: var(--afh-fg-2);
   min-width: 0;
-  white-space: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* The working install command (with its config mount) is longer than the
+   * prototype's mount-less one; wrap it at spaces instead of breaking the
+   * path tokens. */
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.cliNote {
+  margin: 6px auto 0;
+  max-width: 680px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--afh-faint);
+}
+
+.inlineLink,
+.afHome .inlineLink {
+  color: var(--afh-accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.inlineLink:hover,
+.afHome .inlineLink:hover {
+  color: var(--afh-accent-strong);
+  text-decoration: underline;
 }
 
 .cliCmd::-webkit-scrollbar {
@@ -2503,9 +2522,17 @@
     align-items: flex-start;
   }
 
-  .cliCmd {
-    white-space: normal;
-    overflow-wrap: anywhere;
+  /* Phones: one scrollable line beats five wrapped lines with mid-token
+   * breaks. The whole command is still copied intact. */
+  .afHome .cliCmd {
+    white-space: pre;
+    overflow-x: auto;
+    overflow-wrap: normal;
+    scrollbar-width: none;
+  }
+
+  .cliCmd::-webkit-scrollbar {
+    display: none;
   }
 
   .trustInner {
