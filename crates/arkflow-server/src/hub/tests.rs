@@ -6336,6 +6336,7 @@ async fn mark_stale_persists_node_unavailable_across_restart() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -6442,6 +6443,7 @@ async fn command_result_persists_the_current_state_not_a_stale_snapshot() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
