@@ -18,7 +18,7 @@ For background on the at-least-once contract and replay semantics, see
 The minimal durable configuration uses the default (balanced) strategy
 with a single PUT worker and no compression:
 
-```yaml validate=full
+```yaml title="wal.yaml" validate=full
 streams:
   - id: durable-orders
     input:
@@ -95,7 +95,7 @@ Three presets cover the common cases:
 | `balanced` (default) | 1000 | 1 MB | 1 s | General-purpose streams |
 | `low_latency` | 100 | 100 KB | 100 ms | Real-time, minimal data loss |
 
-```yaml validate=fragment wrap=durability
+```yaml title="durability.yaml" validate=fragment wrap=durability
 durability:
   backend:
     type: object_store
@@ -160,7 +160,7 @@ The `parallel_put` block reserves configuration space for concurrent S3
 upload workers. Each worker would own an independent bounded channel
 (16 segments), giving per-worker backpressure without global contention.
 
-```yaml validate=fragment wrap=durability
+```yaml title="durability.yaml" validate=fragment wrap=durability
 durability:
   backend:
     type: object_store

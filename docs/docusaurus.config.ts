@@ -12,6 +12,9 @@
  *    limitations under the License.
  */
 
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
@@ -25,6 +28,13 @@ import ConfigLocalized from './docusaurus.config.localized.json';
 // official Docusaurus site: per-locale values resolved through the
 // DOCUSAURUS_CURRENT_LOCALE env var that buildLocale/start set per build.
 const defaultLocale = 'en';
+
+// The site chrome shows the engine version; read it from the workspace so the
+// pill can never drift from Cargo.toml.
+const workspaceVersion =
+  /^version = "([^"]+)"/m.exec(
+    readFileSync(fileURLToPath(new URL('../Cargo.toml', import.meta.url)), 'utf8'),
+  )?.[1] ?? '0.0.0';
 const baseUrl = '/';
 const locales = ['en', 'zh-Hans'];
 
@@ -145,12 +155,9 @@ const config: Config = {
   themeConfig: {
     // Replace with your project's social card
     image: 'img/arkflow.svg',
-    announcementBar: {
-      id: 'unified-kernel',
-      content: getLocalizedConfigValue('announcementBar.content'),
-      backgroundColor: '#0b1120',
-      textColor: '#cbd5e1',
-      isCloseable: true,
+    docs: {
+      // Desktop sidebar can be collapsed to a rail and reopened (direction D).
+      sidebar: {hideable: true},
     },
     navbar: {
       title: 'ArkFlow',
@@ -174,6 +181,11 @@ const config: Config = {
           position: 'right',
         },
         {
+          type: 'html',
+          position: 'right',
+          value: `<span class="af-nav-version">v${workspaceVersion} · Apache-2.0</span>`,
+        },
+        {
           type: 'localeDropdown',
           position: 'right',
         },
@@ -186,6 +198,12 @@ const config: Config = {
           position: 'right',
           className: 'header-github-link',
           'aria-label': 'GitHub repository',
+        },
+        {
+          to: '/docs/get-started/quickstart',
+          label: 'Get Started',
+          position: 'right',
+          className: 'af-nav-cta',
         },
       ],
     },

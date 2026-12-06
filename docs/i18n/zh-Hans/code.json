@@ -1039,5 +1039,65 @@
   "home.hub.approvalGate": {
     "message": "审批门禁",
     "description": "Link text to the configuration approval-gate docs"
+  },
+  "af.blog.minRead": {
+    "message": "{count} 分钟阅读",
+    "description": "Blog card reading time"
+  },
+  "af.blog.team": {
+    "message": "ArkFlow 团队",
+    "description": "Fallback blog author name"
+  },
+  "af.blog.featured": {
+    "message": "精选",
+    "description": "Featured blog post label"
+  },
+  "af.blog.read": {
+    "message": "阅读",
+    "description": "Blog card read link"
+  },
+  "af.blog.kicker": {
+    "message": "博客",
+    "description": "Blog page kicker"
+  },
+  "af.blog.titleAccent": {
+    "message": "版本发布。",
+    "description": "Blog hero gradient title word"
+  },
+  "af.blog.sub": {
+    "message": "版本说明、Python 集成，以及 ArkFlow 流处理引擎背后的工程实践。",
+    "description": "Blog hero description"
+  },
+  "af.blog.topics": {
+    "message": "主题",
+    "description": "Blog topics card title"
+  },
+  "af.blog.topicsTitle": {
+    "message": "主题",
+    "description": "Blog topics card heading"
+  },
+  "af.blog.back": {
+    "message": "返回博客",
+    "description": "Blog post back link"
+  },
+  "af.code.line": {
+    "message": "1 行",
+    "description": "Code block footer: one line"
+  },
+  "af.code.lines": {
+    "message": "{count} 行",
+    "description": "Code block footer: number of lines"
+  },
+  "af.code.copied": {
+    "message": "已复制：{title}",
+    "description": "Code block footer receipt after copying"
+  },
+  "af.code.copyFailed": {
+    "message": "复制失败——请手动选择代码复制。",
+    "description": "Code block footer receipt when copying fails"
+  },
+  "af.blog.title": {
+    "message": "工程笔记与{accent}",
+    "description": "Blog hero title; {accent} is the gradient word"
   }
 }
