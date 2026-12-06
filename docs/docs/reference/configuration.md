@@ -35,6 +35,7 @@ jobs: []      # optional declarative streaming jobs, see "job" below
 |-------|------|----------|---------|-------------|
 | `streams` | array&lt;[stream](#stream)&gt; | yes* | — | Streams to run. |
 | `jobs` | array&lt;[job](#job)&gt; | no | `[]` | Declarative streaming jobs (DAG + time + state + checkpoint) run by the unified kernel. |
+| `job_failure_policy` | string or object | no | `fail_fast` | Failure isolation policy for the `jobs` above (see [`job_failure_policy`](#job_failure_policy)). |
 | `logging` | object | no | see below | Logging configuration. |
 | `health_check` | object | no | see below | Health-check and control-plane server. |
 
@@ -329,6 +330,57 @@ known inaccuracies: the operator `kind` enum omits `filter` and `udf`;
 `colocated|split` enum. Treat **this page** as authoritative for `jobs`
 fields until the schema is regenerated.
 
+:::
+
+## job_failure_policy
+
+Controls what happens when a locally declared job fails to start (its
+connectors cannot connect) or fails at runtime. It only applies to the
+top-level `jobs:` section of a standalone process — distributed jobs deployed
+through the Hub keep their own reconciliation lifecycle, and `streams:` keep
+their independent supervision.
+
+| Policy | Behavior |
+|--------|----------|
+| `fail_fast` (default) | Any job startup or runtime failure tears down all sibling jobs and streams and exits the engine with an error. This is the v1.0 default: a single-container job is expected to be restarted by an external orchestrator (systemd, Kubernetes). |
+| `isolate` | A failing job is marked terminally `Failed` (error logged, counters exported) and the engine keeps running: sibling jobs and streams are untouched. |
+| `restart` | A failing job is restarted by its own supervision loop with bounded exponential backoff. Siblings are never blocked or torn down. |
+
+`restart` accepts the string shorthand (default parameters) or an object form
+for tuning:
+
+```yaml validate=fragment wrap=engine
+job_failure_policy:
+  mode: restart
+  max_restarts: 5          # consecutive restart attempts before the job is terminally Failed
+  initial_backoff_ms: 1000 # first restart delay; doubled per consecutive failure
+  max_backoff_ms: 30000    # backoff ceiling; also the healthy-run window that resets the backoff step
+```
+
+Backoff schedule: `initial_backoff_ms`, `2 × initial_backoff_ms`, `4 × …`,
+capped at `max_backoff_ms`. When a restart attempt gets past startup and runs
+healthy for at least `max_backoff_ms`, the previous fault counts as recovered:
+the backoff step and the consecutive-failure counter reset. Normal completion
+(a finite source reaching end-of-stream) and engine shutdown never trigger a
+restart, and the backoff wait aborts immediately when the engine is shutting
+down. After `max_restarts` consecutive failures the job becomes terminally
+`Failed` and is isolated — the same end state as `isolate`.
+
+Static validation runs before startup in every mode: syntax errors, duplicate
+job ids, unknown components, and invalid policy parameters
+(`max_restarts: 0`, zero backoffs, `max_backoff_ms < initial_backoff_ms`, or
+restart parameters under `fail_fast`/`isolate`) are rejected up front.
+
+Readiness note: if the configuration declares jobs but no streams and every
+job fails at startup under `isolate`, `/ready` stays not-ready while the
+process stays alive for troubleshooting.
+
+:::note
+Omitting `job_failure_policy` is equivalent to `fail_fast` — existing
+configurations behave exactly as before. For multi-job single-process
+deployments, prefer `restart` (self-healing) or `isolate` (external
+orchestration per job is not an option and one bad job must not take down
+healthy ones).
 :::
 
 ## Validate before running
