@@ -568,7 +568,7 @@ function Capabilities(): ReactNode {
                   }}
                   description="Python card body">
                   {
-                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process ({pipInstall}). Arrow PyCapsule gives Polars and DuckDB zero-copy batches; {toYaml} graduates the pipeline to the binary or Hub.'
+                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process ({pipInstall}). Arrow PyCapsule gives Polars and DuckDB zero-copy batches; connector-backed pipelines export with {toYaml} to run in the binary or Hub.'
                   }
                 </Translate>
               </p>

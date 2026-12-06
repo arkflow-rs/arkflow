@@ -785,7 +785,7 @@
     "description": "Python card heading"
   },
   "home.capabilities.python.body": {
-    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；{toYaml} 可将流水线平滑升级到二进制或 Hub。",
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。",
     "description": "Python card body"
   },
   "home.capabilities.python.link": {
