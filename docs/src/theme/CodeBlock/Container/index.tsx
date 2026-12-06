@@ -14,19 +14,22 @@
 
 import React, {
   isValidElement,
+  useEffect,
+  useRef,
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from 'react';
+import {translate} from '@docusaurus/Translate';
 import Container from '@theme-original/CodeBlock/Container';
 
 type Props = {as?: 'div' | 'pre'} & ComponentPropsWithoutRef<'div'>;
 
-// Wrapping swizzle of CodeBlock/Container: forwards the fence's
-// language as a data attribute and mounts the terminal-bar language
-// micro-label on untitled blocks (titled blocks keep the stock title
-// only). No code-block context hook here: Container also renders for
-// JSX <pre> content outside the CodeBlock context provider, so the
-// language is parsed from the className the MDX pipeline attaches.
+// Wrapping swizzle of CodeBlock/Container: forwards the fence's language as a
+// data attribute, mounts the terminal-bar language label on untitled blocks
+// and adds the direction-D footer (line count + copy receipt). No code-block
+// context hook here: Container also renders for JSX <pre> content outside the
+// CodeBlock context provider, so the language is parsed from the className
+// the MDX pipeline attaches.
 
 function languageFromClassName(className?: string): string | undefined {
   return className
@@ -45,19 +48,105 @@ function hasTitleChild(children: ReactNode): boolean {
   });
 }
 
-export default function CodeBlockContainerWrapper(props: Props): ReactNode {
-  const language = languageFromClassName(props.className);
+function CodeFoot({language}: {language: string}): ReactNode {
+  const linesRef = useRef<HTMLSpanElement>(null);
+  const receiptRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const linesEl = linesRef.current;
+    const receiptEl = receiptRef.current;
+    const block = linesEl?.closest('.theme-code-block');
+    if (!block || !linesEl || !receiptEl) {
+      return;
+    }
+
+    const code = block.querySelector('pre code');
+    const text = code?.textContent?.replace(/\n$/, '') ?? '';
+    const lineCount = text === '' ? 0 : text.split('\n').length;
+    linesEl.textContent =
+      lineCount === 1
+        ? translate({
+            id: 'af.code.line',
+            message: '1 line',
+            description: 'Code block footer: one line',
+          })
+        : translate(
+            {
+              id: 'af.code.lines',
+              message: '{count} lines',
+              description: 'Code block footer: number of lines',
+            },
+            {count: lineCount},
+          );
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onClick = (event: Event) => {
+      const button = (event.target as HTMLElement).closest(
+        '[class*="buttonGroup"] button',
+      );
+      if (!button) {
+        return;
+      }
+      const label = button.getAttribute('aria-label') ?? '';
+      if (!/copy|复制/i.test(label)) {
+        return;
+      }
+      const title =
+        block.querySelector('[class*="codeBlockTitle"]')?.textContent?.trim() ||
+        language;
+      // The stock button only gains its copied class after a successful
+      // clipboard write; report the real outcome instead of assuming it.
+      window.setTimeout(() => {
+        const copied = /copyButtonCopied/.test(button.className);
+        receiptEl.textContent = copied
+          ? translate(
+              {
+                id: 'af.code.copied',
+                message: 'Copied: {title}',
+                description: 'Code block footer receipt after copying',
+              },
+              {title},
+            )
+          : translate({
+              id: 'af.code.copyFailed',
+              message: 'Copy failed — select the code and copy it manually.',
+              description: 'Code block footer receipt when copying fails',
+            });
+        receiptEl.dataset.visible = 'true';
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          receiptEl.dataset.visible = 'false';
+        }, 2000);
+      }, 150);
+    };
+    block.addEventListener('click', onClick);
+    return () => {
+      clearTimeout(timer);
+      block.removeEventListener('click', onClick);
+    };
+  }, [language]);
 
   return (
-    <Container
-      {...props}
-      {...(language ? {'data-language': language} : {})}>
-      {language && !hasTitleChild(props.children) ? (
+    <div className="af-code-foot">
+      <span ref={linesRef} />
+      <span className="af-code-foot__receipt" data-visible="false" ref={receiptRef} />
+    </div>
+  );
+}
+
+export default function CodeBlockContainerWrapper(props: Props): ReactNode {
+  const language = languageFromClassName(props.className);
+  const titled = hasTitleChild(props.children);
+
+  return (
+    <Container {...props} {...(language ? {'data-language': language} : {})}>
+      {language && !titled ? (
         <span className="af-code-lang" aria-hidden="true">
           {language}
         </span>
       ) : null}
       {props.children}
+      {language ? <CodeFoot language={language} /> : null}
     </Container>
   );
 }

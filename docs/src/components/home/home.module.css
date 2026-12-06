@@ -665,6 +665,20 @@
   display: block;
 }
 
+/* The shared footer renders outside .afHome on docs/blog pages, where the
+ * generic `.afHome svg` rule does not apply. */
+.copyBtn .iconCheck {
+  display: none;
+}
+
+.copyBtnCopied .iconCopy {
+  display: none;
+}
+
+.copyBtnCopied .iconCheck {
+  display: block;
+}
+
 .receipt {
   min-height: 18px;
   margin: 6px 0 0;

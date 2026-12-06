@@ -22,5 +22,9 @@
   "item.label.Blog": {
     "message": "博客",
     "description": "Navbar item with label Blog"
+  },
+  "item.label.Get Started": {
+    "message": "快速开始",
+    "description": "Navbar item with label Get Started"
   }
 }

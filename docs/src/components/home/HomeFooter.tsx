@@ -24,11 +24,12 @@ import {ARKFLOW_VERSION} from './homeData.generated';
 import styles from './home.module.css';
 
 /**
- * Homepage footer (the docs pages keep the site footer). Column links point
- * at in-page anchors and docs routes; Link localizes routes per locale.
- * The zh-Hans locale adds the WeChat community QR to the brand column.
+ * Site footer, shared by the homepage and (via the Footer swizzle) docs and
+ * blog pages. On the homepage the components column jumps to in-page
+ * anchors; elsewhere it opens the component catalog. Link localizes routes
+ * per locale. The zh-Hans locale adds the WeChat community QR.
  */
-export function HomeFooter(): ReactNode {
+export function HomeFooter({context = 'home'}: {context?: 'home' | 'docs'} = {}): ReactNode {
   const {i18n} = useDocusaurusContext();
   const zhHans = i18n.currentLocale === 'zh-Hans';
   const {receipt, show} = useReceipt();
@@ -109,11 +110,17 @@ export function HomeFooter(): ReactNode {
                 {'Components'}
               </Translate>
             </h3>
-            {COMPONENT_FOOTER_LINKS.map((link) => (
-              <a key={link.key} href="#components">
-                {link.label}
-              </a>
-            ))}
+            {COMPONENT_FOOTER_LINKS.map((link) =>
+              context === 'home' ? (
+                <a key={link.key} href="#components">
+                  {link.label}
+                </a>
+              ) : (
+                <Link key={link.key} to="/docs/components">
+                  {link.label}
+                </Link>
+              ),
+            )}
           </div>
           <div className={styles.footerCol}>
             <h3>
@@ -197,11 +204,24 @@ export function HomeFooter(): ReactNode {
             Discord
           </a>
           <span className={styles.spacer} aria-hidden="true" />
-          <a href="#top">
-            <Translate id="home.footer.backToTop" description="Footer: back to top link">
-              {'Back to top ↑'}
-            </Translate>
-          </a>
+          {context === 'home' ? (
+            <a href="#top">
+              <Translate id="home.footer.backToTop" description="Footer: back to top link">
+                {'Back to top ↑'}
+              </Translate>
+            </a>
+          ) : (
+            <a
+              href="#"
+              onClick={(event) => {
+                event.preventDefault();
+                window.scrollTo({top: 0, behavior: 'smooth'});
+              }}>
+              <Translate id="home.footer.backToTop" description="Footer: back to top link">
+                {'Back to top ↑'}
+              </Translate>
+            </a>
+          )}
         </div>
       </div>
     </footer>
