@@ -375,5 +375,661 @@
   "theme.tags.tagsPageTitle": {
     "message": "标签",
     "description": "The title of the tag list page"
+  },
+  "home.meta.title": {
+    "message": "流处理，构建于 Arrow。",
+    "description": "Homepage browser tab title"
+  },
+  "home.meta.description": {
+    "message": "ArkFlow 是基于 Apache Arrow 与 DataFusion 的 Rust 流处理引擎：53 个组件、可选开启的 exactly-once、可选的 Hub 控制平面，以及内嵌 Python SDK。",
+    "description": "Homepage meta description"
+  },
+  "home.code.tabs.label": {
+    "message": "代码示例",
+    "description": "Aria label of the code tabs row"
+  },
+  "home.components.filter.label": {
+    "message": "过滤组件",
+    "description": "Label of the component filter input"
+  },
+  "home.components.filter.placeholder": {
+    "message": "过滤组件…",
+    "description": "Placeholder of the component filter input"
+  },
+  "home.components.filter.clear": {
+    "message": "清除过滤",
+    "description": "Aria label of the filter clear button"
+  },
+  "home.copy.failed": {
+    "message": "复制失败——请手动选择文本并复制。",
+    "description": "Receipt shown when copying to the clipboard fails"
+  },
+  "home.hero.copyLabel": {
+    "message": "复制 Docker 安装命令",
+    "description": "Aria label of the hero install-command copy button"
+  },
+  "home.receipt.hero": {
+    "message": "已复制：{command}",
+    "description": "Receipt after copying the install command"
+  },
+  "home.hero.factsLabel": {
+    "message": "ArkFlow 一览",
+    "description": "Aria label of the hero facts list"
+  },
+  "home.trust.label": {
+    "message": "信任与兼容性",
+    "description": "Aria label of the trust strip"
+  },
+  "home.bento.kernel.flowLabel": {
+    "message": "Streams 与 Jobs 编译为 JobSpec 并运行在 executor 上",
+    "description": "Aria label of the kernel compile-flow strip"
+  },
+  "home.bento.ecosystem.statsLabel": {
+    "message": "组件数量",
+    "description": "Aria label of the component count grid"
+  },
+  "home.badge.experimentalTitle": {
+    "message": "实验性（Alpha）——API 可能在任意版本中变更。",
+    "description": "Tooltip of the Python SDK experimental badge"
+  },
+  "home.bento.python.codeLabel": {
+    "message": "与 Polars、DuckDB 的零拷贝批次交换",
+    "description": "Aria label of the PyCapsule mini code block"
+  },
+  "home.bento.hub.gridLabel": {
+    "message": "Hub 能力",
+    "description": "Aria label of the hub mini grid"
+  },
+  "home.receipt.prefix": {
+    "message": "已复制：",
+    "description": "Receipt prefix before the copied payload"
+  },
+  "home.code.copy.yaml": {
+    "message": "复制 YAML 示例",
+    "description": "Aria label: copy YAML example"
+  },
+  "home.code.copy.python": {
+    "message": "复制 Python 示例",
+    "description": "Aria label: copy Python example"
+  },
+  "home.receipt.cli": {
+    "message": "已复制 {count} 条 CLI 命令",
+    "description": "Receipt after copying the CLI commands"
+  },
+  "home.code.copy.cli": {
+    "message": "复制 CLI 命令",
+    "description": "Aria label: copy CLI commands"
+  },
+  "home.footer.quickstart": {
+    "message": "快速开始",
+    "description": "Footer docs column"
+  },
+  "home.footer.buildStreams": {
+    "message": "构建 Streams",
+    "description": "Footer docs column"
+  },
+  "home.footer.jobDags": {
+    "message": "Job DAG",
+    "description": "Footer docs column"
+  },
+  "home.footer.exactlyOnce": {
+    "message": "Exactly-once",
+    "description": "Footer docs column"
+  },
+  "home.footer.cliReference": {
+    "message": "CLI 参考",
+    "description": "Footer docs column"
+  },
+  "home.footer.github": {
+    "message": "GitHub",
+    "description": "Footer project column"
+  },
+  "home.footer.discord": {
+    "message": "Discord",
+    "description": "Footer project column"
+  },
+  "home.footer.cncf": {
+    "message": "CNCF Landscape",
+    "description": "Footer project column"
+  },
+  "home.footer.productHunt": {
+    "message": "Product Hunt",
+    "description": "Footer project column"
+  },
+  "home.footer.pluginExamples": {
+    "message": "插件示例",
+    "description": "Footer project column"
+  },
+  "home.footer.wxAlt": {
+    "message": "ArkFlow 微信交流群二维码",
+    "description": "Alt text of the WeChat community QR code"
+  },
+  "home.footer.benchCopy": {
+    "message": "复制 benchmark 命令",
+    "description": "Aria label of the benchmark copy button"
+  },
+  "home.receipt.benchmark": {
+    "message": "已复制：cargo run -p arkflow --release --example benchmark",
+    "description": "Receipt after copying the benchmark command"
+  },
+  "home.footer.comp.catalog": {
+    "message": "目录",
+    "description": "Footer components column"
+  },
+  "home.footer.comp.inputs": {
+    "message": "输入",
+    "description": "Footer components column"
+  },
+  "home.footer.comp.processors": {
+    "message": "处理器",
+    "description": "Footer components column"
+  },
+  "home.footer.comp.outputs": {
+    "message": "输出",
+    "description": "Footer components column"
+  },
+  "home.footer.comp.codecs": {
+    "message": "Codecs",
+    "description": "Footer components column"
+  },
+  "home.nav.docs": {
+    "message": "文档",
+    "description": "Homepage nav link: docs"
+  },
+  "home.nav.components": {
+    "message": "组件",
+    "description": "Homepage nav link: components (in-page anchor)"
+  },
+  "home.nav.benchmarks": {
+    "message": "基准测试",
+    "description": "Homepage nav link: benchmarks"
+  },
+  "home.nav.github": {
+    "message": "GitHub",
+    "description": "Homepage nav link: GitHub"
+  },
+  "home.nav.primary": {
+    "message": "主导航",
+    "description": "Aria label of the homepage nav"
+  },
+  "home.nav.closeMenu": {
+    "message": "关闭导航菜单",
+    "description": "Aria label of the open mobile menu button"
+  },
+  "home.nav.openMenu": {
+    "message": "打开导航菜单",
+    "description": "Aria label of the closed mobile menu button"
+  },
+  "home.kind.input": {
+    "message": "输入",
+    "description": "Component kind label: inputs"
+  },
+  "home.kind.output": {
+    "message": "输出",
+    "description": "Component kind label: outputs"
+  },
+  "home.kind.processor": {
+    "message": "处理器",
+    "description": "Component kind label: processors"
+  },
+  "home.kind.buffer": {
+    "message": "缓冲",
+    "description": "Component kind label: buffers"
+  },
+  "home.kind.codec": {
+    "message": "编解码器",
+    "description": "Component kind label: codecs"
+  },
+  "home.kind.temporary": {
+    "message": "临时存储",
+    "description": "Component kind label: temporary stores"
+  },
+  "home.hero.cta.getStarted": {
+    "message": "快速开始",
+    "description": "Hero primary call to action"
+  },
+  "home.hero.cta.github": {
+    "message": "在 GitHub 上查看",
+    "description": "Hero secondary call to action"
+  },
+  "home.window.hero.title": {
+    "message": "ArkFlow Console",
+    "description": "Title of the illustrative console window on the hero"
+  },
+  "home.window.caption": {
+    "message": "示意图——非实时数据。",
+    "description": "Caption under both illustrative product windows"
+  },
+  "home.trust.license": {
+    "message": "许可证",
+    "description": "Trust strip: license"
+  },
+  "home.trust.cncf": {
+    "message": "已收录",
+    "description": "Trust strip: CNCF Landscape listing"
+  },
+  "home.trust.productHunt": {
+    "message": "Featured",
+    "description": "Trust strip: Product Hunt feature"
+  },
+  "home.trust.msrv": {
+    "message": "最低 Rust 版本",
+    "description": "Trust strip: minimum supported Rust version"
+  },
+  "home.trust.arrow": {
+    "message": "列式格式",
+    "description": "Trust strip: Arrow role"
+  },
+  "home.trust.datafusion": {
+    "message": "SQL 引擎",
+    "description": "Trust strip: DataFusion role"
+  },
+  "home.status.running": {
+    "message": "运行中",
+    "description": "Status: running"
+  },
+  "home.status.paused": {
+    "message": "已暂停",
+    "description": "Status: paused"
+  },
+  "home.window.hero.sideLabel": {
+    "message": "控制台导航示意图",
+    "description": "Aria label of the console sidebar mock"
+  },
+  "home.window.hub.aiTitle": {
+    "message": "仅提案（Proposal-only）。仅在 Hub 启用 ai_copilot 时可见。",
+    "description": "Tooltip of the AI Copilot pill"
+  },
+  "home.window.hub.dagLabel": {
+    "message": "示意图 Job DAG：kafka 源进入 tumbling window，再写入 iceberg sink。",
+    "description": "Aria label of the Job DAG illustration"
+  },
+  "home.code.meta.lines": {
+    "message": "{count} 行 · {language}",
+    "description": "Code tab footer: line count and language"
+  },
+  "home.code.meta.commands": {
+    "message": "{count} 条命令 · Shell",
+    "description": "Code tab footer: command count"
+  },
+  "home.components.bufferNote": {
+    "message": "{sliding} 在 Stream 配置中会被拒绝——请改用 Job DAG。",
+    "description": "Note under the buffers group about the stream compiler rejecting sliding windows"
+  },
+  "home.components.temporaryNote": {
+    "message": "外部查找状态，通过 codec 读取。",
+    "description": "Note under the temporary group"
+  },
+  "home.components.boundaries": {
+    "message": "AI/RAG 处理器调用 OpenAI 兼容的 HTTP API——引擎不内嵌模型权重。Iceberg 输出只写已有表。Python SDK 状态：{experimental}。",
+    "description": "Boundary note under the component catalog"
+  },
+  "home.badge.experimental": {
+    "message": "实验性（Alpha）· API 可能变更",
+    "description": "Python SDK status badge"
+  },
+  "home.hero.title.1": {
+    "message": "流处理，",
+    "description": "Hero title line 1"
+  },
+  "home.hero.title.2": {
+    "message": "构建于 Arrow。",
+    "description": "Hero title line 2 (gradient)"
+  },
+  "home.hero.sub": {
+    "message": "用 YAML 或 Python 定义流水线。同一个 Rust 引擎在 Apache Arrow 与 DataFusion 内核上运行——起步无需集群，扩展时即可成机群。",
+    "description": "Hero subtitle"
+  },
+  "home.hero.fact.components": {
+    "message": "组件",
+    "description": "Hero fact: component count"
+  },
+  "home.hero.fact.exactlyOnce": {
+    "message": "Exactly-once",
+    "description": "Hero fact: exactly-once"
+  },
+  "home.hero.fact.optIn": {
+    "message": "需显式开启",
+    "description": "Hero fact qualifier: opt-in"
+  },
+  "home.hero.fact.controlPlane": {
+    "message": "控制平面",
+    "description": "Hero fact: control plane"
+  },
+  "home.trust.adopter": {
+    "message": "公开采用者：{conalog}",
+    "description": "Trust strip: only publicly declared adopter"
+  },
+  "home.bento.kicker": {
+    "message": "一个引擎",
+    "description": "Bento section kicker"
+  },
+  "home.bento.title": {
+    "message": "从内核开始构建。",
+    "description": "Bento section heading"
+  },
+  "home.bento.sub": {
+    "message": "Streams 与 Jobs 编译为同一个 JobSpec，运行在同一列式引擎上。可靠性、组件目录、Python SDK——一切都建立在这样的内核之上。",
+    "description": "Bento section lead"
+  },
+  "home.bento.kernel.title": {
+    "message": "统一列式内核",
+    "description": "Kernel card heading"
+  },
+  "home.bento.kernel.body": {
+    "message": "Streams 与 Jobs 编译为同一个 {jobspec}，共享同一执行器。算子链融合；有界 {flume} 通道施加背压；每个批次都是 Arrow {recordbatch}。",
+    "description": "Kernel card body"
+  },
+  "home.bento.reliability.label": {
+    "message": "可靠性",
+    "description": "Reliability card label"
+  },
+  "home.bento.reliability.title": {
+    "message": "可靠性，逐条写清",
+    "description": "Reliability card heading"
+  },
+  "home.bento.reliability.wal": {
+    "message": "可选 WAL",
+    "description": "WAL item title"
+  },
+  "home.badge.optIn": {
+    "message": "需显式开启",
+    "description": "Badge: opt-in"
+  },
+  "home.bento.reliability.walBody": {
+    "message": "本地磁盘或 S3，Zstd 压缩。刷盘策略 {perEntry}、{groupCommit} 或 {periodic}。",
+    "description": "WAL item body"
+  },
+  "home.bento.reliability.walMicro": {
+    "message": "默认投递语义：at-least-once。",
+    "description": "WAL default delivery note"
+  },
+  "home.bento.reliability.eos": {
+    "message": "端到端 exactly-once",
+    "description": "Exactly-once item title"
+  },
+  "home.bento.reliability.eosBody": {
+    "message": "SQL {upsert}、Kafka L2/L3 事务，或带水位去重的 Iceberg 原子追加。Iceberg 只写已有表，不自动建表。",
+    "description": "Exactly-once item body"
+  },
+  "home.bento.reliability.dlq": {
+    "message": "结构化 DLQ",
+    "description": "DLQ item title"
+  },
+  "home.badge.schema": {
+    "message": "schema",
+    "description": "Badge: schema"
+  },
+  "home.bento.reliability.dlqBody": {
+    "message": "{onError} · 7 个 {dlqCols} 列 · 64 KiB 载荷截断 · {breaker} 熔断。",
+    "description": "DLQ item body"
+  },
+  "home.bento.reliability.dlqMicro": {
+    "message": "连接、鉴权与超时错误保持 fatal（直接失败）。",
+    "description": "DLQ fatal-errors note"
+  },
+  "home.bento.ecosystem.label": {
+    "message": "生态",
+    "description": "Ecosystem card label"
+  },
+  "home.bento.ecosystem.title": {
+    "message": "{count} 个组件，无需胶水代码",
+    "description": "Ecosystem card heading; count comes from the generated inventory data"
+  },
+  "home.bento.ecosystem.body": {
+    "message": "{inputs} 个输入、{outputs} 个输出、{processors} 个处理器、{buffers} 个缓冲、{codecs} 个编解码器，以及 {temporary} 个临时存储。AI/RAG 能力就在同一目录中。",
+    "description": "Ecosystem card body; counts are interpolated from the generated inventory data"
+  },
+  "home.bento.ecosystem.link": {
+    "message": "浏览组件目录",
+    "description": "Ecosystem card link"
+  },
+  "home.bento.python.title": {
+    "message": "Python，内嵌运行。",
+    "description": "Python card heading"
+  },
+  "home.bento.python.body": {
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；{toYaml} 可将流水线平滑升级到二进制或 Hub。",
+    "description": "Python card body"
+  },
+  "home.bento.python.link": {
+    "message": "阅读 SDK 文档",
+    "description": "Python card link"
+  },
+  "home.window.hub.ai": {
+    "message": "AI Copilot · 仅提案",
+    "description": "DAG bar pill: AI copilot status"
+  },
+  "home.bento.hub.title": {
+    "message": "机群是可选的。",
+    "description": "Hub card heading"
+  },
+  "home.bento.hub.body": {
+    "message": "可选的 Hub–Agent 控制平面：PostgreSQL 租约 HA、mTLS、每节点 {arkn} 凭据，以及双人审批的 Rollout。11 视图控制台包含 xyflow Job DAG 编辑器与仅提案（Proposal-only）的 AI Copilot；只有 Hub 启用 {aiCopilot} 时才会显示。",
+    "description": "Hub card body"
+  },
+  "home.bento.hub.link": {
+    "message": "了解控制平面",
+    "description": "Hub card link"
+  },
+  "home.bento.hub.mini.ha": {
+    "message": "高可用",
+    "description": "Hub mini grid: HA label"
+  },
+  "home.bento.hub.mini.security": {
+    "message": "安全",
+    "description": "Hub mini grid: security label"
+  },
+  "home.bento.hub.mini.change": {
+    "message": "变更",
+    "description": "Hub mini grid: change label"
+  },
+  "home.bento.hub.mini.changeValue": {
+    "message": "双人审批",
+    "description": "Hub mini grid: two-person approval"
+  },
+  "home.bento.hub.mini.console": {
+    "message": "控制台",
+    "description": "Hub mini grid: console label"
+  },
+  "home.bento.hub.mini.consoleValue": {
+    "message": "11 个视图 · xyflow DAG",
+    "description": "Hub mini grid: console views"
+  },
+  "home.code.kicker": {
+    "message": "读懂配置",
+    "description": "Code section kicker"
+  },
+  "home.code.title": {
+    "message": "所有说法都在配置里。",
+    "description": "Code section heading"
+  },
+  "home.code.sub": {
+    "message": "下面的 YAML、Python 与 CLI 均取自仓库原文。复制、校验、运行。",
+    "description": "Code section lead"
+  },
+  "home.code.notes.title": {
+    "message": "客观边界",
+    "description": "Notes panel heading"
+  },
+  "home.code.notes.1Title": {
+    "message": "Streams 拒绝滑动窗口与 join。",
+    "description": "Note 1 title"
+  },
+  "home.code.notes.1Body": {
+    "message": "流编译器拒绝在 Stream 配置中使用 {sliding} 与 {join} 缓冲——请改用带事件时间和键控状态的 Job DAG 建模拓扑。",
+    "description": "Note 1 body"
+  },
+  "home.code.notes.2Title": {
+    "message": "持久化需要显式开启。",
+    "description": "Note 2 title"
+  },
+  "home.code.notes.2Body": {
+    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：SQL UPSERT、Kafka L2/L3 事务，或带水位去重的 Iceberg 原子追加。",
+    "description": "Note 2 body"
+  },
+  "home.code.notes.3Title": {
+    "message": "AI 与 Python 有边界。",
+    "description": "Note 3 title"
+  },
+  "home.code.notes.3Body": {
+    "message": "AI 处理器调用 OpenAI 兼容的 HTTP API，不内嵌模型权重。Iceberg 只写已有表。Python SDK 处于实验性（Alpha）阶段，API 可能在任意版本中变更。",
+    "description": "Note 3 body"
+  },
+  "home.code.notes.foot": {
+    "message": "仓库中登记的每个示例配置都会在 CI 中深度校验。",
+    "description": "Notes footer: CI validation"
+  },
+  "home.components.kicker": {
+    "message": "生态",
+    "description": "Components section kicker"
+  },
+  "home.components.title": {
+    "message": "{count} 个组件，六类，一份配置。",
+    "description": "Components section heading; count comes from the generated inventory data"
+  },
+  "home.components.sub": {
+    "message": "下面的每个 ID 都已在引擎中注册并有文档。先过滤目录，再打开任意组件的参考页。",
+    "description": "Components section lead"
+  },
+  "home.hub.spec.ha": {
+    "message": "PostgreSQL 租约 HA",
+    "description": "Hub spec: lease HA"
+  },
+  "home.hub.spec.haBody": {
+    "message": "基于租约的选主，配合 epoch 写栅栏——备节点接管时不会重复写入。",
+    "description": "Hub spec body: lease HA"
+  },
+  "home.hub.spec.mtls": {
+    "message": "mTLS 与受限凭据",
+    "description": "Hub spec: mTLS"
+  },
+  "home.hub.spec.mtlsBody": {
+    "message": "Hub、Agent 与数据面流量均走 mTLS。每个节点获得一个 {arkn} 凭据，并按凭据限流。",
+    "description": "Hub spec body: mTLS"
+  },
+  "home.hub.spec.approvals": {
+    "message": "双人审批 Rollout",
+    "description": "Hub spec: two-person rollouts"
+  },
+  "home.hub.spec.approvalsBody": {
+    "message": "配置变更与 Rollout 需通过审批门禁，背后是 OIDC、RBAC 与审计追踪。",
+    "description": "Hub spec body: approvals"
+  },
+  "home.hub.spec.observability": {
+    "message": "Prometheus 与可选 OTel",
+    "description": "Hub spec: observability"
+  },
+  "home.hub.spec.observabilityBody": {
+    "message": "文本指标，外加 {ready} 与 {live} 探针。OpenTelemetry 链路追踪为可选开启。",
+    "description": "Hub spec body: observability"
+  },
+  "home.hub.kicker": {
+    "message": "控制平面",
+    "description": "Hub section kicker"
+  },
+  "home.hub.title": {
+    "message": "从一个二进制，到受管机群。",
+    "description": "Hub section heading"
+  },
+  "home.hub.sub": {
+    "message": "Hub–Agent 控制平面是可选的。当你需要时：HA、mTLS、审批、审计，以及面向整个机群的一个控制台。",
+    "description": "Hub section lead"
+  },
+  "home.hub.link": {
+    "message": "阅读控制平面文档",
+    "description": "Hub section link"
+  },
+  "home.cta.kicker": {
+    "message": "开始",
+    "description": "CTA kicker"
+  },
+  "home.cta.title": {
+    "message": "从一个二进制开始。",
+    "description": "CTA heading"
+  },
+  "home.cta.sub": {
+    "message": "本地运行一条流水线，校验配置；等机群真的出现时，再加 Hub。",
+    "description": "CTA lead"
+  },
+  "home.cta.noAccount": {
+    "message": "无需账号",
+    "description": "CTA note: no account required"
+  },
+  "home.footer.brandLine": {
+    "message": "用 Rust 构建的列式流处理引擎，基于 Apache Arrow 与 DataFusion。",
+    "description": "Footer brand one-liner"
+  },
+  "home.footer.wx": {
+    "message": "微信交流群",
+    "description": "WeChat community label in the zh-Hans footer"
+  },
+  "home.footer.col.docs": {
+    "message": "文档",
+    "description": "Footer column title: docs"
+  },
+  "home.footer.col.components": {
+    "message": "组件",
+    "description": "Footer column title: components"
+  },
+  "home.footer.col.project": {
+    "message": "项目",
+    "description": "Footer column title: project"
+  },
+  "home.footer.col.benchmark": {
+    "message": "Benchmark",
+    "description": "Footer column title: benchmark"
+  },
+  "home.footer.benchNote": {
+    "message": "自己运行。仓库不发布任何 QPS 宣称。",
+    "description": "Honest benchmark note: run it yourself, no QPS claims"
+  },
+  "home.footer.adopter": {
+    "message": "公开采用者：Conalog（韩国）",
+    "description": "Footer bottom: the only publicly declared adopter"
+  },
+  "home.footer.backToTop": {
+    "message": "返回顶部 ↑",
+    "description": "Footer: back to top link"
+  },
+  "home.window.hero.tag": {
+    "message": "Streams",
+    "description": "Streams heading in the console mock"
+  },
+  "home.window.hero.caption": {
+    "message": "示意图——Streams 视图。非实时数据。",
+    "description": "Caption of the hero console window (Streams view)"
+  },
+  "home.window.hub.tag": {
+    "message": "Hub Console · xyflow Job DAG",
+    "description": "Tag of the hub window: xyflow Job DAG view"
+  },
+  "home.window.hub.parallelism": {
+    "message": "并行度 {value}",
+    "description": "DAG bar pill: job parallelism"
+  },
+  "home.window.hub.node.sinkSub": {
+    "message": "已有表",
+    "description": "DAG sink node sub-label: writes existing tables only"
+  },
+  "home.window.hub.fleet": {
+    "message": "机群",
+    "description": "Fleet strip label"
+  },
+  "home.window.hub.caption": {
+    "message": "示意图——Job DAG 与机群视图。非实时数据。",
+    "description": "Caption of the hub window (Job DAG and fleet view)"
+  },
+  "home.window.hub.node.source": {
+    "message": "source",
+    "description": "DAG node kind: source"
+  },
+  "home.window.hub.node.window": {
+    "message": "window",
+    "description": "DAG node kind: window"
+  },
+  "home.window.hub.node.sink": {
+    "message": "sink",
+    "description": "DAG node kind: sink"
   }
 }

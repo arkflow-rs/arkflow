@@ -1,0 +1,167 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+import type {MouseEvent as ReactMouseEvent, ReactNode} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import Link from '@docusaurus/Link';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import Translate, {translate} from '@docusaurus/Translate';
+import ColorModeToggle from '@theme/Navbar/ColorModeToggle';
+import clsx from 'clsx';
+
+import {LogoMark} from './icons';
+import {ARKFLOW_VERSION} from './homeData.generated';
+import styles from './home.module.css';
+
+const GITHUB_URL = 'https://github.com/arkflow-rs/arkflow';
+
+/**
+ * Homepage navigation. The site navbar and announcement bar are hidden on
+ * the homepage (html[data-af-home], see custom.css) so the landing carries
+ * the prototype's single sticky bar: transparent until scrolled, then a
+ * glass surface painted on ::before only (never a filter on the bar itself
+ * — a filtered ancestor would become the containing block for fixed
+ * descendants). The mobile menu swaps the hamburger for an × while open.
+ */
+export function HomeNav(): ReactNode {
+  const {i18n, siteConfig} = useDocusaurusContext();
+  const [scrolled, setScrolled] = useState(false);
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, {passive: true});
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !toggleRef.current?.contains(target)) {
+        setOpen(false);
+      }
+    };
+    const wide = window.matchMedia('(min-width: 821px)');
+    const onWide = (e: MediaQueryListEvent) => {
+      if (e.matches) setOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('click', onClick);
+    wide.addEventListener('change', onWide);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('click', onClick);
+      wide.removeEventListener('change', onWide);
+    };
+  }, [open]);
+
+  const closeMenu = () => setOpen(false);
+
+  // Cross-locale link for this page. The default locale is served at
+  // baseUrl, every other locale under baseUrl/<locale>/.
+  const otherLocale =
+    i18n.locales.find((locale) => locale !== i18n.currentLocale) ??
+    i18n.defaultLocale;
+  const localeHref =
+    otherLocale === i18n.defaultLocale
+      ? siteConfig.baseUrl
+      : `${siteConfig.baseUrl}${otherLocale}/`;
+  const localeLabel = otherLocale === 'zh-Hans' ? '中文' : 'English';
+
+  const links = (
+    <>
+      <Link to="/docs/">{translate({id: 'home.nav.docs', message: 'Docs', description: 'Homepage nav link: docs'})}</Link>
+      <a href="#components">{translate({id: 'home.nav.components', message: 'Components', description: 'Homepage nav link: components (in-page anchor)'})}</a>
+      <Link to="/docs/develop/benchmark">{translate({id: 'home.nav.benchmarks', message: 'Benchmarks', description: 'Homepage nav link: benchmarks'})}</Link>
+      <a href={GITHUB_URL} target="_blank" rel="noopener">
+        {translate({id: 'home.nav.github', message: 'GitHub', description: 'Homepage nav link: GitHub'})}
+      </a>
+    </>
+  );
+
+  const closeAfter = (e: ReactMouseEvent) => {
+    // Let the anchor default run, then collapse the menu.
+    if ((e.target as HTMLElement).closest('a')) closeMenu();
+  };
+
+  return (
+    <header className={clsx(styles.nav, scrolled && styles.navScrolled, open && styles.navMenuOpen)} id="top">
+      <div className={clsx(styles.container, styles.navInner)}>
+        <a className={styles.brand} href="#top" aria-label="ArkFlow — back to top">
+          <LogoMark className={styles.brandLogo} />
+          <span>ArkFlow</span>
+        </a>
+        <nav className={styles.navLinks} aria-label={translate({id: 'home.nav.primary', message: 'Primary', description: 'Aria label of the homepage nav'})}>
+          {links}
+        </nav>
+        <div className={styles.navActions}>
+          <span className={styles.version}>
+            v{ARKFLOW_VERSION}
+            <span className={styles.versionLicense}> · Apache-2.0</span>
+          </span>
+          <a className={styles.localeLink} href={localeHref} hrefLang={otherLocale}>
+            {localeLabel}
+          </a>
+          <button
+            ref={toggleRef}
+            type="button"
+            className={clsx(styles.iconBtn, styles.menuToggle)}
+            aria-label={
+              open
+                ? translate({id: 'home.nav.closeMenu', message: 'Close navigation menu', description: 'Aria label of the open mobile menu button'})
+                : translate({id: 'home.nav.openMenu', message: 'Open navigation menu', description: 'Aria label of the closed mobile menu button'})
+            }
+            aria-expanded={open}
+            aria-controls="home-mobile-menu"
+            onClick={() => setOpen((value) => !value)}>
+            {open ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            )}
+          </button>
+          <ColorModeToggle className={styles.themeToggle} />
+          <Link className={clsx(styles.btn, styles.btnPrimary, styles.btnSm)} to="/docs/get-started/quickstart">
+            <Translate id="home.hero.cta.getStarted" description="Nav primary call to action">
+              {'Get Started'}
+            </Translate>
+          </Link>
+        </div>
+      </div>
+      <div
+        ref={menuRef}
+        className={styles.mobileMenu}
+        id="home-mobile-menu"
+        hidden={!open}
+        onClick={closeAfter}>
+        {links}
+        <span className={styles.mobileMenuMeta}>v{ARKFLOW_VERSION} · Apache-2.0</span>
+      </div>
+    </header>
+  );
+}
