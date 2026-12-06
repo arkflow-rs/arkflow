@@ -993,6 +993,7 @@
 .trustList {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 12px 30px;
   flex: 1 1 auto;
 }
@@ -1015,29 +1016,6 @@
 .trustItem span {
   font-size: 12px;
   color: var(--afh-faint);
-}
-
-.trustAdopt {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--afh-muted);
-  white-space: nowrap;
-}
-
-.trustAdopt b {
-  color: var(--afh-fg);
-  font-weight: 600;
-}
-
-.adoptDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--afh-ok);
-  box-shadow: 0 0 0 3px var(--afh-ok-soft);
-  flex: none;
 }
 
 /* ============================================================
@@ -2546,10 +2524,6 @@
     grid-template-columns: 1fr 1fr;
     gap: 10px 18px;
     width: 100%;
-  }
-
-  .trustAdopt {
-    white-space: normal;
   }
 
   .card {

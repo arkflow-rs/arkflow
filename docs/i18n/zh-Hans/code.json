@@ -692,10 +692,6 @@
     "message": "控制平面",
     "description": "Hero fact: control plane"
   },
-  "home.trust.adopter": {
-    "message": "公开采用者：{conalog}",
-    "description": "Trust strip: only publicly declared adopter"
-  },
   "home.capabilities.kicker": {
     "message": "一个引擎",
     "description": "Capabilities section kicker"
@@ -979,10 +975,6 @@
   "home.footer.benchNote": {
     "message": "自己运行。仓库不发布任何 QPS 宣称。",
     "description": "Honest benchmark note: run it yourself, no QPS claims"
-  },
-  "home.footer.adopter": {
-    "message": "公开采用者：Conalog（韩国）",
-    "description": "Footer bottom: the only publicly declared adopter"
   },
   "home.footer.backToTop": {
     "message": "返回顶部 ↑",

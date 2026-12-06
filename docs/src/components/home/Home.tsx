@@ -250,17 +250,6 @@ function Trust(): ReactNode {
               </li>
             ))}
           </ul>
-          <p className={styles.trustAdopt}>
-            <span className={styles.adoptDot} aria-hidden="true" />
-            <Translate
-              id="home.trust.adopter"
-              values={{
-                conalog: <b>Conalog (South Korea)</b>,
-              }}
-              description="Trust strip: only publicly declared adopter">
-              {'Publicly adopted by {conalog}'}
-            </Translate>
-          </p>
         </Reveal>
       </div>
     </section>
