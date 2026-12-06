@@ -7,6 +7,13 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- Release documentation for this version: the [0.7.0 What's New page](https://arkflow-rs.com/docs/releases/0.7.0)
+  (breaking changes, upgrade steps from 0.6.x, deprecations) and the
+  [Release Notes index](https://arkflow-rs.com/docs/releases/), which links
+  back to this changelog.
+
 ### Added — Engine & Durability
 - Structured dead-letter queue (DLQ): operator-level `on_error` policies (`fail`/`dlq`/`drop`/`error_column` on processors; `fail`/`dlq`/`drop` on inputs and outputs, with the legacy `skip` accepted as an alias of `drop`); failed records route to `error_output` in one fixed seven-column envelope (`__dlq_*`) with payload truncation (`dlq.max_payload_bytes`, default 64 KiB); row-level isolation for codecs (engine-level, every codec) and processors (kernel bisection plus a row-error protocol, adopted by `llm`); output failures classified by variant (outage classes stay fatal; deterministic/rate-limit classes route after the connector's own retries); dual-barrier acknowledgement so the source cursor advances only after both the main sink and the DLQ sink confirm; a DLQ-sink retry budget (30 attempts with capped backoff); a consecutive-error circuit breaker (`dlq.max_consecutive_errors`, off by default); and three per-chain metrics (`arkflow_job_chain_dlq_routed_total`, `..._dlq_dropped_total`, `..._circuit_breaker_trips_total`). Legacy configs are unchanged.
 

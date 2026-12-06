@@ -3,7 +3,8 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "docs:check": "node scripts/docs-check.mjs && node scripts/check-readme-parity.mjs && node scripts/generate-component-inventory.mjs --check",
+    "docs:check": "node scripts/docs-check.mjs && node scripts/check-readme-parity.mjs && node scripts/generate-component-inventory.mjs --check && node scripts/generate-examples-gallery.mjs --check && node scripts/generate-api-reference.mjs --check",
+    "api-reference:generate": "node scripts/generate-api-reference.mjs",
     "docs:i18n-report": "node scripts/i18n-freshness-report.mjs",
     "components:generate": "node scripts/generate-component-inventory.mjs",
     "components:check": "node scripts/generate-component-inventory.mjs --check",

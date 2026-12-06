@@ -183,6 +183,7 @@ ai:
 | `ARKFLOW_AI_MAX_TOKENS` | `4096` | 透传给上游模型的可选 `max_tokens` 上限。 |
 | `ARKFLOW_AI_REQUESTS_PER_MINUTE` | `20` | 按主体限流的 AI Copilot 持续请求速率(次/分钟)。 |
 | `ARKFLOW_AI_BURST` | `5` | 按主体限流的 AI Copilot 突发令牌桶容量。 |
+| `ARKFLOW_RATE_LIMIT_ENABLED` / `_PRINCIPAL_RPS` / `_PRINCIPAL_BURST` / `_NODE_RPS` / `_NODE_BURST` | `true` / `100` / `200` / `500` / `1000` | 版本化 API 的按凭据限流;完整表格见[限流与配额](/zh-Hans/docs/operate/control-plane/rate-limits-and-quotas)。 |
 
 `RUST_LOG` 环境变量设为可解析的 `EnvFilter` 指令(如 `RUST_LOG=info` 或
 `arkflow=debug`)时,在引擎与 Hub 中都覆盖静态日志级别。优先级:

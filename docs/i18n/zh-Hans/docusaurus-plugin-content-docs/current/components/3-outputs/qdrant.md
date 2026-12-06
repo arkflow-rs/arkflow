@@ -29,6 +29,20 @@ description: ArkFlow Qdrant 输出组件。
 - 向量维度必须与集合一致;不匹配时 Qdrant 返回 4xx,该批次失败(配置了 `error_output` 时路由到该输出——见[死信队列](/zh-Hans/docs/build/dead-letter-queues))。
 - 发往回环(loopback)端点(本地 Qdrant 实例)的请求始终绕过系统代理。
 
+### 批次原子性与幂等性 {#batch-atomicity-and-idempotency}
+
+一次 `write_batch` 以**行级 upsert,而非单个原子事务**的方式投递:批次被切成
+≤1,000 点的请求,中途失败时更早的切片已生效。该批次随后**不会确认**,因此
+source 在恢复后重投整个批次。幂等性以点 id 为单位,而不是以批次为单位:
+
+- 配置 `id_field` 时,重新应用批次会覆盖相同的点——最终结果收敛到正确状态
+  (对至少一次投递友好)。
+- 未配置 `id_field` 时,重投会插入新的 UUID 点——每次重试都会产生重复。
+  流式摄入应始终设置 id 列。
+
+本版本没有跨输出或批次级事务;需要 all-or-nothing 语义的消费者必须在下游按
+点 id 去重。
+
 ## 示例
 
 ```yaml validate=fragment wrap=output

@@ -1,0 +1,31 @@
+# Case: fleet rollout — a distributed job across Hub-managed agents.
+# Start the Hub (ARKFLOW_HUB_STORAGE + operator/node credentials), then run
+# this config on each compute node; the node registers and reconciles against
+# the Hub, then label the node via `PUT /api/v1/nodes/{id}/labels` for selector
+# targeting. See docs/docs/get-started/control-plane-fleet.md for the walkthrough.
+logging:
+  level: info
+health_check:
+  enabled: false
+  hub_urls: ["http://hub-a:8080"]
+  node_id: "edge-node-a"
+  node_token: "${env:ARKFLOW_NODE_TOKEN:-}"
+streams:
+  - id: edge-events
+    input:
+      type: generate
+      context: '{"site": "edge-a", "value": 1}'
+      interval: 1s
+      batch_size: 1
+    pipeline:
+      thread_num: 1
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT site, count(*) AS events FROM flow GROUP BY site"
+    output:
+      type: kafka
+      brokers: ["localhost:9092"]
+      topic:
+        type: value
+        value: edge-events-aggregated

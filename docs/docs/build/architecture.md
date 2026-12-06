@@ -20,9 +20,15 @@ component registry (inputs, outputs, processors, buffers, codecs).
 
 A **stream** is the unit of data processing. It wires together:
 
-```
-Input → Buffer → [Processor → Processor → …] → Output
-                                              ↘ Error output (optional)
+```mermaid
+flowchart LR
+    I["Input<br/>(Kafka, MQTT, HTTP, …)"] --> W["WAL<br/>(optional durability)"]
+    W --> B["Buffer / window"]
+    B --> P1["Processor"] --> P2["Processor"] --> Pn["…"]
+    Pn --> O["Output<br/>(ordered, bounded channel)"]
+    P1 -. failures .-> E["error_output / DLQ"]
+    O -->|ack| A["ack: WAL cursor + source offset"]
+    A -. advances .-> W
 ```
 
 - **Input** — reads raw messages from a source (Kafka, MQTT, HTTP, file, …).

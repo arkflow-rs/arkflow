@@ -1,0 +1,30 @@
+logging:
+  level: info
+streams:
+  - id: sql-top-n
+    input:
+      type: memory
+      payload: |
+        [
+          {"user": "a", "amount": 10},
+          {"user": "a", "amount": 25},
+          {"user": "a", "amount": 7},
+          {"user": "b", "amount": 30},
+          {"user": "b", "amount": 3}
+        ]
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT user, amount
+            FROM (
+              SELECT user, amount,
+                     row_number() OVER (PARTITION BY user ORDER BY amount DESC) AS rn
+              FROM flow
+            ) ranked
+            WHERE rn <= 2
+        - type: arrow_to_json
+    output:
+      type: stdout

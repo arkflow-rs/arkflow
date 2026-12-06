@@ -135,3 +135,4 @@ WAL acknowledgement parked for >60s waiting for sequence N; the gap owner appear
 - [WAL 持久化与性能](/zh-Hans/docs/build/wal) —— WAL 的结构与调优方式。
 - [投递语义](/zh-Hans/docs/build/delivery-semantics) —— 投递保证阶梯。
 - [HTTP API 参考](/zh-Hans/docs/reference/api) —— 上面出现的每一个恢复相关路由。
+- [故障排查](/zh-Hans/docs/operate/troubleshooting) —— WAL 与 checkpoint 故障的症状式诊断。

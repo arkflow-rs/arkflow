@@ -72,9 +72,11 @@ optional control plane for running a fleet.
 
 | You are... | Start with |
 |------------|------------|
-| Evaluating ArkFlow | [Quickstart](/docs/get-started/quickstart) → [Architecture](/docs/build/architecture) |
+| Evaluating ArkFlow | [Product overview](/docs/about/product-overview) → [Quickstart](/docs/get-started/quickstart) → [Architecture](/docs/build/architecture) |
 | Writing a pipeline | [Streams](/docs/build/streams) → [Components](./components/) → [Recipes](./build/recipes/) |
-| Migrating from Kafka Connect / Flink | [Compatibility policy](./reference/compatibility.md) → [Delivery semantics](/docs/build/delivery-semantics) |
-| Running in production | [Kubernetes](./operate/kubernetes.md) → [Observability](./operate/observability.md) → [Recovery](./operate/recovery.md) |
-| Running a fleet | [Control plane](./operate/control-plane/overview.md) → [Web console](./operate/control-plane/console.md) |
+| Using Python or embedding the engine | [Python SDK overview](/docs/sdk/python/overview) → [Pipeline builder](/docs/sdk/python/pipeline-builder) |
+| Building vector search or AI pipelines | [Vector RAG pipeline](/docs/build/recipes/vector-rag-pipeline) → [Semantic search](/docs/build/recipes/semantic-search) |
+| Migrating from Kafka Connect / Flink | [Comparison](/docs/about/comparison) → [From Kafka Connect](/docs/migration/from-kafka-connect) → [From Flink SQL](/docs/migration/from-flink-sql) |
+| Running in production | [Production readiness](/docs/operate/production-readiness) → [Kubernetes](./operate/kubernetes.md) → [Troubleshooting](/docs/operate/troubleshooting) |
+| Running a fleet | [Fleet tutorial](/docs/get-started/control-plane-fleet) → [Control plane](./operate/control-plane/overview.md) → [Web console](./operate/control-plane/console.md) |
 | Extending the engine | [Writing a plugin](./develop/plugins.md) → [The kernel](./develop/kernel.md) |

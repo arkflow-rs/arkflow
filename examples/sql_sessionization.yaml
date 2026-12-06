@@ -1,0 +1,32 @@
+logging:
+  level: info
+streams:
+  - id: sql-sessionize
+    input:
+      type: memory
+      payload: |
+        [
+          {"user": "a", "action": "view", "ts": 1000},
+          {"user": "a", "action": "click", "ts": 1100},
+          {"user": "a", "action": "buy", "ts": 5100}
+        ]
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT user, session, min(ts) AS session_start, max(ts) AS session_end, count(*) AS events
+            FROM (
+              SELECT user, ts,
+                     sum(CASE WHEN gap IS NULL OR gap > 3000 THEN 1 ELSE 0 END)
+                       OVER (PARTITION BY user ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session
+              FROM (
+                SELECT user, ts, ts - lag(ts) OVER (PARTITION BY user ORDER BY ts) AS gap
+                FROM flow
+              ) gapped
+            ) sessionized
+            GROUP BY user, session
+        - type: arrow_to_json
+    output:
+      type: stdout

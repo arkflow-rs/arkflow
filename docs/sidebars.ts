@@ -24,6 +24,7 @@ const sidebars: SidebarsConfig = {
     'index',
     {type: 'category', label: 'Get Started', link: {type: 'doc', id: 'get-started/install'}, items: [
       'get-started/install', 'get-started/quickstart', 'get-started/durable-pipeline',
+      'get-started/python-sdk', 'get-started/control-plane-fleet', 'get-started/distributed-job',
     ]},
     {type: 'category', label: 'Build', link: {type: 'doc', id: 'build/index'}, items: [
       'build/architecture', 'build/streams', 'build/jobs', 'build/distributed-jobs',
@@ -42,15 +43,43 @@ const sidebars: SidebarsConfig = {
         'build/recipes/case-webhook-durable',
         'build/recipes/case-order-stream-sql',
         'build/recipes/case-telemetry-windows',
+        'build/recipes/vector-rag-pipeline',
+        'build/recipes/semantic-search',
+        'build/recipes/case-cdc-warehouse',
+        'build/recipes/case-fleet-rollout',
       ]},
+      'build/feature-gating',
+    ]},
+    {type: 'category', label: 'Concepts', items: [
+      'concepts/event-time-and-watermarks',
+      'concepts/stream-joins',
+      'concepts/delivery-and-durability',
+      'concepts/backpressure-and-buffering',
+      'concepts/distributed-execution',
+    ]},
+    {type: 'category', label: 'Configuration', items: [
+      {type: 'link', label: 'Engine configuration', href: '/docs/reference/configuration'},
+      {type: 'link', label: 'Feature gating', href: '/docs/build/feature-gating'},
+      {type: 'link', label: 'Secret references', href: '/docs/reference/configuration#secret-references'},
+      {type: 'link', label: 'Control-plane startup configuration', href: '/docs/operate/control-plane/deploy#startup-configuration-file'},
     ]},
     {type: 'category', label: 'SQL Reference', link: {type: 'doc', id: 'sql'}, items: [
       'sql/data-types', 'sql/operators', 'sql/select', 'sql/subqueries',
       'sql/aggregate_functions', 'sql/window_functions', 'sql/scalar_functions',
       'sql/special_functions', 'sql/udf',
+      {type: 'category', label: 'Cookbook', items: [
+        'sql/cookbook/dedup',
+        'sql/cookbook/top-n-per-key',
+        'sql/cookbook/sessionization',
+        'sql/cookbook/slowly-changing-dimensions',
+        'sql/cookbook/temporal-join',
+        'sql/cookbook/late-data',
+      ]},
     ]},
     {type: 'category', label: 'Operate', link: {type: 'doc', id: 'operate/overview'}, items: [
       'operate/docker', 'operate/kubernetes', 'operate/helm', 'operate/rollout', 'operate/observability', 'operate/recovery', 'operate/tls-matrix',
+      'operate/production-readiness', 'operate/troubleshooting', 'operate/faq',
+      'operate/replay-and-backfill',
       {type: 'category', label: 'Control Plane', link: {type: 'doc', id: 'operate/control-plane'}, items: [
         'operate/control-plane/overview', 'operate/control-plane/deploy',
         'operate/control-plane/console',
@@ -58,22 +87,39 @@ const sidebars: SidebarsConfig = {
         'operate/control-plane/operations',
         'operate/control-plane/reconciliation', 'operate/control-plane/job-upgrades',
         'operate/control-plane/webhook-alerting',
+        'operate/control-plane/ha-and-failover',
+        'operate/control-plane/backup-restore-dr',
+        'operate/control-plane/rate-limits-and-quotas',
+        'operate/control-plane/node-labels-and-targeting',
+        'operate/control-plane/secrets-and-approvals',
+        'operate/control-plane/ai-copilot',
       ]},
     ]},
-    {type: 'category', label: 'SDK', link: {type: 'doc', id: 'sdk/python-sdk'}, items: [
-      'sdk/python-sdk',
+    {type: 'category', label: 'SDK', link: {type: 'doc', id: 'sdk/python/overview'}, items: [
+      'sdk/python/overview', 'sdk/python/install-and-wheels', 'sdk/python/pipeline-builder',
+      'sdk/python/execution-lifecycle', 'sdk/python/udf-and-arrow', 'sdk/python/state-and-recovery',
+      'sdk/python/errors', 'sdk/python/graduation-to-server', 'sdk/python/limitations',
     ]},
     {type: 'category', label: 'Reference', items: [
       'reference/cli', 'reference/api', 'reference/configuration', 'reference/ide-schema',
       'reference/component-inventory', 'reference/examples', 'reference/compatibility',
-      'reference/versioning',
+      'reference/versioning', 'reference/error-codes', 'reference/glossary',
+      'reference/known-limitations',
     ]},
     {type: 'category', label: 'Develop', link: {type: 'doc', id: 'develop/index'}, items: [
       'develop/kernel', 'develop/plugins', 'develop/s3-wal-performance',
       'develop/benchmark',
     ]},
-    {type: 'category', label: 'Migration', items: ['migration/routes']},
-    {type: 'category', label: 'About', link: {type: 'doc', id: 'about/logo'}, items: [
+    {type: 'category', label: 'Release Notes', items: [
+      'releases/index',
+      'releases/0.7.0',
+    ]},
+    {type: 'category', label: 'Migration', items: [
+      'migration/routes', 'migration/from-kafka-connect', 'migration/from-flink-sql',
+    ]},
+    {type: 'category', label: 'About', link: {type: 'doc', id: 'about/product-overview'}, items: [
+      'about/product-overview',
+      'about/comparison',
       'about/logo',
     ]},
     'contribute',

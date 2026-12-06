@@ -188,6 +188,73 @@ chart 将其设为 `https://<release>-hub:8080`(并通过 `ARKFLOW_HUB_PROXY_SSL
 CA 校验),关闭时为 `http://`;镜像默认值(`http://arkflow-hub:8080` 与空的
 `ARKFLOW_HUB_PROXY_SSL`)保持 chart 之外独立运行 Console 的行为不变。
 
+## values 参考
+
+每个键及其类型与默认值。引擎字段**不会**被拆分成 values——它们放在透传的
+`config` 文档中。
+
+### Chart 级
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | string | `standalone` | 安装模式:`standalone`、`agent` 或 `control-plane`。 |
+| `image.repository` | string | `ghcr.io/arkflow-rs/arkflow` | 引擎镜像。 |
+| `image.pullPolicy` | string | `IfNotPresent` | 镜像拉取策略。 |
+| `image.tag` | string | chart `appVersion` | 引擎镜像 tag。 |
+| `imagePullSecrets` | list | `[]` | 私有仓库拉取密钥。 |
+| `nameOverride` / `fullnameOverride` | string | `""` | 发布名覆盖。 |
+| `config` | string(YAML 文档) | 最小健康监听 | 完整引擎配置,逐字节渲染进挂载在 `/app/etc/config.yaml` 的 ConfigMap。绝不内联 secret——用 `${env:VAR}` + `env`。 |
+| `env` | list | `[]` | 工作负载额外环境变量;`secretKeyRef` 条目为 `${env:...}` 引用供值。agent 模式下 `ARKFLOW_NODE_ID`/`ARKFLOW_NODE_TOKEN` 由 chart 管理。 |
+| `service.type` | string | `ClusterIP` | 可观测性 Service 类型。 |
+| `service.port` | number | `8080` | HTTP 端口;与 `health_check.address` 保持一致。 |
+| `probes.liveness.path` / `probes.readiness.path` | string | `/health` / `/readiness` | 健康监听器上的探针路径。 |
+| `resources` | object | `{}` | Pod 资源 requests/limits。 |
+| `podAnnotations`、`podSecurityContext`、`securityContext`、`nodeSelector`、`tolerations`、`affinity` | object | `{}` / `[]` | 标准 Pod 调度/安全旋钮。 |
+| `serviceAccount.create` / `.annotations` / `.name` | bool/list/string | `true` / `{}` / `""` | ServiceAccount 创建。 |
+
+### unsafe 与持久化
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `unsafe.allowMultipleReplicas` | bool | `false` | 确认接受重复消费;对分区无感知的 source **不受支持**。 |
+| `unsafe.replicas` | number | `1` | 仅在 `allowMultipleReplicas` 为 true 时生效。 |
+| `persistence.enabled` | bool | `false`(standalone/agent);Hub 无 Postgres 时为 `true` | 供 WAL/状态(引擎)或 Hub SQLite 存储的 PVC。 |
+| `persistence.storageClass` / `.accessModes` / `.size` | string/list/size | `""` / `ReadWriteOnce` / `1Gi` | PVC 属性。 |
+| `persistence.mountPath` | string | `/app/data` | 挂载路径(Hub 始终用 `/var/lib/arkflow`)。 |
+
+### Agent 模式(`agent.*`)
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `agent.nodeId` | string | `""`(pod 名) | 固定 `ARKFLOW_NODE_ID`;持久化已注册的 `arkn_` 凭据时保持稳定。 |
+| `agent.dataPort` | number | `9090` | 跨节点 shuffle 的数据面监听端口。 |
+| `agent.tls.existingSecret` | string | `""` | 含 `ca.crt`/`tls.crt`/`tls.key` 的 Secret,用于 Hub mTLS + 数据面 mTLS。 |
+| `agent.tls.caKey` / `.certKey` / `.keyKey` | string | `ca.crt` / `tls.crt` / `tls.key` | TLS Secret 内的键名。 |
+
+### 控制面模式(`controlPlane.*`)
+
+| 键 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `controlPlane.nodeToken.existingSecret` / `.existingSecretKey` | string | `""` / `node_token` | 共享节点令牌的既有 Secret;未设置时 chart 生成并保留一个。 |
+| `controlPlane.tls.enabled` | bool | `true` | Fleet CA + Hub/Agent mTLS;`false` 退回明文 HTTP。 |
+| `controlPlane.tls.existingSecret` | string | `""` | 自备 TLS Secret(如 cert-manager)。 |
+| `controlPlane.tls.caKey` / `.hubCertKey` / `.hubKeyKey` / `.agentCertKey` / `.agentKeyKey` | string | `ca.crt` / `hub.crt` / `hub.key` / `agent.crt` / `agent.key` | TLS Secret 内的键名。 |
+| `controlPlane.tls.clientAuth` | string | `agent_required` | Hub 客户端校验(`agent_required` 或 `none`;`required` 在渲染期被拒绝——探针/控制台不携带客户端证书)。 |
+| `controlPlane.hub.image.*` | object | `arkflow-server` 镜像 | Hub 镜像仓库/策略/tag。 |
+| `controlPlane.hub.storage.postgresURL` | string | `""` | Postgres URL(允许 `${env:...}`);关闭 Hub PVC,是 HA 的前置条件。 |
+| `controlPlane.hub.storage.sqlitePath` | string | `/var/lib/arkflow/hub.sqlite` | Hub PVC 上的 SQLite 路径。 |
+| `controlPlane.hub.storage.persistenceEnabled` | bool | `true` | Hub PVC 开关;`postgresURL` 设置后强制关闭。 |
+| `controlPlane.hub.operatorToken.existingSecret` / `.existingSecretKey` | string | `""` / `operator_token` | operator 令牌 Secret——**实践中必填**:启动守卫拒绝无认证的非回环绑定。 |
+| `controlPlane.hub.ha.enabled` | bool | `false` | 租约选举(需 Postgres 存储)。 |
+| `controlPlane.hub.resources` | object | `{}` | Hub Pod 资源。 |
+| `controlPlane.console.image.*` | object | `arkflow-console` 镜像 | 控制台镜像。 |
+| `controlPlane.console.replicaCount` | number | `1` | 控制台副本数。 |
+| `controlPlane.console.service.type` / `.port` | string/number | `ClusterIP` / `80` | 控制台 Service。 |
+| `controlPlane.console.resources` | object | `{}` | 控制台 Pod 资源。 |
+| `controlPlane.agent.enabled` | bool | `false` | 加入 chart 内 Hub 的 chart 内 agent。 |
+| `controlPlane.agent.replicas` | number | `1` | 多副本是合法的(每个 pod 是独立节点);`config` 中不要放本地 `streams:`,或固定为 1。 |
+| `controlPlane.agent.persistence.*` | object | 关闭 | 固定 `agent.nodeId` 时存放 `ARKFLOW_NODE_CREDENTIAL_FILE`(副本数须为 1)。 |
+
 ## 路线图
 
 本 Chart 是 Kubernetes 的交付面:standalone/agent 引擎安装,以及上文的控制面

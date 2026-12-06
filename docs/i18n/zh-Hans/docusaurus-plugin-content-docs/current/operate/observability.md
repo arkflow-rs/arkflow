@@ -207,3 +207,4 @@ OTel 对象、不发起 OTLP 请求。当 collector 同时接收引擎 trace 时
 
 - [HTTP API 参考](/zh-Hans/docs/reference/api) —— 所有指标/事件路由。
 - [恢复](./recovery.md) —— 这些信号触发时该做什么。
+- [故障排查](./troubleshooting.md) —— 症状式诊断与日志特征。

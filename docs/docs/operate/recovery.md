@@ -174,3 +174,4 @@ design and measured trade-offs.
 - [WAL durability & performance](/docs/build/wal) — how the WAL is structured and tuned.
 - [Delivery semantics](/docs/build/delivery-semantics) — the guarantee ladder.
 - [HTTP API reference](../reference/api.md) — every recovery route shown above.
+- [Troubleshooting](/docs/operate/troubleshooting) — symptom-first diagnosis for WAL and checkpoint failures.

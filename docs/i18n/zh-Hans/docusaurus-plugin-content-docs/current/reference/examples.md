@@ -1,22 +1,98 @@
 ---
-description: 精选的 ArkFlow 端到端示例。
+description: 从示例 manifest 生成的 ArkFlow 端到端示例目录。
 ---
 
 # 示例目录
 
-这些示例随仓库一起维护,并由 `pnpm docs:check` 检查。依赖服务的示例需要相应的本地服务;初次学习配置结构时请先使用 quickstart。
+这些示例随仓库一起维护。依赖外部服务的示例需要对应的本地服务;学习配置
+形态时请先使用快速入门。三个端到端案例走完整流程:
 
-| 工作流 | 示例 | 适用场景 |
+- **[向量 RAG](/zh-Hans/docs/build/recipes/vector-rag-pipeline)**——embedding、
+  存储、检索与回答(recipes `vector-rag-pipeline` / `semantic-search`)。
+- **[CDC 进数仓](/zh-Hans/docs/build/recipes/case-cdc-warehouse)**——Debezium CDC
+  写入 UPSERT 数仓表(recipe `cdc-warehouse`)。
+- **[舰队 rollout](/zh-Hans/docs/get-started/control-plane-fleet)**——Hub +
+  Agent,提交并发布分布式 Job(教程)。
+
+<!-- EXAMPLES_GALLERY:START -->
+
+66 examples are registered in `docs/reference/example-manifest.json`. Every YAML under `examples/` must be registered there — an unregistered file is a gate failure. "Validated offline" means the registered example is deep-validated through the real engine parser by a workspace test; exceptions carry an explicit reason in the manifest.
+
+| Name | File | Validation |
 | --- | --- | --- |
-| 快速开始 | [`generate_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/generate_example.yaml) | 本地的从数据源到 stdout 的流水线 |
-| Kafka | [`kafka_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/kafka_example.yaml) | Kafka 输入配置 |
-| SQL 输出 | [`sql_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_output_example.yaml) | 数据库 sink 配置 |
-| 持久化 | [`durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml) | 流级 WAL 持久化 |
-| S3 持久化 | [`durability_example_s3.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example_s3.yaml) | 基于对象存储的恢复 |
-| 控制平面节点 | [`control_plane_node.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_node.yaml) | 计算节点(Agent)模式:通过 `hub_urls`、`node_id`、`node_token` 向 Hub 注册 |
-| 本地控制 API | [`control_plane_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_example.yaml) | 暴露本地控制 API 的独立引擎 |
-| 健康检查服务 | [`control_plane_hub.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_hub.yaml) | 无数据流的最小健康检查 / 控制平面端点配置 |
-| 本地流式作业 | [`jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml) | 带事件时间、状态与检查点的声明式 `jobs` DAG |
-| Debezium CDC | [`cdc_debezium.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/cdc_debezium.yaml) | CDC envelope 解码 |
+| `amqp09` | [`amqp09_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/amqp09_example.yaml) | validated offline |
+| `case-cdc-warehouse` | [`case_cdc_warehouse.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_cdc_warehouse.yaml) | validated offline |
+| `case-fleet-rollout` | [`case_fleet_rollout.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_fleet_rollout.yaml) | validated offline |
+| `case-order-stream-sql` | [`case_order_stream_sql.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_order_stream_sql.yaml) | validated offline |
+| `case-telemetry-windows` | [`case_telemetry_windows.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_telemetry_windows.yaml) | validated offline |
+| `case-webhook-durable` | [`case_webhook_durable.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_webhook_durable.yaml) | validated offline |
+| `cdc-debezium` | [`cdc_debezium.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/cdc_debezium.yaml) | validated offline |
+| `control-plane` | [`control_plane_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_example.yaml) | validated offline |
+| `control-plane-hub` | [`control_plane_hub.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_hub.yaml) | validated offline |
+| `control-plane-node` | [`control_plane_node.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_node.yaml) | validated offline |
+| `control-plane-smoke` | [`control_plane_smoke.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/control_plane_smoke.yaml) | validated offline |
+| `dlq-structured` | [`dlq_structured_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/dlq_structured_example.yaml) | validated offline |
+| `drop-output` | [`drop_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/drop_output_example.yaml) | validated offline |
+| `durability` | [`durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml) | validated offline |
+| `durability-aggressive` | [`durability_example_aggressive.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example_aggressive.yaml) | validated offline |
+| `durability-compressed` | [`durability_example_compressed.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example_compressed.yaml) | validated offline |
+| `durability-parallel` | [`durability_example_parallel.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example_parallel.yaml) | validated offline |
+| `durability-s3` | [`durability_example_s3.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example_s3.yaml) | validated offline |
+| `durability-smoke` | [`durability_smoke_test.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_smoke_test.yaml) | validated offline |
+| `embedding-milvus-pipeline` | [`embedding_milvus_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/embedding_milvus_pipeline.yaml) | validated offline |
+| `embedding-pgvector-pipeline` | [`embedding_pgvector_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/embedding_pgvector_pipeline.yaml) | validated offline |
+| `embedding-processor` | [`embedding_processor.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/embedding_processor.yaml) | validated offline |
+| `embedding-qdrant-pipeline` | [`embedding_qdrant_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/embedding_qdrant_pipeline.yaml) | validated offline |
+| `eos-kafka` | [`eos-kafka.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/eos-kafka.yaml) | validated offline |
+| `eos-kafka-l3` | [`eos-kafka-l3.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/eos-kafka-l3.yaml) | validated offline |
+| `howto-cdc-schema-registry` | [`howto_cdc_schema_registry.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/howto_cdc_schema_registry.yaml) | validated offline |
+| `http-client` | [`http_client_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/http_client_example.yaml) | validated offline |
+| `http-server` | [`http_server_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/http_server_example.yaml) | validated offline |
+| `iceberg-output` | [`iceberg_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/iceberg_output_example.yaml) | validated offline |
+| `job_join` | [`job_join.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/job_join.yaml) | validated offline |
+| `job_join_outer` | [`job_join_outer.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/job_join_outer.yaml) | validated offline |
+| `jobs-local` | [`jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml) | validated offline |
+| `join-buffer` | [`join_buffer_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/join_buffer_example.yaml) | offline: The legacy join buffer cannot compile to the unified kernel by design; the file is kept as a migration reference pointing to the Job DAG join operator. |
+| `kafka-input` | [`kafka_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/kafka_example.yaml) | validated offline |
+| `kafka-input-sasl-ssl` | [`kafka_input_sasl_ssl.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/kafka_input_sasl_ssl.yaml) | validated offline |
+| `kafka-input-sasl-ssl-secrets` | [`kafka_input_sasl_ssl_secrets.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/kafka_input_sasl_ssl_secrets.yaml) | validated offline |
+| `kafka-output-sasl-ssl` | [`kafka_output_sasl_ssl.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/kafka_output_sasl_ssl.yaml) | validated offline |
+| `llm-rewrite-pipeline` | [`llm_rewrite_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/llm_rewrite_pipeline.yaml) | validated offline |
+| `lookup-processor` | [`lookup_processor.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/lookup_processor.yaml) | validated offline |
+| `milvus-rag-query-pipeline` | [`milvus_rag_query_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/milvus_rag_query_pipeline.yaml) | validated offline |
+| `mongodb-output` | [`mongodb_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/mongodb_output_example.yaml) | validated offline |
+| `mqtt` | [`mqtt_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/mqtt_example.yaml) | validated offline |
+| `nats-input` | [`nats_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/nats_input_example.yaml) | validated offline |
+| `nats-output` | [`nats_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/nats_output_example.yaml) | validated offline |
+| `pgvector-rag-query-pipeline` | [`pgvector_rag_query_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/pgvector_rag_query_pipeline.yaml) | validated offline |
+| `protobuf` | [`protobuf_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/protobuf_example.yaml) | validated offline |
+| `pulsar-tls` | [`pulsar_tls_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/pulsar_tls_example.yaml) | validated offline |
+| `python-processor` | [`python_processor_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/python_processor_example.yaml) | validated offline |
+| `quickstart` | [`generate_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/generate_example.yaml) | validated offline |
+| `rag-query-pipeline` | [`rag_query_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/rag_query_pipeline.yaml) | validated offline |
+| `redis-input` | [`redis_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_input_example.yaml) | validated offline |
+| `redis-output` | [`redis_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_output_example.yaml) | validated offline |
+| `redis-temporary` | [`redis_temporary_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_temporary_example.yaml) | validated offline |
+| `schema-registry` | [`schema_registry.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/schema_registry.yaml) | validated offline |
+| `schema-registry-avro` | [`schema_registry_avro.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/schema_registry_avro.yaml) | validated offline |
+| `semantic-search-pgvector` | [`semantic_search_pgvector.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/semantic_search_pgvector.yaml) | validated offline |
+| `sql-dedup` | [`sql_dedup.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_dedup.yaml) | validated offline |
+| `sql-input` | [`sql_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_input_example.yaml) | validated offline |
+| `sql-output` | [`sql_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_output_example.yaml) | validated offline |
+| `sql-output-upsert` | [`sql_output_upsert.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_output_upsert.yaml) | validated offline |
+| `sql-scd` | [`sql_scd.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_scd.yaml) | validated offline |
+| `sql-sessionization` | [`sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml) | validated offline |
+| `sql-temporal-join` | [`sql_temporal_join.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_temporal_join.yaml) | validated offline |
+| `sql-top-n-per-key` | [`sql_top_n_per_key.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_top_n_per_key.yaml) | validated offline |
+| `vrl` | [`vrl_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/vrl_example.yaml) | validated offline |
+| `websocket-input` | [`websocket_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/websocket_input_example.yaml) | validated offline |
 
-对于每个依赖服务的示例,在共享环境中运行之前请先校验凭据与端点。
+<!-- EXAMPLES_GALLERY:END -->
+
+对每个依赖服务的示例,在共享环境中运行之前请先校验凭据与端点。
+
+## 相关页面
+
+- [实战配方](/zh-Hans/docs/build/recipes)
+- [快速入门](/zh-Hans/docs/get-started/quickstart)
+- [特性门控构建](/zh-Hans/docs/build/feature-gating)——精简二进制能运行什么

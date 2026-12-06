@@ -1,0 +1,28 @@
+logging:
+  level: info
+streams:
+  - id: sql-dedup
+    input:
+      type: memory
+      payload: |
+        [
+          {"event_id": "e-1", "user": "a", "amount": 10},
+          {"event_id": "e-2", "user": "a", "amount": 12},
+          {"event_id": "e-1", "user": "a", "amount": 10}
+        ]
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT event_id, first_value(user) AS user, first_value(amount) AS amount
+            FROM (
+              SELECT event_id, user, amount,
+                     row_number() OVER (PARTITION BY event_id ORDER BY amount DESC) AS rn
+              FROM flow
+            ) ranked
+            WHERE rn = 1
+        - type: arrow_to_json
+    output:
+      type: stdout

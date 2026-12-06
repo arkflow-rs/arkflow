@@ -51,6 +51,22 @@ friendly); without it every attempt inserts a new row (auto-id). Requests
 to loopback endpoints always bypass the system proxy.
 :::
 
+### Batch atomicity and idempotency {#batch-atomicity-and-idempotency}
+
+One `write_batch` is delivered as **row-level upserts, not a single atomic
+transaction**: a batch is split into sequential 1,000-row requests, and a
+failure mid-batch leaves the earlier requests applied. The batch is then **not
+acknowledged**, so the source redelivers the whole batch after recovery.
+Idempotency is per row id, not per batch:
+
+- With `id_field`, re-applying the batch overwrites the same rows — the net
+  result converges (at-least-once friendly).
+- Without `id_field` (auto-id), every redelivery inserts new rows — duplicates
+  on every retry. Streaming ingestion should always set an id column.
+
+There is no cross-output or batch-level transaction in this version; consumers
+that need all-or-nothing semantics must deduplicate on the row id downstream.
+
 ## Example
 
 ```yaml validate=fragment wrap=output
