@@ -25,6 +25,13 @@ import ConfigLocalized from './docusaurus.config.localized.json';
 // official Docusaurus site: per-locale values resolved through the
 // DOCUSAURUS_CURRENT_LOCALE env var that buildLocale/start set per build.
 const defaultLocale = 'en';
+const baseUrl = '/';
+const locales = ['en', 'zh-Hans'];
+
+// Homepage routes, used by the pre-hydration script below.
+const homePaths = locales.map((locale) =>
+  locale === defaultLocale ? baseUrl : `${baseUrl}${locale}/`,
+);
 
 function getLocalizedConfigValue(key: keyof typeof ConfigLocalized): string {
   const currentLocale = process.env.DOCUSAURUS_CURRENT_LOCALE ?? defaultLocale;
@@ -46,7 +53,7 @@ const config: Config = {
   url: 'https://arkflow-rs.com',
   // Set the /<baseUrl>/ pathname under which your site is served
   // For GitHub pages deployment, it is often '/<projectName>/'
-  baseUrl: '/',
+  baseUrl,
 
   // GitHub pages deployment config.
   // If you aren't using GitHub pages, you don't need these.
@@ -63,13 +70,32 @@ const config: Config = {
     },
   },
 
+  // The landing page carries its own nav/footer and hides the theme chrome
+  // (see html[data-af-home] in src/css/custom.css). Mark the root before
+  // first paint so the announcement bar never flashes on a cold load, and
+  // so the no-JS rendering keeps a single header. The page's React effect
+  // owns the attribute afterwards (adds it on route entry, removes it on
+  // the way to docs).
+  headTags: [
+    {
+      tagName: 'script',
+      attributes: {},
+      // No regex literals here: the head-tag serializer strips backslashes
+      // from inline scripts, which previously broke the whole IIFE. Plain
+      // indexOf/slice keeps the emitted source valid.
+      innerHTML: `(function(){try{var p=location.pathname;var i=p.indexOf('/index.html');if(i!==-1){p=p.slice(0,i)+'/';}if(p.charAt(p.length-1)!=='/'){p=p+'/';}var homes=${JSON.stringify(
+        homePaths,
+      )};if(homes.indexOf(p)!==-1){document.documentElement.setAttribute('data-af-home','true');}}catch(e){}})();`,
+    },
+  ],
+
   // Even if you don't use internationalization, you can use this field to set
   // useful metadata like html lang. English is the canonical locale served at
   // the site root; Simplified Chinese is a progressive translation layer under
   // /zh-Hans/ (see docs/DOCUMENTATION.md).
   i18n: {
-    defaultLocale: 'en',
-    locales: ['en', 'zh-Hans'],
+    defaultLocale,
+    locales,
   },
 
   presets: [

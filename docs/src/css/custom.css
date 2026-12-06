@@ -1228,3 +1228,159 @@ button[class*='announcementBarClose'] {
 .docusaurus-mermaid-container svg {
   max-width: none;
 }
+
+/* ------------------------------------------------------------
+ * Homepage (direction D, modern minimal) — palette + canvas.
+ *
+ * The landing page defines its own three-layer palette (canvas/ink,
+ * surfaces, state) under the --afh-* namespace and maps the Infima
+ * variables it sits on. Every rule is scoped to html[data-af-home], an
+ * attribute the page sets while mounted, so docs pages keep their
+ * existing engine theme untouched. Colors are declared once per theme;
+ * no component styles hardcode a canvas/surface value.
+ * ------------------------------------------------------------ */
+
+html[data-af-home] {
+  color-scheme: light;
+
+  --afh-bg: #fafafb;
+  --afh-surface: #ffffff;
+  --afh-surface-2: #f5f5f7;
+  --afh-surface-raised: #ffffff;
+  --afh-fg: #0a0a0f;
+  --afh-fg-2: #27272a;
+  --afh-muted: #52525b;
+  --afh-faint: #71717a;
+  --afh-border: #e4e4e7;
+  --afh-border-strong: #d4d4d8;
+  --afh-hairline: rgba(10, 10, 15, 0.08);
+  --afh-accent: #2563eb;
+  --afh-accent-strong: #1d4ed8;
+  --afh-accent-soft: rgba(37, 99, 235, 0.09);
+  --afh-violet: #7c3aed;
+  --afh-grad: linear-gradient(92deg, #2563eb 8%, #7c3aed 90%);
+  --afh-btn-bg: #2563eb;
+  --afh-btn-bg-hover: #1d4ed8;
+  --afh-btn-shadow: rgba(37, 99, 235, 0.28);
+  --afh-ok: #15803d;
+  --afh-ok-soft: rgba(21, 128, 61, 0.1);
+  --afh-warn: #b45309;
+  --afh-warn-soft: rgba(180, 83, 9, 0.11);
+  --afh-danger: #b91c1c;
+  --afh-code-bg: #f7f7f9;
+  --afh-code-fg: #18181b;
+  --afh-syn-comment: #6e6e78;
+  --afh-syn-key: #1d4ed8;
+  --afh-syn-str: #a16207;
+  --afh-syn-num: #7c3aed;
+  --afh-syn-fn: #0e7490;
+  --afh-glow-a: rgba(37, 99, 235, 0.14);
+  --afh-glow-b: rgba(124, 58, 237, 0.09);
+  --afh-window-glow: rgba(37, 99, 235, 0.06);
+  --afh-window-line: rgba(37, 99, 235, 0.35);
+  --afh-window-shadow:
+    0 30px 70px -30px rgba(15, 23, 42, 0.22),
+    0 2px 6px rgba(15, 23, 42, 0.05);
+  --afh-menu-shadow:
+    0 18px 40px -18px rgba(15, 23, 42, 0.28),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  --afh-nav-bg: rgba(250, 250, 251, 0.82);
+  --afh-dot: rgba(10, 10, 15, 0.13);
+  --afh-traffic-r: #ff5f57;
+  --afh-traffic-y: #febc2e;
+  --afh-traffic-g: #28c840;
+  --afh-card-inset: rgba(255, 255, 255, 0.55);
+  --afh-tab-shadow: rgba(15, 23, 42, 0.1);
+  --afh-selection: rgba(37, 99, 235, 0.2);
+  --afh-ease: var(--af-motion-ease);
+  --afh-sans: var(--ifm-font-family-base);
+  --afh-mono: var(--ifm-font-family-monospace);
+
+  /* Infima surfaces the page sits on (search, toggles, any nested theme
+   * chrome that survives). */
+  --ifm-background-color: #fafafb;
+  --ifm-background-surface-color: #ffffff;
+  --ifm-heading-color: #0a0a0f;
+  --ifm-font-color-base: #27272a;
+}
+
+html[data-af-home][data-theme='dark'] {
+  color-scheme: dark;
+
+  --afh-bg: #0a0a0b;
+  --afh-surface: #121214;
+  --afh-surface-2: #17171a;
+  --afh-surface-raised: #1b1b1f;
+  --afh-fg: #fafafa;
+  --afh-fg-2: #e4e4e7;
+  --afh-muted: #a1a1aa;
+  --afh-faint: #8b8b93;
+  --afh-border: #26262b;
+  --afh-border-strong: #3a3a42;
+  --afh-hairline: rgba(250, 250, 250, 0.1);
+  --afh-accent: #3b82f6;
+  --afh-accent-strong: #60a5fa;
+  --afh-accent-soft: rgba(59, 130, 246, 0.16);
+  --afh-violet: #a78bfa;
+  --afh-grad: linear-gradient(92deg, #60a5fa 8%, #a78bfa 90%);
+  --afh-ok: #4ade80;
+  --afh-ok-soft: rgba(74, 222, 128, 0.12);
+  --afh-warn: #fbbf24;
+  --afh-warn-soft: rgba(251, 191, 36, 0.12);
+  --afh-danger: #f87171;
+  --afh-code-bg: #0d0d10;
+  --afh-code-fg: #e4e4e7;
+  --afh-syn-comment: #71717a;
+  --afh-syn-key: #7ea6ff;
+  --afh-syn-str: #fbbf24;
+  --afh-syn-num: #c4b5fd;
+  --afh-syn-fn: #67e8f9;
+  --afh-glow-a: rgba(59, 130, 246, 0.2);
+  --afh-glow-b: rgba(139, 92, 246, 0.13);
+  --afh-window-glow: rgba(59, 130, 246, 0.1);
+  --afh-window-line: rgba(96, 165, 250, 0.45);
+  --afh-window-shadow:
+    0 30px 70px -30px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  --afh-menu-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  --afh-nav-bg: rgba(10, 10, 11, 0.82);
+  --afh-dot: rgba(250, 250, 250, 0.14);
+  --afh-card-inset: rgba(255, 255, 255, 0.035);
+  --afh-tab-shadow: rgba(0, 0, 0, 0.35);
+  --afh-selection: rgba(59, 130, 246, 0.32);
+
+  --ifm-background-color: #0a0a0b;
+  --ifm-background-surface-color: #121214;
+  --ifm-heading-color: #fafafa;
+  --ifm-font-color-base: #e4e4e7;
+}
+
+/* The canvas must equal html's background so overscroll never shows a
+ * mismatch. Both are declared explicitly; the body's docs gradient is
+ * suppressed on the landing. */
+html[data-af-home],
+html[data-af-home] body {
+  background-color: var(--afh-bg);
+}
+
+html[data-af-home] body {
+  background-image: none;
+}
+
+/* The landing carries its own sticky nav and footer. The theme navbar and
+ * announcement bar are display:none while the page is mounted (the page
+ * removes data-af-home on unmount, restoring them for docs routes). */
+html[data-af-home] .navbar,
+html[data-af-home] div[class*='announcementBar'] {
+  display: none;
+}
+
+/* No-JS / pre-hydration fallback: the landing page's static DOM carries the
+ * af-home-page marker, so the theme chrome stays hidden even when the
+ * pre-paint script has not run. */
+body:has(.af-home-page) .navbar,
+body:has(.af-home-page) div[class*='announcementBar'] {
+  display: none;
+}
