@@ -20,8 +20,6 @@
 
 import {translate} from '@docusaurus/Translate';
 
-import {ARKFLOW_VERSION} from './homeData.generated';
-
 // Component-kind display names (catalog groups, capability-grid stats, footer).
 export const KIND_LABELS: Record<string, string> = {
   input: translate({
@@ -76,13 +74,8 @@ export const WINDOW_HERO_TITLE = translate({
   description: 'Title of the illustrative console window on the hero',
 });
 
-// Stream rows of the illustrative console window. IDs and flows are real
-// component identifiers and stay untranslated.
-export const HERO_STREAMS = [
-  {name: 'orders-ingest', flow: 'kafka → sql → iceberg', running: true},
-  {name: 'rag-sync', flow: 'kafka → embedding → qdrant', running: true},
-  {name: 'dlq-replay', flow: 'kafka → vrl → stdout', running: false},
-];
+// Stream rows of the illustrative console window come from the generated
+// STREAM_SAMPLES (real repository example files); see homeData.generated.ts.
 
 export const CONSOLE_SIDEBAR = [
   'Overview',
@@ -92,6 +85,86 @@ export const CONSOLE_SIDEBAR = [
   'DLQ',
   'Settings',
 ];
+
+// Code-tab scenarios. The YAML/CLI payloads are generated from repository
+// example files (homeData.generated.ts); only the labels and blurbs live
+// here, as locale-resolved strings keyed by scenario id.
+export const SCENARIO_TAB_META: Record<string, {label: string; blurb: string}> = {
+  dlq: {
+    label: translate({
+      id: 'home.scenarioTab.dlq.label',
+      message: 'Essentials',
+      description: 'Code scenario label: dead-letter-queue essentials',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.dlq.blurb',
+      message:
+        'Structured dead-letter queueing: a codec and processor route poison pills to a schema-fixed error stream.',
+      description: 'Code scenario blurb: dead-letter-queue essentials',
+    }),
+  },
+  telemetry: {
+    label: translate({
+      id: 'home.scenarioTab.telemetry.label',
+      message: 'Telemetry windows',
+      description: 'Code scenario label: tumbling-window telemetry',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.telemetry.blurb',
+      message:
+        'IoT telemetry: synthetic sensor readings aggregated per 10s tumbling window with SQL.',
+      description: 'Code scenario blurb: tumbling-window telemetry',
+    }),
+  },
+  cdc: {
+    label: translate({
+      id: 'home.scenarioTab.cdc.label',
+      message: 'CDC warehouse',
+      description: 'Code scenario label: Debezium CDC into PostgreSQL',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.cdc.blurb',
+      message: 'CDC to warehouse: Debezium changes upserted into a keyed PostgreSQL table.',
+      description: 'Code scenario blurb: Debezium CDC into PostgreSQL',
+    }),
+  },
+  orders: {
+    label: translate({
+      id: 'home.scenarioTab.orders.label',
+      message: 'Orders to MySQL',
+      description: 'Code scenario label: order stream into MySQL',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.orders.blurb',
+      message: 'Order flow: Kafka orders aggregated with SQL and upserted into MySQL.',
+      description: 'Code scenario blurb: order stream into MySQL',
+    }),
+  },
+  webhook: {
+    label: translate({
+      id: 'home.scenarioTab.webhook.label',
+      message: 'Webhook durable',
+      description: 'Code scenario label: durable webhook ingestion',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.webhook.blurb',
+      message: 'Webhook ingestion with WAL durability, forwarded to Kafka.',
+      description: 'Code scenario blurb: durable webhook ingestion',
+    }),
+  },
+  fleet: {
+    label: translate({
+      id: 'home.scenarioTab.fleet.label',
+      message: 'Fleet rollout',
+      description: 'Code scenario label: Hub-managed node config',
+    }),
+    blurb: translate({
+      id: 'home.scenarioTab.fleet.blurb',
+      message: 'Node config for a Hub-managed edge fleet rollout.',
+      description: 'Code scenario blurb: Hub-managed node config',
+    }),
+  },
+};
 
 export const TRUST_ITEMS: Array<{label: string; sub: string}> = [
   {
@@ -118,17 +191,6 @@ export const TRUST_ITEMS: Array<{label: string; sub: string}> = [
     label: 'DataFusion 54.1',
     sub: translate({id: 'home.trust.datafusion', message: 'SQL engine', description: 'Trust strip: DataFusion role'}),
   },
-];
-
-// The image's CMD is `arkflow --config /app/etc/config.yaml`, and the image
-// ships no config, so the install command must mount one (same form as the
-// README's Docker section). A mount-less command exits immediately.
-export const DOCKER_INSTALL_COMMAND = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:${ARKFLOW_VERSION}`;
-
-export const CLI_EXAMPLE = [
-  'arkflow --config config.yaml --validate',
-  'arkflow --config config.yaml',
-  'arkflow components list',
 ];
 
 export const BENCHMARK_COMMAND = 'cargo run -p arkflow --release --example benchmark';

@@ -13,34 +13,33 @@
  */
 
 import type {ReactNode} from 'react';
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 import Link from '@docusaurus/Link';
 import Translate, {translate} from '@docusaurus/Translate';
 import clsx from 'clsx';
 
-import {CopyButton, ReceiptLine, useReceipt, COPY_FAILED} from './CopyButton';
 import {Reveal} from './Reveal';
 import {CodeTabs, linesMeta, commandsMeta, type CodeTab} from './CodeTabs';
 import {ComponentCatalog} from './ComponentCatalog';
+import {InstallTabs} from './InstallTabs';
 import {HeroConsoleWindow, HubWindow} from './windows';
 import {
-  CLI_EXAMPLE,
-  DOCKER_INSTALL_COMMAND,
   HERO_CTA_GITHUB,
   HERO_CTA_PRIMARY,
   HERO_EYEBROW,
   KIND_LABELS,
+  SCENARIO_TAB_META,
   TRUST_ITEMS,
 } from './content';
 import {
   ARKFLOW_VERSION,
+  CODE_SCENARIOS,
   HOME_COMPONENT_GROUPS,
   HOME_COMPONENT_TOTAL,
   PYTHON_EXAMPLE,
   PYTHON_EXAMPLE_SOURCE,
   PYCAPSULE_EXAMPLE,
-  YAML_EXAMPLE,
-  YAML_EXAMPLE_SOURCE,
+  RAW_EXAMPLES_BASE,
 } from './homeData.generated';
 import {HomeFooter} from './HomeFooter';
 import {HomeNav} from './HomeNav';
@@ -105,7 +104,6 @@ function SectionHead({
  * ============================================================ */
 
 function Hero(): ReactNode {
-  const {receipt, show} = useReceipt();
   return (
     <section className={styles.hero} aria-labelledby="home-hero-title">
       <div className={styles.heroGlow} aria-hidden="true" />
@@ -142,54 +140,7 @@ function Hero(): ReactNode {
               {HERO_CTA_GITHUB}
             </a>
           </div>
-          <div className={styles.cliWrap}>
-            <div className={styles.cli}>
-              <span className={styles.cliPrompt} aria-hidden="true">
-                $
-              </span>
-              <code className={styles.cliCmd}>{DOCKER_INSTALL_COMMAND}</code>
-              <CopyButton
-                text={DOCKER_INSTALL_COMMAND}
-                ariaLabel={translate({
-                  id: 'home.hero.copyLabel',
-                  message: 'Copy the Docker install command',
-                  description: 'Aria label of the hero install-command copy button',
-                })}
-                onCopied={() =>
-                  show(
-                    translate(
-                      {
-                        id: 'home.receipt.hero',
-                        message: 'Copied: {command}',
-                        description: 'Receipt after copying the install command',
-                      },
-                      {command: DOCKER_INSTALL_COMMAND},
-                    ),
-                  )
-                }
-                onFailed={() => show(COPY_FAILED)}
-              />
-            </div>
-            <ReceiptLine receipt={receipt} />
-            <p className={styles.cliNote}>
-              <Translate
-                id="home.hero.cliNote"
-                values={{
-                  guide: (
-                    <Link className={styles.inlineLink} to="/docs/operate/docker">
-                      <Translate
-                        id="home.hero.dockerGuide"
-                        description="Link text to the Docker operations guide">
-                        {'Docker guide'}
-                      </Translate>
-                    </Link>
-                  ),
-                }}
-                description="Note under the hero install command: a config file is required">
-                {'Needs a config.yaml before it runs — full steps in the {guide}.'}
-              </Translate>
-            </p>
-          </div>
+          <InstallTabs />
           <ul className={styles.facts} aria-label={translate({id: 'home.hero.factsLabel', message: 'ArkFlow at a glance', description: 'Aria label of the hero facts list'})}>
             <li>
               <b>{HOME_COMPONENT_TOTAL}</b>{' '}
@@ -675,68 +626,83 @@ function Capabilities(): ReactNode {
  * Code examples
  * ============================================================ */
 
-function codeTabs(): CodeTab[] {
-  const yamlLines = YAML_EXAMPLE.split('\n').length;
-  const pythonLines = PYTHON_EXAMPLE.split('\n').length;
+function scenarioCodeTabs(scenarioId: string): CodeTab[] {
+  const scenario =
+    CODE_SCENARIOS.find((entry) => entry.id === scenarioId) ?? CODE_SCENARIOS[0];
   const copiedPrefix = translate({
     id: 'home.receipt.prefix',
     message: 'Copied:',
     description: 'Receipt prefix before the copied payload',
   });
-  return [
+  const fileName = scenario.file.split('/').pop() ?? scenario.file;
+
+  const tabs: CodeTab[] = [
     {
-      id: 'yaml',
+      id: `${scenario.id}-yaml`,
       label: 'YAML',
       language: 'yaml',
-      file: YAML_EXAMPLE_SOURCE,
-      code: YAML_EXAMPLE,
-      meta: linesMeta(yamlLines, 'YAML'),
-      receiptText: `${copiedPrefix} ${YAML_EXAMPLE_SOURCE}`,
+      file: scenario.file,
+      code: scenario.yaml,
+      meta: linesMeta(scenario.yaml.split('\n').length, 'YAML'),
+      receiptText: `${copiedPrefix} ${scenario.file}`,
       copyAriaLabel: translate({
         id: 'home.code.copy.yaml',
         message: 'Copy the YAML example',
         description: 'Aria label: copy YAML example',
       }),
     },
-    {
-      id: 'python',
+  ];
+  if (scenario.id === 'dlq') {
+    // The embedded Python SDK quickstart is the canonical Python sample.
+    tabs.push({
+      id: `${scenario.id}-python`,
       label: 'Python',
       language: 'python',
       file: PYTHON_EXAMPLE_SOURCE,
       code: PYTHON_EXAMPLE,
-      meta: linesMeta(pythonLines, 'Python'),
+      meta: linesMeta(PYTHON_EXAMPLE.split('\n').length, 'Python'),
       receiptText: `${copiedPrefix} ${PYTHON_EXAMPLE_SOURCE}`,
       copyAriaLabel: translate({
         id: 'home.code.copy.python',
         message: 'Copy the Python example',
         description: 'Aria label: copy Python example',
       }),
-    },
-    {
-      id: 'cli',
-      label: 'CLI',
-      language: 'shell',
-      file: 'arkflow CLI',
-      code: CLI_EXAMPLE.join('\n'),
-      meta: commandsMeta(CLI_EXAMPLE.length),
-      receiptText: translate(
-        {
-          id: 'home.receipt.cli',
-          message: 'Copied: {count} CLI commands',
-          description: 'Receipt after copying the CLI commands',
-        },
-        {count: String(CLI_EXAMPLE.length)},
-      ),
-      copyAriaLabel: translate({
-        id: 'home.code.copy.cli',
-        message: 'Copy the CLI commands',
-        description: 'Aria label: copy CLI commands',
-      }),
-    },
+    });
+  }
+  // CLI tab: download the real example, validate offline, and (when the
+  // file needs no external services) run it.
+  const cliLines = [
+    `# ${scenario.file}`,
+    `curl -sL ${RAW_EXAMPLES_BASE}/${scenario.file} -o ${fileName}`,
+    '# Validate offline',
+    `arkflow --config ${fileName} --validate`,
   ];
+  if (scenario.standalone) {
+    cliLines.push('# Run it (prints rows, Ctrl-C stops)', `arkflow --config ${fileName}`);
+  }
+  tabs.push({
+    id: `${scenario.id}-cli`,
+    label: 'CLI',
+    language: 'shell',
+    file: 'arkflow CLI',
+    code: cliLines.join('\n'),
+    meta: commandsMeta(cliLines.filter((line) => !line.startsWith('#')).length),
+    receiptText: `${copiedPrefix} arkflow CLI · ${fileName}`,
+    copyAriaLabel: translate({
+      id: 'home.code.copy.cli',
+      message: 'Copy the CLI commands',
+      description: 'Aria label: copy CLI commands',
+    }),
+  });
+  return tabs;
 }
 
 function CodeSection(): ReactNode {
+  const [scenarioId, setScenarioId] = useState(CODE_SCENARIOS[0].id);
+  const scenario =
+    CODE_SCENARIOS.find((entry) => entry.id === scenarioId) ?? CODE_SCENARIOS[0];
+  const meta = SCENARIO_TAB_META[scenario.id];
+
   return (
     <section className={styles.section} id="code" aria-labelledby="home-code-title">
       <div className={styles.container}>
@@ -756,13 +722,54 @@ function CodeSection(): ReactNode {
           sub={
             <Translate id="home.code.sub" description="Code section lead">
               {
-                'The YAML, Python, and CLI below are lifted from the repository. Copy them, validate them, run them.'
+                'Every scenario below is a real repository example file. Pick one, switch YAML/Python/CLI, copy and run it.'
               }
             </Translate>
           }
         />
         <Reveal className={styles.codeLayout}>
-          <CodeTabs tabs={codeTabs()} />
+          <div className={styles.codeCol}>
+            <div className={styles.scenarioBar} role="group" aria-label={translate({
+              id: 'home.code.scenarios.label',
+              message: 'Example scenarios',
+              description: 'Aria label of the scenario chip row',
+            })}>
+              {CODE_SCENARIOS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={clsx(
+                    styles.scenarioChip,
+                    entry.id === scenarioId && styles.scenarioChipActive,
+                  )}
+                  aria-pressed={entry.id === scenarioId}
+                  onClick={() => setScenarioId(entry.id)}>
+                  {SCENARIO_TAB_META[entry.id]?.label ?? entry.id}
+                </button>
+              ))}
+            </div>
+            <p className={styles.scenarioBlurb}>{meta?.blurb}</p>
+            {/* Keyed by scenario: switching resets the tab index (scenarios
+             * expose different tab sets — e.g. only Essentials has Python). */}
+            <CodeTabs key={scenarioId} tabs={scenarioCodeTabs(scenarioId)} />
+            <div className={styles.scenarioLinks}>
+              <span className={styles.scenarioLinksLabel}>
+                <Translate
+                  id="home.code.scenarios.components"
+                  description="Label above the scenario's component deep links">
+                  {'Components in this example'}
+                </Translate>
+              </span>
+              {scenario.components.map((component) => (
+                <Link
+                  key={component.name}
+                  className={styles.scenarioLink}
+                  to={component.route}>
+                  {component.name}
+                </Link>
+              ))}
+            </div>
+          </div>
           <aside className={styles.notes} aria-labelledby="home-notes-title">
             <h3 id="home-notes-title">
               <Translate id="home.code.notes.title" description="Notes panel heading">

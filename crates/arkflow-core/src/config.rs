@@ -662,6 +662,23 @@ impl EngineConfig {
 
         Err(Error::Config("The configuration file format cannot be determined. Please use YAML, JSON, or TOML format.".to_string()))
     }
+
+    /// Parse configuration from an in-memory YAML document.
+    ///
+    /// This backs `--config -` (read the profile from stdin, see the CLI),
+    /// where no file extension exists to pick a format. YAML is the default
+    /// because it is the documented profile format and a YAML superset of
+    /// JSON, so JSON documents parse identically; TOML stdin is not
+    /// supported.
+    pub fn from_yaml_str(content: &str) -> Result<Self, Error> {
+        // A blank document would deserialize into an all-defaults config
+        // (serde sees null); that is never what a stdin pipe or embedder
+        // means, so reject it with an explicit message instead.
+        if content.trim().is_empty() {
+            return Err(Error::Config("Configuration document is empty".to_string()));
+        }
+        parse_engine_config(content, ConfigFormat::YAML)
+    }
 }
 
 /// Parse a configuration document into `EngineConfig`.
@@ -1295,6 +1312,21 @@ type = "stdout"
     fn test_engine_config_from_file_nonexistent() {
         let result = EngineConfig::from_file("/nonexistent/path/config.yaml");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_engine_config_from_yaml_str_round_trip() {
+        // The stdin (`--config -`) path: YAML in, engine config out.
+        let config = EngineConfig::from_yaml_str("logging:\n  level: info\nstreams: []\n").unwrap();
+        assert!(config.streams.is_empty());
+        assert_eq!(config.logging.level, "info");
+
+        // JSON is a YAML subset, so piped JSON profiles parse too.
+        let json_config = EngineConfig::from_yaml_str(r#"{"streams":[]}"#).unwrap();
+        assert!(json_config.streams.is_empty());
+
+        assert!(EngineConfig::from_yaml_str("invalid: yaml: content: [").is_err());
+        assert!(EngineConfig::from_yaml_str("").is_err());
     }
 
     #[test]

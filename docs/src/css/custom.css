@@ -1486,6 +1486,16 @@ body:has(.af-home-page) div[class*='announcementBar'] {
   font-size: 12.5px;
 }
 
+/* A8: the plugin draws a square outline on focus that stacked with the
+ * rounded border. Replace it with one rounded ring (box-shadow follows the
+ * border radius); element+class specificity beats the plugin's module rule. */
+input.navbar__search-input:focus,
+input.navbar__search-input:focus-visible {
+  outline: none;
+  border-color: var(--ifm-color-primary);
+  box-shadow: 0 0 0 3px var(--search-local-highlight-color);
+}
+
 .navbar__toggle svg {
   color: var(--afh-muted);
 }
@@ -2402,4 +2412,17 @@ button[class*='collapseSidebarButton'] span {
 button[class*='collapseSidebarButton'] svg {
   width: 12px;
   height: 12px;
+}
+
+/* Redline 3: mobile navbar height is constant across both nav states
+ * (52-56px band; 54px chosen) — the variable also keeps the mobile drawer
+ * and hideable-sidebar offsets aligned. Desktop stays at 60px. */
+@media (max-width: 996px) {
+  :root {
+    --ifm-navbar-height: 54px;
+  }
+
+  .navbar {
+    height: 54px;
+  }
 }

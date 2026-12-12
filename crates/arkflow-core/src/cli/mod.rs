@@ -61,6 +61,17 @@ impl Cli {
         &mut self,
         argv: impl IntoIterator<Item = String>,
     ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
+        self.parse_from_with_reader(argv, &mut std::io::stdin())
+    }
+
+    /// Variant of [`Cli::parse_from`] that takes the stdin reader explicitly
+    /// so `--config -` (read the profile from stdin) is unit-testable without
+    /// touching the process's real stdin.
+    pub fn parse_from_with_reader(
+        &mut self,
+        argv: impl IntoIterator<Item = String>,
+        reader: &mut impl std::io::Read,
+    ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
         let matches = Command::new("arkflow")
             .version(env!("CARGO_PKG_VERSION"))
             .author("chenquan")
@@ -121,7 +132,7 @@ impl Cli {
                     .short('c')
                     .long("config")
                     .value_name("FILE")
-                    .help("Specify the profile path.")
+                    .help("Specify the profile path. Use '-' to read the profile from stdin (YAML).")
                     .required(false),
             )
             .arg(
@@ -156,8 +167,8 @@ impl Cli {
             )));
         };
 
-        // Get the profile path
-        let config = match EngineConfig::from_file(config_path) {
+        // Load the profile from the path, or from stdin when it is "-".
+        let config = match Self::load_config(config_path, reader) {
             Ok(config) => config,
             Err(e) => {
                 println!("Failed to load configuration file: {}", e);
@@ -195,6 +206,24 @@ impl Cli {
         self.config = Some(config);
         Ok(ParseOutcome::Run)
     }
+
+    /// Load the engine profile from `path`. The pseudo-path `-` reads YAML
+    /// from `reader` (the process stdin in production, an injected buffer in
+    /// tests); anything else is treated as a file path.
+    fn load_config(
+        path: &str,
+        reader: &mut impl std::io::Read,
+    ) -> Result<EngineConfig, crate::Error> {
+        if path == "-" {
+            let mut content = String::new();
+            reader.read_to_string(&mut content).map_err(|e| {
+                crate::Error::Config(format!("Unable to read configuration from stdin: {}", e))
+            })?;
+            return EngineConfig::from_yaml_str(&content);
+        }
+        EngineConfig::from_file(path)
+    }
+
     pub async fn run(&self) -> Result<(), Box<dyn std::error::Error>> {
         // `--validate` (and the subcommands handled inside `parse`) return
         // without loading a config, so the engine should not be started.
@@ -635,6 +664,65 @@ mod tests {
             cli.parse_from(argv(&["--config", &path])).unwrap(),
             ParseOutcome::Exit(1)
         );
+    }
+
+    #[test]
+    fn config_dash_reads_yaml_from_stdin_reader() {
+        let mut cli = Cli::default();
+        let mut input = std::io::Cursor::new(MINIMAL_CONFIG.to_string());
+        let outcome = cli
+            .parse_from_with_reader(argv(&["--config", "-"]), &mut input)
+            .unwrap();
+        assert_eq!(outcome, ParseOutcome::Run);
+        assert!(cli.config().is_some());
+        assert!(cli.config().unwrap().streams.is_empty());
+    }
+
+    #[test]
+    fn config_short_flag_dash_reads_stdin() {
+        let mut cli = Cli::default();
+        let mut input = std::io::Cursor::new(MINIMAL_CONFIG.to_string());
+        let outcome = cli
+            .parse_from_with_reader(argv(&["-c", "-"]), &mut input)
+            .unwrap();
+        assert_eq!(outcome, ParseOutcome::Run);
+        assert!(cli.config().is_some());
+    }
+
+    #[test]
+    fn config_dash_accepts_a_json_document() {
+        // JSON is a YAML subset, so a piped JSON profile parses on stdin too.
+        let mut cli = Cli::default();
+        let mut input =
+            std::io::Cursor::new(r#"{"logging":{"level":"info"},"streams":[]}"#.to_string());
+        let outcome = cli
+            .parse_from_with_reader(argv(&["--config", "-"]), &mut input)
+            .unwrap();
+        assert_eq!(outcome, ParseOutcome::Run);
+    }
+
+    #[test]
+    fn config_dash_with_invalid_yaml_exits_one() {
+        let mut cli = Cli::default();
+        let mut input = std::io::Cursor::new("logging: [oops\nstreams: ]]".to_string());
+        assert_eq!(
+            cli.parse_from_with_reader(argv(&["--config", "-"]), &mut input)
+                .unwrap(),
+            ParseOutcome::Exit(1)
+        );
+        assert!(cli.config.is_none());
+    }
+
+    #[test]
+    fn config_dash_with_empty_stdin_exits_one() {
+        let mut cli = Cli::default();
+        let mut input = std::io::empty();
+        assert_eq!(
+            cli.parse_from_with_reader(argv(&["--config", "-"]), &mut input)
+                .unwrap(),
+            ParseOutcome::Exit(1)
+        );
+        assert!(cli.config.is_none());
     }
 
     #[tokio::test]
