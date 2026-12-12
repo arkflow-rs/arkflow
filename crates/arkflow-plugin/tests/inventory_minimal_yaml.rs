@@ -1,0 +1,149 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+//! Engine-level validation of the committed inventory's editorial
+//! `minimal_yaml` fragments (inventory format v3, see
+//! `docs_inventory_snapshot.rs` for the registry/editorial split).
+//!
+//! `pnpm docs:check` already validates every fragment against the generated
+//! JSON Schema offline; this test runs the same fragments through the REAL
+//! engine parser and semantic validation, so the homepage's component
+//! preview can never display a fragment the engine would reject. The wrap
+//! rules here must stay in sync with `wrapFragmentIntoStream` in
+//! `docs/scripts/docs-check.mjs`.
+
+use arkflow_core::config::EngineConfig;
+use serde_json::{json, Value};
+
+fn docs_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs")
+        .canonicalize()
+        .expect("docs directory exists next to the workspace")
+}
+
+/// Minimal kafka input used as the carrier for codec fragments (the
+/// documented way a codec reaches a stream).
+fn kafka_input() -> Value {
+    json!({
+        "type": "kafka",
+        "brokers": ["localhost:9092"],
+        "topics": ["events"],
+        "consumer_group": "arkflow",
+    })
+}
+
+/// Wrap one fragment into a full engine config document (the JSON twin of
+/// docs-check.mjs's wrapFragmentIntoStream; fragments are plain YAML, so
+/// they deserialize straight into JSON values).
+fn wrap_fragment(kind: &str, fragment: &Value) -> Result<Value, String> {
+    let mut entry = serde_json::Map::new();
+    match kind {
+        "codec" => {
+            let mut input = kafka_input();
+            let map = fragment
+                .as_object()
+                .ok_or_else(|| "codec fragment must be a codec: mapping".to_string())?;
+            for (key, value) in map {
+                input[key.as_str()] = value.clone();
+            }
+            entry.insert("input".to_string(), input);
+        }
+        _ => {
+            let map = fragment
+                .as_object()
+                .ok_or_else(|| "fragment must be a mapping of stream keys".to_string())?;
+            for (key, value) in map {
+                if key == "processors" {
+                    entry.insert("pipeline".to_string(), json!({ "processors": value }));
+                } else {
+                    entry.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+    if !entry.contains_key("input") {
+        entry.insert("input".to_string(), json!({ "type": "memory" }));
+    }
+    if !entry.contains_key("output") {
+        entry.insert("output".to_string(), json!({ "type": "stdout" }));
+    }
+    if !entry.contains_key("pipeline") {
+        entry.insert("pipeline".to_string(), json!({ "processors": [] }));
+    }
+
+    Ok(json!({
+        "logging": { "level": "info" },
+        "streams": [entry],
+    }))
+}
+
+#[test]
+fn inventory_minimal_yaml_fragments_parse_and_validate() {
+    // Same full-registry guard as the snapshot test: the fragments only make
+    // sense against the complete component catalogue.
+    if !cfg!(feature = "connectors-kafka") {
+        panic!(
+            "this gate validates the full component inventory and must run with the \
+             default (all families) feature set"
+        );
+    }
+    arkflow_plugin::initialize().expect("the built-in component catalogue registers");
+
+    let raw = std::fs::read_to_string(docs_root().join("reference/component-inventory.json"))
+        .expect("committed inventory exists");
+    let inventory: Value = serde_json::from_str(&raw).expect("inventory parses");
+    assert_eq!(inventory["version"], 3, "inventory format v3");
+
+    let components = inventory["components"]
+        .as_array()
+        .expect("components array");
+    assert!(!components.is_empty(), "inventory is not empty");
+
+    let mut checked = 0usize;
+    for component in components {
+        let kind = component["kind"].as_str().expect("component kind");
+        let name = component["name"].as_str().expect("component name");
+        let yaml_text = component["minimal_yaml"]
+            .as_str()
+            .unwrap_or_else(|| panic!("component {kind}/{name} is missing minimal_yaml"));
+
+        let fragment: Value = serde_yaml::from_str(yaml_text)
+            .unwrap_or_else(|e| panic!("fragment for {kind}/{name} does not parse as YAML: {e}"));
+        let document = wrap_fragment(kind, &fragment)
+            .unwrap_or_else(|e| panic!("fragment for {kind}/{name} cannot be wrapped: {e}"));
+        let document_text = serde_yaml::to_string(&document).expect("wrapped document serializes");
+
+        let config = EngineConfig::from_yaml_str(&document_text).unwrap_or_else(|e| {
+            panic!(
+                "fragment for {kind}/{name} produced an invalid config: {e}\n--- document ---\n{document_text}"
+            )
+        });
+        config
+            .stream_ids()
+            .unwrap_or_else(|e| panic!("fragment for {kind}/{name} failed stream validation: {e}"));
+        let validation = arkflow_core::configuration::validate_config(&config);
+        assert!(
+            validation.valid,
+            "fragment for {kind}/{name} failed engine validation: {:?}\n--- document ---\n{document_text}",
+            validation.errors
+        );
+        checked += 1;
+    }
+    assert_eq!(
+        checked,
+        components.len(),
+        "every inventory component carries a validated fragment",
+    );
+}

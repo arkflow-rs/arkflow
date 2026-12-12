@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "components": [
     {
       "kind": "input",
@@ -80,7 +80,22 @@
         "url": "amqp://guest:guest@localhost:5672/%2f",
         "queue": "events",
         "declare_queue": true
-      }
+      },
+      "feature": "connectors-amqp09",
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "RabbitMQ",
+        "消息队列",
+        "AMQP"
+      ],
+      "minimal_yaml": "input:\n  type: amqp09\n  url: amqp://guest:guest@localhost:5672/%2f\n  queue: events\n  declare_queue: true"
     },
     {
       "kind": "input",
@@ -113,7 +128,21 @@
           "type": "parquet",
           "path": "s3://bucket/data.parquet"
         }
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch"
+      ],
+      "aliases": [
+        "文件",
+        "对象存储",
+        "S3",
+        "Parquet"
+      ],
+      "minimal_yaml": "input:\n  type: file\n  input_type:\n    type: parquet\n    path: s3://bucket/data.parquet"
     },
     {
       "kind": "input",
@@ -154,7 +183,20 @@
         "interval": "1s",
         "count": 100,
         "batch_size": 10
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "生成",
+        "测试数据",
+        "模拟数据"
+      ],
+      "minimal_yaml": "input:\n  type: generate\n  context: hello\n  interval: 1s\n  count: 100\n  batch_size: 10"
     },
     {
       "kind": "input",
@@ -192,7 +234,20 @@
         "address": "0.0.0.0:8080",
         "path": "/ingest",
         "cors_enabled": true
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "HTTP",
+        "Webhook",
+        "接收器"
+      ],
+      "minimal_yaml": "input:\n  type: http\n  address: 0.0.0.0:8080\n  path: \"/ingest\"\n  cors_enabled: true"
     },
     {
       "kind": "input",
@@ -352,7 +407,27 @@
         ],
         "consumer_group": "arkflow",
         "start_from_latest": false
-      }
+      },
+      "feature": "connectors-kafka",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls",
+        "wal"
+      ],
+      "scenarios": [
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Kafka",
+        "卡夫卡",
+        "消息队列",
+        "流数据"
+      ],
+      "minimal_yaml": "input:\n  type: kafka\n  brokers: [localhost:9092]\n  topics: [events]\n  consumer_group: arkflow\n  start_from_latest: false"
     },
     {
       "kind": "input",
@@ -377,7 +452,20 @@
           "hello",
           "world"
         ]
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "内存",
+        "内存队列",
+        "测试"
+      ],
+      "minimal_yaml": "input:\n  type: memory\n  messages: [hello, world]"
     },
     {
       "kind": "input",
@@ -454,7 +542,23 @@
             "quantity": 1
           }
         ]
-      }
+      },
+      "feature": "connectors-modbus",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "Modbus",
+        "工业",
+        "PLC",
+        "数据采集"
+      ],
+      "minimal_yaml": "input:\n  type: modbus\n  addr: 127.0.0.1:502\n  slave_id: 1\n  interval: 1s\n  points:\n    - type: holding_registers\n      name: voltage\n      address: 0\n      quantity: 1"
     },
     {
       "kind": "input",
@@ -551,7 +655,23 @@
         "topics": [
           "sensors/#"
         ]
-      }
+      },
+      "feature": "connectors-mqtt",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MQTT",
+        "物联网",
+        "消息队列"
+      ],
+      "minimal_yaml": "input:\n  type: mqtt\n  host: localhost\n  port: 1883\n  client_id: arkflow\n  topics: [\"sensors/#\"]"
     },
     {
       "kind": "input",
@@ -615,7 +735,20 @@
             "start_from_latest": false
           }
         ]
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "多输入",
+        "多路",
+        "合并输入"
+      ],
+      "minimal_yaml": "input:\n  type: multiple_inputs\n  inputs:\n    - type: kafka\n      name: events\n      brokers: [localhost:9092]\n      topics: [events]\n      consumer_group: arkflow\n    - type: kafka\n      name: logs\n      brokers: [localhost:9092]\n      topics: [logs]\n      consumer_group: arkflow"
     },
     {
       "kind": "input",
@@ -690,7 +823,20 @@
           "type": "regular",
           "subject": "events"
         }
-      }
+      },
+      "feature": "connectors-nats",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "NATS",
+        "消息队列"
+      ],
+      "minimal_yaml": "input:\n  type: nats\n  url: nats://localhost:4222\n  mode:\n    type: regular\n    subject: events"
     },
     {
       "kind": "input",
@@ -758,7 +904,23 @@
         "service_url": "pulsar://localhost:6650",
         "topic": "persistent://public/default/events",
         "subscription_name": "arkflow"
-      }
+      },
+      "feature": "connectors-pulsar",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Pulsar",
+        "消息队列",
+        "流数据"
+      ],
+      "minimal_yaml": "input:\n  type: pulsar\n  service_url: pulsar://localhost:6650\n  topic: persistent://public/default/events\n  subscription_name: arkflow"
     },
     {
       "kind": "input",
@@ -896,7 +1058,21 @@
             "events"
           ]
         }
-      }
+      },
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "缓存",
+        "列表"
+      ],
+      "minimal_yaml": "input:\n  type: redis\n  mode:\n    type: single\n    url: redis://localhost:6379\n  redis_type:\n    type: list\n    list: [events]"
     },
     {
       "kind": "input",
@@ -932,7 +1108,21 @@
           "name": "users",
           "path": "./data.db"
         }
-      }
+      },
+      "feature": "connectors-sql",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch"
+      ],
+      "aliases": [
+        "SQL",
+        "数据库",
+        "查询"
+      ],
+      "minimal_yaml": "input:\n  type: sql\n  select_sql: \"SELECT id, name FROM users\"\n  input_type:\n    type: sqlite\n    name: users\n    path: \"./data.db\""
     },
     {
       "kind": "input",
@@ -966,7 +1156,21 @@
       },
       "config_example": {
         "url": "ws://localhost:8080/stream"
-      }
+      },
+      "feature": "connectors-websocket",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "WebSocket",
+        "长连接",
+        "实时"
+      ],
+      "minimal_yaml": "input:\n  type: websocket\n  url: ws://localhost:8080/stream"
     },
     {
       "kind": "output",
@@ -1091,7 +1295,22 @@
         },
         "declare_exchange": true,
         "confirm": true
-      }
+      },
+      "feature": "connectors-amqp09",
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "RabbitMQ",
+        "消息队列",
+        "AMQP"
+      ],
+      "minimal_yaml": "output:\n  type: amqp09\n  url: amqp://guest:guest@localhost:5672/%2f\n  exchange: events\n  routing_key:\n    type: value\n    value: events.created\n  declare_exchange: true\n  confirm: true"
     },
     {
       "kind": "output",
@@ -1100,7 +1319,19 @@
       "config_optional": true,
       "config_schema": {
         "type": "object"
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "丢弃",
+        "黑洞"
+      ],
+      "minimal_yaml": "output:\n  type: drop"
     },
     {
       "kind": "output",
@@ -1164,7 +1395,20 @@
         "method": "POST",
         "timeout_ms": 5000,
         "retry_count": 3
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "HTTP",
+        "Webhook",
+        "推送"
+      ],
+      "minimal_yaml": "output:\n  type: http\n  url: https://example.com/ingest\n  method: POST\n  timeout_ms: 5000\n  retry_count: 3"
     },
     {
       "kind": "output",
@@ -1288,7 +1532,25 @@
           "region": "local-01",
           "path_style_access": true
         }
-      }
+      },
+      "feature": "connectors-iceberg",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "stream_ok",
+        "wal"
+      ],
+      "scenarios": [
+        "batch",
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Iceberg",
+        "数据湖",
+        "湖仓"
+      ],
+      "minimal_yaml": "output:\n  type: iceberg\n  catalog:\n    uri: http://lakekeeper:8181/catalog\n    warehouse: demo\n  namespace: analytics\n  table: user_events\n  exactly_once: true\n  writer_id: arkflow-iceberg-ingest\n  write:\n    target_file_size_bytes: 33554432\n    compression: zstd\n  s3:\n    endpoint: http://minio:9000\n    region: local-01\n    path_style_access: true"
     },
     {
       "kind": "output",
@@ -1419,7 +1681,22 @@
           }
         ],
         "timestamp_field": "timestamp"
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "InfluxDB",
+        "时序数据库",
+        "时序",
+        "指标"
+      ],
+      "minimal_yaml": "output:\n  type: influxdb\n  url: http://localhost:8086\n  org: arkflow\n  bucket: metrics\n  token: \"${INFLUX_TOKEN}\"\n  measurement: sensor\n  tags:\n    - field: sensor\n      tag_name: sensor\n  fields:\n    - field: value\n      field_name: value\n      field_type: float\n  timestamp_field: timestamp"
     },
     {
       "kind": "output",
@@ -1634,7 +1911,25 @@
           "type": "value",
           "value": "events"
         }
-      }
+      },
+      "feature": "connectors-kafka",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Kafka",
+        "卡夫卡",
+        "消息队列"
+      ],
+      "minimal_yaml": "output:\n  type: kafka\n  brokers: [localhost:9092]\n  topic:\n    type: value\n    value: events"
     },
     {
       "kind": "output",
@@ -1697,7 +1992,21 @@
         "vector_field": "embedding",
         "id_field": "doc_id",
         "api_key": "${env:MILVUS_CREDENTIALS}"
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Milvus",
+        "向量数据库",
+        "向量"
+      ],
+      "minimal_yaml": "output:\n  type: milvus\n  url: http://localhost:19530\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id\n  api_key: \"${env:MILVUS_CREDENTIALS}\""
     },
     {
       "kind": "output",
@@ -1731,7 +2040,21 @@
         "uri": "mongodb://localhost:27017",
         "database": "arkflow",
         "collection": "events"
-      }
+      },
+      "feature": "connectors-mongodb",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MongoDB",
+        "文档数据库",
+        "NoSQL"
+      ],
+      "minimal_yaml": "output:\n  type: mongodb\n  uri: mongodb://localhost:27017\n  database: arkflow\n  collection: events"
     },
     {
       "kind": "output",
@@ -1867,7 +2190,23 @@
           "type": "value",
           "value": "sensors/data"
         }
-      }
+      },
+      "feature": "connectors-mqtt",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MQTT",
+        "物联网",
+        "发布"
+      ],
+      "minimal_yaml": "output:\n  type: mqtt\n  host: localhost\n  port: 1883\n  client_id: arkflow\n  topic:\n    type: value\n    value: sensors/data"
     },
     {
       "kind": "output",
@@ -2005,7 +2344,20 @@
             "value": "events"
           }
         }
-      }
+      },
+      "feature": "connectors-nats",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "NATS",
+        "消息队列"
+      ],
+      "minimal_yaml": "output:\n  type: nats\n  url: nats://localhost:4222\n  mode:\n    type: regular\n    subject:\n      type: value\n      value: events"
     },
     {
       "kind": "output",
@@ -2055,7 +2407,22 @@
         "table": "documents",
         "vector_field": "embedding",
         "id_field": "doc_id"
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "PGVector",
+        "PostgreSQL",
+        "向量",
+        "向量数据库"
+      ],
+      "minimal_yaml": "output:\n  type: pgvector\n  url: postgres://postgres:postgres@localhost:5432/vectors\n  table: documents\n  vector_field: embedding\n  id_field: doc_id"
     },
     {
       "kind": "output",
@@ -2144,7 +2511,22 @@
           "type": "value",
           "value": "persistent://public/default/events"
         }
-      }
+      },
+      "feature": "connectors-pulsar",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Pulsar",
+        "消息队列"
+      ],
+      "minimal_yaml": "output:\n  type: pulsar\n  service_url: pulsar://localhost:6650\n  topic:\n    type: value\n    value: persistent://public/default/events"
     },
     {
       "kind": "output",
@@ -2208,7 +2590,21 @@
         "collection": "documents",
         "vector_field": "embedding",
         "id_field": "doc_id"
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Qdrant",
+        "向量数据库",
+        "向量"
+      ],
+      "minimal_yaml": "output:\n  type: qdrant\n  url: http://localhost:6333\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id"
     },
     {
       "kind": "output",
@@ -2509,7 +2905,21 @@
             "value": "events"
           }
         }
-      }
+      },
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "缓存",
+        "发布订阅"
+      ],
+      "minimal_yaml": "output:\n  type: redis\n  mode:\n    type: single\n    url: redis://localhost:6379\n  redis_type:\n    type: publish\n    channel:\n      type: value\n      value: events"
     },
     {
       "kind": "output",
@@ -2576,7 +2986,26 @@
         "upsert_keys": [
           "id"
         ]
-      }
+      },
+      "feature": "connectors-sql",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "batch",
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "SQL",
+        "数据库",
+        "Upsert",
+        "数仓"
+      ],
+      "minimal_yaml": "output:\n  type: sql\n  output_type:\n    type: postgres\n    uri: postgres://user:pass@localhost/db\n  table_name: events\n  upsert: true\n  upsert_keys: [id]"
     },
     {
       "kind": "output",
@@ -2596,7 +3025,20 @@
       },
       "config_example": {
         "append_newline": true
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "标准输出",
+        "控制台",
+        "调试"
+      ],
+      "minimal_yaml": "output:\n  type: stdout\n  append_newline: true"
     },
     {
       "kind": "processor",
@@ -2619,7 +3061,20 @@
             "description": "Only emit these top-level fields."
           }
         }
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Arrow",
+        "JSON",
+        "转换"
+      ],
+      "minimal_yaml": "processors:\n  - type: arrow_to_json"
     },
     {
       "kind": "processor",
@@ -2660,7 +3115,21 @@
           "message_type",
           "proto_inputs"
         ]
-      }
+      },
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Arrow",
+        "Protobuf",
+        "转换"
+      ],
+      "minimal_yaml": "processors:\n  - type: arrow_to_protobuf\n    proto_inputs: [\"./examples/message.proto\"]\n    message_type: \"message.Message\"\n    fields_to_include:\n      - \"field1\""
     },
     {
       "kind": "processor",
@@ -2690,7 +3159,22 @@
       "config_example": {
         "count": 100,
         "timeout_ms": 5000
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "wal"
+      ],
+      "scenarios": [
+        "batch",
+        "stream"
+      ],
+      "aliases": [
+        "批量",
+        "攒批",
+        "微批"
+      ],
+      "minimal_yaml": "processors:\n  - type: batch\n    count: 100\n    timeout_ms: 5000"
     },
     {
       "kind": "processor",
@@ -2753,7 +3237,22 @@
         "api_key": "${env:OPENAI_API_KEY}",
         "field": "text",
         "batch_size": 32
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Embedding",
+        "向量化",
+        "嵌入",
+        "向量"
+      ],
+      "minimal_yaml": "processors:\n  - type: embedding\n    api_base: https://api.openai.com/v1\n    model: text-embedding-3-small\n    api_key: \"${env:OPENAI_API_KEY}\"\n    field: text\n    batch_size: 32"
     },
     {
       "kind": "processor",
@@ -2776,7 +3275,20 @@
             "description": "Only parse these top-level fields into columns."
           }
         }
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "JSON",
+        "Arrow",
+        "转换"
+      ],
+      "minimal_yaml": "processors:\n  - type: json_to_arrow"
     },
     {
       "kind": "processor",
@@ -2869,7 +3381,21 @@
         "field": "text",
         "system_prompt": "You classify support tickets with one word.",
         "concurrency": 4
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "LLM",
+        "大模型",
+        "AI"
+      ],
+      "minimal_yaml": "processors:\n  - type: llm\n    api_base: https://api.openai.com/v1\n    model: gpt-4o-mini\n    api_key: \"${env:OPENAI_API_KEY}\"\n    field: text\n    system_prompt: You classify support tickets with one word.\n    concurrency: 4"
     },
     {
       "kind": "processor",
@@ -3029,7 +3555,21 @@
           }
         },
         "ttl_ms": 60000
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "维表",
+        "关联",
+        "Lookup",
+        "维度表"
+      ],
+      "minimal_yaml": "processors:\n  - type: lookup\n    key_columns: [user_id]\n    columns:\n      - name: user_name\n        path: profile.name\n        type: utf8\n      - name: tier\n        path: profile.tier\n        type: utf8\n    backend:\n      http:\n        url: \"http://dim-service/users/{{key}}\"\n    ttl_ms: 60000"
     },
     {
       "kind": "processor",
@@ -3114,7 +3654,21 @@
         "vector_field": "embedding",
         "id_field": "doc_id",
         "top_k": 5
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Milvus",
+        "向量检索",
+        "相似度"
+      ],
+      "minimal_yaml": "processors:\n  - type: milvus_search\n    url: http://localhost:19530\n    collection: documents\n    vector_field: embedding\n    id_field: doc_id\n    top_k: 5"
     },
     {
       "kind": "processor",
@@ -3189,7 +3743,21 @@
         "table": "documents",
         "metric": "cosine",
         "top_k": 5
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "PGVector",
+        "向量检索",
+        "PostgreSQL"
+      ],
+      "minimal_yaml": "processors:\n  - type: pgvector_search\n    url: postgres://postgres:postgres@localhost:5432/vectors\n    table: documents\n    metric: cosine\n    top_k: 5"
     },
     {
       "kind": "processor",
@@ -3227,7 +3795,21 @@
           "message_type",
           "proto_inputs"
         ]
-      }
+      },
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Protobuf",
+        "Arrow",
+        "转换"
+      ],
+      "minimal_yaml": "processors:\n  - type: protobuf_to_arrow\n    proto_inputs: [\"./examples/message.proto\"]\n    message_type: \"message.Message\""
     },
     {
       "kind": "processor",
@@ -3273,7 +3855,21 @@
       "config_example": {
         "script": "def transform(batch):\n    return batch",
         "function": "transform"
-      }
+      },
+      "feature": "connectors-python",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Python",
+        "UDF",
+        "脚本"
+      ],
+      "minimal_yaml": "processors:\n  - type: python\n    script: \"def transform(batch):\\n    return batch\"\n    function: transform"
     },
     {
       "kind": "processor",
@@ -3357,7 +3953,24 @@
       },
       "config_example": {
         "query": "SELECT *, __meta_source AS source FROM flow"
-      }
+      },
+      "feature": "connectors-sql",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch",
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "SQL",
+        "聚合",
+        "查询",
+        "窗口聚合"
+      ],
+      "minimal_yaml": "processors:\n  - type: sql\n    query: \"SELECT *, __meta_source AS source FROM flow\""
     },
     {
       "kind": "processor",
@@ -3426,7 +4039,21 @@
         "collection": "documents",
         "vector_field": "embedding",
         "top_k": 5
-      }
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "向量检索",
+        "相似度搜索",
+        "Qdrant"
+      ],
+      "minimal_yaml": "processors:\n  - type: vector_search\n    url: http://localhost:6333\n    collection: documents\n    vector_field: embedding\n    top_k: 5"
     },
     {
       "kind": "processor",
@@ -3452,7 +4079,22 @@
       },
       "config_example": {
         "statement": ".message = parse_json!(.message)\n.timestamp = now()"
-      }
+      },
+      "feature": "processors-vrl",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "VRL",
+        "解析",
+        "转换",
+        "重映射"
+      ],
+      "minimal_yaml": "processors:\n  - type: vrl\n    statement: \".message = parse_json!(.message)\\n.timestamp = now()\""
     },
     {
       "kind": "buffer",
@@ -3481,7 +4123,19 @@
       "config_example": {
         "capacity": 1000,
         "timeout": "5s"
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "内存",
+        "缓冲"
+      ],
+      "minimal_yaml": "buffer:\n  type: memory\n  capacity: 1000\n  timeout: 5s"
     },
     {
       "kind": "buffer",
@@ -3526,7 +4180,20 @@
       },
       "config_example": {
         "gap": "30s"
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "会话窗口",
+        "窗口"
+      ],
+      "minimal_yaml": "buffer:\n  type: session_window\n  gap: 30s"
     },
     {
       "kind": "buffer",
@@ -3562,7 +4229,18 @@
         "window_size": 100,
         "interval": "5s",
         "slide_size": 20
-      }
+      },
+      "capabilities": [
+        "job_ok"
+      ],
+      "scenarios": [
+        "timeseries"
+      ],
+      "aliases": [
+        "滑动窗口",
+        "窗口"
+      ],
+      "minimal_yaml": "buffer:\n  type: sliding_window\n  window_size: 100\n  interval: 5s\n  slide_size: 20"
     },
     {
       "kind": "buffer",
@@ -3607,7 +4285,21 @@
       },
       "config_example": {
         "interval": "1m"
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "滚动窗口",
+        "窗口",
+        "定时窗口"
+      ],
+      "minimal_yaml": "buffer:\n  type: tumbling_window\n  interval: 1m"
     },
     {
       "kind": "codec",
@@ -3618,7 +4310,20 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {}
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "cdc"
+      ],
+      "aliases": [
+        "Debezium",
+        "CDC",
+        "变更数据捕获"
+      ],
+      "minimal_yaml": "codec:\n  type: debezium_json"
     },
     {
       "kind": "codec",
@@ -3629,7 +4334,19 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {}
-      }
+      },
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "JSON",
+        "编解码"
+      ],
+      "minimal_yaml": "codec:\n  type: json"
     },
     {
       "kind": "codec",
@@ -3663,7 +4380,21 @@
           "message_type",
           "proto_inputs"
         ]
-      }
+      },
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Protobuf",
+        "编解码",
+        "二进制"
+      ],
+      "minimal_yaml": "codec:\n  type: protobuf\n  message_type: \"message.Message\"\n  proto_inputs:\n    - \"./examples/message.proto\""
     },
     {
       "kind": "codec",
@@ -3725,7 +4456,21 @@
         "required": [
           "registry_url"
         ]
-      }
+      },
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Schema Registry",
+        "模式注册",
+        "Protobuf"
+      ],
+      "minimal_yaml": "codec:\n  type: schema_registry\n  registry_url: http://localhost:8081\n  message_type: \"com.example.User\""
     },
     {
       "kind": "temporary",
@@ -3817,7 +4562,22 @@
           "redis_type",
           "codec"
         ]
-      }
+      },
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "维表",
+        "临时存储",
+        "缓存"
+      ],
+      "minimal_yaml": "temporary:\n  - name: redis_temporary\n    type: redis\n    mode:\n      type: single\n      url: redis://127.0.0.1:6379\n    redis_type:\n      type: string\n    codec:\n      type: json"
     }
   ]
 }

@@ -11,13 +11,13 @@
     "message": "文档",
     "description": "Navbar item with label Docs"
   },
-  "item.label.SQL": {
-    "message": "SQL",
-    "description": "Navbar item with label SQL"
+  "item.label.Components": {
+    "message": "组件",
+    "description": "Navbar item with label Components"
   },
-  "item.label.API": {
-    "message": "API",
-    "description": "Navbar item with label API"
+  "item.label.Benchmarks": {
+    "message": "基准测试",
+    "description": "Navbar item with label Benchmarks"
   },
   "item.label.Blog": {
     "message": "博客",

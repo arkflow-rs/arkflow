@@ -21,6 +21,14 @@
 //! enforced by `docs:check`), so the docs pipeline never needs a Rust
 //! toolchain.
 //!
+//! Inventory format v3 splits each component entry into two halves:
+//!
+//! - **Registry-owned** (kind, name, description, config schema/example,
+//!   cargo feature) — regenerated here, never hand-edited;
+//! - **Editorial** (`capabilities`, `scenarios`, `aliases`, `minimal_yaml`)
+//!   — maintained in the committed inventory (the single source of truth the
+//!   site generator reads) and preserved verbatim by regeneration.
+//!
 //! Regenerate the committed artifacts with:
 //!
 //! ```text
@@ -51,6 +59,59 @@ const REGEN_ENV: &str = "ARKFLOW_REGENERATE_DOCS";
 const REGEN_COMMAND: &str =
     "ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot";
 
+/// Editorial inventory-v3 fields that live in the committed file instead of
+/// the registry. Keep in sync with `docs/scripts/docs-check.mjs` (which
+/// validates their vocabulary and completeness).
+const EDITORIAL_FIELDS: &[&str] = &["capabilities", "scenarios", "aliases", "minimal_yaml"];
+
+/// Copy the editorial v3 fields of each component from the committed
+/// inventory into the freshly generated document. Components that no longer
+/// exist upstream simply lose their editorial data; new components start
+/// without it until the committed file documents them.
+fn merge_editorial_fields(generated: &mut serde_json::Value, committed: &serde_json::Value) {
+    let Some(committed_components) = committed.get("components").and_then(|c| c.as_array()) else {
+        return;
+    };
+    let editorial: std::collections::HashMap<String, &serde_json::Value> = committed_components
+        .iter()
+        .filter_map(|c| {
+            let kind = c.get("kind")?.as_str()?;
+            let name = c.get("name")?.as_str()?;
+            Some((format!("{kind}:{name}"), c))
+        })
+        .collect();
+    let Some(components) = generated
+        .get_mut("components")
+        .and_then(|c| c.as_array_mut())
+    else {
+        return;
+    };
+    for component in components {
+        let key = format!(
+            "{}:{}",
+            component
+                .get("kind")
+                .and_then(|k| k.as_str())
+                .unwrap_or_default(),
+            component
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or_default(),
+        );
+        let Some(committed_component) = editorial.get(&key) else {
+            continue;
+        };
+        let Some(object) = component.as_object_mut() else {
+            continue;
+        };
+        for field in EDITORIAL_FIELDS {
+            if let Some(value) = committed_component.get(*field) {
+                object.insert((*field).to_string(), value.clone());
+            }
+        }
+    }
+}
+
 fn docs_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs")
@@ -69,10 +130,22 @@ fn committed_docs_artifacts_match_the_registry() {
     require_default_features();
     arkflow_plugin::initialize().expect("the built-in component catalogue registers");
 
+    // The committed inventory is read (when present and parseable) so its
+    // editorial v3 fields survive regeneration; the schema artifact is pure
+    // registry output and never merges.
+    let mut inventory = arkflow_core::component::export_registry();
+    if let Ok(committed) =
+        std::fs::read_to_string(docs_root().join("reference/component-inventory.json"))
+    {
+        if let Ok(committed_value) = serde_json::from_str::<serde_json::Value>(&committed) {
+            merge_editorial_fields(&mut inventory, &committed_value);
+        }
+    }
+
     let artifacts = [
         (
             docs_root().join("reference/component-inventory.json"),
-            serialize(&arkflow_core::component::export_registry()),
+            serialize(&inventory),
             "component inventory",
         ),
         (

@@ -173,8 +173,8 @@ const config: Config = {
           position: 'left',
           label: 'Docs',
         },
-        {to: '/docs/sql', label: 'SQL', position: 'left'},
-        {to: '/docs/reference/api', label: 'API', position: 'left'},
+        {to: '/docs/components', label: 'Components', position: 'left'},
+        {to: '/docs/develop/benchmark', label: 'Benchmarks', position: 'left'},
         {to: '/blog', label: 'Blog', position: 'left'},
         {
           type: 'search',
@@ -287,6 +287,13 @@ const config: Config = {
         // English + Chinese tokenization; each locale build gets its own
         // index over its rendered content.
         language: ['en', 'zh'],
+        // ⌘K / Ctrl+K opens (focuses) the search input, matching the ⌘K
+        // affordances in the unified nav. On the landing page the theme
+        // navbar is hidden; src/theme/Root.tsx carries the hotkey there
+        // over to /docs and focuses the input on arrival.
+        searchBarShortcut: true,
+        searchBarShortcutHint: true,
+        searchBarShortcutKeymap: 'mod+k',
       },
     ],
   ],

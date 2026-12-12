@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import Ajv2020 from 'ajv/dist/2020.js';
+import {parse as parseYaml} from 'yaml';
 import {parseComponentOwnership, routeFor, walk} from './lib.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -159,13 +161,17 @@ for (const file of markdown) {
 // Component coverage: the committed inventory is a generated export of the
 // Rust registry (see crates/arkflow-plugin/tests/docs_inventory_snapshot.rs);
 // pages declare ownership in front matter and this check validates the two
-// directions against each other.
+// directions against each other. Inventory format v3 adds editorial fields
+// per component (capabilities / scenarios / aliases / minimal_yaml) that are
+// maintained in the committed file — the single source of truth the site
+// generator reads — and validated here for vocabulary, completeness, and
+// minimal-fragment legality (against the generated engine config schema).
 let inventory;
 try {
   inventory = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
-  if (inventory.version !== 2) {
+  if (inventory.version !== 3) {
     errors.push(
-      `reference/component-inventory.json: expected format version 2, got ${inventory.version}`,
+      `reference/component-inventory.json: expected format version 3, got ${inventory.version}`,
     );
   }
 } catch (error) {
@@ -201,6 +207,135 @@ for (const key of inventoryKeys) {
     errors.push(
       `reference/component-inventory.json: component ${key} has no page declaring it under docs/components`,
     );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inventory v3 editorial fields: vocabulary, completeness, and minimal-YAML
+// legality. Every component carries capabilities / scenarios / aliases /
+// minimal_yaml (maintained in the committed inventory, preserved by the Rust
+// snapshot regeneration). Fragments are wrapped into a stream skeleton and
+// validated against the generated engine config schema
+// (docs/static/config-schema.json, snapshot-enforced on the Rust side).
+// ---------------------------------------------------------------------------
+
+const CAPABILITY_VOCAB = new Set(['eos', 'wal', 'tls', 'mtls', 'stream_ok', 'job_ok']);
+const SCENARIO_VOCAB = new Set(['stream', 'batch', 'ai', 'cdc', 'timeseries']);
+
+// Cargo features declared on arkflow-plugin — the component-family features
+// a component's `feature` field may reference (same validation as the
+// plugin's own hint-table test).
+const pluginCargoToml = fs.readFileSync(
+  path.join(repoRoot, 'crates', 'arkflow-plugin', 'Cargo.toml'),
+  'utf8',
+);
+const featuresBlock = /^\[features\]\n([\s\S]*?)(?=^\[)/m.exec(pluginCargoToml);
+const pluginFeatures = new Set(
+  featuresBlock
+    ? [...featuresBlock[1].matchAll(/^([a-z0-9_-]+)\s*=/gm)].map((match) => match[1])
+    : [],
+);
+
+let validateFragment = null;
+try {
+  const configSchema = JSON.parse(
+    fs.readFileSync(path.join(root, 'static', 'config-schema.json'), 'utf8'),
+  );
+  // logger:false silences ajv's "unknown format uintNN" notes for the
+  // schema's u64-style integer formats; violations still hard-error above.
+  const ajv = new Ajv2020({strict: false, allErrors: true, logger: false});
+  validateFragment = ajv.compile(configSchema);
+} catch (error) {
+  errors.push(`static/config-schema.json: ${error.message}`);
+}
+
+function wrapFragmentIntoStream(component, fragment) {
+  // A fragment is a slice of one stream entry: an `input:`/`output:`/
+  // `buffer:`/`temporary:` map, a `codec:` map (placed under a minimal kafka
+  // input, the documented carrier), or a `processors:` list (placed under
+  // pipeline.processors). Missing stream halves are filled with the minimal
+  // ungated components (memory input, stdout output).
+  let entry;
+  if (component.kind === 'codec') {
+    entry = {
+      input: {
+        type: 'kafka',
+        brokers: ['localhost:9092'],
+        topics: ['events'],
+        consumer_group: 'arkflow',
+        ...fragment,
+      },
+    };
+  } else {
+    entry = {...fragment};
+    if (entry.processors) {
+      entry.pipeline = {processors: entry.processors};
+      delete entry.processors;
+    }
+  }
+  if (!entry.input) entry.input = {type: 'memory'};
+  if (!entry.output) entry.output = {type: 'stdout'};
+  if (!entry.pipeline) entry.pipeline = {processors: []};
+  return {logging: {level: 'info'}, streams: [entry]};
+}
+
+for (const component of inventory.components ?? []) {
+  const where = `reference/component-inventory.json#${component.kind}/${component.name}`;
+
+  const capabilities = component.capabilities;
+  if (!Array.isArray(capabilities) || capabilities.length === 0) {
+    errors.push(`${where}: missing capabilities array`);
+  } else {
+    for (const capability of capabilities) {
+      if (!CAPABILITY_VOCAB.has(capability)) {
+        errors.push(`${where}: unknown capability "${capability}"`);
+      }
+    }
+  }
+
+  const scenarios = component.scenarios;
+  if (!Array.isArray(scenarios) || scenarios.length === 0) {
+    errors.push(`${where}: missing scenarios array`);
+  } else {
+    for (const scenario of scenarios) {
+      if (!SCENARIO_VOCAB.has(scenario)) {
+        errors.push(`${where}: unknown scenario "${scenario}"`);
+      }
+    }
+  }
+
+  const aliases = component.aliases;
+  if (!Array.isArray(aliases) || aliases.length === 0 || aliases.some((a) => typeof a !== 'string')) {
+    errors.push(`${where}: aliases must be a non-empty array of strings`);
+  }
+
+  if ('feature' in component && !pluginFeatures.has(component.feature)) {
+    errors.push(
+      `${where}: feature "${component.feature}" is not declared in crates/arkflow-plugin/Cargo.toml [features]`,
+    );
+  }
+
+  const yamlText = component.minimal_yaml;
+  if (typeof yamlText !== 'string' || yamlText.length === 0) {
+    errors.push(`${where}: missing minimal_yaml fragment`);
+    continue;
+  }
+  const typeMark = component.kind === 'processor' ? `- type: ${component.name}` : `type: ${component.name}`;
+  if (!yamlText.includes(typeMark)) {
+    errors.push(`${where}: minimal_yaml does not declare type "${component.name}"`);
+  }
+  if (validateFragment) {
+    try {
+      const fragment = parseYaml(yamlText);
+      if (!fragment || typeof fragment !== 'object') throw new Error('fragment is not a mapping or list');
+      if (!validateFragment(wrapFragmentIntoStream(component, fragment))) {
+        for (const issue of validateFragment.errors ?? []) {
+          errors.push(`${where}: minimal_yaml violates the config schema (${issue.instancePath} ${issue.message})`);
+        }
+      }
+    } catch (error) {
+      errors.push(`${where}: minimal_yaml does not parse as YAML (${error.message})`);
+    }
   }
 }
 

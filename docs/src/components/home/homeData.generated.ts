@@ -5,36 +5,6 @@
 
 export const ARKFLOW_VERSION = '0.6.0';
 
-export const YAML_EXAMPLE = `# Structured dead-letter queue (DLQ): a codec and a processor with explicit
-# \`on_error\` policies route failed records to \`error_output\` in one fixed
-# envelope schema, with payload truncation and a consecutive-error circuit
-# breaker. See docs/docs/build/dead-letter-queues.md.
-streams:
-  - id: dlq-structured
-    input:
-      type: kafka
-      brokers: [localhost:9092]
-      topics: [orders]
-      consumer_group: arkflow-dlq
-      start_from_latest: false
-      codec:
-        type: json
-        on_error: dlq
-    pipeline:
-      processors:
-        - type: sql
-          query: "SELECT order_id, amount FROM flow WHERE amount > 5"
-          on_error: dlq
-    output:
-      type: stdout
-    error_output:
-      type: stdout
-    dlq:
-      max_payload_bytes: 65536
-      max_consecutive_errors: 100`;
-
-export const YAML_EXAMPLE_SOURCE = 'examples/dlq_structured_example.yaml';
-
 export const PYTHON_EXAMPLE = `import arkflow
 
 flow = (
@@ -65,6 +35,16 @@ export type HomeComponent = {
   name: string;
   route: string;
   description: string;
+  /** Cargo feature gating the component family; null when always compiled. */
+  feature: string | null;
+  /** Subset of eos / wal / tls / mtls / stream_ok / job_ok. */
+  capabilities: string[];
+  /** Subset of stream / batch / ai / cdc / timeseries. */
+  scenarios: string[];
+  /** Chinese/English search aliases (e.g. 卡夫卡 for kafka). */
+  aliases: string[];
+  /** Minimal legal YAML fragment (one stream-entry slice). */
+  minimalYaml: string;
   /** Rejected in Stream configs by the stream compiler; model as a Job DAG. */
   streamRejected?: boolean;
 };
@@ -82,71 +62,215 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'amqp09',
         route: '/docs/components/inputs/amqp09',
         description: `Consumes messages from an AMQP 0.9/0.9.1 broker (such as RabbitMQ).`,
+        feature: 'connectors-amqp09',
+        capabilities: ['job_ok', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['RabbitMQ', '消息队列', 'AMQP'],
+        minimalYaml: `input:
+  type: amqp09
+  url: amqp://guest:guest@localhost:5672/%2f
+  queue: events
+  declare_queue: true`,
       },
       {
         name: 'file',
         route: '/docs/components/inputs/file',
         description: `Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['batch'],
+        aliases: ['文件', '对象存储', 'S3', 'Parquet'],
+        minimalYaml: `input:
+  type: file
+  input_type:
+    type: parquet
+    path: s3://bucket/data.parquet`,
       },
       {
         name: 'generate',
         route: '/docs/components/inputs/generate',
         description: `Generates synthetic text messages on a fixed interval (useful for testing and load simulation).`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['生成', '测试数据', '模拟数据'],
+        minimalYaml: `input:
+  type: generate
+  context: hello
+  interval: 1s
+  count: 100
+  batch_size: 10`,
       },
       {
         name: 'http',
         route: '/docs/components/inputs/http',
         description: `Receives data via HTTP: runs a server that accepts POST requests on \`address\` + \`path\` and forwards each request body into the stream.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['HTTP', 'Webhook', '接收器'],
+        minimalYaml: `input:
+  type: http
+  address: 0.0.0.0:8080
+  path: "/ingest"
+  cors_enabled: true`,
       },
       {
         name: 'kafka',
         route: '/docs/components/inputs/kafka',
         description: `Consumes messages from Apache Kafka topics with a consumer group.`,
+        feature: 'connectors-kafka',
+        capabilities: ['eos', 'job_ok', 'mtls', 'stream_ok', 'tls', 'wal'],
+        scenarios: ['cdc', 'stream'],
+        aliases: ['Kafka', '卡夫卡', '消息队列', '流数据'],
+        minimalYaml: `input:
+  type: kafka
+  brokers: [localhost:9092]
+  topics: [events]
+  consumer_group: arkflow
+  start_from_latest: false`,
       },
       {
         name: 'memory',
         route: '/docs/components/inputs/memory',
         description: `In-memory input queue seeded with an initial list of messages. Primarily for tests and demos.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['内存', '内存队列', '测试'],
+        minimalYaml: `input:
+  type: memory
+  messages: [hello, world]`,
       },
       {
         name: 'modbus',
         route: '/docs/components/inputs/modbus',
         description: `Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.`,
+        feature: 'connectors-modbus',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream', 'timeseries'],
+        aliases: ['Modbus', '工业', 'PLC', '数据采集'],
+        minimalYaml: `input:
+  type: modbus
+  addr: 127.0.0.1:502
+  slave_id: 1
+  interval: 1s
+  points:
+    - type: holding_registers
+      name: voltage
+      address: 0
+      quantity: 1`,
       },
       {
         name: 'mqtt',
         route: '/docs/components/inputs/mqtt',
         description: `Subscribes to an MQTT broker and forwards messages from the configured topics.`,
+        feature: 'connectors-mqtt',
+        capabilities: ['job_ok', 'mtls', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['MQTT', '物联网', '消息队列'],
+        minimalYaml: `input:
+  type: mqtt
+  host: localhost
+  port: 1883
+  client_id: arkflow
+  topics: ["sensors/#"]`,
       },
       {
         name: 'multiple_inputs',
         route: '/docs/components/inputs/multiple_inputs',
         description: `Combines multiple input sources into a single stream. Each source is tagged with __meta_source.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['多输入', '多路', '合并输入'],
+        minimalYaml: `input:
+  type: multiple_inputs
+  inputs:
+    - type: kafka
+      name: events
+      brokers: [localhost:9092]
+      topics: [events]
+      consumer_group: arkflow
+    - type: kafka
+      name: logs
+      brokers: [localhost:9092]
+      topics: [logs]
+      consumer_group: arkflow`,
       },
       {
         name: 'nats',
         route: '/docs/components/inputs/nats',
         description: `Consumes messages from NATS, supporting both regular subjects and JetStream consumers.`,
+        feature: 'connectors-nats',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['NATS', '消息队列'],
+        minimalYaml: `input:
+  type: nats
+  url: nats://localhost:4222
+  mode:
+    type: regular
+    subject: events`,
       },
       {
         name: 'pulsar',
         route: '/docs/components/inputs/pulsar',
         description: `Subscribes to an Apache Pulsar topic with configurable subscription type and authentication.`,
+        feature: 'connectors-pulsar',
+        capabilities: ['job_ok', 'mtls', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['Pulsar', '消息队列', '流数据'],
+        minimalYaml: `input:
+  type: pulsar
+  service_url: pulsar://localhost:6650
+  topic: persistent://public/default/events
+  subscription_name: arkflow`,
       },
       {
         name: 'redis',
         route: '/docs/components/inputs/redis',
         description: `Reads from Redis: blocking list pops or pub/sub subscriptions (channels or patterns).`,
+        feature: 'connectors-redis',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Redis', '缓存', '列表'],
+        minimalYaml: `input:
+  type: redis
+  mode:
+    type: single
+    url: redis://localhost:6379
+  redis_type:
+    type: list
+    list: [events]`,
       },
       {
         name: 'sql',
         route: '/docs/components/inputs/sql',
         description: `Runs a one-shot SELECT against a SQL database (MySQL / PostgreSQL / SQLite / DuckDB) and emits the rows as batches.`,
+        feature: 'connectors-sql',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['batch'],
+        aliases: ['SQL', '数据库', '查询'],
+        minimalYaml: `input:
+  type: sql
+  select_sql: "SELECT id, name FROM users"
+  input_type:
+    type: sqlite
+    name: users
+    path: "./data.db"`,
       },
       {
         name: 'websocket',
         route: '/docs/components/inputs/websocket',
         description: `Connects to a WebSocket server and forwards each incoming message as a batch.`,
+        feature: 'connectors-websocket',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['WebSocket', '长连接', '实时'],
+        minimalYaml: `input:
+  type: websocket
+  url: ws://localhost:8080/stream`,
       },
     ],
   },
@@ -157,81 +281,266 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'amqp09',
         route: '/docs/components/outputs/amqp09',
         description: `Publishes messages to an AMQP 0.9/0.9.1 exchange (such as RabbitMQ).`,
+        feature: 'connectors-amqp09',
+        capabilities: ['job_ok', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['RabbitMQ', '消息队列', 'AMQP'],
+        minimalYaml: `output:
+  type: amqp09
+  url: amqp://guest:guest@localhost:5672/%2f
+  exchange: events
+  routing_key:
+    type: value
+    value: events.created
+  declare_exchange: true
+  confirm: true`,
       },
       {
         name: 'drop',
         route: '/docs/components/outputs/drop',
         description: `Discards all messages. Useful for performance benchmarks and dead-end pipelines.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['丢弃', '黑洞'],
+        minimalYaml: `output:
+  type: drop`,
       },
       {
         name: 'http',
         route: '/docs/components/outputs/http',
         description: `Posts each batch to an HTTP endpoint. Supports custom headers, retry, and auth.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['HTTP', 'Webhook', '推送'],
+        minimalYaml: `output:
+  type: http
+  url: https://example.com/ingest
+  method: POST
+  timeout_ms: 5000
+  retry_count: 3`,
       },
       {
         name: 'iceberg',
         route: '/docs/components/outputs/iceberg',
         description: `Appends rows to an existing Apache Iceberg table through a REST catalog. One write_batch call is one atomic table append; a batch processor in front of this output controls commit cadence and file size.`,
+        feature: 'connectors-iceberg',
+        capabilities: ['eos', 'job_ok', 'stream_ok', 'wal'],
+        scenarios: ['batch', 'cdc', 'stream'],
+        aliases: ['Iceberg', '数据湖', '湖仓'],
+        minimalYaml: `output:
+  type: iceberg
+  catalog:
+    uri: http://lakekeeper:8181/catalog
+    warehouse: demo
+  namespace: analytics
+  table: user_events
+  exactly_once: true
+  writer_id: arkflow-iceberg-ingest
+  write:
+    target_file_size_bytes: 33554432
+    compression: zstd
+  s3:
+    endpoint: http://minio:9000
+    region: local-01
+    path_style_access: true`,
       },
       {
         name: 'influxdb',
         route: '/docs/components/outputs/influxdb',
         description: `Writes time-series data to InfluxDB v2.x using the Line Protocol.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream', 'timeseries'],
+        aliases: ['InfluxDB', '时序数据库', '时序', '指标'],
+        minimalYaml: `output:
+  type: influxdb
+  url: http://localhost:8086
+  org: arkflow
+  bucket: metrics
+  token: "\${INFLUX_TOKEN}"
+  measurement: sensor
+  tags:
+    - field: sensor
+      tag_name: sensor
+  fields:
+    - field: value
+      field_name: value
+      field_type: float
+  timestamp_field: timestamp`,
       },
       {
         name: 'kafka',
         route: '/docs/components/outputs/kafka',
         description: `Produces messages to Apache Kafka. Supports key-based partitioning and compression.`,
+        feature: 'connectors-kafka',
+        capabilities: ['eos', 'job_ok', 'mtls', 'stream_ok', 'tls'],
+        scenarios: ['cdc', 'stream'],
+        aliases: ['Kafka', '卡夫卡', '消息队列'],
+        minimalYaml: `output:
+  type: kafka
+  brokers: [localhost:9092]
+  topic:
+    type: value
+    value: events`,
       },
       {
         name: 'milvus',
         route: '/docs/components/outputs/milvus',
         description: `Upserts batch rows into a Milvus collection over the REST v2 vectordb API: a Float32 list column becomes the vector, other columns pack into a JSON payload field, and a required id column keys the row.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['Milvus', '向量数据库', '向量'],
+        minimalYaml: `output:
+  type: milvus
+  url: http://localhost:19530
+  collection: documents
+  vector_field: embedding
+  id_field: doc_id
+  api_key: "\${env:MILVUS_CREDENTIALS}"`,
       },
       {
         name: 'mongodb',
         route: '/docs/components/outputs/mongodb',
         description: `Writes Arrow rows to MongoDB as BSON documents.`,
+        feature: 'connectors-mongodb',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['MongoDB', '文档数据库', 'NoSQL'],
+        minimalYaml: `output:
+  type: mongodb
+  uri: mongodb://localhost:27017
+  database: arkflow
+  collection: events`,
       },
       {
         name: 'mqtt',
         route: '/docs/components/outputs/mqtt',
         description: `Publishes messages to an MQTT broker topic.`,
+        feature: 'connectors-mqtt',
+        capabilities: ['job_ok', 'mtls', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['MQTT', '物联网', '发布'],
+        minimalYaml: `output:
+  type: mqtt
+  host: localhost
+  port: 1883
+  client_id: arkflow
+  topic:
+    type: value
+    value: sensors/data`,
       },
       {
         name: 'nats',
         route: '/docs/components/outputs/nats',
         description: `Publishes to NATS, either to a regular subject or a JetStream stream.`,
+        feature: 'connectors-nats',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['NATS', '消息队列'],
+        minimalYaml: `output:
+  type: nats
+  url: nats://localhost:4222
+  mode:
+    type: regular
+    subject:
+      type: value
+      value: events`,
       },
       {
         name: 'pgvector',
         route: '/docs/components/outputs/pgvector',
         description: `Upserts batch rows into a PostgreSQL table with the pgvector extension: a Float32 list column becomes the vector, other columns are packed into a jsonb payload, and an optional id column keys ON CONFLICT upserts.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['PGVector', 'PostgreSQL', '向量', '向量数据库'],
+        minimalYaml: `output:
+  type: pgvector
+  url: postgres://postgres:postgres@localhost:5432/vectors
+  table: documents
+  vector_field: embedding
+  id_field: doc_id`,
       },
       {
         name: 'pulsar',
         route: '/docs/components/outputs/pulsar',
         description: `Produces messages to an Apache Pulsar topic.`,
+        feature: 'connectors-pulsar',
+        capabilities: ['job_ok', 'mtls', 'stream_ok', 'tls'],
+        scenarios: ['stream'],
+        aliases: ['Pulsar', '消息队列'],
+        minimalYaml: `output:
+  type: pulsar
+  service_url: pulsar://localhost:6650
+  topic:
+    type: value
+    value: persistent://public/default/events`,
       },
       {
         name: 'qdrant',
         route: '/docs/components/outputs/qdrant',
         description: `Upserts batch rows as Qdrant points over the REST API: a vector column, an optional id column, and all remaining columns as payload.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['Qdrant', '向量数据库', '向量'],
+        minimalYaml: `output:
+  type: qdrant
+  url: http://localhost:6333
+  collection: documents
+  vector_field: embedding
+  id_field: doc_id`,
       },
       {
         name: 'redis',
         route: '/docs/components/outputs/redis',
         description: `Writes messages to Redis via publish, list rpush, hashes, or plain strings.`,
+        feature: 'connectors-redis',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Redis', '缓存', '发布订阅'],
+        minimalYaml: `output:
+  type: redis
+  mode:
+    type: single
+    url: redis://localhost:6379
+  redis_type:
+    type: publish
+    channel:
+      type: value
+      value: events`,
       },
       {
         name: 'sql',
         route: '/docs/components/outputs/sql',
         description: `Batch-inserts records into a MySQL or PostgreSQL database, with optional upsert (ON DUPLICATE KEY UPDATE / ON CONFLICT DO UPDATE) for idempotent writes.`,
+        feature: 'connectors-sql',
+        capabilities: ['eos', 'job_ok', 'stream_ok', 'tls'],
+        scenarios: ['batch', 'cdc', 'stream'],
+        aliases: ['SQL', '数据库', 'Upsert', '数仓'],
+        minimalYaml: `output:
+  type: sql
+  output_type:
+    type: postgres
+    uri: postgres://user:pass@localhost/db
+  table_name: events
+  upsert: true
+  upsert_keys: [id]`,
       },
       {
         name: 'stdout',
         route: '/docs/components/outputs/stdout',
         description: `Writes each message to the console. Useful for debugging and demos.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['标准输出', '控制台', '调试'],
+        minimalYaml: `output:
+  type: stdout
+  append_newline: true`,
       },
     ],
   },
@@ -242,71 +551,203 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'arrow_to_json',
         route: '/docs/components/processors/json',
         description: `Converts an Arrow RecordBatch into JSON byte payloads (one per row).`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Arrow', 'JSON', '转换'],
+        minimalYaml: `processors:
+  - type: arrow_to_json`,
       },
       {
         name: 'arrow_to_protobuf',
         route: '/docs/components/processors/protobuf',
         description: `Serializes Arrow RecordBatches into Protobuf wire-format bytes.`,
+        feature: 'codecs-protobuf',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Arrow', 'Protobuf', '转换'],
+        minimalYaml: `processors:
+  - type: arrow_to_protobuf
+    proto_inputs: ["./examples/message.proto"]
+    message_type: "message.Message"
+    fields_to_include:
+      - "field1"`,
       },
       {
         name: 'batch',
         route: '/docs/components/processors/batch',
         description: `Batches messages by row count with an idle timeout before forwarding.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok', 'wal'],
+        scenarios: ['batch', 'stream'],
+        aliases: ['批量', '攒批', '微批'],
+        minimalYaml: `processors:
+  - type: batch
+    count: 100
+    timeout_ms: 5000`,
       },
       {
         name: 'embedding',
         route: '/docs/components/processors/embedding',
         description: `Batch-embeds a text column through an OpenAI-compatible embeddings API and appends the vectors as a FixedSizeList(Float32) column.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['Embedding', '向量化', '嵌入', '向量'],
+        minimalYaml: `processors:
+  - type: embedding
+    api_base: https://api.openai.com/v1
+    model: text-embedding-3-small
+    api_key: "\${env:OPENAI_API_KEY}"
+    field: text
+    batch_size: 32`,
       },
       {
         name: 'json_to_arrow',
         route: '/docs/components/processors/json',
         description: `Parses JSON byte payloads into an Arrow RecordBatch with inferred schema.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['JSON', 'Arrow', '转换'],
+        minimalYaml: `processors:
+  - type: json_to_arrow`,
       },
       {
         name: 'llm',
         route: '/docs/components/processors/llm',
         description: `Sends each row of a text column to an OpenAI-compatible chat completions API and appends the completion as a Utf8 column, with bounded ordered concurrency.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['LLM', '大模型', 'AI'],
+        minimalYaml: `processors:
+  - type: llm
+    api_base: https://api.openai.com/v1
+    model: gpt-4o-mini
+    api_key: "\${env:OPENAI_API_KEY}"
+    field: text
+    system_prompt: You classify support tickets with one word.
+    concurrency: 4`,
       },
       {
         name: 'lookup',
         route: '/docs/components/processors/lookup',
         description: `Resolves each row's lookup key against an external dimension service and appends the configured result columns, with an in-process TTL cache, negative caching, and bounded ordered concurrency.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['维表', '关联', 'Lookup', '维度表'],
+        minimalYaml: `processors:
+  - type: lookup
+    key_columns: [user_id]
+    columns:
+      - name: user_name
+        path: profile.name
+        type: utf8
+      - name: tier
+        path: profile.tier
+        type: utf8
+    backend:
+      http:
+        url: "http://dim-service/users/{{key}}"
+    ttl_ms: 60000`,
       },
       {
         name: 'milvus_search',
         route: '/docs/components/processors/milvus-search',
         description: `Searches a Milvus collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column. Rows are searched with bounded, order-preserving concurrency.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['Milvus', '向量检索', '相似度'],
+        minimalYaml: `processors:
+  - type: milvus_search
+    url: http://localhost:19530
+    collection: documents
+    vector_field: embedding
+    id_field: doc_id
+    top_k: 5`,
       },
       {
         name: 'pgvector_search',
         route: '/docs/components/processors/pgvector-search',
         description: `Searches a PostgreSQL table with the pgvector extension for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['PGVector', '向量检索', 'PostgreSQL'],
+        minimalYaml: `processors:
+  - type: pgvector_search
+    url: postgres://postgres:postgres@localhost:5432/vectors
+    table: documents
+    metric: cosine
+    top_k: 5`,
       },
       {
         name: 'protobuf_to_arrow',
         route: '/docs/components/processors/protobuf',
         description: `Decodes Protobuf wire-format bytes into Arrow RecordBatches.`,
+        feature: 'codecs-protobuf',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Protobuf', 'Arrow', '转换'],
+        minimalYaml: `processors:
+  - type: protobuf_to_arrow
+    proto_inputs: ["./examples/message.proto"]
+    message_type: "message.Message"`,
       },
       {
         name: 'python',
         route: '/docs/components/processors/python',
         description: `Runs a user-defined Python function (with PyArrow) against each batch.`,
+        feature: 'connectors-python',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Python', 'UDF', '脚本'],
+        minimalYaml: `processors:
+  - type: python
+    script: "def transform(batch):\\n    return batch"
+    function: transform`,
       },
       {
         name: 'sql',
         route: '/docs/components/processors/sql',
         description: `Runs a DataFusion SQL query against each batch. Supports window functions and joins against temporary tables.`,
+        feature: 'connectors-sql',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['batch', 'stream', 'timeseries'],
+        aliases: ['SQL', '聚合', '查询', '窗口聚合'],
+        minimalYaml: `processors:
+  - type: sql
+    query: "SELECT *, __meta_source AS source FROM flow"`,
       },
       {
         name: 'vector_search',
         route: '/docs/components/processors/vector-search',
         description: `Searches a Qdrant collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['向量检索', '相似度搜索', 'Qdrant'],
+        minimalYaml: `processors:
+  - type: vector_search
+    url: http://localhost:6333
+    collection: documents
+    vector_field: embedding
+    top_k: 5`,
       },
       {
         name: 'vrl',
         route: '/docs/components/processors/vrl',
         description: `Runs a Vector Remap Language (VRL) program against each batch for safe transformation and enrichment.`,
+        feature: 'processors-vrl',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['VRL', '解析', '转换', '重映射'],
+        minimalYaml: `processors:
+  - type: vrl
+    statement: ".message = parse_json!(.message)\\n.timestamp = now()"`,
       },
     ],
   },
@@ -317,22 +758,53 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'memory',
         route: '/docs/components/buffers/memory',
         description: `In-memory buffer that releases a batch when it reaches capacity or after a timeout.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['内存', '缓冲'],
+        minimalYaml: `buffer:
+  type: memory
+  capacity: 1000
+  timeout: 5s`,
       },
       {
         name: 'session_window',
         route: '/docs/components/buffers/session_window',
         description: `Groups messages into sessions based on a maximum gap between messages.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream', 'timeseries'],
+        aliases: ['会话窗口', '窗口'],
+        minimalYaml: `buffer:
+  type: session_window
+  gap: 30s`,
       },
       {
         name: 'sliding_window',
         route: '/docs/components/buffers/sliding_window',
         description: `Overlapping time windows that slide forward by a fixed interval.`,
+        feature: null,
+        capabilities: ['job_ok'],
+        scenarios: ['timeseries'],
+        aliases: ['滑动窗口', '窗口'],
+        minimalYaml: `buffer:
+  type: sliding_window
+  window_size: 100
+  interval: 5s
+  slide_size: 20`,
         streamRejected: true,
       },
       {
         name: 'tumbling_window',
         route: '/docs/components/buffers/tumbling_window',
         description: `Fixed-size, non-overlapping time windows.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream', 'timeseries'],
+        aliases: ['滚动窗口', '窗口', '定时窗口'],
+        minimalYaml: `buffer:
+  type: tumbling_window
+  interval: 1m`,
       },
     ],
   },
@@ -343,21 +815,50 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'debezium_json',
         route: '/docs/components/codecs/debezium',
         description: `Decodes Debezium CDC Envelope JSON (before/after/op/source/ts_ms) into a columnar Arrow batch; attach to a Kafka input consuming a Debezium topic. CDC offset is the Kafka input's ack-gated offset.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['cdc'],
+        aliases: ['Debezium', 'CDC', '变更数据捕获'],
+        minimalYaml: `codec:
+  type: debezium_json`,
       },
       {
         name: 'json',
         route: '/docs/components/codecs/json',
         description: `Encodes/decodes Arrow RecordBatches as JSON byte payloads.`,
+        feature: null,
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['JSON', '编解码'],
+        minimalYaml: `codec:
+  type: json`,
       },
       {
         name: 'protobuf',
         route: '/docs/components/codecs/protobuf',
         description: `Encodes/decodes Arrow RecordBatches using a Protobuf descriptor.`,
+        feature: 'codecs-protobuf',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Protobuf', '编解码', '二进制'],
+        minimalYaml: `codec:
+  type: protobuf
+  message_type: "message.Message"
+  proto_inputs:
+    - "./examples/message.proto"`,
       },
       {
         name: 'schema_registry',
         route: '/docs/components/codecs/schema-registry',
         description: `Decodes Confluent wire-format Protobuf and Avro messages by resolving the schema id from a Schema Registry, with an optional subject compatibility gate.`,
+        feature: 'codecs-protobuf',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Schema Registry', '模式注册', 'Protobuf'],
+        minimalYaml: `codec:
+  type: schema_registry
+  registry_url: http://localhost:8081
+  message_type: "com.example.User"`,
       },
     ],
   },
@@ -368,6 +869,20 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         name: 'redis',
         route: '/docs/components/temporary/redis',
         description: `Redis-backed temporary lookup store (single node or cluster) read through a codec.`,
+        feature: 'connectors-redis',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['stream'],
+        aliases: ['Redis', '维表', '临时存储', '缓存'],
+        minimalYaml: `temporary:
+  - name: redis_temporary
+    type: redis
+    mode:
+      type: single
+      url: redis://127.0.0.1:6379
+    redis_type:
+      type: string
+    codec:
+      type: json`,
       },
     ],
   },
@@ -377,3 +892,457 @@ export const HOME_COMPONENT_TOTAL = HOME_COMPONENT_GROUPS.reduce(
   (sum, group) => sum + group.chips.length,
   0,
 );
+
+export type StreamSample = {
+  id: string;
+  /** One-line component chain, mirroring the file's own pipeline. */
+  flow: string;
+  running: boolean;
+  /** Repository file this sample is lifted from, byte-identical. */
+  file: string;
+  yaml: string;
+};
+
+export const STREAM_SAMPLES: StreamSample[] = [
+  {
+    id: 'orders-to-mysql',
+    flow: 'kafka → sql → mysql',
+    running: true,
+    file: 'examples/case_order_stream_sql.yaml',
+    yaml: `# Case: order stream ingestion into MySQL.
+#
+# Shop order events arrive as JSON on a Kafka topic. ArkFlow decodes each
+# message into a columnar Arrow batch, filters out test records, and appends
+# the orders into a MySQL table. Malformed messages never block the stream:
+# they are routed to the error output instead.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/case_order_stream_sql.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: orders-to-mysql
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - shop.orders
+      consumer_group: arkflow-orders
+      client_id: arkflow-orders
+      start_from_latest: true
+
+    pipeline:
+      thread_num: 4
+      processors:
+        # Decode the JSON payload into a columnar Arrow batch.
+        - type: json_to_arrow
+        # Keep paying orders only.
+        - type: sql
+          query: "SELECT * FROM flow WHERE status = 'PAID'"
+
+    output:
+      type: sql
+      output_type:
+        type: "mysql"
+        uri: "mysql://root:1234@localhost:3306/arkflow"
+      table_name: "orders"
+
+    error_output:
+      type: stdout`,
+  },
+  {
+    id: 'rag-ingestion',
+    flow: 'memory → embedding → qdrant',
+    running: true,
+    file: 'examples/embedding_qdrant_pipeline.yaml',
+    yaml: `# Streaming RAG ingestion: fetch documents, embed them through an
+# OpenAI-compatible API, and upsert the vectors plus payload into Qdrant.
+# The embedding api_key uses a secret reference — never commit real keys.
+logging:
+  level: info
+streams:
+  - id: rag-ingestion
+    input:
+      type: memory
+      payload: |
+        [
+          {"doc_id": 1, "text": "ArkFlow is a stream processing engine."},
+          {"doc_id": 2, "text": "Vectors enable semantic search."}
+        ]
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "\${env:EMBEDDING_API_KEY:-}"
+          field: "text"
+          batch_size: 32
+
+    output:
+      type: qdrant
+      url: "http://localhost:6333"
+      collection: documents
+      vector_field: embedding
+      id_field: doc_id`,
+  },
+  {
+    id: 'dlq-structured',
+    flow: 'kafka → sql → stdout',
+    running: false,
+    file: 'examples/dlq_structured_example.yaml',
+    yaml: `# Structured dead-letter queue (DLQ): a codec and a processor with explicit
+# \`on_error\` policies route failed records to \`error_output\` in one fixed
+# envelope schema, with payload truncation and a consecutive-error circuit
+# breaker. See docs/docs/build/dead-letter-queues.md.
+streams:
+  - id: dlq-structured
+    input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow-dlq
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      processors:
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE amount > 5"
+          on_error: dlq
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100`,
+  },
+];
+
+export const RAW_EXAMPLES_BASE = 'https://raw.githubusercontent.com/arkflow-rs/arkflow/main';
+
+export type CodeScenario = {
+  /** Scenario id; translate ids derive from it (home.scenario.<id>.*). */
+  id: string;
+  file: string;
+  yaml: string;
+  /** Safe to run without external services (generate/memory inputs only). */
+  standalone: boolean;
+  /** Components the file actually uses, with their docs deep links. */
+  components: Array<{name: string; kind: string; route: string}>;
+};
+
+export const CODE_SCENARIOS: CodeScenario[] = [
+  {
+    id: 'dlq',
+    file: 'examples/dlq_structured_example.yaml',
+    yaml: `# Structured dead-letter queue (DLQ): a codec and a processor with explicit
+# \`on_error\` policies route failed records to \`error_output\` in one fixed
+# envelope schema, with payload truncation and a consecutive-error circuit
+# breaker. See docs/docs/build/dead-letter-queues.md.
+streams:
+  - id: dlq-structured
+    input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow-dlq
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      processors:
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE amount > 5"
+          on_error: dlq
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100`,
+    standalone: false,
+    components: [
+      {name: 'kafka', kind: 'output', route: '/docs/components/outputs/kafka'},
+      {name: 'json', kind: 'codec', route: '/docs/components/codecs/json'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'stdout', kind: 'output', route: '/docs/components/outputs/stdout'},
+    ],
+  },
+  {
+    id: 'telemetry',
+    file: 'examples/case_telemetry_windows.yaml',
+    yaml: `# Case: IoT sensor telemetry with tumbling-window batching.
+#
+# Synthetic sensor readings (swap \`generate\` for \`mqtt\`/\`kafka\` in production) are
+# accumulated into 10-second tumbling windows. Each window is emitted as one
+# batch, aggregated with SQL (count/min/max/avg per sensor), and the summary
+# rows are printed to stdout.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/case_telemetry_windows.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: telemetry-window-agg
+    input:
+      type: generate
+      context: '{ "sensor": "temp_1", "value": 21.5, "ts": 1757000000000 }'
+      interval: 100ms
+      batch_size: 1
+
+    # Accumulate messages and release them together every 10 seconds.
+    buffer:
+      type: tumbling_window
+      interval: 10s
+
+    # Legacy streams must declare that this window is intentionally
+    # non-recoverable. Use a Job with checkpoints for durable window state.
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+
+      # NOTE: a window buffer keeps this processor chain single-threaded;
+      # pipeline.thread_num is intentionally not set here.
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT
+              sensor,
+              count(*) AS samples,
+              min(value) AS min_value,
+              max(value) AS max_value,
+              avg(value) AS avg_value
+            FROM flow
+            GROUP BY sensor
+        - type: arrow_to_json
+
+    output:
+      type: stdout`,
+    standalone: true,
+    components: [
+      {name: 'generate', kind: 'input', route: '/docs/components/inputs/generate'},
+      {name: 'tumbling_window', kind: 'buffer', route: '/docs/components/buffers/tumbling_window'},
+      {name: 'json_to_arrow', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'arrow_to_json', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'stdout', kind: 'output', route: '/docs/components/outputs/stdout'},
+    ],
+  },
+  {
+    id: 'cdc',
+    file: 'examples/case_cdc_warehouse.yaml',
+    yaml: `# CDC to warehouse: Debezium changes into an upserting table.
+# Requires: Kafka with a Debezium connector publishing to \`shop.users\`,
+# and a PostgreSQL warehouse whose users_current table has PK (id).
+logging:
+  level: info
+streams:
+  - id: cdc-warehouse
+    input:
+      type: kafka
+      brokers: ["localhost:9092"]
+      topics: ["shop.users"]
+      consumer_group: arkflow-cdc
+      start_from_latest: false
+      codec:
+        type: debezium_json
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: sql
+          query: |
+            SELECT op, ts_ms, id, name, email
+            FROM flow
+            WHERE op IN ('c', 'u')
+    output:
+      type: sql
+      output_type:
+        type: postgres
+        uri: "postgres://warehouse:\${env:WAREHOUSE_PASSWORD:-}@localhost:5432/analytics"
+      table_name: users_current
+      upsert: true
+      upsert_keys: ["id"]
+    error_output:
+      type: stdout`,
+    standalone: false,
+    components: [
+      {name: 'kafka', kind: 'output', route: '/docs/components/outputs/kafka'},
+      {name: 'debezium_json', kind: 'codec', route: '/docs/components/codecs/debezium'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'stdout', kind: 'output', route: '/docs/components/outputs/stdout'},
+    ],
+  },
+  {
+    id: 'orders',
+    file: 'examples/case_order_stream_sql.yaml',
+    yaml: `# Case: order stream ingestion into MySQL.
+#
+# Shop order events arrive as JSON on a Kafka topic. ArkFlow decodes each
+# message into a columnar Arrow batch, filters out test records, and appends
+# the orders into a MySQL table. Malformed messages never block the stream:
+# they are routed to the error output instead.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/case_order_stream_sql.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: orders-to-mysql
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - shop.orders
+      consumer_group: arkflow-orders
+      client_id: arkflow-orders
+      start_from_latest: true
+
+    pipeline:
+      thread_num: 4
+      processors:
+        # Decode the JSON payload into a columnar Arrow batch.
+        - type: json_to_arrow
+        # Keep paying orders only.
+        - type: sql
+          query: "SELECT * FROM flow WHERE status = 'PAID'"
+
+    output:
+      type: sql
+      output_type:
+        type: "mysql"
+        uri: "mysql://root:1234@localhost:3306/arkflow"
+      table_name: "orders"
+
+    error_output:
+      type: stdout`,
+    standalone: false,
+    components: [
+      {name: 'kafka', kind: 'output', route: '/docs/components/outputs/kafka'},
+      {name: 'json_to_arrow', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'stdout', kind: 'output', route: '/docs/components/outputs/stdout'},
+    ],
+  },
+  {
+    id: 'webhook',
+    file: 'examples/case_webhook_durable.yaml',
+    yaml: `# Case: durable webhook collection forwarded to Kafka.
+#
+# Third-party webhooks POST JSON to ArkFlow's HTTP input. Every accepted
+# message is persisted to a write-ahead log BEFORE processing, and the source
+# only acknowledges after Kafka confirms the produce — so a crash between
+# receive and produce loses nothing: unacknowledged webhooks are replayed
+# from the WAL on restart. Messages that fail processing go to the error
+# output instead of blocking the stream.
+#
+# Semantics: at-least-once (the HTTP caller may retry, and WAL replay can
+# redeliver; deduplicate downstream by webhook id if needed).
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/case_webhook_durable.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: webhooks-to-kafka
+    input:
+      type: http
+      address: "0.0.0.0:8080"
+      path: "/webhooks"
+
+    # Durable ingest: persist every webhook to ./data/wal before processing.
+    durability:
+      enabled: true
+      path: "./data/wal"
+      sync: "group_commit"   # per_entry | group_commit | periodic
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT * FROM flow"
+        - type: arrow_to_json
+
+    output:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topic:
+        type: value
+        value: webhooks.raw
+      client_id: arkflow-webhooks
+
+    error_output:
+      type: stdout`,
+    standalone: false,
+    components: [
+      {name: 'http', kind: 'output', route: '/docs/components/outputs/http'},
+      {name: 'json_to_arrow', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'arrow_to_json', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'kafka', kind: 'output', route: '/docs/components/outputs/kafka'},
+      {name: 'stdout', kind: 'output', route: '/docs/components/outputs/stdout'},
+    ],
+  },
+  {
+    id: 'fleet',
+    file: 'examples/case_fleet_rollout.yaml',
+    yaml: `# Case: fleet rollout — a distributed job across Hub-managed agents.
+# Start the Hub (ARKFLOW_HUB_STORAGE + operator/node credentials), then run
+# this config on each compute node; the node registers and reconciles against
+# the Hub, then label the node via \`PUT /api/v1/nodes/{id}/labels\` for selector
+# targeting. See docs/docs/get-started/control-plane-fleet.md for the walkthrough.
+logging:
+  level: info
+health_check:
+  enabled: false
+  hub_urls: ["http://hub-a:8080"]
+  node_id: "edge-node-a"
+  node_token: "\${env:ARKFLOW_NODE_TOKEN:-}"
+streams:
+  - id: edge-events
+    input:
+      type: generate
+      context: '{"site": "edge-a", "value": 1}'
+      interval: 1s
+      batch_size: 1
+    pipeline:
+      thread_num: 1
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT site, count(*) AS events FROM flow GROUP BY site"
+    output:
+      type: kafka
+      brokers: ["localhost:9092"]
+      topic:
+        type: value
+        value: edge-events-aggregated`,
+    standalone: false,
+    components: [
+      {name: 'generate', kind: 'input', route: '/docs/components/inputs/generate'},
+      {name: 'json_to_arrow', kind: 'processor', route: '/docs/components/processors/json'},
+      {name: 'sql', kind: 'processor', route: '/docs/components/processors/sql'},
+      {name: 'kafka', kind: 'output', route: '/docs/components/outputs/kafka'},
+    ],
+  },
+];

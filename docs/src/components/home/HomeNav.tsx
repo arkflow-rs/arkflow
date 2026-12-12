@@ -20,7 +20,8 @@ import Translate, {translate} from '@docusaurus/Translate';
 import ColorModeToggle from '@theme/Navbar/ColorModeToggle';
 import clsx from 'clsx';
 
-import {LogoMark} from './icons';
+import {LogoMark, IconSearch} from './icons';
+import {openSearchFromHome, searchInputVisible} from './openSearch';
 import {ARKFLOW_VERSION} from './homeData.generated';
 import styles from './home.module.css';
 
@@ -104,11 +105,19 @@ export function HomeNav(): ReactNode {
       <Link to="/docs/">{translate({id: 'home.nav.docs', message: 'Docs', description: 'Homepage nav link: docs'})}</Link>
       <a href="#components">{translate({id: 'home.nav.components', message: 'Components', description: 'Homepage nav link: components (in-page anchor)'})}</a>
       <Link to="/docs/develop/benchmark">{translate({id: 'home.nav.benchmarks', message: 'Benchmarks', description: 'Homepage nav link: benchmarks'})}</Link>
+      <Link to="/blog">{translate({id: 'home.nav.blog', message: 'Blog', description: 'Homepage nav link: blog'})}</Link>
       <a href={GITHUB_URL} target="_blank" rel="noopener">
         {translate({id: 'home.nav.github', message: 'GitHub', description: 'Homepage nav link: GitHub'})}
       </a>
     </>
   );
+
+  const openSearch = () => {
+    // On the landing the theme navbar (with the search input) is hidden;
+    // carry the intent to /docs and focus it there.
+    if (searchInputVisible()) return;
+    openSearchFromHome();
+  };
 
   const closeAfter = (e: ReactMouseEvent) => {
     // Let the anchor default run, then collapse the menu.
@@ -126,6 +135,32 @@ export function HomeNav(): ReactNode {
           {links}
         </nav>
         <div className={styles.navActions}>
+          <button
+            type="button"
+            className={clsx(styles.searchBtn, !scrolled && styles.searchBtnGhost)}
+            onClick={openSearch}
+            aria-label={translate({
+              id: 'home.nav.searchLabel',
+              message: 'Search the docs (Command K)',
+              description: 'Aria label of the ⌘K search trigger',
+            })}>
+            <IconSearch className={styles.searchBtnIcon} />
+            <span className={styles.searchBtnText}>
+              {translate({id: 'home.nav.search', message: 'Search…', description: 'Homepage nav search trigger text'})}
+            </span>
+            <kbd className={styles.searchBtnKbd} aria-hidden="true">⌘K</kbd>
+          </button>
+          <button
+            type="button"
+            className={clsx(styles.iconBtn, styles.searchIconBtn)}
+            onClick={openSearch}
+            aria-label={translate({
+              id: 'home.nav.searchLabel',
+              message: 'Search the docs (Command K)',
+              description: 'Aria label of the ⌘K search trigger',
+            })}>
+            <IconSearch />
+          </button>
           <span className={styles.version}>
             v{ARKFLOW_VERSION}
             <span className={styles.versionLicense}> · Apache-2.0</span>
@@ -167,8 +202,20 @@ export function HomeNav(): ReactNode {
         ref={menuRef}
         className={styles.mobileMenu}
         id="home-mobile-menu"
-        hidden={!open}
         onClick={closeAfter}>
+        <button
+          type="button"
+          className={styles.mobileSearchRow}
+          onClick={() => {
+            closeMenu();
+            openSearch();
+          }}>
+          <IconSearch className={styles.searchBtnIcon} />
+          <span>
+            {translate({id: 'home.nav.search', message: 'Search…', description: 'Homepage nav search trigger text'})}
+          </span>
+          <kbd className={styles.searchBtnKbd} aria-hidden="true">⌘K</kbd>
+        </button>
         {links}
         <span className={styles.mobileMenuMeta}>v{ARKFLOW_VERSION} · Apache-2.0</span>
       </div>

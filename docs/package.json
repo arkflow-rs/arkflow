@@ -40,7 +40,9 @@
     "@docusaurus/module-type-aliases": "3.9.2",
     "@docusaurus/tsconfig": "3.9.2",
     "@docusaurus/types": "3.9.2",
-    "typescript": "~5.9.3"
+    "ajv": "^8.20.0",
+    "typescript": "~5.9.3",
+    "yaml": "^2.9.1"
   },
   "browserslist": {
     "production": [

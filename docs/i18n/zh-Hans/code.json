@@ -393,8 +393,8 @@
     "description": "Label of the component filter input"
   },
   "home.components.filter.placeholder": {
-    "message": "过滤组件…",
-    "description": "Placeholder of the component filter input"
+    "message": "筛选组件或搜索 卡夫卡、向量…",
+    "description": "Placeholder of the component filter input (mentions alias search)"
   },
   "home.components.filter.clear": {
     "message": "清除过滤",
@@ -403,14 +403,6 @@
   "home.copy.failed": {
     "message": "复制失败——请手动选择文本并复制。",
     "description": "Receipt shown when copying to the clipboard fails"
-  },
-  "home.hero.copyLabel": {
-    "message": "复制 Docker 安装命令",
-    "description": "Aria label of the hero install-command copy button"
-  },
-  "home.receipt.hero": {
-    "message": "已复制：{command}",
-    "description": "Receipt after copying the install command"
   },
   "home.hero.factsLabel": {
     "message": "ArkFlow 一览",
@@ -451,10 +443,6 @@
   "home.code.copy.python": {
     "message": "复制 Python 示例",
     "description": "Aria label: copy Python example"
-  },
-  "home.receipt.cli": {
-    "message": "已复制 {count} 条 CLI 命令",
-    "description": "Receipt after copying the CLI commands"
   },
   "home.code.copy.cli": {
     "message": "复制 CLI 命令",
@@ -833,7 +821,7 @@
     "description": "Code section heading"
   },
   "home.code.sub": {
-    "message": "下面的 YAML、Python 与 CLI 均取自仓库原文。复制、校验、运行。",
+    "message": "以下每个场景都是仓库中的真实示例文件。选一个场景，切换 YAML/Python/CLI，复制即可运行。",
     "description": "Code section lead"
   },
   "home.code.notes.title": {
@@ -977,8 +965,8 @@
     "description": "Streams heading in the console mock"
   },
   "home.window.hero.caption": {
-    "message": "示意图——Streams 视图。非实时数据。",
-    "description": "Caption of the hero console window (Streams view)"
+    "message": "示意界面——静态示例视图。可自由点击；此处没有实时数据。",
+    "description": "Caption of the hero console window (sample views)"
   },
   "home.window.hub.tag": {
     "message": "Hub Console · xyflow Job DAG",
@@ -997,7 +985,7 @@
     "description": "Fleet strip label"
   },
   "home.window.hub.caption": {
-    "message": "示意图——Job DAG 与机群视图。非实时数据。",
+    "message": "示意界面——Job DAG 与集群视图。Fleet 状态条为演示轮换，非实时数据。",
     "description": "Caption of the hub window (Job DAG and fleet view)"
   },
   "home.window.hub.node.source": {
@@ -1011,10 +999,6 @@
   "home.window.hub.node.sink": {
     "message": "sink",
     "description": "DAG node kind: sink"
-  },
-  "home.hero.cliNote": {
-    "message": "运行前需准备 config.yaml——完整步骤见{guide}。",
-    "description": "Note under the hero install command: a config file is required"
   },
   "home.hero.dockerGuide": {
     "message": "Docker 指南",
@@ -1091,5 +1075,229 @@
   "af.blog.title": {
     "message": "工程笔记与{accent}",
     "description": "Blog hero title; {accent} is the gradient word"
+  },
+  "home.capability.streamOk": {
+    "message": "Stream ✓",
+    "description": "Capability badge: usable in Stream configs"
+  },
+  "home.capability.jobOk": {
+    "message": "Job DAG ✓",
+    "description": "Capability badge: usable in Job DAG configs"
+  },
+  "home.scenario.stream": {
+    "message": "流处理",
+    "description": "Scenario tag: streaming"
+  },
+  "home.scenario.batch": {
+    "message": "批处理",
+    "description": "Scenario tag: batch"
+  },
+  "home.scenario.ai": {
+    "message": "AI",
+    "description": "Scenario tag: AI"
+  },
+  "home.scenario.cdc": {
+    "message": "CDC",
+    "description": "Scenario tag: change data capture"
+  },
+  "home.scenario.timeseries": {
+    "message": "时序",
+    "description": "Scenario tag: time series"
+  },
+  "home.preview.deprecated": {
+    "message": "仅 Job DAG（旧版）",
+    "description": "Badge for components rejected in Stream configs"
+  },
+  "home.preview.close": {
+    "message": "关闭预览",
+    "description": "Aria label of the preview close button"
+  },
+  "home.preview.migration": {
+    "message": "流编译器拒绝在 Stream 配置中使用该 buffer。滑动窗口可通过 {jobs} 使用；详见 {streams}。",
+    "description": "Deprecation notice body for sliding_window"
+  },
+  "home.preview.migrationJobs": {
+    "message": "Job DAG window 算子",
+    "description": "Link text: Job DAG window operator docs"
+  },
+  "home.preview.migrationStreams": {
+    "message": "迁移说明",
+    "description": "Link text: the streams page carrying the migration note"
+  },
+  "home.preview.codeLabel": {
+    "message": "最小 YAML · stream 条目",
+    "description": "Label above the minimal YAML fragment"
+  },
+  "home.preview.copyLabel": {
+    "message": "复制 {name} 的最小 YAML",
+    "description": "Aria label of the preview copy button"
+  },
+  "home.preview.hint": {
+    "message": "只读片段——粘贴到配置里的 stream 条目下即可。",
+    "description": "Hint that the fragment is a read-only slice"
+  },
+  "home.preview.reference": {
+    "message": "查看完整参考",
+    "description": "Link to the component's full reference page"
+  },
+  "home.components.filter.groups": {
+    "message": "按类型与场景筛选",
+    "description": "Aria label of the kind/scenario filter chip rows"
+  },
+  "home.kind.all": {
+    "message": "全部",
+    "description": "Kind filter: all"
+  },
+  "home.scenario.any": {
+    "message": "全部场景",
+    "description": "Scenario filter: any scenario"
+  },
+  "home.components.depLink": {
+    "message": "sliding_window 迁移说明",
+    "description": "Aria label of the deprecated chip direct migration link"
+  },
+  "home.components.depLinkTitle": {
+    "message": "迁移说明",
+    "description": "Tooltip of the deprecated chip migration link"
+  },
+  "home.window.hero.streamAria": {
+    "message": "查看流 {name} 的配置",
+    "description": "Aria label of a stream row in the console mock"
+  },
+  "home.window.hero.sampleNote": {
+    "message": "示例流——点击行可查看其真实配置。",
+    "description": "Streams view note: rows open the real example configs"
+  },
+  "home.window.hero.stat.components": {
+    "message": "组件",
+    "description": "Overview stat: components"
+  },
+  "home.window.hero.stat.streams": {
+    "message": "示例流",
+    "description": "Overview stat: sample streams"
+  },
+  "home.window.hero.stat.version": {
+    "message": "引擎版本",
+    "description": "Overview stat: engine version"
+  },
+  "home.window.hero.stat.fleet": {
+    "message": "集群节点（示例）",
+    "description": "Overview stat: fleet nodes (sample)"
+  },
+  "home.window.hero.jobsBody": {
+    "message": "一个示例 Job DAG：kafka 源 → 滚动窗口 → iceberg 汇，每 30s 做一次 checkpoint。",
+    "description": "Jobs view body (sample job summary)"
+  },
+  "home.window.hero.back": {
+    "message": "Streams",
+    "description": "Back link of the stream detail view"
+  },
+  "home.window.hero.copyStream": {
+    "message": "复制流 {name} 的配置",
+    "description": "Aria label of the stream-detail copy button"
+  },
+  "home.window.hub.demo": {
+    "message": "演示",
+    "description": "Fleet strip demo marker"
+  },
+  "home.install.dockerHint": {
+    "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。",
+    "description": "Install tab hint: Docker (the image expects a mounted config)"
+  },
+  "home.install.binaryLabel": {
+    "message": "二进制",
+    "description": "Install tab label: prebuilt binary"
+  },
+  "home.install.binaryHint": {
+    "message": "generate_example.yaml 会打印 10 行示例数据后退出——无需任何服务，无需配置文件。",
+    "description": "Install tab hint: binary one-liner (what the example does)"
+  },
+  "home.install.cargoHint": {
+    "message": "从已发布的 crate 构建——需要 Rust 1.97+ 工具链。",
+    "description": "Install tab hint: cargo install (toolchain requirement)"
+  },
+  "home.install.pythonHint": {
+    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。{sdk}。",
+    "description": "Install tab hint: Python SDK (experimental status)"
+  },
+  "home.install.sdkLink": {
+    "message": "SDK 文档",
+    "description": "Link text to the Python SDK docs"
+  },
+  "home.install.tabsLabel": {
+    "message": "安装方式",
+    "description": "Aria label of the install method tabs"
+  },
+  "home.install.copyLabel": {
+    "message": "复制 {method} 安装命令",
+    "description": "Aria label of the install-tab copy button"
+  },
+  "home.code.scenarios.label": {
+    "message": "示例场景",
+    "description": "Aria label of the scenario chip row"
+  },
+  "home.code.scenarios.components": {
+    "message": "本例用到的组件",
+    "description": "Label above the scenario component deep links"
+  },
+  "home.scenarioTab.dlq.label": {
+    "message": "基础",
+    "description": "Code scenario label: dead-letter-queue essentials"
+  },
+  "home.scenarioTab.dlq.blurb": {
+    "message": "结构化死信队列：codec 与 processor 把坏消息路由到固定 schema 的错误流。",
+    "description": "Code scenario blurb: dead-letter-queue essentials"
+  },
+  "home.scenarioTab.telemetry.label": {
+    "message": "遥测窗口",
+    "description": "Code scenario label: tumbling-window telemetry"
+  },
+  "home.scenarioTab.telemetry.blurb": {
+    "message": "IoT 遥测：对模拟传感器读数按 10 秒滚动窗口做 SQL 聚合。",
+    "description": "Code scenario blurb: tumbling-window telemetry"
+  },
+  "home.scenarioTab.cdc.label": {
+    "message": "CDC 入仓",
+    "description": "Code scenario label: Debezium CDC into PostgreSQL"
+  },
+  "home.scenarioTab.cdc.blurb": {
+    "message": "CDC 入仓：Debezium 变更 upsert 进带主键的 PostgreSQL 表。",
+    "description": "Code scenario blurb: Debezium CDC into PostgreSQL"
+  },
+  "home.scenarioTab.orders.label": {
+    "message": "订单入 MySQL",
+    "description": "Code scenario label: order stream into MySQL"
+  },
+  "home.scenarioTab.orders.blurb": {
+    "message": "订单流：Kafka 订单经 SQL 聚合后 upsert 进 MySQL。",
+    "description": "Code scenario blurb: order stream into MySQL"
+  },
+  "home.scenarioTab.webhook.label": {
+    "message": "Webhook 持久化",
+    "description": "Code scenario label: durable webhook ingestion"
+  },
+  "home.scenarioTab.webhook.blurb": {
+    "message": "Webhook 接入：WAL 持久化后转发到 Kafka。",
+    "description": "Code scenario blurb: durable webhook ingestion"
+  },
+  "home.scenarioTab.fleet.label": {
+    "message": "集群发布",
+    "description": "Code scenario label: Hub-managed node config"
+  },
+  "home.scenarioTab.fleet.blurb": {
+    "message": "Hub 托管边缘集群灰度发布的节点配置。",
+    "description": "Code scenario blurb: Hub-managed node config"
+  },
+  "home.nav.blog": {
+    "message": "博客",
+    "description": "Homepage nav link: blog"
+  },
+  "home.nav.searchLabel": {
+    "message": "搜索文档（Command K）",
+    "description": "Aria label of the ⌘K search trigger"
+  },
+  "home.nav.search": {
+    "message": "搜索…",
+    "description": "Homepage nav search trigger text"
   }
 }

@@ -13,33 +13,107 @@
  */
 
 import type {ReactNode} from 'react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import Link from '@docusaurus/Link';
 import Translate, {translate} from '@docusaurus/Translate';
 import clsx from 'clsx';
 
+import {ComponentPreview} from './ComponentPreview';
 import {IconSearch} from './icons';
-import {HOME_COMPONENT_GROUPS, HOME_COMPONENT_TOTAL} from './homeData.generated';
+import {HOME_COMPONENT_GROUPS, HOME_COMPONENT_TOTAL, type HomeComponent} from './homeData.generated';
 import {KIND_LABELS} from './content';
 import styles from './home.module.css';
 
+type Selection = {kind: string; component: HomeComponent} | null;
+
+const SCENARIO_FILTERS: Array<{id: string; label: ReactNode}> = [
+  {
+    id: 'stream',
+    label: translate({
+      id: 'home.scenario.stream',
+      message: 'Streaming',
+      description: 'Scenario tag: streaming',
+    }),
+  },
+  {
+    id: 'batch',
+    label: translate({
+      id: 'home.scenario.batch',
+      message: 'Batch',
+      description: 'Scenario tag: batch',
+    }),
+  },
+  {
+    id: 'ai',
+    label: translate({
+      id: 'home.scenario.ai',
+      message: 'AI',
+      description: 'Scenario tag: AI',
+    }),
+  },
+  {
+    id: 'cdc',
+    label: translate({
+      id: 'home.scenario.cdc',
+      message: 'CDC',
+      description: 'Scenario tag: change data capture',
+    }),
+  },
+  {
+    id: 'timeseries',
+    label: translate({
+      id: 'home.scenario.timeseries',
+      message: 'Time series',
+      description: 'Scenario tag: time series',
+    }),
+  },
+];
+
 /**
  * The 53-component catalog. Chip data is generated from the component
- * inventory and the docs pages that own each component (see
- * docs/scripts/generate-homepage-data.mjs), so the grid can never drift
- * from the registry. Filtering is a case-insensitive substring match on
- * the component id; empty groups hide and the counter tracks matches.
+ * inventory (see docs/scripts/generate-homepage-data.mjs), so the grid can
+ * never drift from the registry: feature flags, capability and scenario
+ * tags, Chinese/English search aliases, and the minimal YAML fragment shown
+ * in the preview all come from the same single source. Filtering matches
+ * the component id and its aliases; chips open an in-page read-only
+ * preview overlay (no navigation away), and the deprecated chip carries a
+ * tooltip plus a direct link to the migration note.
  */
 export function ComponentCatalog(): ReactNode {
   const [query, setQuery] = useState('');
+  const [kindFilter, setKindFilter] = useState('all');
+  const [scenarioFilter, setScenarioFilter] = useState('all');
+  const [selected, setSelected] = useState<Selection>(null);
   const q = query.trim().toLowerCase();
   let shown = 0;
 
   const groups = HOME_COMPONENT_GROUPS.map((group) => {
-    const chips = group.chips.filter((chip) => !q || chip.name.includes(q));
+    const chips = group.chips.filter((chip) => {
+      if (kindFilter !== 'all' && group.kind !== kindFilter) return false;
+      if (scenarioFilter !== 'all' && !chip.scenarios.includes(scenarioFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        chip.name.includes(q) || chip.aliases.some((alias) => alias.toLowerCase().includes(q))
+      );
+    });
     shown += chips.length;
     return {group, chips};
   });
+
+  useEffect(() => {
+    if (!selected) return;
+    // Lock page scroll behind the preview; restore on close.
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [selected]);
+
+  const open = (kind: string, component: HomeComponent) =>
+    setSelected({kind, component});
 
   return (
     <>
@@ -58,8 +132,9 @@ export function ComponentCatalog(): ReactNode {
             type="search"
             placeholder={translate({
               id: 'home.components.filter.placeholder',
-              message: 'Filter components…',
-              description: 'Placeholder of the component filter input',
+              message: 'Filter components or search 卡夫卡, 向量…',
+              description:
+                'Placeholder of the component filter input (mentions alias search)',
             })}
             autoComplete="off"
             spellCheck={false}
@@ -86,6 +161,48 @@ export function ComponentCatalog(): ReactNode {
           {shown} / {HOME_COMPONENT_TOTAL}
         </span>
       </div>
+      <div className={styles.filterChips} role="group" aria-label={translate({
+        id: 'home.components.filter.groups',
+        message: 'Filter by kind and scenario',
+        description: 'Aria label of the kind/scenario filter chip rows',
+      })}>
+        <div className={styles.chipRow}>
+          <FilterChip
+            label={<Translate id="home.kind.all" description="Kind filter: all">{'All'}</Translate>}
+            active={kindFilter === 'all'}
+            onClick={() => setKindFilter('all')}
+          />
+          {HOME_COMPONENT_GROUPS.map((group) => (
+            <FilterChip
+              key={group.kind}
+              label={KIND_LABELS[group.kind]}
+              active={kindFilter === group.kind}
+              onClick={() => setKindFilter(group.kind)}
+            />
+          ))}
+        </div>
+        <div className={styles.chipRow}>
+          <FilterChip
+            label={
+              <Translate
+                id="home.scenario.any"
+                description="Scenario filter: any scenario">
+                {'Any scenario'}
+              </Translate>
+            }
+            active={scenarioFilter === 'all'}
+            onClick={() => setScenarioFilter('all')}
+          />
+          {SCENARIO_FILTERS.map((scenario) => (
+            <FilterChip
+              key={scenario.id}
+              label={scenario.label}
+              active={scenarioFilter === scenario.id}
+              onClick={() => setScenarioFilter(scenario.id)}
+            />
+          ))}
+        </div>
+      </div>
       <div className={styles.compGroups}>
         {groups.map(({group, chips}) => (
           <section
@@ -98,16 +215,48 @@ export function ComponentCatalog(): ReactNode {
               <span className={styles.groupCount}>{chips.length}</span>
             </div>
             <div className={styles.chips}>
-              {chips.map((chip) => (
-                <Link
-                  key={`${group.kind}:${chip.name}`}
-                  className={clsx(styles.chip, chip.streamRejected && styles.chipDep)}
-                  to={chip.route}
-                  title={chip.description}>
-                  {chip.name}
-                  {chip.streamRejected && <span className={styles.depDot} aria-hidden="true" />}
-                </Link>
-              ))}
+              {chips.map((chip) =>
+                chip.streamRejected ? (
+                  // Deprecated chip: greyed body (opens the preview) plus a
+                  // direct anchor to the migration note — two siblings, so
+                  // no interactive element nests inside another.
+                  <span key={`${group.kind}:${chip.name}`} className={styles.chipDepWrap}>
+                    <button
+                      type="button"
+                      className={clsx(styles.chip, styles.chipDep)}
+                      title={chip.description}
+                      onClick={() => open(group.kind, chip)}>
+                      {chip.name}
+                      <span className={styles.depDot} aria-hidden="true" />
+                    </button>
+                    <Link
+                      className={styles.depLink}
+                      to="/docs/build/streams"
+                      title={translate({
+                        id: 'home.components.depLinkTitle',
+                        message: 'Migration note',
+                        description: 'Tooltip of the deprecated chip migration link',
+                      })}
+                      aria-label={translate({
+                        id: 'home.components.depLink',
+                        message: 'sliding_window migration note',
+                        description:
+                          'Aria label of the deprecated chip direct migration link',
+                      })}>
+                      ↗
+                    </Link>
+                  </span>
+                ) : (
+                  <button
+                    key={`${group.kind}:${chip.name}`}
+                    type="button"
+                    className={styles.chip}
+                    title={chip.description}
+                    onClick={() => open(group.kind, chip)}>
+                    {chip.name}
+                  </button>
+                ),
+              )}
             </div>
             {group.kind === 'buffer' && !q && (
               <p className={styles.groupNote}>
@@ -147,6 +296,33 @@ export function ComponentCatalog(): ReactNode {
           }
         </Translate>
       </p>
+      {selected && (
+        <ComponentPreview
+          component={selected.component}
+          kind={selected.kind}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </>
+  );
+}
+
+function FilterChip({
+  label,
+  active,
+  onClick,
+}: {
+  label: ReactNode;
+  active: boolean;
+  onClick: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      className={clsx(styles.filterChip, active && styles.filterChipActive)}
+      aria-pressed={active}
+      onClick={onClick}>
+      {label}
+    </button>
   );
 }
