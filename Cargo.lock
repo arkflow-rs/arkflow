@@ -368,6 +368,7 @@ dependencies = [
  "datafusion",
  "flume 0.11.1",
  "futures",
+ "getrandom 0.3.4",
  "hkdf",
  "hmac 0.13.0",
  "humantime",
@@ -547,6 +548,18 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "x509-parser",
+]
+
+[[package]]
+name = "arkflow-wasm"
+version = "0.6.0"
+dependencies = [
+ "arkflow-core",
+ "async-trait",
+ "console_error_panic_hook",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -731,9 +744,7 @@ dependencies = [
 
 [[package]]
 name = "arrow-ipc"
-version = "58.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f92a5b194d0d0d263e4f72f7ce3aed3749578a943efd954d7a1e2400987347b"
+version = "58.4.3"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -742,7 +753,6 @@ dependencies = [
  "arrow-select",
  "flatbuffers",
  "lz4_flex 0.13.2",
- "zstd",
 ]
 
 [[package]]
@@ -2315,6 +2325,16 @@ dependencies = [
  "encode_unicode",
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -11014,7 +11034,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

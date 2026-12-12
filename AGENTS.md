@@ -12,6 +12,7 @@ ArkFlow is a high-performance Rust stream processing engine (Tokio + Apache Arro
 - `crates/arkflow-plugin/` — all plugin implementations (`input/`, `output/`, `processor/`, `buffer/`, `codec/`, `wal/`).
 - `crates/arkflow/` — the main binary; component `init()` order lives in `main.rs`.
 - `crates/arkflow-server/` — control plane (Hub–Agent distributed job runtime: `hub.rs`, `agent.rs`).
+- `crates/arkflow-wasm/` — browser WASM sandbox (L1: parse + validate + DAG export over a JSON contract, zero-drift calls into `arkflow-core`; `patches/arrow-ipc-fork` + per-target dep tables keep wasm32 C-free). Build: `crates/arkflow-wasm/scripts/build-wasm.sh`; its CI gate is `.github/workflows/wasm.yml` (also the mainline wasm-drift alarm). See `docs/research/arkflow-wasm-spike.md`.
 - `console/` — Vite web console for the control plane.
 - `docs/` — Docusaurus docs site (pnpm).
 - `openspec/` — spec-driven change workflow; `specs/` holds authoritative behavior specs, `PLANNING.md` the strategy context.
