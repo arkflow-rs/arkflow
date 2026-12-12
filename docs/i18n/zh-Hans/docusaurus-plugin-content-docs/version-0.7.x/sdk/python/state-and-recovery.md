@@ -53,6 +53,6 @@ manifest 协调)见 [WAL 持久化](/zh-Hans/docs/build/wal)——嵌入式 pipe
 ## 相关页面
 
 - [WAL 持久化与性能](/zh-Hans/docs/build/wal)
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)
 - [执行生命周期](/zh-Hans/docs/sdk/python/execution-lifecycle)
 - [升级到 server](/zh-Hans/docs/sdk/python/graduation-to-server)

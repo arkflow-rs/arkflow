@@ -55,7 +55,7 @@ flowchart LR
 | --- | --- |
 | Ingest and transform events | [Quickstart](/docs/get-started/quickstart) and [Streams](/docs/build/streams) |
 | Stateful windows, joins, and event time | [Streaming jobs](/docs/build/jobs) and [Distributed Jobs](/docs/build/distributed-jobs) |
-| Durable delivery and recovery | [Delivery and durability](/docs/concepts/delivery-and-durability) |
+| Durable delivery and recovery | [Delivery and durability](/docs/build/delivery-semantics) |
 | CDC and warehouse loading | [Debezium recipe](/docs/build/recipes/cdc-debezium) |
 | Vector search and RAG | [Vector RAG pipeline](/docs/build/recipes/vector-rag-pipeline) |
 | Many nodes as a fleet | [Control plane](/docs/operate/control-plane/overview) |

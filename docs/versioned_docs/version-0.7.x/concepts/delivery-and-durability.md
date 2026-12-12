@@ -107,5 +107,5 @@ end to end.
 - [Input delivery semantics](/docs/build/delivery-semantics)
 - [WAL durability and performance](/docs/build/wal)
 - [Exactly-once delivery](/docs/build/exactly-once)
-- [WAL and checkpoint concepts in distributed jobs](/docs/concepts/distributed-execution)
+- [WAL and checkpoint concepts in distributed jobs](/docs/build/distributed-jobs)
 - [Recovery runbook](/docs/operate/recovery)

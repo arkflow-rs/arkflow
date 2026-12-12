@@ -8,7 +8,8 @@ This guide runs a tiny pipeline that generates synthetic JSON readings, filters
 them with SQL, and prints the result to the console.
 
 <Steps>
-  <Step title="Create a config">
+
+<Step title="Create a config">
 
 Save this as `config.yaml`:
 
@@ -41,8 +42,9 @@ What this does:
 - `sql` keeps only rows where `value >= 10`.
 - `stdout` writes each batch to the console; `error_output` captures failures.
 
-  </Step>
-  <Step title="Validate">
+</Step>
+
+<Step title="Validate">
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -51,8 +53,9 @@ What this does:
 Validation compiles the stream through the real engine kernel — a typo in a
 component type or field fails here, before any data flows.
 
-  </Step>
-  <Step title="Run">
+</Step>
+
+<Step title="Run">
 
 ```bash
 ./target/release/arkflow --config config.yaml
@@ -61,33 +64,44 @@ component type or field fails here, before any data flows.
 Filtered batches stream to the console. Stop with `Ctrl+C`; the pipeline holds
 no state, so a restart simply begins a new run.
 
-  </Step>
+</Step>
+
 </Steps>
 
 ## Key parameters
 
 <ParamField name="generate.context" type="string" required>
-  Payload text for each message — any string; JSON here so the SQL stage can
-  parse it with `json_to_arrow`.
+
+Payload text for each message — any string; JSON here so the SQL stage can
+parse it with `json_to_arrow`.
+
 </ParamField>
 
 <ParamField name="generate.interval" type="duration" required>
-  Interval between reads, e.g. `1ms`, `1s`, `1m`. The first read is immediate.
+
+Interval between reads, e.g. `1ms`, `1s`, `1m`. The first read is immediate.
+
 </ParamField>
 
 <ParamField name="generate.batch_size" type="integer" default="1">
-  Number of messages returned per read; must be in `1..=1000000`.
+
+Number of messages returned per read; must be in `1..=1000000`.
+
 </ParamField>
 
 <ParamField name="pipeline.thread_num" type="integer" default="1">
-  Processor worker threads. With more than one, the output worker still writes
-  batches in input order — see
-  [backpressure and ordered delivery](../build/backpressure.md).
+
+Processor worker threads. With more than one, the output worker still writes
+batches in input order — see
+[backpressure and ordered delivery](../build/backpressure.md).
+
 </ParamField>
 
 <ParamField name="sql.query" type="string" required>
-  SQL statement executed against the incoming batch. The batch is registered as
-  the table `flow` unless `table_name` overrides it.
+
+SQL statement executed against the incoming batch. The batch is registered as
+the table `flow` unless `table_name` overrides it.
+
 </ParamField>
 
 ## Where to go next

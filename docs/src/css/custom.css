@@ -2676,11 +2676,22 @@ button[class*='collapseSidebarButton'] svg {
 }
 
 @media (min-width: 1200px) {
+  /* Workbench pages give the split the full content width; the prose
+   * measure lives on the left column instead of the article. */
+  [data-layout='workbench'] article {
+    max-width: none;
+    margin-inline: 0;
+  }
+
   .af-workbench {
     display: grid;
-    grid-template-columns: 55fr 45fr;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
     column-gap: 32px;
     align-items: start;
+  }
+
+  .af-workbench__main {
+    max-width: var(--doc-prose);
   }
 
   .af-workbench__panel {

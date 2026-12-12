@@ -74,4 +74,4 @@ verifying delivery.
 - [Product overview](/docs/about/product-overview)
 - [From Kafka Connect](/docs/migration/from-kafka-connect)
 - [From Flink SQL](/docs/migration/from-flink-sql)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)

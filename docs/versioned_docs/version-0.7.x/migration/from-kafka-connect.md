@@ -113,4 +113,4 @@ State this explicitly in your migration plan:
 - [Comparison](/docs/about/comparison)
 - [CDC recipe](/docs/build/recipes/cdc-debezium)
 - [Replay and backfill](/docs/operate/replay-and-backfill)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)

@@ -56,6 +56,6 @@ implementations.
 ## Related pages
 
 - [WAL durability and performance](/docs/build/wal)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)
 - [Execution lifecycle](/docs/sdk/python/execution-lifecycle)
 - [Graduation to server](/docs/sdk/python/graduation-to-server)

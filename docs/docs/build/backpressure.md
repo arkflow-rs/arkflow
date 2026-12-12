@@ -37,10 +37,10 @@ This design has three consequences:
 
 | Buffer | Behavior | Backpressure interaction |
 | --- | --- | --- |
-| [`memory`](../components/buffers/memory.md) | Pass-through in compiled streams; the bounded channel does the work. | None beyond the channel. |
-| [`tumbling_window`](../components/buffers/tumbling_window.md) | Holds batches until a fixed processing-time window closes, then emits one aggregated batch. | A large window holds output back for its whole duration; size it against input rate. |
-| [`session_window`](../components/buffers/session_window.md) | Holds batches per key until a processing-time inactivity gap closes the session. | A never-quiet key can hold data indefinitely; the inactivity gap is the release bound. |
-| [`sliding_window`](../components/buffers/sliding_window.md) | Legacy row-count window; rejected by the unified stream compiler with a migration hint. | Migrate to a Job window operator. |
+| [`memory`](../components/1-buffers/memory.md) | Pass-through in compiled streams; the bounded channel does the work. | None beyond the channel. |
+| [`tumbling_window`](../components/1-buffers/tumbling_window.md) | Holds batches until a fixed processing-time window closes, then emits one aggregated batch. | A large window holds output back for its whole duration; size it against input rate. |
+| [`session_window`](../components/1-buffers/session_window.md) | Holds batches per key until a processing-time inactivity gap closes the session. | A never-quiet key can hold data indefinitely; the inactivity gap is the release bound. |
+| [`sliding_window`](../components/1-buffers/sliding_window.md) | Legacy row-count window; rejected by the unified stream compiler with a migration hint. | Migrate to a Job window operator. |
 
 Window buffers change the latency profile: input keeps flowing until the
 window's own state or the 1024-batch channel fills. If a window emits a large
@@ -97,8 +97,8 @@ at-least-once contract hold — see
 
 ## Related pages
 
-- [Buffers](/docs/components/buffers/memory)
-- [Tumbling window](/docs/components/buffers/tumbling_window)
-- [Session window](/docs/components/buffers/session_window)
+- [Memory buffer](../components/1-buffers/memory.md)
+- [Tumbling window](../components/1-buffers/tumbling_window.md)
+- [Session window](../components/1-buffers/session_window.md)
 - [Distributed Jobs](./distributed-jobs.md) — remote edges use the same
   bounded semantics.

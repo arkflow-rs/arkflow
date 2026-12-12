@@ -12,7 +12,7 @@
  *    limitations under the License.
  */
 
-import {Children, useCallback, useEffect, useRef, useState} from 'react';
+import {Children, isValidElement, useCallback, useEffect, useRef, useState} from 'react';
 import type {ReactElement, ReactNode} from 'react';
 import {translate} from '@docusaurus/Translate';
 import {useColorMode} from '@docusaurus/theme-common';
@@ -34,29 +34,49 @@ interface CodeFile {
   code: string;
 }
 
+// MDX hands fenced blocks to JSX children as <pre><code class="language-x">
+// (the theme's Pre passthrough wraps the CodeBlock element); dig through
+// the wrapper so both shapes resolve to the code element.
+function resolveCodeElement(
+  node: ReactNode,
+): ReactElement<{className?: string; metastring?: string; children?: ReactNode}> | null {
+  if (!isValidElement(node)) {
+    return null;
+  }
+  const element = node as ReactElement<{
+    className?: string;
+    metastring?: string;
+    children?: ReactNode;
+  }>;
+  const source = element.props?.children;
+  if (typeof source === 'string') {
+    return element;
+  }
+  if (isValidElement(source)) {
+    return resolveCodeElement(source);
+  }
+  return null;
+}
+
 function extractFiles(children: ReactNode): CodeFile[] {
   const files: CodeFile[] = [];
   Children.forEach(children, (child, i) => {
     if (typeof child === 'string' && !child.trim()) {
       return;
     }
-    const element = child as ReactElement<{
-      className?: string;
-      metastring?: string;
-      children?: ReactNode;
-    }>;
-    const className = element?.props?.className ?? '';
-    const language = /language-([\w-]+)/.exec(className)?.[1] ?? 'text';
-    const source = element?.props?.children;
-    if (typeof source !== 'string') {
+    const element = resolveCodeElement(child);
+    if (!element) {
       throw new Error(
         `<CodeGroup> children must be fenced code blocks (got a non-code child at position ${i + 1})`,
       );
     }
+    const className = element.props?.className ?? '';
+    const language = /language-([\w-]+)/.exec(className)?.[1] ?? 'text';
+    const source = element.props?.children;
     const title =
-      /(?:^|\s)title=([\w.\-/]+)/.exec(element?.props?.metastring ?? '')?.[1] ??
+      /(?:^|\s)title=([\w.\-/]+)/.exec(element.props?.metastring ?? '')?.[1] ??
       `file-${i + 1}.${language}`;
-    files.push({name: title, language, code: source.replace(/\n$/, '')});
+    files.push({name: title, language, code: (source as string).replace(/\n$/, '')});
   });
   if (files.length === 0) {
     throw new Error('<CodeGroup> needs at least one fenced code block child');

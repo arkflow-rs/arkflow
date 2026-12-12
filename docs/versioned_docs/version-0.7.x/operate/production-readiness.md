@@ -69,7 +69,7 @@ the evidence to record. A checked box without evidence is not readiness.
   [Distributed Jobs](/docs/build/distributed-jobs#paused-jobs-desired-state-convergence-and-replay).
 - [ ] **WAL decision per stream recorded.** Replayable source (no WAL) or
   non-replayable source with local/object-store WAL. See
-  [Delivery and durability](/docs/concepts/delivery-and-durability).
+  [Delivery and durability](/docs/build/delivery-semantics).
 
 ## Capacity
 

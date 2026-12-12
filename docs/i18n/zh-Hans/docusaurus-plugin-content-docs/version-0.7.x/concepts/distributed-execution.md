@@ -84,6 +84,6 @@ Hub 才会封装 manifest。参见
 
 - [分布式 Job](/zh-Hans/docs/build/distributed-jobs)
 - [事件时间与水位线](/zh-Hans/docs/concepts/event-time-and-watermarks)
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)
 - [控制面概览](/zh-Hans/docs/operate/control-plane/overview)
 - [生产就绪](/zh-Hans/docs/operate/production-readiness)
