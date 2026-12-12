@@ -15,9 +15,9 @@ const VIEWPORTS = [
 const SHOTS = [
   // [file, route, setup]
   ['reading-select-1440', '/docs/sql/select', null],
-  ['space-components-1440', '/docs/components/input/kafka', null],
+  ['space-components-1440', '/docs/components/inputs/kafka', null],
   ['quickstart-1440', '/docs/get-started/quickstart', null],
-  ['hovercard-1440', '/docs/components/input/kafka', 'hovercard'],
+  ['hovercard-1440', '/docs/components/inputs/kafka', 'hovercard'],
   ['concepts-watermark-1440', '/docs/concepts/event-time-and-watermarks', null],
 ];
 
@@ -36,7 +36,10 @@ async function openHoverCard(page) {
 }
 
 const run = async () => {
-  const browser = await chromium.launch();
+  // Optional local override for the browser binary (see docs/DOCUMENTATION.md
+// screenshots section); CI uses the default resolution.
+const executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined;
+const browser = await chromium.launch({executablePath});
   for (const theme of ['light', 'dark']) {
     for (const vp of VIEWPORTS) {
       const context = await browser.newContext({
@@ -57,7 +60,7 @@ const run = async () => {
           ? SHOTS
           : [
               ['reading-select', '/docs/sql/select', null],
-              ['space-kafka-workbench', '/docs/components/input/kafka', null],
+              ['space-kafka-workbench', '/docs/components/inputs/kafka', null],
             ];
       for (const [name, route, setup] of routes) {
         await page.goto(`${base}${route}`, {waitUntil: 'networkidle'});
