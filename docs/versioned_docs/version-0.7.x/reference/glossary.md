@@ -48,5 +48,5 @@ description: Glossary of ArkFlow terms.
 
 - [Product overview](/docs/about/product-overview)
 - [Concepts](/docs/concepts/event-time-and-watermarks)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)
 - [Known limitations](/docs/reference/known-limitations)

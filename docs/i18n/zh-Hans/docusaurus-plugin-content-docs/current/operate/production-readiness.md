@@ -64,7 +64,7 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
   [分布式 Job](/zh-Hans/docs/build/distributed-jobs)。
 - [ ] **每条流的 WAL 决定已记录。** 可重放 source(无 WAL)或不可重放 source
   配本地/对象存储 WAL。参见
-  [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)。
+  [投递与持久化](/zh-Hans/docs/build/delivery-semantics)。
 
 ## 容量
 

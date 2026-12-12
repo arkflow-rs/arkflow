@@ -70,7 +70,7 @@ control-plane 模式。
 
 背压。input worker 阻塞在满的有界通道(1024 批次)上,因为 processor 或 sink
 跟不上。检查 `thread_num`、sink 延迟与窗口 flush 大小。参见
-[背压与缓冲](/zh-Hans/docs/concepts/backpressure-and-buffering)。
+[背压与缓冲](/zh-Hans/docs/build/backpressure)。
 
 ### 开启 WAL 会降低吞吐吗?
 

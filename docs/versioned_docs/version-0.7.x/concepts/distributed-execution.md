@@ -101,6 +101,6 @@ measured scale results.
 
 - [Distributed Jobs](/docs/build/distributed-jobs)
 - [Event time and watermarks](/docs/concepts/event-time-and-watermarks)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)
 - [Control plane overview](/docs/operate/control-plane/overview)
 - [Production readiness](/docs/operate/production-readiness)

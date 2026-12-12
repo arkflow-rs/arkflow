@@ -70,4 +70,4 @@ SQL、有状态窗口、连接与控制面。VRL 经验可以直接迁移——
 - [产品概览](/zh-Hans/docs/about/product-overview)
 - [从 Kafka Connect 迁移](/zh-Hans/docs/migration/from-kafka-connect)
 - [从 Flink SQL 迁移](/zh-Hans/docs/migration/from-flink-sql)
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)

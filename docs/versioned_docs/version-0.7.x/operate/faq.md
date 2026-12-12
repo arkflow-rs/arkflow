@@ -78,7 +78,7 @@ tune `thread_num`, window sizes, and WAL settings.
 Backpressure. The input worker is blocked on a full bounded channel (1024
 batches) because processors or the sink cannot keep up. Check `thread_num`, sink
 latency, and window flush size. See
-[Backpressure and buffering](/docs/concepts/backpressure-and-buffering).
+[Backpressure and buffering](/docs/build/backpressure).
 
 ### Does enabling WAL reduce throughput?
 

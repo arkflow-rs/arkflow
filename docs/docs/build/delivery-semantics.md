@@ -1,5 +1,5 @@
 ---
-description: ArkFlow documentation page.
+description: How at-least-once, exactly-once, WAL, acknowledgements, and checkpoints fit together — and how every input behaves across crashes.
 ---
 
 # Input Delivery Semantics
@@ -7,6 +7,33 @@ description: ArkFlow documentation page.
 How ArkFlow handles messages across crashes depends on whether an input can
 **re-deliver** a message that has not yet been acknowledged. This page classifies
 every input and explains the at-least-once delivery contract.
+
+## The four durability mechanisms
+
+ArkFlow's delivery contract is **at-least-once by default**, with optional
+exactly-once effects for transactional Kafka sinks. Four mechanisms carry that
+contract, and they answer different questions:
+
+| Mechanism | Question it answers |
+| --- | --- |
+| Source acknowledgement | Has the output confirmed this input? Offsets commit only after the output write. |
+| WAL | If the process dies before acknowledgement, can the input be replayed? |
+| Checkpoint / savepoint | Where do state and source positions restart from? |
+| Exactly-once output | Can a sink commit a whole batch atomically and fence zombies? |
+
+They compose; none of them replaces another.
+
+```mermaid
+flowchart LR
+    SRC["source read"] --> PROC["process"]
+    PROC --> SINK["sink write_batch"]
+    SINK -->|confirmed| ACK["ack source<br/>(offset advances)"]
+    ACK --> STATE["state journal commit"]
+    STATE --> CKPT["checkpoint:<br/>positions + watermarks + state refs"]
+    SRC -. crash before ack .-> WAL["WAL replays input<br/>(non-replayable sources)"]
+    WAL --> PROC
+    CKPT -. restart .-> SRC
+```
 
 ## Background: the ack-after-output rule
 
@@ -117,6 +144,17 @@ This is invisible to single-writer setups (`parallel_put.workers = 1`, the
 default): there is no contention, the first PUT succeeds, and no retries
 occur. The at-least-once contract is unchanged.
 
+## Choosing a configuration
+
+| Requirement | Configuration |
+| --- | --- |
+| Tolerate duplicates; simplest operation | Replayable source; no WAL; at-least-once sink. |
+| Survive process crash with a non-replayable source | Enable stream `durability` (local WAL). |
+| Survive node loss | Object-store WAL plus a replayable source where possible. |
+| No duplicate rows for a transactional Kafka downstream | `exactly_once: true` + stable `transactional_id`. |
+| Close the commit/offset gap for Kafka→Kafka | Add the L3 input/output pairing. |
+| Stateful job that must resume where it stopped | Checkpointing with a complete task set. |
+
 ## WAL recovery failure (fail-fast)
 
 If a durability-enabled stream fails to recover its WAL at startup — either
@@ -144,3 +182,11 @@ WAL corruption will not self-heal.
 The previous behavior — log the failure and continue reading new input with
 the unacked entries effectively dropped — was a silent at-least-once
 violation and is no longer the case.
+
+## Related pages
+
+- [WAL durability and performance](./wal.md)
+- [Exactly-once delivery](./exactly-once.md)
+- [Backpressure & ordered delivery](./backpressure.md)
+- [Distributed Jobs](./distributed-jobs.md) — checkpoints across nodes
+- [Recovery runbook](/docs/operate/recovery)

@@ -95,5 +95,5 @@ source 位置、每分区水位线、算子状态与 barrier 都来自同一边�
 - [输入投递语义](/zh-Hans/docs/build/delivery-semantics)
 - [WAL 持久化与性能](/zh-Hans/docs/build/wal)
 - [精确一次投递](/zh-Hans/docs/build/exactly-once)
-- [分布式执行中的 WAL 与 checkpoint 概念](/zh-Hans/docs/concepts/distributed-execution)
+- [分布式执行中的 WAL 与 checkpoint 概念](/zh-Hans/docs/build/distributed-jobs)
 - [恢复 runbook](/zh-Hans/docs/operate/recovery)

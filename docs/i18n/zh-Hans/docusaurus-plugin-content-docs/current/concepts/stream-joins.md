@@ -80,7 +80,7 @@ flowchart LR
 
 - [事件时间与水位线](/zh-Hans/docs/concepts/event-time-and-watermarks)
 - [分布式 Job](/zh-Hans/docs/build/distributed-jobs)——放置与 checkpoint 恢复。
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)——连接输出的
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)——连接输出的
   重放语义。
 - [Lookup processor](/zh-Hans/docs/components/processors/lookup)——用补全代替
   时间连接。

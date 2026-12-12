@@ -96,7 +96,7 @@ confirming the source can re-deliver the affected range. Never delete a WAL
 while a stream that owns it is running.
 
 **Related.** [WAL durability and performance](/docs/build/wal),
-[Delivery and durability](/docs/concepts/delivery-and-durability).
+[Delivery and durability](/docs/build/delivery-semantics).
 
 ### S3 WAL upload or seal failure
 
@@ -153,7 +153,7 @@ a partial manifest. If the job is stuck under backpressure, address the sink
 first.
 
 **Related.** [Acknowledged cut](/docs/build/distributed-jobs#acknowledged-cut),
-[Backpressure and buffering](/docs/concepts/backpressure-and-buffering).
+[Backpressure and buffering](/docs/build/backpressure).
 
 :::warning Do not "fix" recovery by deleting state
 
@@ -181,7 +181,7 @@ causes a burst then a pause; `max_buffered_keys` or join capacity eviction warns
 or raise the join bound. On a replayable source, backpressure is safe — it
 pauses the fetch rather than dropping data.
 
-**Related.** [Backpressure and buffering](/docs/concepts/backpressure-and-buffering),
+**Related.** [Backpressure and buffering](/docs/build/backpressure),
 [Backpressure and ordered delivery](/docs/build/backpressure).
 
 ## Connector authentication and TLS

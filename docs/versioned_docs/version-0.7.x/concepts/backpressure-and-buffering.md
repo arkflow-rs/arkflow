@@ -65,7 +65,7 @@ Diagnosis:
 
 If the source is non-replayable, backpressure is still safe (the source pauses)
 but a crash can lose in-flight messages; add a WAL if that matters. See
-[Delivery and durability](/docs/concepts/delivery-and-durability).
+[Delivery and durability](/docs/build/delivery-semantics).
 
 ## Ordered output under parallelism
 
@@ -82,5 +82,5 @@ backpressure. The full description is in
 - [Buffer components](/docs/components)
 - [Tumbling window](/docs/components/buffers/tumbling_window)
 - [Session window](/docs/components/buffers/session_window)
-- [Distributed execution](/docs/concepts/distributed-execution) — remote edges
+- [Distributed execution](/docs/build/distributed-jobs) — remote edges
   use the same bounded semantics.

@@ -48,5 +48,5 @@ description: ArkFlow 术语表。
 
 - [产品概览](/zh-Hans/docs/about/product-overview)
 - [概念](/zh-Hans/docs/concepts/event-time-and-watermarks)
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)
 - [已知限制](/zh-Hans/docs/reference/known-limitations)

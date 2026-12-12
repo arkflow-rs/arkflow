@@ -52,7 +52,7 @@ input worker 与 processor worker 之间的通道最多容纳 **1024 个在途�
    边界,而不是通道边界。
 
 如果 source 不可重放,背压仍然安全(source 会暂停),但崩溃可能丢在途消息;
-若这不可接受,请增加 WAL。参见[投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)。
+若这不可接受,请增加 WAL。参见[投递与持久化](/zh-Hans/docs/build/delivery-semantics)。
 
 ## 并行下的有序输出
 
@@ -67,5 +67,5 @@ input worker 与 processor worker 之间的通道最多容纳 **1024 个在途�
 - [缓冲组件](/zh-Hans/docs/components)
 - [Tumbling window](/zh-Hans/docs/components/buffers/tumbling_window)
 - [Session window](/zh-Hans/docs/components/buffers/session_window)
-- [分布式执行](/zh-Hans/docs/concepts/distributed-execution)——远程边沿用相同的
+- [分布式执行](/zh-Hans/docs/build/distributed-jobs)——远程边沿用相同的
   有界语义。

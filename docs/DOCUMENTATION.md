@@ -110,6 +110,35 @@ the owner's queue.
 `CODEOWNERS`/GitHub review routing; when in doubt, open the issue and let
 triage assign it.)
 
+## MDX component family (site-wide)
+
+The S1 documentation components are registered in `src/theme/MDXComponents/`
+and can be used from any `.md`/`.mdx` page without an import. Authoring
+rules that keep MDX happy (JSX tags flush-left, blank lines around block
+content) apply to all of them:
+
+- `<Steps>` + `<Step title="...">` — vertical step rail for tutorials;
+  numbers are derived from the child position.
+- `<Tabs groupId="...">` — stock Docusaurus tabs (capsule styling); a
+  `groupId` synchronizes the selection across pages.
+- `<CodeGroup diff={false} focusLines={[3]}>` — multi-file code card; the
+  children are ordinary fenced blocks and each fence's `title=` meta names
+  its tab. `diff` highlights `+ `/`- ` line prefixes; `focusLines` washes
+  the given 1-based lines. The `Try in Playground` action ships with S2.
+- `<ParamField name type required default since>` — parameter definition
+  card; replaces >3-column parameter table walls.
+- `<HoverCard k="kafka">` — inline reference popover; `k` is a key in
+  `src/data/hovercards.ts` (bilingual entries). The card body is a lazy
+  chunk, so using it costs reading pages nothing upfront.
+- `<Topology nodes={[...]} edgeLabels={[...]} direction?>` plus
+  `<TopologyCard>/<StateDot>/<LaneBadge>` — structured diagram cards on
+  the 8px dot-grid canvas; prefer these over mermaid for linear pipelines.
+  Remaining mermaid fences render in the styled frame automatically.
+- `<Workbench>` + `<WorkbenchMain>` + `<WorkbenchPanel>` — the two-column
+  workbench layout (SPEC §1.3). Requires front matter
+  `layout: workbench` (and `hide_table_of_contents: true`); below 1200px
+  the panel stacks back into the reading flow.
+
 ## Screenshots and diagrams
 
 - Architecture, data-flow, state, and topology figures use **mermaid**, kept

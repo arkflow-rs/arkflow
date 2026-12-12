@@ -52,7 +52,7 @@ flowchart LR
 | --- | --- |
 | 摄取与变换事件 | [快速开始](/zh-Hans/docs/get-started/quickstart)与[流](/zh-Hans/docs/build/streams) |
 | 有状态窗口、连接与事件时间 | [流式 Job](/zh-Hans/docs/build/jobs)与[分布式 Job](/zh-Hans/docs/build/distributed-jobs) |
-| 持久投递与恢复 | [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability) |
+| 持久投递与恢复 | [投递与持久化](/zh-Hans/docs/build/delivery-semantics) |
 | CDC 与数仓装载 | [Debezium recipe](/zh-Hans/docs/build/recipes/cdc-debezium) |
 | 向量检索与 RAG | [向量 RAG 流水线](/zh-Hans/docs/build/recipes/vector-rag-pipeline) |
 | 多节点舰队 | [控制面](/zh-Hans/docs/operate/control-plane/overview) |

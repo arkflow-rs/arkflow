@@ -111,7 +111,7 @@ routing the replay to a staging sink and switching over after verification.
 
 ## Related pages
 
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Delivery and durability](/docs/build/delivery-semantics)
 - [WAL durability](/docs/build/wal)
 - [Kafka input](/docs/components/inputs/kafka)
 - [Recovery runbook](/docs/operate/recovery)

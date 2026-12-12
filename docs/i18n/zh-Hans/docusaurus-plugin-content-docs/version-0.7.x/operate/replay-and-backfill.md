@@ -96,7 +96,7 @@ pause/resume 使用相同的产物路径——参见
 
 ## 相关页面
 
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)
 - [WAL 持久化](/zh-Hans/docs/build/wal)
 - [Kafka 输入](/zh-Hans/docs/components/inputs/kafka)
 - [恢复 runbook](/zh-Hans/docs/operate/recovery)
