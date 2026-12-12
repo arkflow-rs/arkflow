@@ -749,7 +749,9 @@ function CodeSection(): ReactNode {
               ))}
             </div>
             <p className={styles.scenarioBlurb}>{meta?.blurb}</p>
-            <CodeTabs tabs={scenarioCodeTabs(scenarioId)} />
+            {/* Keyed by scenario: switching resets the tab index (scenarios
+             * expose different tab sets — e.g. only Essentials has Python). */}
+            <CodeTabs key={scenarioId} tabs={scenarioCodeTabs(scenarioId)} />
             <div className={styles.scenarioLinks}>
               <span className={styles.scenarioLinksLabel}>
                 <Translate

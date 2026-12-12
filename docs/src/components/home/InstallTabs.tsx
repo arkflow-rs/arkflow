@@ -12,7 +12,7 @@
  *    limitations under the License.
  */
 
-import type {ReactNode} from 'react';
+import type {KeyboardEvent, ReactNode} from 'react';
 import {useState} from 'react';
 import Link from '@docusaurus/Link';
 import Translate, {translate} from '@docusaurus/Translate';
@@ -49,8 +49,6 @@ export function InstallTabs(): ReactNode {
   });
 
   const dockerCommand = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:${ARKFLOW_VERSION}`;
-  const binaryOneLiner =
-    'curl -sL https://raw.githubusercontent.com/arkflow-rs/arkflow/main/examples/generate_example.yaml | arkflow -c -';
 
   const tabs: InstallMethod[] = [
     {
@@ -83,16 +81,20 @@ export function InstallTabs(): ReactNode {
         message: 'Binary',
         description: 'Install tab label: prebuilt binary',
       }),
+      // Download-then-run: published binaries load the profile from a file
+      // path (stdin support ships with the release that carries it), so a
+      // piped `arkflow -c -` would fail on today's releases.
       commands: [
-        `# Releases: https://github.com/arkflow-rs/arkflow/releases`,
-        binaryOneLiner,
+        '# Releases: https://github.com/arkflow-rs/arkflow/releases',
+        'curl -sL https://raw.githubusercontent.com/arkflow-rs/arkflow/main/examples/generate_example.yaml -o generate_example.yaml',
+        'arkflow --config generate_example.yaml',
       ],
       hint: (
         <Translate
           id="home.install.binaryHint"
-          description="Install tab hint: binary one-liner (what the example does)">
+          description="Install tab hint: binary download-and-run (what the example does)">
           {
-            'generate_example.yaml prints 10 sample rows and exits — no services, no config file.'
+            'generate_example.yaml prints 10 sample rows and exits — no services, no config of your own.'
           }
         </Translate>
       ),
@@ -137,13 +139,44 @@ export function InstallTabs(): ReactNode {
   const current = tabs[active];
   const commandBlock = current.commands.join('\n');
 
+  // WAI-ARIA tabs: roving tabindex plus arrow-key navigation (same pattern
+  // as CodeTabs), so every method is keyboard-reachable.
+  const activate = (index: number, focus: boolean) => {
+    setActive(index);
+    if (focus) {
+      document.getElementById(`home-install-tab-${tabs[index].id}`)?.focus();
+    }
+  };
+
+  const onTablistKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = tabs.findIndex(
+      (tab) =>
+        document.getElementById(`home-install-tab-${tab.id}`) ===
+        document.activeElement,
+    );
+    if (index < 0) return;
+    let next = -1;
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    if (next >= 0) {
+      event.preventDefault();
+      activate(next, true);
+    }
+  };
+
   return (
     <div className={styles.installWrap}>
-      <div className={clsx(styles.tabs, styles.installTabs)} role="tablist" aria-label={translate({
-        id: 'home.install.tabsLabel',
-        message: 'Install methods',
-        description: 'Aria label of the install method tabs',
-      })}>
+      <div
+        className={clsx(styles.tabs, styles.installTabs)}
+        role="tablist"
+        aria-label={translate({
+          id: 'home.install.tabsLabel',
+          message: 'Install methods',
+          description: 'Aria label of the install method tabs',
+        })}
+        onKeyDown={onTablistKeyDown}>
         {tabs.map((tab, index) => (
           <button
             key={tab.id}
@@ -154,7 +187,7 @@ export function InstallTabs(): ReactNode {
             aria-controls="home-install-panel"
             className={styles.tab}
             tabIndex={index === active ? 0 : -1}
-            onClick={() => setActive(index)}>
+            onClick={() => activate(index)}>
             {tab.label}
           </button>
         ))}
