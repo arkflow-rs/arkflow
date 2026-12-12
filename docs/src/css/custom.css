@@ -22,6 +22,13 @@
 :root {
   color-scheme: light;
 
+  /* Document-domain layout tokens (SPEC §1.1). Theme-independent. */
+  --doc-prose: 720px;
+  --doc-gutter: 24px;
+  --doc-toc-w: 200px;
+  --doc-rail-w: 264px;
+  --af-spacebar-h: 40px;
+
   /* Primary palette — blue-600 scale (dark = more saturated for hovers). */
   --ifm-color-primary: #2563eb;
   --ifm-color-primary-dark: #1d4ed8;
@@ -221,26 +228,35 @@ body {
  * Docs body polish
  * ------------------------------------------------------------ */
 
+/* Publication-grade type ladder (SPEC §1.1): body 15/1.75, h1 28/600,
+ * h2 20/600 (40 above / 16 below), h3 16/600. */
 .markdown {
-  font-size: 1.035rem;
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 .markdown h1 {
-  letter-spacing: -0.03em;
+  letter-spacing: -0.01em;
   background: none;
   color: var(--afh-fg);
 }
 
 article .markdown h2 {
-  margin-top: 3rem;
-  margin-bottom: 1rem;
-  letter-spacing: -0.015em;
+  margin-top: 40px;
+  margin-bottom: 16px;
+  letter-spacing: -0.01em;
+  scroll-margin-top: calc(
+    var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px
+  );
 }
 
 article .markdown h3 {
-  margin-top: 2.1rem;
-  margin-bottom: 0.75rem;
-  letter-spacing: -0.01em;
+  margin-top: 32px;
+  margin-bottom: 12px;
+  letter-spacing: -0.005em;
+  scroll-margin-top: calc(
+    var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px
+  );
 }
 
 article .markdown p {
@@ -453,16 +469,17 @@ code {
 }
 
 /* ------------------------------------------------------------
- * Admonitions: rounded panel with a gradient accent bar and a
- * tinted icon chip per type.
+ * Admonitions (SPEC §1.5 tri-state): hairline box, 2px state bar
+ * on the left edge, state-soft background, 13px bold title. The
+ * per-type colors live in the direction-D block further down.
  * ------------------------------------------------------------ */
 
 .admonition {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--af-card-border);
+  border: 1px solid var(--afh-border);
   border-left: none;
-  border-radius: var(--af-radius-code);
+  border-radius: 10px;
 }
 
 .admonition::before {
@@ -471,36 +488,8 @@ code {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 3px;
-  background: var(--af-gradient);
-}
-
-.admonition .admonition-icon {
-  align-items: center;
-  justify-content: center;
-  padding: 0.16rem;
-  border-radius: 0.5rem;
-}
-
-.admonition-note .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-primary) 12%, transparent);
-}
-
-.admonition-tip .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-success) 12%, transparent);
-}
-
-.admonition-info .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-info) 12%, transparent);
-}
-
-.admonition-warning .admonition-icon,
-.admonition-caution .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-warning) 16%, transparent);
-}
-
-.admonition-danger .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-danger) 12%, transparent);
+  width: 2px;
+  background: var(--afh-accent);
 }
 
 /* ------------------------------------------------------------
@@ -588,40 +577,48 @@ code {
 }
 
 /* ------------------------------------------------------------
- * Prev/next pagination: the af-cards surface language applied to
- * the most-seen links at the bottom of every doc page. Side
- * arrows point outward and light up on hover; below 640px the
- * cards stack, so the arrows drop and padding relaxes.
+ * Prev/next pagination (SPEC §1.5): bottom-border cards — quiet
+ * blocks separated by the hairline, page name + direction arrow,
+ * bg-shell on hover. Below 640px they stack.
  * ------------------------------------------------------------ */
+
+.pagination-nav {
+  gap: 0;
+}
 
 .pagination-nav a.pagination-nav__link {
   position: relative;
-  padding: 0.85rem 2.75rem;
-  border: 1px solid var(--af-card-border);
-  border-radius: var(--af-radius-card);
-  background: color-mix(in srgb, var(--af-card-bg) 88%, transparent);
-  transition:
-    transform var(--af-motion-base) var(--af-motion-ease),
-    box-shadow var(--af-motion-base) var(--af-motion-ease),
-    border-color var(--af-motion-base) var(--af-motion-ease);
+  padding: 0.9rem 2.75rem 0.9rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--afh-border);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.pagination-nav a.pagination-nav__link--next {
+  padding: 0.9rem 1rem 0.9rem 2.75rem;
 }
 
 .pagination-nav a.pagination-nav__link:hover {
-  transform: translateY(-3px);
-  border-color: var(--ifm-color-primary-light);
-  box-shadow: var(--af-glow-md);
+  transform: none;
+  border-color: var(--afh-border);
+  box-shadow: none;
+  background: var(--afh-surface-2);
+  text-decoration: none;
 }
 
 .pagination-nav .pagination-nav__sublabel {
-  font-size: 0.7rem;
-  font-weight: 700;
+  font-family: var(--afh-mono);
+  font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ifm-color-emphasis-500);
+  color: var(--afh-faint);
 }
 
 .pagination-nav .pagination-nav__label {
+  font-size: 14px;
   font-weight: 600;
+  color: var(--afh-fg);
 }
 
 /* The stock «/» glyphs are dropped: the side arrows carry the
@@ -637,44 +634,35 @@ code {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border: 1px solid var(--af-card-border);
-  border-radius: var(--af-radius-pill);
-  background: color-mix(in srgb, var(--af-card-bg) 70%, transparent);
-  font-size: 0.95rem;
+  font-size: 1rem;
   line-height: 1;
-  color: var(--ifm-color-primary);
-  opacity: 0.9;
-  transition:
-    transform var(--af-motion-fast) var(--af-motion-ease),
-    border-color var(--af-motion-fast) var(--af-motion-ease),
-    background-color var(--af-motion-fast) var(--af-motion-ease);
+  color: var(--afh-faint);
+  transition: color var(--af-motion-fast) var(--af-motion-ease),
+    transform var(--af-motion-fast) var(--af-motion-ease);
 }
 
 .pagination-nav a.pagination-nav__link--prev::after {
   content: '←';
-  left: 0.9rem;
+  left: 0.65rem;
   transform: translateY(-50%);
 }
 
 .pagination-nav a.pagination-nav__link--next::after {
   content: '→';
-  right: 0.9rem;
+  right: 0.65rem;
   transform: translateY(-50%);
 }
 
 .pagination-nav a.pagination-nav__link:hover::after {
-  border-color: var(--af-badge-border);
-  background: var(--af-badge-bg);
+  color: var(--afh-accent-strong);
 }
 
 .pagination-nav a.pagination-nav__link--prev:hover::after {
-  transform: translateY(-50%) translateX(-3px);
+  transform: translateY(-50%) translateX(-2px);
 }
 
 .pagination-nav a.pagination-nav__link--next:hover::after {
-  transform: translateY(-50%) translateX(3px);
+  transform: translateY(-50%) translateX(2px);
 }
 
 @media (max-width: 640px) {
@@ -1263,6 +1251,7 @@ button[class*='announcementBarClose'] {
   --afh-warn: #b45309;
   --afh-warn-soft: rgba(180, 83, 9, 0.11);
   --afh-danger: #b91c1c;
+  --afh-danger-soft: rgba(185, 28, 28, 0.07);
   --afh-code-bg: #f7f7f9;
   --afh-code-fg: #18181b;
   --afh-syn-comment: #6e6e78;
@@ -1324,6 +1313,7 @@ button[class*='announcementBarClose'] {
   --afh-warn: #fbbf24;
   --afh-warn-soft: rgba(251, 191, 36, 0.12);
   --afh-danger: #f87171;
+  --afh-danger-soft: rgba(248, 113, 113, 0.1);
   --afh-code-bg: #0d0d10;
   --afh-code-fg: #e4e4e7;
   --afh-syn-comment: #71717a;
@@ -1615,42 +1605,49 @@ nav.theme-doc-breadcrumbs {
 
 .theme-doc-markdown header h1,
 article .markdown h1 {
-  font-size: clamp(34px, 4vw, 48px);
-  line-height: 1.08;
-  letter-spacing: -0.03em;
-  font-weight: 650;
+  font-size: 28px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 600;
   background: none;
   -webkit-background-clip: initial;
   background-clip: initial;
   color: var(--afh-fg);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .theme-doc-markdown > p,
 .markdown > p {
-  font-size: 15.5px;
-  line-height: 1.72;
+  font-size: 15px;
+  line-height: 1.75;
   color: var(--afh-fg-2);
   margin-bottom: 1.15rem;
 }
 
 .markdown h2 {
-  font-size: clamp(24px, 2.6vw, 30px);
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  font-weight: 650;
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  font-weight: 600;
   color: var(--afh-fg);
-  margin-top: 2.6rem;
-  margin-bottom: 0.9rem;
+  margin-top: 40px;
+  margin-bottom: 16px;
 }
 
 .markdown h3 {
-  font-size: 20px;
-  letter-spacing: -0.015em;
-  font-weight: 650;
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  font-weight: 600;
   color: var(--afh-fg);
-  margin-top: 2rem;
-  margin-bottom: 0.7rem;
+  margin-top: 32px;
+  margin-bottom: 12px;
+}
+
+.markdown h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--afh-fg);
 }
 
 .markdown h2 .hash-link,
@@ -1705,7 +1702,8 @@ article .markdown h1 {
 }
 
 .markdown table {
-  font-size: 13.5px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .markdown th {
@@ -1716,6 +1714,7 @@ article .markdown h1 {
   text-transform: uppercase;
   color: var(--afh-faint);
   border-bottom: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
 }
 
 .markdown td {
@@ -1784,20 +1783,22 @@ article .markdown h1 {
 
 /* ---- Pagination ---- */
 .pagination-nav a.pagination-nav__link {
-  border: 1px solid var(--afh-border);
-  border-radius: 14px;
-  background: var(--afh-surface);
+  border: none;
+  border-bottom: 1px solid var(--afh-border);
+  border-radius: 0;
+  background: transparent;
 }
 
 .pagination-nav a.pagination-nav__link:hover {
-  border-color: var(--afh-border-strong);
+  border-color: var(--afh-border);
   transform: none;
-  box-shadow: var(--afh-window-shadow);
+  box-shadow: none;
+  background: var(--afh-surface-2);
 }
 
 .pagination-nav .pagination-nav__sublabel {
   font-family: var(--afh-mono);
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   color: var(--afh-faint);
 }
@@ -1957,42 +1958,67 @@ article .markdown h1 {
 }
 
 .codeBlockLines {
-  font-size: 12.5px;
-  line-height: 1.7;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
-/* ---- Admonitions ---- */
+/* ---- Admonitions (tri-state: info accent / warn unlock / danger alarm) ---- */
 .theme-admonition {
   border: 1px solid var(--afh-border);
   border-left: none;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--afh-surface-2);
   box-shadow: none;
 }
 
 .theme-admonition::before {
-  width: 3px;
+  width: 2px;
   background: var(--afh-accent);
 }
 
+/* Title row: 13px bold, sentence case — the state bar + tint carry the
+ * severity, so the label itself stays quiet. */
 .theme-admonition .admonition-heading h5 {
-  font-family: var(--afh-mono);
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--afh-accent-strong);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--afh-fg);
 }
 
+.theme-admonition-info,
+.theme-admonition-note,
 .theme-admonition-tip,
 .alert--success {
   background: var(--afh-accent-soft);
-  border-color: color-mix(in srgb, var(--afh-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--afh-accent) 16%, transparent);
 }
 
-.theme-admonition-tip .admonition-icon,
-.alert--success .admonition-icon {
-  background: transparent;
-  color: var(--afh-accent-strong);
+.theme-admonition-info::before,
+.theme-admonition-note::before,
+.theme-admonition-tip::before,
+.alert--success::before {
+  background: var(--afh-accent);
+}
+
+.theme-admonition-warning,
+.theme-admonition-caution {
+  background: var(--afh-warn-soft);
+  border-color: color-mix(in srgb, var(--afh-warn) 22%, transparent);
+}
+
+.theme-admonition-warning::before,
+.theme-admonition-caution::before {
+  background: var(--afh-warn);
+}
+
+.theme-admonition-danger {
+  background: var(--afh-danger-soft);
+  border-color: color-mix(in srgb, var(--afh-danger) 22%, transparent);
+}
+
+.theme-admonition-danger::before {
+  background: var(--afh-danger);
 }
 
 /* ============================================================
@@ -2379,16 +2405,23 @@ article .markdown h1 {
 
 .theme-doc-sidebar-container {
   /* Element-level var beats the theme module's :root value regardless of
-   * stylesheet order. */
-  --doc-sidebar-width: 272px;
+   * stylesheet order. Width is the --doc-rail-w document token (SPEC §1.1). */
+  --doc-sidebar-width: var(--doc-rail-w);
   position: relative;
 }
 
 /* hideOnScroll removes the stock sidebar top padding, which put the logo and
- * the collapse control underneath the fixed navbar. Restore it so the
- * sidebar header starts below the 60px bar. */
+ * the collapse control underneath the fixed navbar. Restore it, plus the
+ * L2 space bar height on desktop, so the rail starts below both chrome
+ * rows (the bar pins over the rail's padding zone while scrolling). */
 .theme-doc-sidebar-container [class*='sidebarWithHideableNavbar'] {
   padding-top: var(--ifm-navbar-height);
+}
+
+@media (min-width: 997px) {
+  .theme-doc-sidebar-container [class*='sidebarWithHideableNavbar'] {
+    padding-top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h));
+  }
 }
 
 /* Stock hideable-sidebar collapse control, restyled as the prototype's
@@ -2406,6 +2439,12 @@ button[class*='collapseSidebarButton'] {
   background: var(--afh-surface);
   color: var(--afh-faint);
   box-shadow: none;
+}
+
+@media (min-width: 997px) {
+  button[class*='collapseSidebarButton'] {
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px);
+  }
 }
 
 button[class*='collapseSidebarButton']:hover {
@@ -2433,4 +2472,984 @@ button[class*='collapseSidebarButton'] svg {
   .navbar {
     height: 54px;
   }
+}
+
+/* ============================================================
+ * S1 — document-space shell (SPEC §1.2–§1.5) and the MDX
+ * component family (SPEC §2). Everything below is scoped to
+ * .af-* classes or existing theme hooks, direction-D tokens
+ * only, motion 150–200ms opacity/transform (reduced-motion
+ * killed by the sitewide net).
+ * ============================================================ */
+
+/* ------------------------------------------------------------
+ * L2 space segmented bar. Sticky below the navbar; versioned
+ * (frozen) docs render no bar (SpaceBar returns null).
+ * ------------------------------------------------------------ */
+
+.af-spacebar {
+  position: sticky;
+  top: var(--ifm-navbar-height);
+  z-index: calc(var(--ifm-z-index-fixed, 200) - 10);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: var(--af-spacebar-h);
+  padding: 0 var(--doc-gutter);
+  background: var(--afh-surface-2);
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-spacebar__tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.af-spacebar__tab {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  border-bottom: 2px solid transparent;
+  transition: color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-spacebar__tab:hover {
+  color: var(--afh-muted);
+  text-decoration: none;
+}
+
+.af-spacebar__tab--active,
+.af-spacebar__tab--active:hover {
+  color: var(--afh-fg);
+  border-bottom-color: var(--afh-accent);
+}
+
+.af-spacebar__hint {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--afh-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mobile: the tabs become a horizontally scrollable pill row with an
+ * 8px fade at the right edge (SPEC §1.2 390px folding). The bar grows to
+ * 48px so the pills keep a >=40px touch target (SPEC §5.2). */
+@media (max-width: 996px) {
+  :root {
+    --af-spacebar-h: 48px;
+  }
+
+  .af-spacebar {
+    gap: 8px;
+    padding: 0 0 0 8px;
+    height: var(--af-spacebar-h);
+  }
+
+  .af-spacebar__tabs {
+    flex: 1 1 auto;
+    align-items: center;
+    height: 100%;
+    gap: 6px;
+    padding-right: 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      #000 calc(100% - 8px),
+      transparent
+    );
+    mask-image: linear-gradient(90deg, #000 calc(100% - 8px), transparent);
+  }
+
+  .af-spacebar__tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .af-spacebar__tab {
+    min-height: 40px;
+    padding: 4px 14px;
+    white-space: nowrap;
+    border: 1px solid var(--afh-border);
+    border-radius: var(--af-radius-pill);
+  }
+
+  .af-spacebar__tab--active,
+  .af-spacebar__tab--active:hover {
+    border-color: transparent;
+    background: var(--afh-accent-soft);
+    color: var(--afh-accent-strong);
+  }
+
+  .af-spacebar__hint {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------
+ * L3 space rail: only the active space's subtree renders here
+ * (one sidebar per space in sidebars.ts). Typography per SPEC
+ * §1.2; the subtree fades in over 150ms when the space changes
+ * (the sidebar remounts because its content is keyed by name).
+ * ------------------------------------------------------------ */
+
+.theme-doc-sidebar-container .menu {
+  font-size: 13px;
+}
+
+.menu__list-item-collapsible > .menu__link {
+  font-size: 11px;
+}
+
+.theme-doc-sidebar-container .sidebarViewport {
+  animation: af-l3-fade var(--af-motion-fast) ease;
+}
+
+@keyframes af-l3-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-doc-sidebar-container .sidebarViewport {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------
+ * Reading layout: prose column capped at --doc-prose, centered
+ * between the rail and the TOC; TOC column fixed at --doc-toc-w
+ * with a >=48px gutter to the prose. TOC sticks below the pinned
+ * chrome rows.
+ * ------------------------------------------------------------ */
+
+@media (min-width: 997px) {
+  .af-docitem > .row {
+    column-gap: 48px;
+  }
+
+  .af-docitem > .row > .col {
+    min-width: 0;
+  }
+
+  .af-docitem > .row > .col--3 {
+    flex: 0 0 var(--doc-toc-w);
+    width: var(--doc-toc-w);
+    padding-left: 0;
+  }
+
+  .af-docitem article {
+    max-width: var(--doc-prose);
+    margin-inline: auto;
+  }
+
+  .af-docitem .theme-doc-toc-desktop {
+    position: sticky;
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 16px);
+  }
+}
+
+/* ------------------------------------------------------------
+ * Workbench layout (SPEC §1.3): front matter `layout: workbench`
+ * pages split a single MDX source into a 55% narrative column and
+ * a 45% sticky panel via <Workbench>/<WorkbenchMain>/
+ * <WorkbenchPanel>. Below 1200px it stacks back into the reading
+ * flow. Workbench pages declare hide_table_of_contents.
+ * ------------------------------------------------------------ */
+
+.af-workbench {
+  margin: 24px 0;
+}
+
+@media (min-width: 1200px) {
+  .af-workbench {
+    display: grid;
+    grid-template-columns: 55fr 45fr;
+    column-gap: 32px;
+    align-items: start;
+  }
+
+  .af-workbench__panel {
+    position: sticky;
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 24px);
+    max-height: calc(100vh - var(--ifm-navbar-height) - var(--af-spacebar-h) - 48px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding-bottom: 24px;
+  }
+
+  /* Bottom fade hinting that the panel scrolls (SPEC §1.3). */
+  .af-workbench__panel::after {
+    content: '';
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 16px;
+    margin: -16px 0 0;
+    background: linear-gradient(180deg, transparent, var(--afh-bg));
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 1199.98px) {
+  .af-workbench__panel {
+    margin-top: 8px;
+  }
+}
+
+/* ------------------------------------------------------------
+ * Chinese typography (SPEC §1.1): line-height 1.85, no widened
+ * letter-spacing on body copy or headings.
+ * ------------------------------------------------------------ */
+
+html[lang='zh-Hans'] .markdown,
+html[lang='zh-Hans'] .markdown p,
+html[lang='zh-Hans'] .markdown li {
+  line-height: 1.85;
+}
+
+html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --doc-gutter: 16px;
+  }
+}
+
+/* ============================================================
+ * S1 — MDX component family (SPEC §2)
+ * ============================================================ */
+
+/* ---- 2.1 <Steps> vertical step rail ---- */
+
+.af-steps {
+  margin: 20px 0;
+}
+
+.af-steps__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 14px;
+  padding-bottom: 24px;
+}
+
+.af-steps__step:last-child {
+  padding-bottom: 0;
+}
+
+.af-steps__step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 11.25px;
+  top: 28px;
+  bottom: 4px;
+  width: 1.5px;
+  background: var(--afh-border);
+}
+
+.af-steps__num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--afh-border);
+  border-radius: 50%;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-muted);
+}
+
+.af-steps__step--done .af-steps__num {
+  background: var(--afh-accent);
+  border-color: var(--afh-accent);
+  color: #fff;
+}
+
+.af-steps__title {
+  margin: 2px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--afh-fg);
+}
+
+.af-steps__body {
+  font-size: 13.5px;
+  color: var(--afh-fg-2);
+}
+
+.af-steps__body > :last-child {
+  margin-bottom: 0;
+}
+
+/* ---- 2.2 <Tabs groupId> capsule styling (W1 CodeTabs language) ---- */
+
+.tabs {
+  margin: 12px 0;
+}
+
+.tab-item__label,
+.tab-label {
+  font-size: 12.5px;
+}
+
+.tabs__item {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.tabs__item:hover {
+  color: var(--afh-fg);
+}
+
+.tabs__item--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+.tabs__item--active:hover {
+  color: var(--afh-accent-strong);
+}
+
+/* ---- 2.3 <CodeGroup> multi-file code card ---- */
+
+.af-codegroup {
+  margin: 16px 0;
+}
+
+.af-codegroup__tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.af-codegroup__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__tab:hover {
+  color: var(--afh-fg);
+}
+
+.af-codegroup__tab--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+.af-codegroup__tab svg {
+  flex: none;
+}
+
+.af-codegroup__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.af-codegroup__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-muted);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__copy:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-codegroup__copy[data-state='copied'] {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+}
+
+.af-codegroup__copy[data-state='failed'] {
+  color: var(--afh-danger);
+  border-color: var(--afh-danger);
+}
+
+/* Diff + focus line marks. Applied to rendered code lines. */
+.af-line--add {
+  display: block;
+  background: var(--afh-ok-soft);
+  box-shadow: inset 2px 0 0 var(--afh-ok);
+}
+
+.af-line--del {
+  display: block;
+  background: var(--afh-danger-soft);
+  box-shadow: inset 2px 0 0 var(--afh-danger);
+}
+
+.af-line--focus {
+  display: block;
+  background: var(--afh-accent-soft);
+  box-shadow: inset 2px 0 0 var(--afh-accent);
+}
+
+/* ---- 2.4 <ParamField> parameter definition cards ---- */
+
+.af-params {
+  margin: 16px 0;
+}
+
+.af-param {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  background: var(--afh-surface);
+  overflow: hidden;
+}
+
+.af-param__row {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+}
+
+@media (max-width: 1023.98px) {
+  .af-param__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.af-param__name {
+  padding: 12px 14px;
+  border-right: 1px solid var(--afh-border);
+}
+
+@media (max-width: 1023.98px) {
+  .af-param__name {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+}
+
+.af-param__name code {
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.af-param__type {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--afh-faint);
+  overflow-wrap: anywhere;
+}
+
+.af-param__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.af-param__badge--required {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--afh-danger) 45%, transparent);
+  border-radius: 5px;
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--afh-danger);
+}
+
+.af-param__badge--pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-param__detail {
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--afh-fg-2);
+}
+
+.af-param__detail > :last-child {
+  margin-bottom: 0;
+}
+
+/* ---- 2.5 <HoverCard> inline reference popover ---- */
+
+.af-hovercard-trigger {
+  display: inline-block;
+  color: inherit;
+  text-decoration: underline dotted 1px;
+  text-decoration-color: var(--afh-faint);
+  text-underline-offset: 3px;
+  cursor: help;
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+
+.af-hovercard-trigger:hover,
+.af-hovercard-trigger[data-open='true'] {
+  color: var(--afh-accent-strong);
+  text-decoration-style: solid;
+  text-decoration-color: var(--afh-accent-strong);
+}
+
+/* ---- Topology figure family (SPEC §1.4) ---- */
+
+.af-topology {
+  position: relative;
+  margin: 20px 0;
+  padding: 20px;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  /* 8px dot grid, line color at low opacity — same canvas language as the
+   * homepage Hub window cards. */
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+}
+
+.af-topology__title {
+  margin: 0 0 14px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-topology__flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-topology__flow--horizontal {
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: safe center;
+}
+
+.af-topology-card {
+  width: 100%;
+  max-width: 300px;
+  padding: 10px 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface-raised);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-theme='dark'] .af-topology-card {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.af-topology-card--accent {
+  border-color: var(--afh-accent);
+}
+
+.af-topology-card__type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-topology-card__name {
+  margin-top: 2px;
+  font-family: var(--afh-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-topology-card__desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.af-topology-edge {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--afh-faint);
+}
+
+.af-topology-edge__line {
+  width: 1.5px;
+  height: 26px;
+  background: currentColor;
+  position: relative;
+}
+
+.af-topology-edge__line::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: -3.25px;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+}
+
+.af-topology__flow--horizontal .af-topology-edge__line {
+  width: 26px;
+  height: 1.5px;
+}
+
+.af-topology__flow--horizontal .af-topology-edge__line::after {
+  bottom: -3.25px;
+  left: -1px;
+  border: 4px solid transparent;
+  border-left-color: currentColor;
+  border-top-color: transparent;
+}
+
+.af-topology-edge__label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-statedot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-statedot__glyph {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.af-statedot--running .af-statedot__glyph {
+  color: var(--afh-ok);
+}
+
+.af-statedot--probing .af-statedot__glyph,
+.af-statedot--stopped .af-statedot__glyph {
+  color: var(--afh-faint);
+}
+
+.af-statedot--alerting .af-statedot__glyph {
+  color: var(--afh-warn);
+}
+
+.af-lanebadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-muted);
+}
+
+/* ---- Mermaid container: direction-D frame + title bar, no stock grey
+ * (SPEC §1.4). The diagram palette itself is themed via mermaid
+ * themeVariables in docusaurus.config.ts. Fences that map to a
+ * node-edge model are converted to <Topology> cards instead. ---- */
+
+.docusaurus-mermaid-container {
+  margin: 20px 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 36px 16px 16px;
+  position: relative;
+  overflow-x: auto;
+}
+
+.docusaurus-mermaid-container::before {
+  content: 'DIAGRAM';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--afh-faint);
+}
+
+/* ---- HoverCard card body (SPEC §2.5): 320px, canvas surface, hairline
+ * + deep shadow (dark theme adds the 1px highlight stroke) ---- */
+
+.af-hovercard {
+  position: fixed;
+  z-index: 70;
+  width: 320px;
+  padding: 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  font-size: 13px;
+  color: var(--afh-fg-2);
+  cursor: default;
+  outline: none;
+}
+
+[data-theme='dark'] .af-hovercard {
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.af-hovercard__term {
+  font-family: var(--afh-mono);
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-hovercard__def {
+  margin: 6px 0;
+  line-height: 1.6;
+}
+
+.af-hovercard__snippet {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 7px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--afh-fg-2);
+  overflow-x: auto;
+}
+
+.af-hovercard__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+.af-hovercard__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- CodeGroup card chrome + brand syntax palette ---- */
+
+.af-codegroup__card {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-code-bg);
+  overflow: hidden;
+}
+
+.af-codegroup__pre {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: var(--afh-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  color: var(--afh-fg-2);
+}
+
+.af-codegroup .token.comment,
+.af-codegroup .token.prolog,
+.af-codegroup .token.doctype,
+.af-codegroup .token.cdata {
+  color: var(--afh-syn-comment);
+}
+
+.af-codegroup .token.keyword,
+.af-codegroup .token.atrule,
+.af-codegroup .token.important {
+  color: var(--afh-syn-key);
+}
+
+.af-codegroup .token.string,
+.af-codegroup .token.char,
+.af-codegroup .token.attr-value {
+  color: var(--afh-syn-str);
+}
+
+.af-codegroup .token.number,
+.af-codegroup .token.boolean,
+.af-codegroup .token.constant {
+  color: var(--afh-syn-num);
+}
+
+.af-codegroup .token.function,
+.af-codegroup .token.class-name {
+  color: var(--afh-syn-fn);
+}
+
+.af-codegroup .token.punctuation,
+.af-codegroup .token.operator {
+  color: var(--afh-muted);
+}
+
+.af-codegroup .token.attr-name,
+.af-codegroup .token.property {
+  color: var(--afh-syn-key);
+}
+
+/* Diff lines carry their own washes; keep token colors readable on them. */
+.af-codegroup__pre .af-line--add,
+.af-codegroup__pre .af-line--del,
+.af-codegroup__pre .af-line--focus {
+  border-radius: 3px;
+}
+
+/* ---- Mermaid re-theme (SPEC §1.4): direction-D tokens over the
+ * 'base' theme, in both color modes. Inline mermaid styles are
+ * overridden with !important because mermaid paints them at render
+ * time. ---- */
+
+.docusaurus-mermaid-container .node rect,
+.docusaurus-mermaid-container .node circle,
+.docusaurus-mermaid-container .node polygon,
+.docusaurus-mermaid-container .node path,
+.docusaurus-mermaid-container .cluster rect {
+  fill: var(--afh-surface) !important;
+  stroke: var(--afh-border-strong) !important;
+}
+
+[data-theme='dark'] .docusaurus-mermaid-container .node rect,
+[data-theme='dark'] .docusaurus-mermaid-container .node circle,
+[data-theme='dark'] .docusaurus-mermaid-container .node polygon,
+[data-theme='dark'] .docusaurus-mermaid-container .node path,
+[data-theme='dark'] .docusaurus-mermaid-container .cluster rect {
+  stroke: var(--afh-border-strong) !important;
+}
+
+.docusaurus-mermaid-container .edgePath .path,
+.docusaurus-mermaid-container .flowchart-link {
+  stroke: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .arrowheadPath {
+  fill: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .nodeLabel,
+.docusaurus-mermaid-container .edgeLabel,
+.docusaurus-mermaid-container .label {
+  color: var(--afh-fg-2) !important;
+  background-color: transparent !important;
+}
+
+.docusaurus-mermaid-container .cluster-label {
+  color: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .edgeLabel .labelBabel,
+.docusaurus-mermaid-container .edgeLabel rect,
+.docusaurus-mermaid-container .edgeLabel foreignObject > div {
+  background-color: transparent !important;
+}
+
+.docusaurus-mermaid-container .labelBabel,
+.docusaurus-mermaid-container .label > foreignObject > div {
+  font-family: var(--afh-mono);
 }

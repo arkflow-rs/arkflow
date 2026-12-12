@@ -92,7 +92,7 @@ watermark mechanics that decide when outer rows emit, read
 - [Event time and watermarks](/docs/concepts/event-time-and-watermarks)
 - [Distributed Jobs](/docs/build/distributed-jobs) — placement and checkpoint
   recovery.
-- [Delivery and durability](/docs/concepts/delivery-and-durability) — replay
+- [Input delivery semantics](/docs/build/delivery-semantics) — replay
   semantics for join output.
 - [Lookup processor](/docs/components/processors/lookup) — enrichment instead
   of a temporal join.

@@ -1299,5 +1299,45 @@
   "home.nav.search": {
     "message": "搜索…",
     "description": "Homepage nav search trigger text"
+  },
+  "docs.space.learn.description": {
+    "message": "Learn — 教程、概念与任务实战",
+    "description": "L2 space bar description for the Learn space"
+  },
+  "docs.space.components.description": {
+    "message": "Components — 输入、处理器、输出与编解码",
+    "description": "L2 space bar description for the Components space"
+  },
+  "docs.space.sql.description": {
+    "message": "SQL — 流式 SQL 语言参考",
+    "description": "L2 space bar description for the SQL space"
+  },
+  "docs.space.operate.description": {
+    "message": "Operate — 部署、控制面与运维",
+    "description": "L2 space bar description for the Operate space"
+  },
+  "docs.space.reference.description": {
+    "message": "API & CLI — 接口参考与扩展开发",
+    "description": "L2 space bar description for the API & CLI space"
+  },
+  "af.codegroup.copy": {
+    "message": "复制",
+    "description": "Copy button label in a code group"
+  },
+  "af.codegroup.copied": {
+    "message": "已复制 ✓",
+    "description": "Label after a successful copy in a code group"
+  },
+  "af.codegroup.copyFailed": {
+    "message": "复制失败",
+    "description": "Label after a failed copy in a code group"
+  },
+  "af.hovercard.viewReference": {
+    "message": "查看参考 →",
+    "description": "Deep-link label inside a hover card"
+  },
+  "home.nav.githubAria": {
+    "message": "GitHub 仓库",
+    "description": "Aria label of the homepage GitHub icon link"
   }
 }

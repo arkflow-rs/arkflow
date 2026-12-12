@@ -87,7 +87,7 @@ keys` 或 `Unknown input type: …`。
 WAL。流运行期间绝不要删除其 WAL。
 
 **相关。**[WAL 持久化与性能](/zh-Hans/docs/build/wal)、
-[投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)。
+[投递与持久化](/zh-Hans/docs/build/delivery-semantics)。
 
 ### S3 WAL 上传或封装失败
 
@@ -139,7 +139,7 @@ WAL。流运行期间绝不要删除其 WAL。
 如果 Job 因背压卡住,先解决 sink。
 
 **相关。**[已确认切面](/zh-Hans/docs/build/distributed-jobs)、
-[背压与缓冲](/zh-Hans/docs/concepts/backpressure-and-buffering)。
+[背压与缓冲](/zh-Hans/docs/build/backpressure)。
 
 :::warning 不要用删除状态来「修复」恢复
 
@@ -164,7 +164,7 @@ WAL。流运行期间绝不要删除其 WAL。
 **修复。** 提高 processor 并行度、减小窗口、增加 sink 容量,或提高连接上界。
 在可重放 source 上,背压是安全的——它暂停拉取而不是丢数据。
 
-**相关。**[背压与缓冲](/zh-Hans/docs/concepts/backpressure-and-buffering)、
+**相关。**[背压与缓冲](/zh-Hans/docs/build/backpressure)、
 [背压与有序投递](/zh-Hans/docs/build/backpressure)。
 
 ## 连接器认证与 TLS

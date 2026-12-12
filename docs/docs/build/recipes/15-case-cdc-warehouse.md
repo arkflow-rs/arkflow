@@ -84,4 +84,4 @@ the stream twice over the same topic range yields the same table state.
 - [CDC recipe](/docs/build/recipes/cdc-debezium)
 - [Replay and backfill](/docs/operate/replay-and-backfill)
 - [SQL output](/docs/components/outputs/sql)
-- [Delivery and durability](/docs/concepts/delivery-and-durability)
+- [Input delivery semantics](/docs/build/delivery-semantics)

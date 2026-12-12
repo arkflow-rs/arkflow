@@ -179,7 +179,7 @@ const config: Config = {
       items: [
         {
           type: 'docSidebar',
-          sidebarId: 'tutorialSidebar',
+          sidebarId: 'learn',
           position: 'left',
           label: 'Docs',
         },
@@ -273,14 +273,28 @@ const config: Config = {
       additionalLanguages: ['rust', 'http'],
     },
     mermaid: {
+      // 'base' + neutral themeVariables: the stock grey look is banned
+      // (SPEC §1.4). Colors are re-mapped per color mode by the
+      // .docusaurus-mermaid-container CSS overrides in custom.css using
+      // the direction-D tokens; remaining fences that don't map to a
+      // <Topology> model degrade to the styled frame + title bar.
       theme: {
-        light: 'neutral',
-        dark: 'dark',
+        light: 'base',
+        dark: 'base',
       },
       // Natural-width diagrams stay legible on phones; custom.css gives
       // .mermaid a horizontal scroll container (landing-page arch-diagram UX).
       options: {
         flowchart: {useMaxWidth: false},
+        themeVariables: {
+          fontSize: '13px',
+          primaryColor: 'transparent',
+          primaryBorderColor: '#d4d4d8',
+          primaryTextColor: '#27272a',
+          lineColor: '#8a8a95',
+          secondaryColor: 'transparent',
+          tertiaryColor: 'transparent',
+        },
       },
     },
   } satisfies Preset.ThemeConfig,
@@ -348,6 +362,11 @@ const config: Config = {
           {from: '/docs/build-pipelines', to: '/docs/build/streams'},
           {from: '/docs/sdk/python-sdk', to: '/docs/sdk/python/overview'},
           {from: '/docs/tutorials/durable-pipeline', to: '/docs/get-started/durable-pipeline'},
+          // S1 concept-page merges (Diátaxis): the concepts/ duplicates were
+          // folded into their build/ canonical pages; the old URLs redirect.
+          {from: '/docs/concepts/backpressure-and-buffering', to: '/docs/build/backpressure'},
+          {from: '/docs/concepts/delivery-and-durability', to: '/docs/build/delivery-semantics'},
+          {from: '/docs/concepts/distributed-execution', to: '/docs/build/distributed-jobs'},
         ],
         // A6: the one legacy blog post used a raw filename slug
         // (ArkFlow+Python-Easy-Real-time-AI); keep the dated URL alive.

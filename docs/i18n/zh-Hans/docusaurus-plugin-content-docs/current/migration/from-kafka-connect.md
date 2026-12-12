@@ -106,4 +106,4 @@ output:
 - [对比](/zh-Hans/docs/about/comparison)
 - [CDC 配方](/zh-Hans/docs/build/recipes/cdc-debezium)
 - [重放与回填](/zh-Hans/docs/operate/replay-and-backfill)
-- [投递与持久化](/zh-Hans/docs/concepts/delivery-and-durability)
+- [投递与持久化](/zh-Hans/docs/build/delivery-semantics)
