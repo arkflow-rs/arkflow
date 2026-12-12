@@ -159,9 +159,21 @@ function main() {
   }
 
   if (process.argv.includes('--check')) {
+    // JSON is compared byte-exact. The gzip blob is NOT byte-compared:
+    // zlib encoder output differs across Node versions, so equivalence is
+    // checked by inflating the committed blob (decompression is exact) —
+    // a genuinely stale/mismatched gz still fails, a different encoder
+    // does not. The size budget is enforced on the freshly regenerated gz.
     const current = fs.existsSync(jsonPath) ? fs.readFileSync(jsonPath) : Buffer.alloc(0);
     const currentGz = fs.existsSync(gzPath) ? fs.readFileSync(gzPath) : Buffer.alloc(0);
-    if (!current.equals(Buffer.from(json)) || !currentGz.equals(gz)) {
+    let gzEquivalent = false;
+    try {
+      gzEquivalent = zlib.gunzipSync(currentGz).equals(Buffer.from(json));
+    } catch {
+      gzEquivalent = false;
+    }
+    const stale = !current.equals(Buffer.from(json)) || !gzEquivalent;
+    if (stale || gz.length > GZ_BUDGET_BYTES) {
       console.error('✗ search index is stale — run: pnpm search-index:generate');
       process.exit(1);
     }
