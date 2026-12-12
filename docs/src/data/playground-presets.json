@@ -1,0 +1,34 @@
+[
+  {
+    "id": "hello-generate",
+    "labelKey": "af.playground.preset.hello.label",
+    "descKey": "af.playground.preset.hello.desc",
+    "yaml": "logging:\n  level: info\n\nstreams:\n  - id: hello\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 1\n      count: 100\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true\n",
+    "label": "Hello pipeline",
+    "desc": "generate → stdout: one JSON reading per second"
+  },
+  {
+    "id": "arrow-columnar",
+    "labelKey": "af.playground.preset.columnar.label",
+    "descKey": "af.playground.preset.columnar.desc",
+    "yaml": "# The Arrow kernel: raw JSON bytes become typed columns\n# (json_to_arrow) and are rendered back to JSON (arrow_to_json).\nstreams:\n  - id: columnar\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 10\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true\n",
+    "label": "Arrow columnar",
+    "desc": "JSON bytes → typed Arrow columns → JSON"
+  },
+  {
+    "id": "tumbling-window",
+    "labelKey": "af.playground.preset.window.label",
+    "descKey": "af.playground.preset.window.desc",
+    "yaml": "# Tumbling-window buffer: readings accumulate and are released\n# as one batch every 10 seconds (event-time windows in production).\nstreams:\n  - id: windowed\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 100ms\n      batch_size: 1\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true\n",
+    "label": "Tumbling window",
+    "desc": "10 s window buffer releases one batch"
+  },
+  {
+    "id": "error-output",
+    "labelKey": "af.playground.preset.error.label",
+    "descKey": "af.playground.preset.error.desc",
+    "yaml": "# Error output (DLQ shape): rows json_to_arrow cannot parse are\n# routed to the error sink; the main flow keeps running.\nstreams:\n  - id: dlq-shape\n    input:\n      type: memory\n      messages:\n        - '{\"sensor\": \"temp_1\", \"value\": 21.5}'\n        - 'definitely-not-json'\n    pipeline:\n      processors:\n        - type: json_to_arrow\n    output:\n      type: stdout\n      append_newline: true\n    error_output:\n      type: drop\n",
+    "label": "Error output",
+    "desc": "Unparseable rows divert to the error sink"
+  }
+]

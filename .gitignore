@@ -36,3 +36,7 @@ __pycache__/
 # Local control-plane config versions written by hub tests at the
 # process cwd (see apply_configuration).
 .arkflow/
+
+# Docs-site wasm chunk (built by docs/scripts/build-wasm-chunk.mjs from the
+# arkflow-wasm L1 crate; the binary module is never committed).
+docs/static/wasm/

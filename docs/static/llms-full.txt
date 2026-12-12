@@ -320,6 +320,8 @@ is a **bounded channel** between the input and the processors, plus buffer
 components that hold batches on purpose (windows). Backpressure is the visible
 effect: a replayable source simply pauses its fetch, and memory stays bounded.
 
+<ConceptScope concept="backpressure" />
+
 ## Backpressure
 
 A stream's input worker reads as fast as the source allows, while processors
@@ -428,6 +430,8 @@ operator an explicit error policy, routes failed records to the stream's
 `error_output` in **one fixed envelope schema**, bounds what a single failure
 can write, and trips a circuit breaker before a bad stream can empty itself
 into the DLQ unnoticed.
+
+<ConceptScope concept="dlq" />
 
 ```yaml validate=fragment wrap=stream
 error_output:
@@ -1498,6 +1502,8 @@ are replayed and MAY be redelivered to outputs. For duplicate-intolerant sinks,
 ArkFlow can deliver **exactly-once** (more precisely, *effectively-once*) opt-in,
 via a transactional Kafka output. This page describes what that guarantees,
 how to configure it, and where its boundary lies.
+
+<ConceptScope concept="exactly-once" />
 
 ## How it works
 
@@ -4687,6 +4693,19 @@ URL: https://arkflow-rs.com/docs/components/inputs/generate
 
 The Generate input produces synthetic text messages at a fixed interval, primarily for testing, demos, and benchmarking. Each read returns `batch_size` copies of the same `context` string.
 
+<Topology
+  title="pipeline position"
+  nodes={[
+    {type: 'SOURCE', name: 'generate', desc: 'context · interval', accent: true},
+    {type: 'PIPELINE', name: 'processors', desc: 'JSON · Arrow · SQL'},
+    {type: 'SINK', name: 'output', desc: 'stdout · kafka · …'},
+  ]}
+  edgeLabels={['synthetic batches']}
+/>
+
+<Workbench>
+<WorkbenchMain>
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -4707,6 +4726,40 @@ input:
   batch_size: 1000
   count: 10000
 ```
+
+The context is emitted verbatim — a JSON string makes each message directly
+consumable by `json_to_arrow` or the SQL processor downstream.
+
+</WorkbenchMain>
+<WorkbenchPanel>
+
+### Sandbox
+
+The panel below runs the real engine in your browser: it validates the config
+and compiles the stream's DAG. Edit the YAML and press Run — nothing leaves
+this page.
+
+<Playground height={360}>
+
+```yaml validate=full
+streams:
+  - input:
+      type: generate
+      context: '{ "sensor": "temp_1", "value": 21.5 }'
+      interval: 1s
+      count: 100
+      batch_size: 10
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+      append_newline: true
+```
+
+</Playground>
+
+</WorkbenchPanel>
+</Workbench>
 
 ---
 
@@ -8445,6 +8498,8 @@ Watermarks matter because windows, joins, and late-event policies all depend
 on them. Without a watermark, a window can never close deterministically and an
 outer join can never emit an unmatched row.
 
+<ConceptScope concept="watermark" />
+
 ## How ArkFlow advances the watermark
 
 A Job declares event time per source, with a timestamp field and a watermark
@@ -10079,9 +10134,12 @@ them with SQL, and prints the result to the console.
 
 <Step title="Create a config">
 
-Save this as `config.yaml`:
+Save this as `config.yaml` — or press **Try in Playground** to open it in
+the in-browser engine:
 
-```yaml validate=fragment wrap=engine
+<CodeGroup tryInPlayground>
+
+```yaml validate=fragment wrap=engine title=config.yaml
 logging:
   level: info
 
@@ -10102,6 +10160,8 @@ streams:
     error_output:
       type: "stdout"
 ```
+
+</CodeGroup>
 
 What this does:
 

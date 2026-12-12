@@ -12,7 +12,9 @@ sidebar_position: 2
 
 将以下内容保存为 `config.yaml`:
 
-```yaml validate=fragment wrap=engine
+<CodeGroup tryInPlayground>
+
+```yaml validate=fragment wrap=engine title=config.yaml
 logging:
   level: info
 
@@ -33,6 +35,8 @@ streams:
     error_output:
       type: "stdout"
 ```
+
+</CodeGroup>
 
 这段配置的作用:
 

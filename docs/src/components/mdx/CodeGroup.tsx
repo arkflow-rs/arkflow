@@ -15,10 +15,12 @@
 import {Children, isValidElement, useCallback, useEffect, useRef, useState} from 'react';
 import type {ReactElement, ReactNode} from 'react';
 import {translate} from '@docusaurus/Translate';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import {useColorMode} from '@docusaurus/theme-common';
 import {Highlight, themes} from 'prism-react-renderer';
 import {Braces, FileCode2, ScrollText} from 'lucide-react';
 import clsx from 'clsx';
+import {playgroundUrl} from '../playground/configHash';
 
 // <CodeGroup> multi-file code card (SPEC §2.3): file tabs over one card,
 // with optional diff highlighting (lines prefixed "+ "/"- ") and focused
@@ -129,16 +131,22 @@ export interface CodeGroupProps {
   focusLines?: number[];
   /** Treat "+ "/"- " prefixed lines as diff additions/removals. */
   diff?: boolean;
+  /** Render the `Try in Playground` action (SPEC §2.3/§4.1): opens the
+   * fullscreen Playground with the active tab's code preloaded via the
+   * URL hash. Opt-in per group — only single-stream runnable configs. */
+  tryInPlayground?: boolean;
 }
 
 export default function CodeGroup({
   children,
   focusLines,
   diff,
+  tryInPlayground = false,
 }: CodeGroupProps): ReactNode {
   const files = extractFiles(children);
   const [active, setActive] = useState(0);
   const {colorMode} = useColorMode();
+  const {siteConfig} = useDocusaurusContext();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timeout = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timeout.current), []);
@@ -197,6 +205,22 @@ export default function CodeGroup({
           </button>
         ))}
         <span className="af-codegroup__actions">
+          {tryInPlayground && (
+            <a
+              className="af-codegroup__try"
+              href={playgroundUrl(siteConfig.baseUrl, file.code)}
+              title={translate({
+                id: 'af.codegroup.tryTitle',
+                message: 'Open this config in the browser Playground',
+                description: 'Tooltip for the Try in Playground action',
+              })}>
+              {translate({
+                id: 'af.codegroup.try',
+                message: 'Try in Playground ↗',
+                description: 'Opens the active code in the fullscreen Playground',
+              })}
+            </a>
+          )}
           <button
             type="button"
             className="af-codegroup__copy"

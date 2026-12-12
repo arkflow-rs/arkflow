@@ -133,6 +133,24 @@ content) apply to all of them:
 - `<Topology nodes={[...]} edgeLabels={[...]} direction?>` plus
   `<TopologyCard>/<StateDot>/<LaneBadge>` — structured diagram cards on
   the 8px dot-grid canvas; prefer these over mermaid for linear pipelines.
+- `<Playground>` (S2) — embedded browser sandbox (SPEC §4.1). The child
+  fenced YAML block is the initial config; the editor chunk loads when the
+  shell becomes visible, the wasm engine loads on the first Run. The
+  engine is the real `arkflow-wasm` L1 (validate + DAG export; `run_sample`
+  always rejects). The chunk under `static/wasm/` is built at build time by
+  `scripts/build-wasm-chunk.mjs` (wasm-bindgen web glue + wasm-opt); with
+  the toolchain missing the build still succeeds and the Playground
+  renders its honest degradation card. Sample presets live in
+  `src/data/playground-presets.json` and are validated against the real
+  engine on every chunk build — a failing preset fails the build.
+  `<CodeGroup tryInPlayground>` adds the deep-link button (fullscreen
+  `/playground#config=<base64url>`).
+- `<ConceptScope concept="watermark|dlq|backpressure|exactly-once">` (S2)
+  — deterministic data-flow microscope (SPEC §4.3). Scene scripts and the
+  English caption/counter copy live in `src/components/mdx/conceptScenes.ts`;
+  zh-Hans must cover every `af.scope.*` id in `i18n/zh-Hans/code.json`
+  (CI gate). One auto-pass stops on the end state; `prefers-reduced-motion`
+  never auto-plays.
   Remaining mermaid fences render in the styled frame automatically.
 - `<Workbench>` + `<WorkbenchMain>` + `<WorkbenchPanel>` — the two-column
   workbench layout (SPEC §1.3). Requires front matter

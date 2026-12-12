@@ -1,11 +1,26 @@
 ---
 components: [generate]
 sidebar_label: Generate
+layout: workbench
+hide_table_of_contents: true
 ---
 
 # 生成(Generate)
 
 生成输入(Input)以固定的时间间隔产生合成文本消息(Message),主要用于测试、演示和基准测试。每次读取返回 `batch_size` 份相同的 `context` 字符串。
+
+<Topology
+  title="pipeline position"
+  nodes={[
+    {type: 'SOURCE', name: 'generate', desc: 'context · interval', accent: true},
+    {type: 'PIPELINE', name: 'processors', desc: 'JSON · Arrow · SQL'},
+    {type: 'SINK', name: 'output', desc: 'stdout · kafka · …'},
+  ]}
+  edgeLabels={['synthetic batches']}
+/>
+
+<Workbench>
+<WorkbenchMain>
 
 ## 配置
 
@@ -27,3 +42,34 @@ input:
   batch_size: 1000
   count: 10000
 ```
+
+`context` 按原文输出——写成 JSON 字符串,下游的 `json_to_arrow` 或 SQL 处理器即可直接消费。
+
+</WorkbenchMain>
+<WorkbenchPanel>
+
+### 沙盒
+
+下面这个面板在浏览器里运行真实引擎:校验配置并编译该流的 DAG。编辑 YAML 后按「运行」——数据不出本页。
+
+<Playground height={360}>
+
+```yaml validate=full
+streams:
+  - input:
+      type: generate
+      context: '{ "sensor": "temp_1", "value": 21.5 }'
+      interval: 1s
+      count: 100
+      batch_size: 10
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+      append_newline: true
+```
+
+</Playground>
+
+</WorkbenchPanel>
+</Workbench>
