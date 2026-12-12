@@ -26,11 +26,41 @@
 use arkflow_core::config::EngineConfig;
 use serde_json::{json, Value};
 
-fn docs_root() -> std::path::PathBuf {
+fn repo_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs")
+        .join("../..")
         .canonicalize()
-        .expect("docs directory exists next to the workspace")
+        .expect("repository root resolves")
+}
+
+/// Same sandbox pattern as `crates/arkflow/tests/docs_snippets_validate.rs`:
+/// fragments reference auxiliary files relative to the repository root
+/// (e.g. `examples/message.proto`, exactly how users run the binary after a
+/// clone), so the engine-validation step runs with the repository root as
+/// cwd — mirrored through symlinks so shared state paths stay isolated from
+/// concurrently running test binaries.
+#[cfg(unix)]
+fn sandboxed_repo_root() -> std::path::PathBuf {
+    use std::os::unix::fs::symlink;
+
+    let root = repo_root();
+    let sandbox = tempfile::tempdir().expect("sandbox tempdir");
+    for entry in std::fs::read_dir(&root).expect("repository root is readable") {
+        let entry = entry.expect("directory entry is readable");
+        if entry.file_name() == "data" {
+            continue;
+        }
+        symlink(entry.path(), sandbox.path().join(entry.file_name()))
+            .unwrap_or_else(|error| panic!("cannot mirror {}: {error}", entry.path().display()));
+    }
+    sandbox.keep()
+}
+
+/// Directory symlinks need elevated privileges on Windows; run from the
+/// real repository root there (same fallback as docs_snippets_validate.rs).
+#[cfg(not(unix))]
+fn sandboxed_repo_root() -> std::path::PathBuf {
+    repo_root()
 }
 
 /// Minimal kafka input used as the carrier for codec fragments (the
@@ -101,7 +131,13 @@ fn inventory_minimal_yaml_fragments_parse_and_validate() {
     }
     arkflow_plugin::initialize().expect("the built-in component catalogue registers");
 
-    let raw = std::fs::read_to_string(docs_root().join("reference/component-inventory.json"))
+    // Auxiliary-file references inside fragments resolve relative to the
+    // repository root (see sandboxed_repo_root); the inventory itself is
+    // read by absolute path so the chdir cannot matter.
+    std::env::set_current_dir(sandboxed_repo_root())
+        .expect("chdir to the sandboxed repository root");
+
+    let raw = std::fs::read_to_string(repo_root().join("docs/reference/component-inventory.json"))
         .expect("committed inventory exists");
     let inventory: Value = serde_json::from_str(&raw).expect("inventory parses");
     assert_eq!(inventory["version"], 3, "inventory format v3");
