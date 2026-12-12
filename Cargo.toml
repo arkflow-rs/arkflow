@@ -14,9 +14,23 @@ members = [
     "crates/arkflow-py",
     "crates/arkflow-server",
     "crates/arkflow",
+    "crates/arkflow-wasm",
 ]
 
 resolver = "2"
+
+# wasm spike ONLY (spike branch; see docs/research/arkflow-wasm-spike.md).
+# datafusion-common and datafusion-datasource-arrow enable arrow-ipc's zstd
+# feature unconditionally; zstd-sys is vendored C that no macOS clang can
+# target at wasm32-unknown-unknown, and downstream manifests cannot subtract
+# another crate's feature. The fork (3-line diff vs upstream 58.4.2) turns
+# the feature into an empty no-op: the crate's own cfg fallbacks then apply
+# on every target, so zstd IPC compression errors out exactly like an
+# upstream --no-default-features build. arkflow never exercises zstd IPC
+# compression natively (WAL uses plain StreamWriter), so native behavior is
+# unchanged in practice.
+[patch.crates-io]
+arrow-ipc = { path = "crates/arkflow-wasm/spike/arrow-ipc-fork" }
 
 # Codifies the CI clippy discipline (`cargo clippy --workspace --all-targets
 # -- -D warnings`) in the manifest, so the baseline follows the workspace
@@ -124,3 +138,14 @@ arkflow-server = { path = "crates/arkflow-server", version = "0.6.0", default-fe
 codegen-units = 1
 lto = true
 opt-level = 3
+
+# Spike profile for the browser WASM build (see docs/research/arkflow-wasm-spike.md):
+# size-optimized (opt-level z), thin LTO, abort-on-panic. The native `release`
+# profile above (fat LTO, opt-level 3) is untouched.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true

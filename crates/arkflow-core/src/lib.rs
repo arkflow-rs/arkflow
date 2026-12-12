@@ -22,6 +22,11 @@ use crate::temporary::Temporary;
 use datafusion::arrow::array::{Array, ArrayRef, BinaryArray, MapArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
+// Native-only: parquet rides datafusion's "parquet" feature, which the wasm
+// dependency table drops (spike branch, see docs/research/arkflow-wasm-spike.md).
+// Every as_bytes() call site in this file resolves to inherent/deref methods;
+// the trait import itself is unused on the native build too.
+#[cfg(not(target_family = "wasm"))]
 use datafusion::parquet::data_type::AsBytes;
 use serde::Serialize;
 use std::cell::RefCell;

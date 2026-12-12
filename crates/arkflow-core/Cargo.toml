@@ -13,7 +13,6 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 opentelemetry-otlp = { workspace = true }
 tracing-opentelemetry = { workspace = true }
-tokio = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
 async-trait = { workspace = true }
 futures = { workspace = true }
@@ -26,7 +25,6 @@ thiserror = { workspace = true }
 smallvec = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-datafusion = { workspace = true }
 arrow-json = { workspace = true }
 lazy_static = { workspace = true }
 clap = { workspace = true }
@@ -45,6 +43,35 @@ rustls-pemfile = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 x509-parser = { workspace = true }
 # Exactly one provider so rustls can pick a process default without ambiguity.
+
+# --- WASM divergence (spike branch only; see docs/research/arkflow-wasm-spike.md)
+# The native build is byte-identical to mainline: the not(wasm) table re-arms
+# the same unconditional specs. Only the wasm32 build swaps specs whose
+# feature sets cannot compile on wasm32-unknown-unknown.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# datafusion's default `compression` feature pulls zstd/bzip2/xz vendored C
+# (zstd-sys et al.), which no macOS clang can target at wasm; the wasm table
+# below drops it (the in-memory engine never touches file compression codecs).
+datafusion = { workspace = true }
+tokio = { workspace = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# In-memory subset only. NOT workspace-inherited on purpose: workspace deps
+# pin default-features, and member-side `default-features = false` cannot
+# subtract them (see the arkflow-plugin entry in the root Cargo.toml for the
+# same pattern). Feature resolution is per-target, so the native graph above
+# is unaffected. Drops the `compression` default whose zstd/bzip2/xz codecs
+# are vendored C (no clang wasm target on macOS CI machines).
+datafusion = { version = "54.1", default-features = false }
+# `full` enables net/process/signal — compiled out by tokio on wasm, but the
+# features still drag in mio 1.x, which has no wasm32-unknown-unknown
+# implementation (its UDP/TCP types exist only under unix/windows/wasi cfg).
+tokio = { version = "1", default-features = false, features = [
+    "sync",
+    "macros",
+    "io-util",
+    "rt",
+] }
 
 [dev-dependencies]
 rcgen = "0.14"
