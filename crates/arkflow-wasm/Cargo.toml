@@ -1,26 +1,72 @@
+# Standalone nested workspace root — NOT a member of the main workspace.
+#
+# Why a nested workspace (see docs/research/arkflow-wasm-spike.md): the
+# browser build needs a 3-line arrow-ipc fork ([patch.crates-io] below) to
+# strip the vendored-C zstd feature that datafusion enables unconditionally.
+# A [patch] cannot be target-conditional, so keeping it in the main
+# workspace would leak it into every build, including the docker/cargo-chef
+# packaging flows, whose build context does not contain the fork's source.
+# This root owns the patch (and the wasm-release profile) instead; the main
+# workspace's manifests are byte-identical to a build without this crate.
+#
+# Zero drift is structural: arkflow-core is consumed as a path dependency,
+# so validation/compilation call the exact engine code the native binary
+# runs. Feature resolution of that dependency chain inherits from the main
+# workspace (core's own manifest resolves `workspace = true` entries against
+# its own root), so versions stay in lockstep with mainline.
+[workspace]
+
 [package]
 name = "arkflow-wasm"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.97"
 description = "Browser WASM sandbox for the ArkFlow engine (L1: parse + validate + DAG export)"
-authors.workspace = true
-repository.workspace = true
-license.workspace = true
+authors = ["chenquan <chenquan.dev@gmail.com>"]
+repository = "https://github.com/arkflow-rs/arkflow"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-arkflow-core = { workspace = true }
-async-trait = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
+arkflow-core = { path = "../arkflow-core" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0"
 # The `#[wasm_bindgen]` macro degrades to plain Rust functions on native
-# targets, so the rlib (and `cargo test --workspace`) builds transparently
-# exercise the same exported functions the browser loads.
+# targets, so the rlib (and the host test run below) transparently
+# exercises the same exported functions the browser loads.
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+# Size-optimized profile for the browser WASM build (see
+# docs/research/arkflow-wasm-spike.md): opt-level z, thin LTO,
+# abort-on-panic.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 16
+panic = "abort"
+strip = true
+
+# datafusion-common and datafusion-datasource-arrow enable arrow-ipc's zstd
+# feature unconditionally; zstd-sys is vendored C that no macOS clang can
+# target at wasm32-unknown-unknown, and downstream manifests cannot subtract
+# another crate's feature. The fork (3-line diff vs upstream 58.4.3) turns
+# the feature into an empty no-op: the crate's own cfg fallbacks then apply
+# on every target, so zstd IPC compression errors out exactly like an
+# upstream --no-default-features build. arkflow never exercises zstd IPC
+# compression natively (WAL uses plain StreamWriter), and this patch only
+# exists inside this nested workspace, so native/docker builds are untouched.
+[patch.crates-io]
+arrow-ipc = { path = "patches/arrow-ipc-fork" }

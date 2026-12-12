@@ -2,6 +2,7 @@
 
 # WASM sandbox build artifacts (crates/arkflow-wasm/scripts/build-wasm.sh);
 # the repo never carries binary .wasm output — CI builds and uploads it.
+crates/arkflow-wasm/target/
 crates/arkflow-wasm/pkg/
 crates/arkflow-wasm/pkg-node/
 

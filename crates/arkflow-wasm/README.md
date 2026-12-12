@@ -93,12 +93,24 @@ components (`sliding_window`) register rejecting builders.
 crates/arkflow-wasm/scripts/build-wasm.sh   # wasm32 build → wasm-bindgen → wasm-opt -Oz → gzip budget → Node smoke
 ```
 
+This crate is a **standalone nested workspace**: its `Cargo.toml` is a
+workspace root carrying its own `Cargo.lock` and the arrow-ipc
+`[patch.crates-io]` entry. A `[patch]` cannot be target-conditional, so
+keeping it in the main workspace would leak it into docker/cargo-chef
+builds whose context lacks the fork's source; here it applies only to
+this crate's own builds. `arkflow-core` is consumed as a `path`
+dependency (zero drift — same source the native binary runs), and its
+manifest resolves `workspace = true` entries against the main workspace,
+so versions stay in lockstep with mainline.
+
 The independent CI gate (`.github/workflows/wasm.yml`) runs the same
-script: it doubles as the mainline wasm-drift alarm (a new C dependency
-escaping the feature partition turns it red) and enforces the gzip size
-budget (≤ 2.0 MB; measured 1.45 MB). Binary output is never committed —
-CI uploads `target/arkflow-wasm/pkg/` as the `arkflow-wasm-l1` artifact
-for the docs-site build (S2-B).
+script plus the crate's native clippy and host tests (the main
+workspace's jobs do not see nested members); it doubles as the mainline
+wasm-drift alarm (a new C dependency escaping the feature partition turns
+it red) and enforces the gzip size budget (≤ 2.0 MB; measured 1.45 MB).
+Binary output is never committed — CI uploads
+`crates/arkflow-wasm/target/arkflow-wasm/pkg/` as the `arkflow-wasm-l1`
+artifact for the docs-site build (S2-B).
 
 Native builds are untouched: the per-target dependency tables re-arm the
 mainline specs on non-wasm targets, and the `arrow-ipc` fork under
