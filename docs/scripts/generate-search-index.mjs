@@ -146,7 +146,9 @@ function main() {
     }
   }
 
-  const all = [...en, ...zh];
+  // Deterministic order: readdir differs between macOS and Linux runners,
+  // and the --check gate compares bytes — sort by URL.
+  const all = [...en, ...zh].sort((a, b) => (a.u < b.u ? -1 : a.u > b.u ? 1 : 0));
   const json = JSON.stringify({v: 1, entries: all});
   const gz = zlib.gzipSync(Buffer.from(json), {level: 9});
 

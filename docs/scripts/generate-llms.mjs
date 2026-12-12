@@ -86,7 +86,9 @@ function collect() {
 }
 
 function main() {
-  const pages = collect().sort((a, b) => a.route.localeCompare(b.route));
+  // Codepoint compare (not localeCompare): the --check gate compares
+  // bytes across macOS and Linux runners.
+  const pages = collect().sort((a, b) => (a.route < b.route ? -1 : a.route > b.route ? 1 : 0));
 
   const llms = [
     `# ArkFlow Documentation`,
