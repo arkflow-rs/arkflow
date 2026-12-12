@@ -187,7 +187,7 @@ export function InstallTabs(): ReactNode {
             aria-controls="home-install-panel"
             className={styles.tab}
             tabIndex={index === active ? 0 : -1}
-            onClick={() => activate(index)}>
+            onClick={() => activate(index, false)}>
             {tab.label}
           </button>
         ))}
