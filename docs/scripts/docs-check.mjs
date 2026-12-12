@@ -348,6 +348,79 @@ if (!inventoryText.includes('COMPONENT_INVENTORY_START') || !inventoryText.inclu
 }
 
 // ---------------------------------------------------------------------------
+// Version consistency (A1): the release surface is the workspace
+// Cargo.toml; the docs layer must not drift half-way ahead of it. Three
+// cheap invariants:
+//   1. every versioned docs snapshot has a versions.json entry and vice
+//      versa (no half-created snapshot);
+//   2. every release-announcement blog post names a version that has a
+//      versioned snapshot (announcing x.y.z without docs is the drift that
+//      motivated this gate);
+//   3. docusaurus.config.ts exposes Cargo.toml's version through
+//      customFields.latestStableVersion — the Next banner and everything
+//      else that speaks of "the latest stable release" reads it from there.
+// ---------------------------------------------------------------------------
+
+try {
+  const workspaceVersion = /^version = "([^"]+)"/m.exec(
+    fs.readFileSync(path.join(repoRoot, 'Cargo.toml'), 'utf8'),
+  )?.[1];
+  if (!workspaceVersion) throw new Error('missing workspace version');
+
+  const versionsJson = JSON.parse(
+    fs.readFileSync(path.join(root, 'versions.json'), 'utf8'),
+  );
+  const versionedDir = path.join(root, 'versioned_docs');
+  const snapshotDirs = new Set(
+    fs
+      .readdirSync(versionedDir, {withFileTypes: true})
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('version-'))
+      .map((entry) => entry.name.slice('version-'.length)),
+  );
+  for (const version of versionsJson) {
+    if (!snapshotDirs.has(version)) {
+      errors.push(
+        `versions.json lists "${version}" but docs/versioned_docs/version-${version} is missing`,
+      );
+    }
+  }
+  for (const snapshot of snapshotDirs) {
+    if (!versionsJson.includes(snapshot)) {
+      errors.push(
+        `docs/versioned_docs/version-${snapshot} has no versions.json entry`,
+      );
+    }
+  }
+
+  const announced = new Set();
+  const blogDir = path.join(root, 'blog');
+  for (const file of walkFlat(blogDir)) {
+    if (!file.endsWith('.md') && !file.endsWith('.mdx')) continue;
+    const name = path.basename(file);
+    const match = /v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(name);
+    if (!match || !name.toLowerCase().includes('release')) continue;
+    announced.add(match[1]);
+  }
+  for (const version of announced) {
+    const minor = version.split('.').slice(0, 2).join('.');
+    if (!versionsJson.some((entry) => entry === `${minor}.x`)) {
+      errors.push(
+        `blog announces release ${version} but versions.json has no "${minor}.x" snapshot`,
+      );
+    }
+  }
+
+  const configText = fs.readFileSync(path.join(root, 'docusaurus.config.ts'), 'utf8');
+  if (!configText.includes('latestStableVersion: workspaceVersion')) {
+    errors.push(
+      'docusaurus.config.ts: customFields.latestStableVersion must read the workspace Cargo.toml version (the Next banner depends on it)',
+    );
+  }
+} catch (error) {
+  errors.push(`version consistency: ${error.message}`);
+}
+
+// ---------------------------------------------------------------------------
 // Example manifest: registered entries must exist, and every YAML example on
 // disk must be registered — silent skipping is not permitted.
 // ---------------------------------------------------------------------------
@@ -487,26 +560,16 @@ checkYamlClassifications();
 // ---------------------------------------------------------------------------
 
 const LEGACY_STUB_ROUTES = new Set([
-  // Root-level compatibility stubs.
-  'start-here',
-  'streaming-jobs',
-  'build-pipelines',
-  'operate',
+  // Stable compatibility route for existing links (kept intentionally;
+  // points at the documentation home).
   'intro',
-  // Redirect stubs kept when a maintained page moved within the tree.
-  'sdk/python-sdk',
+  // Root-level compatibility stubs and the moved-tree stubs are gone: those
+  // routes are served by @docusaurus/plugin-client-redirects now (see
+  // docusaurus.config.ts), so they no longer exist as pages and stay out of
+  // the search index.
 ]);
 
-const LEGACY_STUB_PREFIXES = [
-  'getting-started/',
-  'tutorials/',
-  'concepts/',
-  'configuration/',
-  'control-plane/',
-  'deploy/',
-  'how-to/',
-  'cases/',
-];
+const LEGACY_STUB_PREFIXES = [];
 
 function sidebarsReachableRoutes() {
   const source = fs.readFileSync(path.join(root, 'sidebars.ts'), 'utf8');

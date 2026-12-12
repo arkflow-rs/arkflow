@@ -3560,3 +3560,10 @@
     transition: none;
   }
 }
+
+/* GitHub icon link in the nav action row (same 32px square as the other
+ * icon buttons; mirrors the docs navbar's right-side GitHub icon). */
+.githubBtn svg {
+  width: 16px;
+  height: 16px;
+}

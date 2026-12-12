@@ -1,4 +1,5 @@
 ---
+slug: arkflow-python-easy-real-time-ai
 tags: [python, ai]
 ---
 
