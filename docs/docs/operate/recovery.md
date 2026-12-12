@@ -4,6 +4,8 @@ title: Recovery
 description: Runbook for crash recovery — WAL replay, checkpoint restore, and rollback procedures.
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Recovery
 
 ArkFlow has two independent recovery mechanisms, and knowing which one covers

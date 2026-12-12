@@ -3,6 +3,8 @@ sidebar_position: 15
 description: Case — CDC into an upserting warehouse table with Debezium and ArkFlow.
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # Case: CDC to warehouse — Debezium changes into an upserting table
 
 End-to-end flow: a database writes change events through Debezium to Kafka;

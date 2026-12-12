@@ -21,7 +21,7 @@ import ColorModeToggle from '@theme/Navbar/ColorModeToggle';
 import clsx from 'clsx';
 
 import {LogoMark, IconGithub, IconSearch} from './icons';
-import {openSearchFromHome, searchInputVisible} from './openSearch';
+import {openPalette} from './openSearch';
 import {ARKFLOW_VERSION} from './homeData.generated';
 import styles from './home.module.css';
 
@@ -110,10 +110,9 @@ export function HomeNav(): ReactNode {
   );
 
   const openSearch = () => {
-    // On the landing the theme navbar (with the search input) is hidden;
-    // carry the intent to /docs and focus it there.
-    if (searchInputVisible()) return;
-    openSearchFromHome();
+    // The command palette is mounted site-wide (Root swizzle), landing
+    // included — just open it here.
+    openPalette();
   };
 
   const closeAfter = (e: ReactMouseEvent) => {

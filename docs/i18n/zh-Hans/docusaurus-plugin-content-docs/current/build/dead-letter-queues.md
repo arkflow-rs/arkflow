@@ -3,6 +3,8 @@ title: 死信队列
 description: 结构化 DLQ——算子级 on_error 策略、死信信封、载荷截断与连续错误熔断器。
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # 死信队列（DLQ）
 
 毒消息不应该拖垮健康的流水线，也不应该无声消失。ArkFlow 的结构化 DLQ 为每个算子提供显式的错误策略，把失败记录以**统一的信封 schema** 路由到流的 `error_output`，限制单条失败能写入的内容，并在坏流把自己悄悄灌进 DLQ 之前触发熔断器。

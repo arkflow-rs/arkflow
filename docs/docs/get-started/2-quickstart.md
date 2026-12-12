@@ -2,6 +2,8 @@
 sidebar_position: 2
 ---
 
+<TrackMark track="quickstart" />
+
 # Quickstart
 
 This guide runs a tiny pipeline that generates synthetic JSON readings, filters

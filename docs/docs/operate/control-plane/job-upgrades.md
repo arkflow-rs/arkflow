@@ -3,6 +3,8 @@ sidebar_position: 6
 title: Atomic job upgrades
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Atomic job upgrades
 
 The classic job upgrade flow is a six-step manual pipeline: stop the Job, wait

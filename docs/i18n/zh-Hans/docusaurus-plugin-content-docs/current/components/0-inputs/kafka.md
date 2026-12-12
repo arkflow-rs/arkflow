@@ -5,6 +5,8 @@ layout: workbench
 hide_table_of_contents: true
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # Kafka
 
 Kafka 输入(Input)使用消费者组(consumer group)从一个或多个 Apache Kafka 主题(Topic)消费消息(Message)。只有在下游输出确认写入之后,偏移量(offset)才会推进(`enable.auto.offset.store=false`),从而在崩溃时保证<HoverCard k="at-least-once">至少一次(at-least-once)投递</HoverCard>。
