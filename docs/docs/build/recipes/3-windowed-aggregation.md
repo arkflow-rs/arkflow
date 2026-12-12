@@ -3,6 +3,8 @@ sidebar_position: 3
 description: Batch messages into tumbling or session windows and aggregate with SQL.
 ---
 
+<TrackMark track="iot-windowing" />
+
 # How to: aggregate in windows
 
 Batch messages into time windows and compute per-window aggregates with SQL.

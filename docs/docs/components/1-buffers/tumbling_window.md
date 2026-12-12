@@ -3,6 +3,8 @@ components: [tumbling_window]
 description: ArkFlow documentation page.
 ---
 
+<TrackMark track="iot-windowing" />
+
 # Tumbling Window
 
 The Tumbling Window buffer groups messages into fixed-size, non-overlapping time windows. Every configured `interval`, all messages accumulated within the current window are emitted together as a single batch; each message belongs to exactly one window. A legacy `join` option exists, but the stream compiler rejects window buffers that declare it (see the warning below).

@@ -3,6 +3,8 @@ sidebar_position: 15
 description: Case — CDC into an upserting warehouse table with Debezium and ArkFlow.
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # 案例:CDC 进数仓——Debezium 变更写入 UPSERT 表
 
 端到端流程:源库通过 Debezium 把变更事件写入 Kafka;ArkFlow 解码信封、过滤

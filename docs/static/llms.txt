@@ -1,0 +1,182 @@
+# ArkFlow Documentation
+
+> High-performance Rust stream processing: Kafka/HTTP/anything → SQL/Python/VRL → any sink, with WAL durability, checkpoints and an optional control plane.
+
+## Learn
+
+- [Comparison](https://arkflow-rs.com/docs/about/comparison): Factual boundaries between ArkFlow and Flink, Kafka Streams, Kafka Connect, and Vector.
+- [Logo usage guidelines](https://arkflow-rs.com/docs/about/logo)
+- [Product overview](https://arkflow-rs.com/docs/about/product-overview): What ArkFlow is, why it exists, and where it fits.
+- [Architecture](https://arkflow-rs.com/docs/build/architecture)
+- [Backpressure & ordered delivery](https://arkflow-rs.com/docs/build/backpressure): Bounded channels, window buffering, ordered delivery, and how to diagnose backpressure.
+- [Dead Letter Queues](https://arkflow-rs.com/docs/build/dead-letter-queues): The structured DLQ — operator-level on_error policies, the dead-letter envelope, payload truncation, and the consecutive-error circuit breaker.
+- [Input Delivery Semantics](https://arkflow-rs.com/docs/build/delivery-semantics): How at-least-once, exactly-once, WAL, acknowledgements, and checkpoints fit together — and how every input behaves across crashes.
+- [Distributed Jobs](https://arkflow-rs.com/docs/build/distributed-jobs)
+- [Exactly-once delivery](https://arkflow-rs.com/docs/build/exactly-once)
+- [Feature-gated builds](https://arkflow-rs.com/docs/build/feature-gating): Build ArkFlow with only the connector families you need.
+- [Build with ArkFlow](https://arkflow-rs.com/docs/build/index): Streams, jobs, components, and the durability model — everything you need to build pipelines.
+- [Streaming jobs](https://arkflow-rs.com/docs/build/jobs): Write and run streaming jobs — from a local YAML job to a Hub-managed distributed deployment.
+- [Message metadata](https://arkflow-rs.com/docs/build/metadata)
+- [Recipes](https://arkflow-rs.com/docs/build/recipes): Task-focused recipes — guided how-tos and end-to-end cases, each backed by a runnable example YAML from the repository.
+- [Case: CDC to warehouse — Debezium changes into an upserting table](https://arkflow-rs.com/docs/build/recipes/case-cdc-warehouse): Case — CDC into an upserting warehouse table with Debezium and ArkFlow.
+- [Fleet rollout case: Hub-managed nodes with a selector-targeted rollout.](https://arkflow-rs.com/docs/build/recipes/case-fleet-rollout): Case — a selector-targeted rollout across a Hub-managed fleet.
+- [Case: order stream into MySQL](https://arkflow-rs.com/docs/build/recipes/case-order-stream-sql): End-to-end case — shop order events from Kafka filtered and appended into MySQL.
+- [Case: IoT telemetry with windowed aggregation](https://arkflow-rs.com/docs/build/recipes/case-telemetry-windows): End-to-end case — IoT sensor telemetry batched into windows and aggregated per sensor.
+- [Case: durable webhook collection](https://arkflow-rs.com/docs/build/recipes/case-webhook-durable): End-to-end case — collect third-party webhooks durably and forward them to Kafka.
+- [How to: ingest CDC with Debezium](https://arkflow-rs.com/docs/build/recipes/cdc-debezium): Ingest database change events with Debezium, JSON or Schema Registry encoded.
+- [How to: ingest over HTTP](https://arkflow-rs.com/docs/build/recipes/http-ingestion): Receive HTTP webhooks and events with the HTTP input server.
+- [How to: consume Kafka and write to SQL](https://arkflow-rs.com/docs/build/recipes/kafka-to-sql): Consume JSON messages from Kafka and append them into a SQL database.
+- [Recipe: semantic search](https://arkflow-rs.com/docs/build/recipes/semantic-search): Retrieval-only semantic search with vector_search and pgvector_search, including threshold tuning.
+- [Recipe: vector RAG pipeline](https://arkflow-rs.com/docs/build/recipes/vector-rag-pipeline): End-to-end vector RAG — embed documents, store in Qdrant/Milvus/pgvector, and answer with retrieval.
+- [How to: aggregate in windows](https://arkflow-rs.com/docs/build/recipes/windowed-aggregation): Batch messages into tumbling or session windows and aggregate with SQL.
+- [Streams](https://arkflow-rs.com/docs/build/streams): The anatomy of an ArkFlow stream — input, processors, output, and error output.
+- [WAL Durability & Performance](https://arkflow-rs.com/docs/build/wal): ArkFlow documentation page.
+- [Event time and watermarks](https://arkflow-rs.com/docs/concepts/event-time-and-watermarks): Event time, watermarks, idle partitions, and late-event handling in ArkFlow.
+- [Stream joins](https://arkflow-rs.com/docs/concepts/stream-joins): Keyed interval joins in ArkFlow — semantics, bounds, and recovery.
+- [Contribute](https://arkflow-rs.com/docs/contribute): Contribute code and documentation to ArkFlow.
+- [Tutorial: operating a fleet with the control plane](https://arkflow-rs.com/docs/get-started/control-plane-fleet): Tutorial — stand up a Hub, register agents, and roll out to a labelled fleet.
+- [Tutorial: your first distributed job](https://arkflow-rs.com/docs/get-started/distributed-job): Tutorial — debug a job locally, then submit it to a Hub fleet.
+- [Tutorial: build a durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Walk through WAL-backed durable ingestion — survive a crash without losing messages.
+- [Install](https://arkflow-rs.com/docs/get-started/install)
+- [Tutorial: your first Python SDK pipeline](https://arkflow-rs.com/docs/get-started/python-sdk): Tutorial — build, run, and export a pipeline with the embedded Python SDK.
+- [Quickstart](https://arkflow-rs.com/docs/get-started/quickstart)
+- [ArkFlow documentation](https://arkflow-rs.com/docs): Build durable, high-throughput stream pipelines in Rust — and operate them as a fleet.
+- [Introduction](https://arkflow-rs.com/docs/intro)
+- [Migrating from Flink SQL](https://arkflow-rs.com/docs/migration/from-flink-sql): Move Flink SQL pipelines to ArkFlow — dialect differences, windows, state, and watermarks.
+- [Migrating from Kafka Connect](https://arkflow-rs.com/docs/migration/from-kafka-connect): Move Kafka Connect pipelines to ArkFlow — connector mapping, config conversion, and verification.
+- [Route migration map](https://arkflow-rs.com/docs/migration/routes): Documentation route migration map.
+- [ArkFlow 0.7.0 release notes](https://arkflow-rs.com/docs/releases/0.7.0): ArkFlow 0.7.0 release notes — what changed and how to upgrade.
+- [Release notes](https://arkflow-rs.com/docs/releases/index): Release notes and upgrade guidance for ArkFlow.
+- [Errors](https://arkflow-rs.com/docs/sdk/python/errors): The SDK error hierarchy and how to recover from each family.
+- [Execution lifecycle](https://arkflow-rs.com/docs/sdk/python/execution-lifecycle): run, take, collect, iter_batches, start_background — semantics of each primitive.
+- [Graduation to server](https://arkflow-rs.com/docs/sdk/python/graduation-to-server): Export a pipeline to YAML and deploy it on arkflow-server or the binary.
+- [Install and wheels](https://arkflow-rs.com/docs/sdk/python/install-and-wheels): Install the arkflow wheel or build from source; pin your version.
+- [Limitations](https://arkflow-rs.com/docs/sdk/python/limitations): What the embedded Python SDK does not do yet.
+- [Python SDK overview](https://arkflow-rs.com/docs/sdk/python/overview): Run ArkFlow pipelines inside a Python process with the embedded SDK.
+- [Pipeline builder](https://arkflow-rs.com/docs/sdk/python/pipeline-builder): Chain sources, processors, and sinks with the Pipeline builder.
+- [State and recovery](https://arkflow-rs.com/docs/sdk/python/state-and-recovery): Ephemeral, local durable, and S3 WAL state for embedded pipelines.
+- [UDF and Arrow](https://arkflow-rs.com/docs/sdk/python/udf-and-arrow): Arrow PyCapsule interchange, dict ingestion, and vectorized UDFs.
+- [SQL](https://arkflow-rs.com/docs/sql): SQL query engine documentation, including comprehensive coverage of data types, operators, query syntax, subqueries, aggregate functions, window functions, and more
+
+## Components
+
+- [Components](https://arkflow-rs.com/docs/components): Inputs, outputs, processors, buffers, codecs, and temporary storage components available in ArkFlow streams.
+- [Memory](https://arkflow-rs.com/docs/components/buffers/memory): In-memory buffer that releases a merged batch when a row-count capacity or timeout is reached.
+- [Session Window](https://arkflow-rs.com/docs/components/buffers/session_window): ArkFlow documentation page.
+- [Sliding Window (deprecated)](https://arkflow-rs.com/docs/components/buffers/sliding_window): ArkFlow documentation page.
+- [Tumbling Window](https://arkflow-rs.com/docs/components/buffers/tumbling_window): ArkFlow documentation page.
+- [Debezium JSON](https://arkflow-rs.com/docs/components/codecs/debezium)
+- [JSON](https://arkflow-rs.com/docs/components/codecs/json)
+- [Protobuf](https://arkflow-rs.com/docs/components/codecs/protobuf)
+- [Schema Registry](https://arkflow-rs.com/docs/components/codecs/schema-registry)
+- [AMQP 0.9 (RabbitMQ)](https://arkflow-rs.com/docs/components/inputs/amqp09)
+- [File](https://arkflow-rs.com/docs/components/inputs/file)
+- [Generate](https://arkflow-rs.com/docs/components/inputs/generate)
+- [HTTP](https://arkflow-rs.com/docs/components/inputs/http)
+- [Kafka](https://arkflow-rs.com/docs/components/inputs/kafka)
+- [Memory](https://arkflow-rs.com/docs/components/inputs/memory)
+- [Modbus](https://arkflow-rs.com/docs/components/inputs/modbus)
+- [MQTT](https://arkflow-rs.com/docs/components/inputs/mqtt)
+- [Multiple Inputs](https://arkflow-rs.com/docs/components/inputs/multiple_inputs)
+- [NATS](https://arkflow-rs.com/docs/components/inputs/nats)
+- [Pulsar](https://arkflow-rs.com/docs/components/inputs/pulsar)
+- [Redis](https://arkflow-rs.com/docs/components/inputs/redis)
+- [SQL](https://arkflow-rs.com/docs/components/inputs/sql)
+- [WebSocket](https://arkflow-rs.com/docs/components/inputs/websocket)
+- [AMQP 0.9 (RabbitMQ)](https://arkflow-rs.com/docs/components/outputs/amqp09): ArkFlow AMQP 0.9 (RabbitMQ) output component documentation.
+- [Drop](https://arkflow-rs.com/docs/components/outputs/drop): ArkFlow documentation page.
+- [HTTP](https://arkflow-rs.com/docs/components/outputs/http): ArkFlow documentation page.
+- [Iceberg](https://arkflow-rs.com/docs/components/outputs/iceberg): ArkFlow documentation page.
+- [InfluxDB](https://arkflow-rs.com/docs/components/outputs/influxdb): Writes time-series rows to InfluxDB 2.x via Line Protocol, one request per incoming batch.
+- [Kafka](https://arkflow-rs.com/docs/components/outputs/kafka): ArkFlow documentation page.
+- [Milvus](https://arkflow-rs.com/docs/components/outputs/milvus): ArkFlow documentation page.
+- [MongoDB](https://arkflow-rs.com/docs/components/outputs/mongodb): ArkFlow MongoDB output component.
+- [MQTT](https://arkflow-rs.com/docs/components/outputs/mqtt): ArkFlow documentation page.
+- [NATS](https://arkflow-rs.com/docs/components/outputs/nats): ArkFlow documentation page.
+- [pgvector](https://arkflow-rs.com/docs/components/outputs/pgvector): ArkFlow documentation page.
+- [Pulsar](https://arkflow-rs.com/docs/components/outputs/pulsar): ArkFlow documentation page.
+- [Qdrant](https://arkflow-rs.com/docs/components/outputs/qdrant): ArkFlow documentation page.
+- [Redis](https://arkflow-rs.com/docs/components/outputs/redis): ArkFlow documentation page.
+- [SQL](https://arkflow-rs.com/docs/components/outputs/sql): ArkFlow documentation page.
+- [Stdout](https://arkflow-rs.com/docs/components/outputs/stdout): ArkFlow documentation page.
+- [Batch](https://arkflow-rs.com/docs/components/processors/batch): ArkFlow documentation page.
+- [Embedding](https://arkflow-rs.com/docs/components/processors/embedding): ArkFlow documentation page.
+- [JSON](https://arkflow-rs.com/docs/components/processors/json): ArkFlow documentation page.
+- [LLM](https://arkflow-rs.com/docs/components/processors/llm): ArkFlow documentation page.
+- [Lookup](https://arkflow-rs.com/docs/components/processors/lookup): ArkFlow documentation page.
+- [Milvus Search](https://arkflow-rs.com/docs/components/processors/milvus-search): ArkFlow documentation page.
+- [pgvector Search](https://arkflow-rs.com/docs/components/processors/pgvector-search): ArkFlow documentation page.
+- [Protobuf](https://arkflow-rs.com/docs/components/processors/protobuf): ArkFlow documentation page.
+- [Python](https://arkflow-rs.com/docs/components/processors/python): ArkFlow documentation page.
+- [SQL](https://arkflow-rs.com/docs/components/processors/sql): ArkFlow documentation page.
+- [Vector Search](https://arkflow-rs.com/docs/components/processors/vector-search): ArkFlow documentation page.
+- [VRL](https://arkflow-rs.com/docs/components/processors/vrl): ArkFlow documentation page.
+- [Redis](https://arkflow-rs.com/docs/components/temporary/redis)
+
+## SQL
+
+- [SQL](https://arkflow-rs.com/docs/sql): SQL query engine documentation, including comprehensive coverage of data types, operators, query syntax, subqueries, aggregate functions, window functions, and more
+- [Aggregate Functions](https://arkflow-rs.com/docs/sql/aggregate_functions): ArkFlow documentation page.
+- [Deduplication](https://arkflow-rs.com/docs/sql/cookbook/dedup): Deduplicate events by key with row_number() — the SQL cookbook.
+- [Late data](https://arkflow-rs.com/docs/sql/cookbook/late-data): Handle late and out-of-order events — policies, side outputs, and window updates.
+- [Sessionization](https://arkflow-rs.com/docs/sql/cookbook/sessionization): Group events into sessions with lag() and a running gap sum.
+- [Slowly changing dimensions](https://arkflow-rs.com/docs/sql/cookbook/slowly-changing-dimensions): Build SCD-2 rows (valid-from / valid-to) from change events with lead().
+- [Temporal join](https://arkflow-rs.com/docs/sql/cookbook/temporal-join): Join a stream with a slowly changing dimension using a temporary table and range predicates.
+- [Top-N per key](https://arkflow-rs.com/docs/sql/cookbook/top-n-per-key): Keep the top N rows per key with row_number() over a partition.
+- [Data Types](https://arkflow-rs.com/docs/sql/data-types): Data types available in ArkFlow SQL and how they map to Arrow.
+- [Operators and Literals](https://arkflow-rs.com/docs/sql/operators): ArkFlow SQL operators.
+- [Scalar Functions](https://arkflow-rs.com/docs/sql/scalar_functions): ArkFlow documentation page.
+- [SELECT syntax](https://arkflow-rs.com/docs/sql/select): ArkFlow documentation page.
+- [Special Functions](https://arkflow-rs.com/docs/sql/special_functions): Expansion functions such as unnest for arrays, maps, and structs.
+- [Subqueries](https://arkflow-rs.com/docs/sql/subqueries): ArkFlow documentation page.
+- [User Defined Functions (UDFs)](https://arkflow-rs.com/docs/sql/udf): Register and call user-defined scalar, aggregate, and window functions in SQL.
+- [Window Functions](https://arkflow-rs.com/docs/sql/window_functions): ArkFlow documentation page.
+
+## Operate
+
+- [Control Plane](https://arkflow-rs.com/docs/operate/control-plane): Operate a fleet of ArkFlow nodes with the Hub — deployment, the web console, rollout orchestration, and recovery.
+- [AI Copilot](https://arkflow-rs.com/docs/operate/control-plane/ai-copilot): The Hub's AI Copilot — capabilities, proposal-only safety model, configuration, limits, and audit.
+- [Backup, restore, and disaster recovery](https://arkflow-rs.com/docs/operate/control-plane/backup-restore-dr): Back up, restore, and rehearse disaster recovery for the control plane.
+- [Web console](https://arkflow-rs.com/docs/operate/control-plane/console): Tour of the ArkFlow web console — fleet overview, job DAG editor, rollouts, and runtime views.
+- [Control plane deployment](https://arkflow-rs.com/docs/operate/control-plane/deploy)
+- [Hub HA and failover](https://arkflow-rs.com/docs/operate/control-plane/ha-and-failover): Run the Hub as an HA pair — election, failover, verification, and rollback.
+- [Atomic job upgrades](https://arkflow-rs.com/docs/operate/control-plane/job-upgrades)
+- [Node labels and selector targeting](https://arkflow-rs.com/docs/operate/control-plane/node-labels-and-targeting): Label nodes and target rollouts with selectors.
+- [Control-plane operations](https://arkflow-rs.com/docs/operate/control-plane/operations): ArkFlow documentation page.
+- [Control plane overview](https://arkflow-rs.com/docs/operate/control-plane/overview)
+- [Rate limits and quotas](https://arkflow-rs.com/docs/operate/control-plane/rate-limits-and-quotas): Control-plane rate limits, quota behaviour, and capacity headroom.
+- [Reconciliation rollout and recovery](https://arkflow-rs.com/docs/operate/control-plane/reconciliation)
+- [Secrets and approvals](https://arkflow-rs.com/docs/operate/control-plane/secrets-and-approvals): Secret references, the configuration approval gate, and least-privilege audit.
+- [Users and credentials](https://arkflow-rs.com/docs/operate/control-plane/users-and-credentials): Manage the Hub user directory, issue and rotate bearer credentials, bind OIDC subjects, and revoke sessions.
+- [Webhook alerting](https://arkflow-rs.com/docs/operate/control-plane/webhook-alerting)
+- [Docker](https://arkflow-rs.com/docs/operate/docker): Run ArkFlow as a Docker container.
+- [FAQ](https://arkflow-rs.com/docs/operate/faq): Frequently asked questions about installation, versions, performance, and the control plane.
+- [Helm Chart](https://arkflow-rs.com/docs/operate/helm): Install ArkFlow with the official Helm chart.
+- [Kubernetes Deployment Guide](https://arkflow-rs.com/docs/operate/kubernetes): ArkFlow documentation page.
+- [Observability](https://arkflow-rs.com/docs/operate/observability): Metrics, events, logging, and dashboards for running ArkFlow in production.
+- [Operate ArkFlow](https://arkflow-rs.com/docs/operate/overview): Deploy, observe, troubleshoot, and operate ArkFlow.
+- [Production readiness checklist](https://arkflow-rs.com/docs/operate/production-readiness): A production readiness checklist for deploying and operating ArkFlow.
+- [Recovery](https://arkflow-rs.com/docs/operate/recovery): Runbook for crash recovery — WAL replay, checkpoint restore, and rollback procedures.
+- [Replay and backfill](https://arkflow-rs.com/docs/operate/replay-and-backfill): Replay and backfill historical data by offset or time range — and how it differs from automatic WAL replay.
+- [How to: roll out jobs with the control plane](https://arkflow-rs.com/docs/operate/rollout): Roll a streaming job out to a fleet through the control plane Hub.
+- [TLS support matrix](https://arkflow-rs.com/docs/operate/tls-matrix): Encrypted-transport enablement for every ArkFlow network component.
+- [Troubleshooting](https://arkflow-rs.com/docs/operate/troubleshooting): Diagnose ArkFlow by symptom — startup, WAL, checkpoints, connectors, control plane, and SDK.
+
+## API & CLI
+
+- [Benchmarks](https://arkflow-rs.com/docs/develop/benchmark): Run ArkFlow's reproducible benchmark suite — scenarios, methodology, and reports.
+- [Develop ArkFlow](https://arkflow-rs.com/docs/develop/index): Extend the engine or work on it — the kernel, plugin authoring, and performance notes.
+- [The unified execution kernel](https://arkflow-rs.com/docs/develop/kernel): How streams and jobs compile to one execution kernel — graphs, barriers, state, and commit protocol.
+- [Writing a plugin](https://arkflow-rs.com/docs/develop/plugins): Build and register a new component — the trait, the builder, registration, and the documentation contract.
+- [S3 WAL backend performance](https://arkflow-rs.com/docs/develop/s3-wal-performance): Benchmark and design notes for the S3-backed WAL pipeline.
+- [HTTP API reference](https://arkflow-rs.com/docs/reference/api): Complete route reference for the node API and the Hub operator/agent API (/api/v1).
+- [CLI reference](https://arkflow-rs.com/docs/reference/cli): Every `arkflow` command, flag, and exit behavior.
+- [Compatibility and upgrade matrix](https://arkflow-rs.com/docs/reference/compatibility): Version support matrix, introduced/deprecated surfaces, and upgrade paths 0.2 → 0.7.
+- [Component inventory](https://arkflow-rs.com/docs/reference/component-inventory): Supported component inventory used by documentation checks.
+- [Top-level configuration](https://arkflow-rs.com/docs/reference/configuration)
+- [Error codes](https://arkflow-rs.com/docs/reference/error-codes): Engine errors, API problem types, control-plane error codes, and SDK error families.
+- [Example catalog](https://arkflow-rs.com/docs/reference/examples): Curated end-to-end ArkFlow examples, generated from the example manifest.
+- [Glossary](https://arkflow-rs.com/docs/reference/glossary): Glossary of ArkFlow terms.
+- [IDE auto-completion](https://arkflow-rs.com/docs/reference/ide-schema)
+- [Known limitations](https://arkflow-rs.com/docs/reference/known-limitations): Consolidated known limitations with version boundaries and alternatives.
+- [Versioning and upgrade guide](https://arkflow-rs.com/docs/reference/versioning): How ArkFlow versions releases, what the v1.0 surface freeze covers, and how to upgrade a deployment.

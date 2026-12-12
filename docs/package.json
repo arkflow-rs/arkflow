@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
-    "docs:check": "node scripts/docs-check.mjs && node scripts/check-readme-parity.mjs && node scripts/generate-component-inventory.mjs --check && node scripts/generate-examples-gallery.mjs --check && node scripts/generate-api-reference.mjs --check && node scripts/generate-homepage-data.mjs --check && node scripts/check-i18n-zh-parity.mjs",
+    "docs:check": "node scripts/docs-check.mjs && node scripts/check-readme-parity.mjs && node scripts/generate-component-inventory.mjs --check && node scripts/generate-examples-gallery.mjs --check && node scripts/generate-api-reference.mjs --check && node scripts/generate-homepage-data.mjs --check && node scripts/check-i18n-zh-parity.mjs && node scripts/generate-search-index.mjs --check && node scripts/generate-llms.mjs --check",
     "api-reference:generate": "node scripts/generate-api-reference.mjs",
     "docs:i18n-report": "node scripts/i18n-freshness-report.mjs",
     "components:generate": "node scripts/generate-component-inventory.mjs",
@@ -12,14 +12,16 @@
     "homepage:check": "node scripts/generate-homepage-data.mjs --check",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
-    "build": "docusaurus build",
+    "build": "node scripts/generate-search-index.mjs && node scripts/generate-llms.mjs && docusaurus build",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
     "clear": "docusaurus clear",
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "search-index:generate": "node scripts/generate-search-index.mjs",
+    "llms:generate": "node scripts/generate-llms.mjs"
   },
   "dependencies": {
     "@docusaurus/core": "3.9.2",

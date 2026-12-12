@@ -2,6 +2,8 @@
 sidebar_position: 1
 ---
 
+<TrackMark track="quickstart" />
+
 # Install
 
 ## Prerequisites

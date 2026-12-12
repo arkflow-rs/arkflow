@@ -3,6 +3,8 @@ sidebar_position: 3
 description: Walk through WAL-backed durable ingestion — survive a crash without losing messages.
 ---
 
+<TrackMark track="quickstart" />
+
 # Tutorial: build a durable pipeline
 
 In the [quickstart](./2-quickstart.md) you built a running

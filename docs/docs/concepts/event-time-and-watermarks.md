@@ -3,6 +3,8 @@ sidebar_position: 1
 description: Event time, watermarks, idle partitions, and late-event handling in ArkFlow.
 ---
 
+<TrackMark track="iot-windowing" />
+
 # Event time and watermarks
 
 **Event time** is the instant an event happened at its source, carried inside

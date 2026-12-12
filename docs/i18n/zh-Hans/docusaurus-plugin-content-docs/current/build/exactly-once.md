@@ -2,6 +2,8 @@
 sidebar_position: 6
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # 精确一次投递
 
 ArkFlow 默认提供**至少一次**投递。恢复时,在途消息会被重放,并可能多次投递给输出。对于不能容忍重复的 sink,ArkFlow 可通过事务性(transactional)Kafka 输出以可选项提供**精确一次(exactly-once)**投递(更准确地说,是*实际一次(effectively-once)*)。本页说明它保证什么、如何配置,以及边界在哪里。

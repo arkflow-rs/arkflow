@@ -2,6 +2,8 @@
 description: ArkFlow 文档页面。
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # WAL 持久化与性能
 
 ArkFlow 的 WAL(预写日志,Write-Ahead Log)在输入边界持久化消息,使其在崩溃后幸存并可在重启时重放。本页说明如何为不同负载配置 WAL,重点是 2026-07-28 引入的三个优化维度:**段调优**、**并行 PUT** 与**压缩**。

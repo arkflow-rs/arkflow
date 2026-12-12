@@ -3,6 +3,8 @@ sidebar_position: 1
 description: 从 Kafka 消费 JSON 消息,并追加写入 SQL 数据库。
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # 实战:消费 Kafka 并写入 SQL
 
 用一条 ArkFlow 流(Stream),把 Kafka 主题中的 JSON 事件搬进 MySQL(或 PostgreSQL/SQLite)表。

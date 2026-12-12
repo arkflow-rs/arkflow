@@ -3464,3 +3464,450 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 .docusaurus-mermaid-container .label > foreignObject > div {
   font-family: var(--afh-mono);
 }
+
+/* ============================================================
+ * S1b — Docs Home Learning Tracks + space entries (SPEC §3.1)
+ * ============================================================ */
+
+.af-tracks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+
+@media (max-width: 1023.98px) {
+  .af-tracks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .af-tracks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.af-track {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    transform var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease),
+    box-shadow var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-track:hover {
+  transform: translateY(-2px);
+  border-color: var(--afh-border-strong);
+  color: inherit;
+  text-decoration: none;
+}
+
+.af-track__title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-track__desc {
+  margin: 0;
+  min-height: 38px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--afh-muted);
+}
+
+.af-track__meta {
+  margin: 10px 0 8px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-track__bar {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--afh-border);
+  overflow: hidden;
+}
+
+.af-track__bar i {
+  display: block;
+  height: 100%;
+  background: var(--afh-accent);
+}
+
+.af-track__cta {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-accent-strong);
+}
+
+/* Docs Home space entries + quick links */
+
+.af-homespaces {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0 24px;
+}
+
+.af-homespaces__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.af-homespaces__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-muted);
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-homespaces__pill:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+  background: var(--afh-surface-2);
+  text-decoration: none;
+}
+
+.af-homespaces__quick {
+  display: inline-flex;
+  padding: 4px 10px;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.af-homespaces__quick:hover {
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+/* ---- AI Action Bar (SPEC §2.6): three 24px ghost buttons pinned right
+ * of the h1 region; below 768px it docks under the header as a row. ---- */
+
+.af-docitem article {
+  position: relative;
+}
+
+.af-aibar {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.af-docitem article .markdown {
+  position: static;
+}
+
+@media (max-width: 996px) {
+  .af-aibar {
+    top: 0;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .af-aibar {
+    position: static;
+    margin: 4px 0 10px;
+    justify-content: flex-start;
+  }
+}
+
+.af-aibar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-aibar__btn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border);
+  text-decoration: none;
+}
+
+/* ---- Navbar ⌘K button (replaces the stock search input, SPEC §3.2) ---- */
+
+.af-nav-kbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  color: var(--afh-faint);
+  font-family: var(--ifm-font-family-base);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-nav-kbtn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-nav-kbtn kbd {
+  padding: 0 4px;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+/* ---- Command palette (SPEC §3.2): 560px centered (>=768), full-screen
+ * top-docked below 768; z-80 over a 0.4 scrim. ---- */
+
+.af-palette-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 16px;
+}
+
+@media (max-width: 767.98px) {
+  .af-palette-scrim {
+    padding: 0;
+  }
+}
+
+.af-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(62vh, 560px);
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+
+@media (max-width: 767.98px) {
+  .af-palette {
+    width: 100%;
+    max-height: 100vh;
+    height: 100vh;
+    border-radius: 0;
+    border: none;
+  }
+}
+
+[data-theme='dark'] .af-palette {
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.af-palette__input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-palette__input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--ifm-font-family-base);
+  font-size: 14px;
+  color: var(--afh-fg);
+}
+
+.af-palette__input::placeholder {
+  color: var(--afh-faint);
+}
+
+.af-palette__esc {
+  padding: 0 5px;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+.af-palette__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-palette__chip {
+  padding: 2px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-palette__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-palette__chip--on {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-palette__results {
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+}
+
+.af-palette__group-title {
+  padding: 8px 10px 2px;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-palette__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--afh-fg-2);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.af-palette__row--sel {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+}
+
+.af-palette__badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+.af-palette__row-title {
+  font-weight: 600;
+  color: var(--afh-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-palette__row--sel .af-palette__row-title {
+  color: var(--afh-accent-strong);
+}
+
+.af-palette__row-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--afh-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-palette__alias {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-palette__empty {
+  padding: 24px 12px;
+  font-size: 13px;
+  color: var(--afh-faint);
+  text-align: center;
+}
+
+.af-palette__footer {
+  display: flex;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--afh-border);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-palette__flash {
+  color: var(--afh-ok);
+}
+
+.af-palette__count {
+  margin-left: auto;
+}
+
+/* The stock search-local input has no affordance since the ⌘K palette
+ * took over (SPEC §3.2); the plugin chunk still ships, so hide it. */
+.navbar__search-input {
+  display: none;
+}
