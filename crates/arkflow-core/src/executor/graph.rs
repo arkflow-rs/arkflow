@@ -1026,12 +1026,19 @@ impl ExecutionGraphBuilder {
                         let addr = *ctx.node_addrs.get(node).ok_or_else(|| {
                             Error::Config(format!("no data-plane address for remote node '{node}'"))
                         })?;
+                        #[cfg(not(target_family = "wasm"))]
                         let transport = std::sync::Arc::new(super::remote::TcpEdgeTransport {
                             addr,
                             max_attempts: 5,
                             tls: ctx.tls.clone(),
                             peer_node: Some(node.to_owned()),
                         });
+                        #[cfg(target_family = "wasm")]
+                        let transport: std::sync::Arc<
+                            dyn super::remote::EdgeTransport,
+                        > = return Err(Error::Config(
+                            "remote TCP data-plane edges are not available in wasm builds".into(),
+                        ));
                         let edge_secret = ctx
                             .edge_secrets
                             .get(&(ctx.local_node.clone(), node.to_owned()))

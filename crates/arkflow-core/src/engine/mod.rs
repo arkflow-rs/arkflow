@@ -27,28 +27,39 @@ impl Drop for JobSettleGuard {
 }
 
 fn spawn_signal_watchers(token: CancellationToken) {
-    let token_clone = token.clone();
-    #[cfg(unix)]
-    tokio::spawn(async move {
-        let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-            .expect("Failed to set signal handler");
-        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("Failed to set signal handler");
-        tokio::select! {
-            _ = sigint.recv() => info!("Received SIGINT, exiting..."),
-            _ = sigterm.recv() => info!("Received SIGTERM, exiting..."),
-            _ = token_clone.cancelled() => info!("Cancellation requested, exiting..."),
-        }
-        token_clone.cancel();
-    });
-    #[cfg(windows)]
-    tokio::spawn(async move {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => info!("Received Ctrl+C, exiting..."),
-            _ = token_clone.cancelled() => info!("Cancellation requested, exiting..."),
-        }
-        token_clone.cancel();
-    });
+    #[cfg(not(any(unix, windows)))]
+    {
+        // Browser/WASM builds have no process signals; the cancellation
+        // token is the only shutdown channel.
+        token.cancel();
+    }
+    #[cfg(any(unix, windows))]
+    {
+        let token_clone = token.clone();
+        #[cfg(unix)]
+        tokio::spawn(async move {
+            let mut sigint =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+                    .expect("Failed to set signal handler");
+            let mut sigterm =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("Failed to set signal handler");
+            tokio::select! {
+                _ = sigint.recv() => info!("Received SIGINT, exiting..."),
+                _ = sigterm.recv() => info!("Received SIGTERM, exiting..."),
+                _ = token_clone.cancelled() => info!("Cancellation requested, exiting..."),
+            }
+            token_clone.cancel();
+        });
+        #[cfg(windows)]
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => info!("Received Ctrl+C, exiting..."),
+                _ = token_clone.cancelled() => info!("Cancellation requested, exiting..."),
+            }
+            token_clone.cancel();
+        });
+    }
 }
 
 /// The stream-processing engine. HTTP transport is intentionally owned by
