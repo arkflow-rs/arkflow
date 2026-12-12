@@ -4765,8 +4765,10 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 }
 
 @media (max-width: 479.98px) {
+  /* 36px keeps the translated side lane inside the viewport at 390px:
+   * canvas width (≈344px) + 36 ≤ 390. */
   .af-scope {
-    --af-scope-side: 60px;
+    --af-scope-side: 36px;
     padding: 14px 10px 12px;
   }
 
