@@ -191,7 +191,7 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 
 **建议 change**：`harden-sql-output-identifiers`。
 
-#### PA-P1-05 向量输出批量原子性缺失 · 已复核
+#### PA-P1-05 向量输出批量原子性缺失 · ✅ 已实施并归档（PR #1430）
 
 **现象**：qdrant/milvus/pgvector 只实现 `write`，未覆写 `write_batch`，继承默认“逐条写、失败继续”语义（[output/mod.rs:41-60](crates/arkflow-core/src/output/mod.rs:41)）。qdrant 未配置 `id_field` 时每次重放生成新 UUID，产生重复点（[qdrant.rs:124](crates/arkflow-plugin/src/output/qdrant.rs:124)）。
 
@@ -207,7 +207,7 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 
 **建议 change**：`add-vector-output-batch-atomicity`。
 
-#### PA-P1-06 S3 WAL 段永不回收 · 代理发现（代码检索确认无删除路径）
+#### PA-P1-06 S3 WAL 段永不回收 · ✅ 已实施并归档（PR #1403）
 
 **现象**：sealed 段永久保留、manifest 永久列出；恢复时逐段下载再按 cursor 过滤（[s3.rs:1393](crates/arkflow-plugin/src/wal/s3.rs:1393)）。
 
@@ -263,7 +263,7 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 
 **建议 change**：`harden-identity-and-audit`。
 
-#### PA-P1-09 standalone 的 Job 隔离策略 · 已复核
+#### PA-P1-09 standalone 的 Job 隔离策略 · ✅ 已实施并归档（PR #1433）
 
 **现象**：任一本地 Job 失败会让整个引擎退出（[engine/mod.rs:212-225](crates/arkflow-core/src/engine/mod.rs:212)），而 Stream 是 per-stream 重启语义。
 
@@ -277,7 +277,7 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 
 **建议 change**：`add-local-job-isolation-policy`。
 
-#### PA-P1-10 控制面有界性与驱逐语义 · 已复核 / 代理发现
+#### PA-P1-10 控制面有界性与驱逐语义 · ✅ 已实施并归档（PR #1431）
 
 **现象**：
 - `OperationStore` 按 id 字典序驱逐最旧，可能踢掉 Running 操作（[runtime.rs:76-80](crates/arkflow-core/src/runtime.rs:76)）。
@@ -294,7 +294,7 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 
 **建议 change**：`bound-control-plane-operations`。
 
-#### PA-P1-11 数据面规模上限与可观测 · 已复核
+#### PA-P1-11 数据面规模上限与可观测 · ✅ 已实施并归档（PR #1432）
 
 **现象**：默认 `max_connections = 256`、单帧上限 256 MiB、每 quad replay 预算 256 MiB（[manager.rs:73-82](crates/arkflow-core/src/executor/remote/manager.rs:73)、[wire.rs:11](crates/arkflow-core/src/executor/remote/wire.rs:11)）。16×16 exchange 正好打满；溢出只记 warn，没有生产消费者（[manager.rs:980](crates/arkflow-core/src/executor/remote/manager.rs:980)）。
 
@@ -351,10 +351,10 @@ Hub（SQLite/Postgres，lease+epoch）◄── heartbeat/report/commands ──
 | ~~1~~ | ~~PA-P1-01 Cargo feature gating~~ ✅ 已实施并归档（PR #1402） | 无 | `add-cargo-feature-gating` |
 | ~~2~~ | ~~PA-P1-07 节点身份 + mTLS~~ ✅ 已实施并归档 | 无 | `harden-node-identity-and-mtls` |
 | ~~3~~ | ~~PA-P1-08 审计/身份一致性~~ ✅ 已实施并归档（PR #1404） | 身份模型 | `harden-identity-and-audit` |
-| 4 | PA-P1-05 向量输出批量原子性 | 无 | `add-vector-output-batch-atomicity` |
-| 5 | PA-P1-06 S3 WAL 段回收 | 无 | `add-s3-wal-retention` |
-| 6 | PA-P1-09 local Job 隔离 | 无 | `add-local-job-isolation-policy` |
-| 7 | PA-P1-10/P1-11 控制面/数据面有界性 | 无 | `bound-control-plane-operations`、`bound-network-shuffle-capacity` |
+| ~~4~~ | ~~PA-P1-05 向量输出批量原子性~~ ✅ 已实施并归档（PR #1430） | 无 | `add-vector-output-batch-atomicity` |
+| ~~5~~ | ~~PA-P1-06 S3 WAL 段回收~~ ✅ 已实施并归档（PR #1403） | 无 | `add-s3-wal-retention` |
+| ~~6~~ | ~~PA-P1-09 local Job 隔离~~ ✅ 已实施并归档（PR #1433） | 无 | `add-local-job-isolation-policy` |
+| ~~7~~ | ~~PA-P1-10/P1-11 控制面/数据面有界性~~ ✅ 已实施并归档（PR #1431、#1432） | 无 | `bound-control-plane-operations`、`bound-network-shuffle-capacity` |
 
 **退出标准**：minimal feature 构建进入 CI；多节点 Helm 默认 mTLS；安全项有攻击测试；长稳测试覆盖 WAL 回收与控制面驱逐。
 
