@@ -3,6 +3,8 @@ sidebar_position: 13
 description: 端到端向量 RAG——embedding 文档,存入 Qdrant/Milvus/pgvector,并用检索生成答案。
 ---
 
+<TrackMark track="ai-rag" />
+
 # 实战配方:向量 RAG 流水线
 
 **目标。** 构建检索增强流水线的两半:把文档摄入向量库,再通过检索最近邻段落

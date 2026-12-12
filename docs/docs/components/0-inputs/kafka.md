@@ -5,6 +5,8 @@ layout: workbench
 hide_table_of_contents: true
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # Kafka
 
 The Kafka input consumes messages from one or more Apache Kafka topics using a consumer group. Offsets are only advanced after the downstream output acknowledges the write (`enable.auto.offset.store=false`), giving <HoverCard k="at-least-once">at-least-once delivery</HoverCard> across crashes.

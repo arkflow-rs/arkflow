@@ -3,6 +3,8 @@ sidebar_position: 14
 description: Retrieval-only semantic search with vector_search and pgvector_search, including threshold tuning.
 ---
 
+<TrackMark track="ai-rag" />
+
 # Recipe: semantic search
 
 **Goal.** Return the nearest stored passages for each incoming query **without

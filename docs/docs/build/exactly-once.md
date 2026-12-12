@@ -2,6 +2,8 @@
 sidebar_position: 6
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # Exactly-once delivery
 
 ArkFlow delivers **at-least-once** by default. On recovery, in-flight messages

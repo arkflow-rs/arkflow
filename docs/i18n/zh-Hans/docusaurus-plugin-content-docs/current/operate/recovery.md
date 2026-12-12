@@ -4,6 +4,8 @@ title: 恢复
 description: 崩溃恢复运行手册 —— WAL 重放、检查点恢复与回滚流程。
 ---
 
+<TrackMark track="unattended-ops" />
+
 # 恢复
 
 ArkFlow 有两套相互独立的恢复机制;弄清哪一套适用于你正在处理的故障,恢复工作就成功了一半:

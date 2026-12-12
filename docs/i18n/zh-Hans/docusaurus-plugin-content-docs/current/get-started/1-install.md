@@ -2,6 +2,8 @@
 sidebar_position: 1
 ---
 
+<TrackMark track="quickstart" />
+
 # 安装
 
 ## 前置条件

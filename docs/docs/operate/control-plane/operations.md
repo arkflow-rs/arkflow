@@ -3,6 +3,8 @@ sidebar_position: 4
 description: ArkFlow documentation page.
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Control-plane operations
 
 The Hub exposes process liveness at `/liveness`, storage/recovery readiness at

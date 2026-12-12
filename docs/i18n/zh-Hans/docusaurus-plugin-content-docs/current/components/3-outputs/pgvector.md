@@ -3,6 +3,8 @@ components: [pgvector]
 description: ArkFlow pgvector 输出组件。
 ---
 
+<TrackMark track="ai-rag" />
+
 # pgvector
 
 `pgvector` 输出(Output)将每个批次(Batch)的行 UPSERT 到启用了 [pgvector](https://github.com/pgvector/pgvector) 扩展的 PostgreSQL 表中。它与 [embedding 处理器](/zh-Hans/docs/components/processors/embedding)配合使用,让现有的 Postgres 直接充当向量存储——无需单独部署向量数据库。

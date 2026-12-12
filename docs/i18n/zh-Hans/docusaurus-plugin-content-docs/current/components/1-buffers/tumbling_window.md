@@ -3,6 +3,8 @@ components: [tumbling_window]
 description: ArkFlow 文档页。
 ---
 
+<TrackMark track="iot-windowing" />
+
 # 滚动窗口(Tumbling Window)
 
 滚动窗口(Tumbling Window)缓冲把消息(Message)划分到固定大小、互不重叠的时间窗口(Window)中。每当配置的 `interval` 到期,当前窗口内累积的全部消息都会作为一个批次(Batch)一起发出;每条消息恰好属于一个窗口。旧式 `join` 选项仍然存在,但流编译器会拒绝声明了它的窗口缓冲(见下方警告)。

@@ -2,6 +2,8 @@
 sidebar_position: 2
 ---
 
+<TrackMark track="quickstart" />
+
 # 快速入门
 
 本指南运行一条小小的流水线:生成模拟 JSON 读数,用 SQL 过滤,然后把结果打印到控制台。

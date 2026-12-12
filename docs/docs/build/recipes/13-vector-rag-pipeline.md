@@ -3,6 +3,8 @@ sidebar_position: 13
 description: End-to-end vector RAG — embed documents, store in Qdrant/Milvus/pgvector, and answer with retrieval.
 ---
 
+<TrackMark track="ai-rag" />
+
 # Recipe: vector RAG pipeline
 
 **Goal.** Build the two halves of a retrieval-augmented pipeline: ingest

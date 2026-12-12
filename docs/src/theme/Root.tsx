@@ -1,36 +1,30 @@
-/*
- *    Licensed under the Apache License, Version 2.0 (the "License");
- *    you may not use this file except in compliance with the License.
- *    You may obtain a copy of the License at
- *
- *        http://www.apache.org/licenses/LICENSE-2.0
- *
- *    Unless required by applicable law or agreed to in writing, software
- *    distributed under the License is distributed on an "AS IS" BASIS,
- *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *    See the License for the specific language governing permissions and
- *    limitations under the License.
- */
-
 import type {ReactNode} from 'react';
 import {useEffect} from 'react';
 
-import {consumeFocusSearchFlag, handleSearchHotkey} from '../components/home/openSearch';
+import CommandPalette, {openPalette} from '../components/docs/CommandPalette';
 
 /**
- * Site wrapper: owns the ⌘K/Ctrl+K fallback for the landing page (where the
- * theme navbar — and with it the search input — is hidden; see
- * openSearch.ts) and the cross-route focus handoff. On docs pages the
- * search-local plugin's own shortcut handles the key and this does nothing.
+ * Site wrapper: mounts the semantic ⌘K command palette (SPEC §3.2) on
+ * every route — the landing included. The palette owns the ⌘K hotkey;
+ * static chrome (the navbar ⌘K button) opens it through the delegated
+ * data-af-open-palette click.
  */
 export default function Root({children}: {children: ReactNode}): ReactNode {
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      handleSearchHotkey(event);
+    const onClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-af-open-palette]')) {
+        event.preventDefault();
+        openPalette();
+      }
     };
-    document.addEventListener('keydown', onKeyDown);
-    consumeFocusSearchFlag();
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
   }, []);
-  return children;
+  return (
+    <>
+      <CommandPalette />
+      {children}
+    </>
+  );
 }

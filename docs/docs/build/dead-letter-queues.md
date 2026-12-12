@@ -3,6 +3,8 @@ title: Dead Letter Queues
 description: The structured DLQ — operator-level on_error policies, the dead-letter envelope, payload truncation, and the consecutive-error circuit breaker.
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # Dead Letter Queues (DLQ)
 
 A poison message should never take a healthy pipeline down with it — and it

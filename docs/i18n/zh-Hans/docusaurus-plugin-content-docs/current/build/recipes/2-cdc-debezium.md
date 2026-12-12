@@ -3,6 +3,8 @@ sidebar_position: 2
 description: 通过 Debezium 采集数据库变更事件,支持 JSON 或 Schema Registry 编码。
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # 实战:通过 Debezium 采集变更数据捕获(CDC)数据
 
 借助 [Debezium](https://debezium.io/),把数据库的行级变更以流的方式送入 ArkFlow:Debezium 把变更事件写到 Kafka,ArkFlow 再把每个信封(envelope)解码成可以用 SQL 查询的列式批次(Batch)。

@@ -3,6 +3,8 @@ sidebar_position: 14
 description: 使用 vector_search 与 pgvector_search 的纯检索语义检索,含阈值调优。
 ---
 
+<TrackMark track="ai-rag" />
+
 # 实战配方:语义检索
 
 **目标。** 为每个输入查询返回最近的已存段落,**不使用 LLM**——这是搜索框、
