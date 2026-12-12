@@ -9,14 +9,15 @@ sidebar_position: 2
 This guide runs a tiny pipeline that generates synthetic JSON readings, filters
 them with SQL, and prints the result to the console.
 
-<Steps>
-
-<Step title="Create a config">
-
-Save this as `config.yaml` — or press **Try in Playground** to open it in
-the in-browser engine:
-
-<CodeGroup tryInPlayground>
+<ScrollTutorial
+  tryInPlayground
+  nodes={[
+    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
+    {type: 'PROCESSOR', name: 'json_to_arrow', desc: 'bytes → Arrow columns'},
+    {type: 'PROCESSOR', name: 'sql', desc: 'value >= 10'},
+    {type: 'SINK', name: 'stdout', desc: 'console', accent: true},
+  ]}
+>
 
 ```yaml validate=fragment wrap=engine title=config.yaml
 logging:
@@ -40,7 +41,10 @@ streams:
       type: "stdout"
 ```
 
-</CodeGroup>
+<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+
+Save this as `config.yaml` — or press **Try in Playground** on the panel to
+open it in the in-browser engine.
 
 What this does:
 
@@ -49,9 +53,9 @@ What this does:
 - `sql` keeps only rows where `value >= 10`.
 - `stdout` writes each batch to the console; `error_output` captures failures.
 
-</Step>
+</TutorialStep>
 
-<Step title="Validate">
+<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -60,9 +64,9 @@ What this does:
 Validation compiles the stream through the real engine kernel — a typo in a
 component type or field fails here, before any data flows.
 
-</Step>
+</TutorialStep>
 
-<Step title="Run">
+<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
@@ -71,9 +75,9 @@ component type or field fails here, before any data flows.
 Filtered batches stream to the console. Stop with `Ctrl+C`; the pipeline holds
 no state, so a restart simply begins a new run.
 
-</Step>
+</TutorialStep>
 
-</Steps>
+</ScrollTutorial>
 
 ## Key parameters
 

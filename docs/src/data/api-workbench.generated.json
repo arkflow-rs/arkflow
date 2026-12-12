@@ -1,0 +1,565 @@
+{
+  "generatedFrom": "docs/reference/openapi.json",
+  "basePath": "/api/v1",
+  "totals": {
+    "paths": 63,
+    "operations": 68
+  },
+  "schemas": null,
+  "groups": [
+    {
+      "tag": "local",
+      "id": "node",
+      "label": "Node",
+      "endpoints": [
+        {
+          "id": "get-config",
+          "method": "GET",
+          "path": "/config",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "post-config-apply",
+          "method": "POST",
+          "path": "/config/apply",
+          "summary": "POST local plane",
+          "params": []
+        },
+        {
+          "id": "post-config-rollback-id-",
+          "method": "POST",
+          "path": "/config/rollback/{id}",
+          "summary": "POST local plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-config-validate",
+          "method": "POST",
+          "path": "/config/validate",
+          "summary": "POST local plane",
+          "params": []
+        },
+        {
+          "id": "get-config-versions",
+          "method": "GET",
+          "path": "/config/versions",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "get-configuration",
+          "method": "GET",
+          "path": "/configuration",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "post-configuration-apply",
+          "method": "POST",
+          "path": "/configuration/apply",
+          "summary": "POST local plane",
+          "params": []
+        },
+        {
+          "id": "get-configuration-diff",
+          "method": "GET",
+          "path": "/configuration/diff",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "post-configuration-rollback-id-",
+          "method": "POST",
+          "path": "/configuration/rollback/{id}",
+          "summary": "POST local plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-configuration-validate",
+          "method": "POST",
+          "path": "/configuration/validate",
+          "summary": "POST local plane",
+          "params": []
+        },
+        {
+          "id": "get-configuration-versions",
+          "method": "GET",
+          "path": "/configuration/versions",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "get-node",
+          "method": "GET",
+          "path": "/node",
+          "summary": "GET local plane",
+          "params": []
+        },
+        {
+          "id": "get-streams-id-",
+          "method": "GET",
+          "path": "/streams/{id}",
+          "summary": "GET local plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-streams-id-restart",
+          "method": "POST",
+          "path": "/streams/{id}/restart",
+          "summary": "POST local plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-streams-id-start",
+          "method": "POST",
+          "path": "/streams/{id}/start",
+          "summary": "POST local plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-streams-id-stop",
+          "method": "POST",
+          "path": "/streams/{id}/stop",
+          "summary": "POST local plane",
+          "params": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "operator",
+      "id": "hub-operator",
+      "label": "Hub Operator",
+      "endpoints": [
+        {
+          "id": "post-ai-chat",
+          "method": "POST",
+          "path": "/ai/chat",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-audit",
+          "method": "GET",
+          "path": "/audit",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-auth-oidc-callback",
+          "method": "GET",
+          "path": "/auth/oidc/callback",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-auth-oidc-login",
+          "method": "GET",
+          "path": "/auth/oidc/login",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-auth-oidc-logout",
+          "method": "GET",
+          "path": "/auth/oidc/logout",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-auth-oidc-status",
+          "method": "GET",
+          "path": "/auth/oidc/status",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-components",
+          "method": "GET",
+          "path": "/components",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-components-kind-name-",
+          "method": "GET",
+          "path": "/components/{kind}/{name}",
+          "summary": "GET local plane and Hub",
+          "params": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "id": "get-config-approvals-id-",
+          "method": "GET",
+          "path": "/config-approvals/{id}",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-config-approvals-id-decide",
+          "method": "POST",
+          "path": "/config-approvals/{id}/decide",
+          "summary": "POST Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-events",
+          "method": "GET",
+          "path": "/events",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-events-stream",
+          "method": "GET",
+          "path": "/events/stream",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-jobs",
+          "method": "GET",
+          "path": "/jobs",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-jobs",
+          "method": "POST",
+          "path": "/jobs",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-jobs-id-",
+          "method": "GET",
+          "path": "/jobs/{id}",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-jobs-id-actions-action-",
+          "method": "POST",
+          "path": "/jobs/{id}/actions/{action}",
+          "summary": "POST Hub plane",
+          "params": [
+            "id",
+            "action"
+          ]
+        },
+        {
+          "id": "put-jobs-id-desired-state",
+          "method": "PUT",
+          "path": "/jobs/{id}/desired-state",
+          "summary": "PUT Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-jobs-id-detail",
+          "method": "GET",
+          "path": "/jobs/{id}/detail",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-jobs-id-plan",
+          "method": "GET",
+          "path": "/jobs/{id}/plan",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-jobs-id-status",
+          "method": "GET",
+          "path": "/jobs/{id}/status",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-jobs-id-upgrades",
+          "method": "POST",
+          "path": "/jobs/{id}/upgrades",
+          "summary": "POST Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-jobs-id-versions",
+          "method": "GET",
+          "path": "/jobs/{id}/versions",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-jobs-validate",
+          "method": "POST",
+          "path": "/jobs/validate",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-metrics",
+          "method": "GET",
+          "path": "/metrics",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-nodes",
+          "method": "GET",
+          "path": "/nodes",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-nodes-node-id-configuration",
+          "method": "GET",
+          "path": "/nodes/{node_id}/configuration",
+          "summary": "GET Hub plane",
+          "params": [
+            "node_id"
+          ]
+        },
+        {
+          "id": "post-nodes-node-id-drain",
+          "method": "POST",
+          "path": "/nodes/{node_id}/drain",
+          "summary": "POST Hub plane",
+          "params": [
+            "node_id"
+          ]
+        },
+        {
+          "id": "put-nodes-node-id-labels",
+          "method": "PUT",
+          "path": "/nodes/{node_id}/labels",
+          "summary": "PUT Hub plane",
+          "params": [
+            "node_id"
+          ]
+        },
+        {
+          "id": "get-nodes-node-id-streams-id-",
+          "method": "GET",
+          "path": "/nodes/{node_id}/streams/{id}",
+          "summary": "GET Hub plane",
+          "params": [
+            "node_id",
+            "id"
+          ]
+        },
+        {
+          "id": "get-operations",
+          "method": "GET",
+          "path": "/operations",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "delete-operations-id-",
+          "method": "DELETE",
+          "path": "/operations/{id}",
+          "summary": "DELETE local plane and Hub",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-operations-id-",
+          "method": "GET",
+          "path": "/operations/{id}",
+          "summary": "GET local plane and Hub",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-operations-status",
+          "method": "GET",
+          "path": "/operations/status",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-rollouts",
+          "method": "GET",
+          "path": "/rollouts",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-rollouts",
+          "method": "POST",
+          "path": "/rollouts",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-rollouts-id-",
+          "method": "GET",
+          "path": "/rollouts/{id}",
+          "summary": "GET Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-rollouts-id-actions",
+          "method": "POST",
+          "path": "/rollouts/{id}/actions",
+          "summary": "POST Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "get-schema",
+          "method": "GET",
+          "path": "/schema",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-status",
+          "method": "GET",
+          "path": "/status",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-streams",
+          "method": "GET",
+          "path": "/streams",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-system",
+          "method": "GET",
+          "path": "/system",
+          "summary": "GET local plane and Hub",
+          "params": []
+        },
+        {
+          "id": "get-users",
+          "method": "GET",
+          "path": "/users",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-users",
+          "method": "POST",
+          "path": "/users",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "get-webhooks",
+          "method": "GET",
+          "path": "/webhooks",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "put-webhooks",
+          "method": "PUT",
+          "path": "/webhooks",
+          "summary": "PUT Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-webhooks-webhook-id-test",
+          "method": "POST",
+          "path": "/webhooks/{webhook_id}/test",
+          "summary": "POST Hub plane",
+          "params": [
+            "webhook_id"
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "agent",
+      "id": "hub-agent",
+      "label": "Hub Agent",
+      "endpoints": [
+        {
+          "id": "get-agent-commands",
+          "method": "GET",
+          "path": "/agent/commands",
+          "summary": "GET Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-agent-commands-id-result",
+          "method": "POST",
+          "path": "/agent/commands/{id}/result",
+          "summary": "POST Hub plane",
+          "params": [
+            "id"
+          ]
+        },
+        {
+          "id": "post-agent-heartbeat",
+          "method": "POST",
+          "path": "/agent/heartbeat",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-agent-job-observations",
+          "method": "POST",
+          "path": "/agent/job-observations",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-agent-register",
+          "method": "POST",
+          "path": "/agent/register",
+          "summary": "POST Hub plane",
+          "params": []
+        },
+        {
+          "id": "post-agent-report",
+          "method": "POST",
+          "path": "/agent/report",
+          "summary": "POST Hub plane",
+          "params": []
+        }
+      ]
+    }
+  ]
+}
