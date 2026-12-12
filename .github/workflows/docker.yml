@@ -91,7 +91,10 @@ jobs:
       - name: Add swap for the release LTO link
         if: matrix.image.rust
         run: |
-          sudo fallocate -l 10G /mnt/swapfile
+          # aarch64 fat-LTO linking peaks above 27Gi (15Gi RAM + 12Gi swap
+          # still got rustc OOM-killed), while amd64 fits in ~25Gi — give
+          # the link a wide common margin on both architectures.
+          sudo fallocate -l 24G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
           sudo mkswap /mnt/swapfile
           sudo swapon /mnt/swapfile
