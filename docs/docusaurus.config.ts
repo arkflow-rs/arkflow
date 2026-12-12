@@ -108,6 +108,13 @@ const config: Config = {
     locales,
   },
 
+  // Single source of truth for "what is released" is the workspace
+  // Cargo.toml (it drives the nav badge and install commands); the Next
+  // banner reads it from here so the stated relation can never drift.
+  customFields: {
+    latestStableVersion: workspaceVersion,
+  },
+
   presets: [
     [
       'classic',
@@ -122,7 +129,10 @@ const config: Config = {
           versions: {
             current: {
               label: 'Next',
-              banner: 'none',
+              // Surfaced by the swizzled DocVersionBanner with an
+              // explicit statement of how Next relates to the latest
+              // stable release (see customFields.latestStableVersion).
+              banner: 'unreleased',
             },
           },
           // Please change this to your repo.
@@ -298,6 +308,57 @@ const config: Config = {
     ],
   ],
   plugins: [
+    // Legacy routes live as build-time client redirects (meta-refresh HTML),
+    // not as in-tree stub pages: the stub pages used to be indexed by
+    // docusaurus-search-local and polluted results (e.g. searching `wal`
+    // surfaced "Wal has moved" above the real page). The `from` values are
+    // the served routes of the removed stub files.
+    [
+      '@docusaurus/plugin-client-redirects',
+      {
+        redirects: [
+          {from: '/docs/operate', to: '/docs/operate/overview'},
+          {from: '/docs/start-here', to: '/docs/'},
+          {from: '/docs/configuration/top-level', to: '/docs/reference/configuration'},
+          {from: '/docs/configuration/ide-schema', to: '/docs/reference/ide-schema'},
+          {from: '/docs/deploy/k8s-deployment', to: '/docs/operate/kubernetes'},
+          {from: '/docs/cases/telemetry-windows', to: '/docs/build/recipes/case-telemetry-windows'},
+          {from: '/docs/cases/order-stream-sql', to: '/docs/build/recipes/case-order-stream-sql'},
+          {from: '/docs/cases/webhook-durable', to: '/docs/build/recipes/case-webhook-durable'},
+          {from: '/docs/how-to/http-ingestion', to: '/docs/build/recipes/http-ingestion'},
+          {from: '/docs/how-to/control-plane-rollout', to: '/docs/operate/rollout'},
+          {from: '/docs/how-to/windowed-aggregation', to: '/docs/build/recipes/windowed-aggregation'},
+          {from: '/docs/how-to/kafka-to-sql', to: '/docs/build/recipes/kafka-to-sql'},
+          {from: '/docs/how-to/cdc-debezium', to: '/docs/build/recipes/cdc-debezium'},
+          {from: '/docs/getting-started/install', to: '/docs/get-started/install'},
+          {from: '/docs/getting-started/quickstart', to: '/docs/get-started/quickstart'},
+          {from: '/docs/concepts/wal-optimization', to: '/docs/build/wal'},
+          {from: '/docs/concepts/distributed-jobs', to: '/docs/build/distributed-jobs'},
+          {from: '/docs/concepts/metadata', to: '/docs/build/metadata'},
+          {from: '/docs/concepts/exactly-once', to: '/docs/build/exactly-once'},
+          {from: '/docs/concepts/delivery-semantics', to: '/docs/build/delivery-semantics'},
+          {from: '/docs/concepts/backpressure-ordering', to: '/docs/build/backpressure'},
+          {from: '/docs/concepts/architecture', to: '/docs/build/architecture'},
+          {from: '/docs/control-plane/overview', to: '/docs/operate/control-plane/overview'},
+          {from: '/docs/control-plane/deploy', to: '/docs/operate/control-plane/deploy'},
+          {from: '/docs/control-plane/reconciliation-rollout', to: '/docs/operate/control-plane/reconciliation'},
+          {from: '/docs/control-plane/http-api-v1', to: '/docs/reference/api'},
+          {from: '/docs/control-plane/operations', to: '/docs/operate/control-plane/operations'},
+          {from: '/docs/streaming-jobs', to: '/docs/build/jobs'},
+          {from: '/docs/build-pipelines', to: '/docs/build/streams'},
+          {from: '/docs/sdk/python-sdk', to: '/docs/sdk/python/overview'},
+          {from: '/docs/tutorials/durable-pipeline', to: '/docs/get-started/durable-pipeline'},
+        ],
+        // A6: the one legacy blog post used a raw filename slug
+        // (ArkFlow+Python-Easy-Real-time-AI); keep the dated URL alive.
+        createRedirects: (existingPath: string) => {
+          if (existingPath === '/blog/arkflow-python-easy-real-time-ai') {
+            return ['/blog/2025/06/14/ArkFlow+Python-Easy-Real-time-AI'];
+          }
+          return undefined;
+        },
+      },
+    ],
     function disableIncompatibleWebpackBar() {
       return {
         name: 'disable-incompatible-webpackbar',

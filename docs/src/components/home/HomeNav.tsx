@@ -20,7 +20,7 @@ import Translate, {translate} from '@docusaurus/Translate';
 import ColorModeToggle from '@theme/Navbar/ColorModeToggle';
 import clsx from 'clsx';
 
-import {LogoMark, IconSearch} from './icons';
+import {LogoMark, IconGithub, IconSearch} from './icons';
 import {openSearchFromHome, searchInputVisible} from './openSearch';
 import {ARKFLOW_VERSION} from './homeData.generated';
 import styles from './home.module.css';
@@ -106,9 +106,6 @@ export function HomeNav(): ReactNode {
       <a href="#components">{translate({id: 'home.nav.components', message: 'Components', description: 'Homepage nav link: components (in-page anchor)'})}</a>
       <Link to="/docs/develop/benchmark">{translate({id: 'home.nav.benchmarks', message: 'Benchmarks', description: 'Homepage nav link: benchmarks'})}</Link>
       <Link to="/blog">{translate({id: 'home.nav.blog', message: 'Blog', description: 'Homepage nav link: blog'})}</Link>
-      <a href={GITHUB_URL} target="_blank" rel="noopener">
-        {translate({id: 'home.nav.github', message: 'GitHub', description: 'Homepage nav link: GitHub'})}
-      </a>
     </>
   );
 
@@ -168,6 +165,18 @@ export function HomeNav(): ReactNode {
           <a className={styles.localeLink} href={localeHref} hrefLang={otherLocale}>
             {localeLabel}
           </a>
+          <a
+            className={clsx(styles.iconBtn, styles.githubBtn)}
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener"
+            aria-label={translate({
+              id: 'home.nav.githubAria',
+              message: 'GitHub repository',
+              description: 'Aria label of the homepage GitHub icon link',
+            })}>
+            <IconGithub />
+          </a>
           <button
             ref={toggleRef}
             type="button"
@@ -217,6 +226,9 @@ export function HomeNav(): ReactNode {
           <kbd className={styles.searchBtnKbd} aria-hidden="true">⌘K</kbd>
         </button>
         {links}
+        <a href={GITHUB_URL} target="_blank" rel="noopener">
+          {translate({id: 'home.nav.github', message: 'GitHub', description: 'Homepage nav link: GitHub'})}
+        </a>
         <span className={styles.mobileMenuMeta}>v{ARKFLOW_VERSION} · Apache-2.0</span>
       </div>
     </header>

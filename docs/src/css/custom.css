@@ -1206,15 +1206,23 @@ button[class*='announcementBarClose'] {
 /* Mermaid renders at natural width (useMaxWidth: false, see
  * docusaurus.config.ts) so diagram text stays legible on phones.
  * Infima clamps every svg to max-width: 100%, which would rescale
- * the diagram back down to the column, so release it inside the
- * theme's mermaid container and scroll that container instead —
- * same UX as the landing-page architecture diagram. */
+ * the diagram back down to the column. A2 split: on desktop the
+ * content column is wide enough — rescale the diagram to fit so the
+ * right edge is never clipped behind an invisible scrollbar; on
+ * phones keep natural width and scroll the container instead. */
 .docusaurus-mermaid-container {
   overflow-x: auto;
 }
 
 .docusaurus-mermaid-container svg {
   max-width: none;
+}
+
+@media (min-width: 997px) {
+  .docusaurus-mermaid-container svg {
+    max-width: 100%;
+    height: auto;
+  }
 }
 
 /* ------------------------------------------------------------
