@@ -6,6 +6,58 @@ sidebar_position: 1
 
 ArkFlow 是一个流处理引擎:它从数据源读取数据,经过一串处理器变换,再写入下游——全部由单一的 YAML 配置文件定义。本页介绍运行时核心概念,文档的其余部分都建立在这些概念之上。
 
+
+<ScrollTutorial
+  nodes={[
+    {type: 'SOURCE', name: 'input', desc: 'kafka · mqtt · http · …'},
+    {type: 'WAL', name: 'durability', desc: 'persist before process'},
+    {type: 'BUFFER', name: 'window', desc: 'tumbling · session'},
+    {type: 'PIPELINE', name: 'processors', desc: 'json_to_arrow · sql · …'},
+    {type: 'SINK', name: 'output', desc: 'ordered · bounded', accent: true},
+  ]}
+>
+
+```yaml validate=full title=stream-anatomy.yaml
+streams:
+  - id: anatomy
+    input:
+      type: generate
+      context: '{ "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+    output:
+      type: stdout
+```
+
+<TutorialStep title="引擎" focusLines={[1, 2]} litNodes={[0, 4]}>
+
+**引擎**是顶层进程:它加载一份配置,并发地运行一条或多条**流**,外加一个 HTTP 健康检查 / 控制平面服务。每条流相互独立;流之间只共享进程本身及其组件注册表(输入、输出、处理器、缓冲、编解码器)。
+
+</TutorialStep>
+
+<TutorialStep title="流的解剖" focusLines={[3, 4, 5, 6, 7, 8]} litNodes={[0, 1, 2, 3, 4]}>
+
+一条**流**把 输入 → 持久化 → 缓冲 → 流水线 → 输出 连接起来。可选的 WAL 在输入边界持久化;缓冲按策略持有批次(窗口);流水线依次应用处理器;输出以有序交付写出,失败批次交给可选的 `error_output`。
+
+</TutorialStep>
+
+<TutorialStep title="消息模型" focusLines={[9, 10, 11, 12]} litNodes={[2, 3]}>
+
+数据以 `MessageBatch` 流动——它是 Apache Arrow `RecordBatch` 的轻量封装。列式 Arrow 带来高吞吐,并让 SQL 处理器无需重新序列化即可直接在数据上执行。
+
+</TutorialStep>
+
+<TutorialStep title="并发模型" focusLines={[13, 14]} litNodes={[3, 4]}>
+
+每条流由 Tokio 多线程运行时上的一组协作异步任务驱动:一个输入 worker、若干处理器 worker(`pipeline.thread_num`)、一个有序交付的输出 worker——通过有界通道(容量 1024)汇合,并共享停机令牌一起退出。
+
+</TutorialStep>
+
+</ScrollTutorial>
+
 ## 引擎(Engine)
 
 **引擎**是顶层进程。它加载一份配置,并发地运行一条或多条**流**,外加一个 HTTP 健康检查 / 控制平面服务。每条流相互独立;它们只共享进程本身及其组件注册表(输入、输出、处理器、缓冲、编解码器)。

@@ -23,6 +23,8 @@ description: 节点 API 与 Hub 操作员/Agent API(/api/v1)的完整路由参�
 
 Hub 操作员 API 是一个**期望状态(desired-state)API**:一次成功的 HTTP 变更只意味着 Intent 被持久化接受——并不代表某个节点已经执行了该命令,也不代表流已收敛(convergence)。请轮询资源或订阅事件来观察收敛。
 
+<ApiWorkbench />
+
 ## 约定 {#conventions}
 
 ### 主体回显 {#principal-echo}

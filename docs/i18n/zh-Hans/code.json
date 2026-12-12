@@ -1740,5 +1740,59 @@
   },
   "af.scope.counter.deduped": {
     "message": "已吸收重复: {n}"
+  },
+  "af.apiwb.all": {
+    "message": "全部"
+  },
+  "af.apiwb.schemas": {
+    "message": "SCHEMAS"
+  },
+  "af.apiwb.jump": {
+    "message": "跳转到端点…"
+  },
+  "af.apiwb.required": {
+    "message": "必填"
+  },
+  "af.apiwb.pathParam": {
+    "message": "路由 {path} 的路径参数。"
+  },
+  "af.apiwb.staticNote": {
+    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
+  },
+  "af.explorer.searchPlaceholder": {
+    "message": "搜索组件——试试 卡夫卡、向量、window…"
+  },
+  "af.explorer.searchLabel": {
+    "message": "搜索组件"
+  },
+  "af.explorer.allKinds": {
+    "message": "全部类别"
+  },
+  "af.explorer.allCaps": {
+    "message": "全部能力"
+  },
+  "af.explorer.count": {
+    "message": "共 {total} 个组件,匹配 {count} 个"
+  },
+  "af.explorer.empty": {
+    "message": "没有组件命中当前筛选——清除搜索词或筛选条件再试。"
+  },
+  "af.explorer.aliases": {
+    "message": "别名: {list}"
+  },
+  "af.explorer.propName": {
+    "message": "键"
+  },
+  "af.explorer.propType": {
+    "message": "类型"
+  },
+  "af.explorer.propNote": {
+    "message": "说明"
+  },
+  "af.explorer.required": {
+    "message": "必填"
+  },
+  "af.explorer.openRef": {
+    "message": "打开参考页 →"
   }
 }

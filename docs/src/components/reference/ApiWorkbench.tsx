@@ -1,0 +1,271 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import type {ReactNode} from 'react';
+import {translate} from '@docusaurus/Translate';
+import clsx from 'clsx';
+import data from '@site/src/data/api-workbench.generated.json';
+
+// Stripe-style two-column interactive API reference (SPEC §4.4). Everything
+// renders from `api-workbench.generated.json` — reshaped at build time from
+// docs/reference/openapi.json (the router-derived single source of truth);
+// no route is hand-written here. The right column is a continuous run of
+// endpoint sections (sticky section headers, anchor deep links); the left
+// rail mirrors it with plane filter chips + a grouped endpoint tree with
+// scrollspy. When openapi.json grows `components.schemas`, the schema tree
+// with inline $ref expansion lights up automatically — until then the
+// section stays out (honest absence, no fabricated shapes).
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+interface Endpoint {
+  id: string;
+  method: Method;
+  path: string;
+  summary: string;
+  params: string[];
+}
+
+interface Group {
+  tag: string;
+  id: string;
+  label: string;
+  endpoints: Endpoint[];
+}
+
+const apiData = data as unknown as {
+  basePath: string;
+  totals: {paths: number; operations: number};
+  schemas: Record<string, unknown> | null;
+  groups: Group[];
+};
+
+const METHOD_CLASS: Record<Method, string> = {
+  GET: 'af-apibadge--get',
+  POST: 'af-apibadge--post',
+  PUT: 'af-apibadge--put',
+  PATCH: 'af-apibadge--patch',
+  DELETE: 'af-apibadge--delete',
+};
+
+const EXAMPLE_HOST = 'http://127.0.0.1:9425';
+
+function fillParams(path: string): string {
+  // Deterministic sample values for path templates — documented placeholders,
+  // not fabricated API data.
+  return path.replace(/\{(\w+)\}/g, (_, name) => `<${name}>`);
+}
+
+function curlExample(endpoint: Endpoint): string {
+  const url = `${EXAMPLE_HOST}${apiData.basePath}${fillParams(endpoint.path)}`;
+  return `curl -X ${endpoint.method} ${url} \\\n  -H "Authorization: Bearer <operator-token>"`;
+}
+
+function pythonExample(endpoint: Endpoint): string {
+  const url = `${EXAMPLE_HOST}${apiData.basePath}${fillParams(endpoint.path)}`;
+  const method = endpoint.method.toLowerCase();
+  const fn = method === 'delete' ? 'delete' : method === 'get' ? 'get' : 'post';
+  return `import requests\n\nresp = requests.${fn}(\n    "${url}",\n    headers={"Authorization": "Bearer <operator-token>"},\n)\nprint(resp.status_code, resp.json())`;
+}
+
+function planeLabel(id: string): string {
+  const group = apiData.groups.find((g) => g.id === id);
+  return group?.label ?? id;
+}
+
+export default function ApiWorkbench(): ReactNode {
+  const [plane, setPlane] = useState<string>('all');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  const groups = useMemo(
+    () => (plane === 'all' ? apiData.groups : apiData.groups.filter((g) => g.id === plane)),
+    [plane],
+  );
+
+  // Scrollspy: the section closest to the top of the viewport wins.
+  useEffect(() => {
+    const host = contentRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]) {
+          setActiveId(visible[0].target.id);
+        }
+      },
+      {rootMargin: '-80px 0px -70% 0px', threshold: 0},
+    );
+    for (const section of host.querySelectorAll('section[id]')) {
+      observer.observe(section);
+    }
+    return () => observer.disconnect();
+  }, [plane]);
+
+  const jump = useCallback((id: string) => {
+    setMobileOpen(false);
+    document.getElementById(id)?.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }, []);
+
+  return (
+    <div className="af-apiwb" data-plane={plane}>
+      {/* left rail: filters + endpoint tree */}
+      <aside className="af-apiwb__rail">
+        <div className="af-apiwb__filters" role="group" aria-label="Filter by plane">
+          <button
+            type="button"
+            className={clsx('af-apiwb__chip', plane === 'all' && 'af-apiwb__chip--active')}
+            onClick={() => setPlane('all')}>
+            {translate({id: 'af.apiwb.all', message: 'All', description: 'API workbench plane filter: all'})}
+          </button>
+          {apiData.groups.map((group) => (
+            <button
+              key={group.id}
+              type="button"
+              className={clsx('af-apiwb__chip', plane === group.id && 'af-apiwb__chip--active')}
+              onClick={() => setPlane(group.id)}>
+              {group.label}
+            </button>
+          ))}
+        </div>
+        <nav className="af-apiwb__tree" aria-label="Endpoints">
+          {groups.map((group) => (
+            <div key={group.id} className="af-apiwb__treegroup">
+              <div className="af-apiwb__treegrouplabel">{group.label}</div>
+              {group.endpoints.map((endpoint) => (
+                <button
+                  key={endpoint.id}
+                  type="button"
+                  className={clsx('af-apiwb__treeitem', activeId === endpoint.id && 'af-apiwb__treeitem--active')}
+                  onClick={() => jump(endpoint.id)}>
+                  <span className={clsx('af-apibadge', METHOD_CLASS[endpoint.method])}>{endpoint.method}</span>
+                  <span className="af-apiwb__treepath">{endpoint.path}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        {apiData.schemas ? (
+          <div className="af-apiwb__treegroup">
+            <div className="af-apiwb__treegrouplabel">
+              {translate({id: 'af.apiwb.schemas', message: 'SCHEMAS', description: 'API workbench schema tree heading'})}
+            </div>
+            {Object.keys(apiData.schemas).map((name) => (
+              <details key={name} className="af-apiwb__schema">
+                <summary>{name}</summary>
+                <pre className="af-apiwb__cmd">{JSON.stringify(apiData.schemas![name], null, 2)}</pre>
+              </details>
+            ))}
+          </div>
+        ) : null}
+      </aside>
+
+      {/* mobile endpoint dropdown */}
+      <details className="af-apiwb__mobiledropdown" open={mobileOpen} onToggle={(e) => setMobileOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>
+          {translate({id: 'af.apiwb.jump', message: 'Jump to endpoint…', description: 'API workbench mobile endpoint dropdown'})}
+          {activeId && <span className="af-apiwb__mobilecurrent">{activeId.replace(/^[a-z]+-/, '')}</span>}
+        </summary>
+        <div className="af-apiwb__mobilelist">
+          {groups.map((group) => (
+            <div key={group.id}>
+              <div className="af-apiwb__treegrouplabel">{group.label}</div>
+              {group.endpoints.map((endpoint) => (
+                <button
+                  key={endpoint.id}
+                  type="button"
+                  className="af-apiwb__mobileitem"
+                  onClick={() => jump(endpoint.id)}>
+                  <span className={clsx('af-apibadge', METHOD_CLASS[endpoint.method])}>{endpoint.method}</span>
+                  {endpoint.path}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      </details>
+
+      {/* right column: one section per operation */}
+      <div className="af-apiwb__content" ref={contentRef}>
+        {groups.map((group) => (
+          <div key={group.id} className="af-apiwb__planeblock">
+            <h2 className="af-apiwb__planeheading">{group.label}</h2>
+            {group.endpoints.map((endpoint) => (
+              <section key={endpoint.id} id={endpoint.id} className="af-apiwb__section">
+                <div className="af-apiwb__eptitle">
+                  <span className={clsx('af-apibadge', METHOD_CLASS[endpoint.method])}>{endpoint.method}</span>
+                  <code className="af-apiwb__eppath">
+                    {apiData.basePath}
+                    {endpoint.path}
+                  </code>
+                </div>
+                <p className="af-apiwb__epsummary">{endpoint.summary}</p>
+                {endpoint.params.length > 0 && (
+                  <div className="af-apiwb__params">
+                    {endpoint.params.map((param) => (
+                      <div key={param} className="af-param">
+                        <div className="af-param__row">
+                          <div className="af-param__name">
+                            <code>{param}</code>
+                            <span className="af-param__type">string (path)</span>
+                          </div>
+                          <div className="af-param__detail">
+                            <span className="af-param__badge af-param__badge--required">
+                              {translate({id: 'af.apiwb.required', message: 'required', description: 'Path parameter required badge'})}
+                            </span>
+                            {translate(
+                              {
+                                id: 'af.apiwb.pathParam',
+                                message: 'Path parameter of the {path} route.',
+                                description: 'Generic path parameter description',
+                              },
+                              {path: endpoint.path},
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="af-apiwb__examples">
+                  <details className="af-apiwb__example" open>
+                    <summary>cURL</summary>
+                    <pre className="af-apiwb__cmd">{curlExample(endpoint)}</pre>
+                  </details>
+                  <details className="af-apiwb__example">
+                    <summary>Python</summary>
+                    <pre className="af-apiwb__cmd">{pythonExample(endpoint)}</pre>
+                  </details>
+                </div>
+                <div className="af-apiwb__staticnote">
+                  {translate({
+                    id: 'af.apiwb.staticNote',
+                    message: 'Static reference — live execution opens when the console connects to the control plane (S3). Request/response shapes: see the sections below.',
+                    description: 'Honest S2 static-example note on the API workbench',
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

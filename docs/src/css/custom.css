@@ -4804,3 +4804,740 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   min-height: 320px;
   background-image: none;
 }
+
+/* ============================================================
+ * S2 — Stripe-style API workbench (SPEC §4.4)
+ * ============================================================ */
+
+.af-lazy-apiwb,
+.af-lazy-explorer {
+  contain: content;
+}
+
+.af-apiwb {
+  display: grid;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  margin: 20px 0;
+}
+
+.af-apiwb__rail {
+  border-right: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+  padding: 14px;
+  overflow: auto;
+  max-height: calc(100vh - 140px);
+  position: sticky;
+  top: 90px;
+}
+
+.af-apiwb__filters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.af-apiwb__chip {
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 11px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-apiwb__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-apiwb__chip--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-apiwb__treegrouplabel {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  margin: 14px 0 6px;
+}
+
+.af-apiwb__treegroup:first-child .af-apiwb__treegrouplabel {
+  margin-top: 0;
+}
+
+.af-apiwb__treeitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  color: var(--afh-muted);
+  padding: 5px 8px;
+  min-height: 30px;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-apiwb__treeitem:hover {
+  color: var(--afh-fg);
+  background: var(--afh-surface);
+}
+
+.af-apiwb__treeitem--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+}
+
+.af-apiwb__treepath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Method badges: GET ok / POST accent / PUT·PATCH accent-soft outline /
+ * DELETE alarm — all stroke-style per SPEC §4.4. */
+.af-apibadge {
+  flex: none;
+  display: inline-block;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border-radius: 4px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+}
+
+.af-apibadge--get {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+  background: var(--afh-ok-soft);
+}
+
+.af-apibadge--post {
+  color: var(--afh-accent-strong);
+  border-color: var(--afh-accent);
+  background: var(--afh-accent-soft);
+}
+
+.af-apibadge--put,
+.af-apibadge--patch {
+  color: var(--afh-warn);
+  border-color: var(--afh-warn);
+  background: var(--afh-warn-soft);
+}
+
+.af-apibadge--delete {
+  color: var(--afh-danger);
+  border-color: var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+.af-apiwb__content {
+  padding: 18px 22px 26px;
+  min-width: 0;
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  position: sticky;
+  top: 90px;
+  align-self: start;
+}
+
+.af-apiwb__planeheading {
+  font-size: 15px;
+  font-family: var(--afh-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  border-bottom: 1px solid var(--afh-border);
+  padding-bottom: 8px;
+}
+
+.af-apiwb__section {
+  padding: 14px 0 10px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-apiwb__section:last-child {
+  border-bottom: none;
+}
+
+.af-apiwb__eptitle {
+  position: sticky;
+  top: -18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--afh-surface);
+  padding: 10px 0;
+  z-index: 1;
+}
+
+.af-apiwb__eppath {
+  font-family: var(--afh-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--afh-fg);
+  word-break: break-all;
+}
+
+.af-apiwb__epsummary {
+  font-size: 12.5px;
+  color: var(--afh-muted);
+  margin: 2px 0 10px;
+}
+
+.af-apiwb__params {
+  margin: 10px 0;
+}
+
+.af-apiwb__params .af-param {
+  margin: 0 0 8px;
+}
+
+.af-apiwb__examples {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+
+.af-apiwb__example {
+  flex: 1 1 280px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  overflow: hidden;
+}
+
+.af-apiwb__example summary {
+  cursor: pointer;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  padding: 5px 10px;
+  background: var(--afh-surface-2);
+}
+
+.af-apiwb__cmd {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  background: var(--afh-surface);
+  padding: 8px 10px;
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.af-apiwb__schema summary {
+  cursor: pointer;
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  color: var(--afh-muted);
+  padding: 3px 0;
+}
+
+.af-apiwb__staticnote {
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  background: var(--afh-surface-2);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+/* Mobile: single column; rail becomes a dropdown */
+.af-apiwb__mobiledropdown {
+  display: none;
+}
+
+@media (max-width: 1199.98px) {
+  .af-apiwb {
+    grid-template-columns: 1fr;
+  }
+
+  .af-apiwb__rail {
+    display: none;
+  }
+
+  .af-apiwb__mobiledropdown {
+    display: block;
+    grid-row: 1;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+
+  .af-apiwb__mobiledropdown summary {
+    cursor: pointer;
+    padding: 10px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--afh-muted);
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .af-apiwb__mobilecurrent {
+    font-family: var(--afh-mono);
+    font-size: 10.5px;
+    color: var(--afh-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .af-apiwb__mobilelist {
+    max-height: 320px;
+    overflow: auto;
+    padding: 4px 14px 12px;
+  }
+
+  .af-apiwb__mobileitem {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font-family: var(--afh-mono);
+    font-size: 11.5px;
+    color: var(--afh-muted);
+    padding: 6px 4px;
+    min-height: 32px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--afh-border);
+  }
+
+  .af-apiwb__content {
+    max-height: none;
+    position: static;
+    overflow: visible;
+  }
+}
+
+/* ============================================================
+ * S2 — Component explorer (SPEC §4.4)
+ * ============================================================ */
+
+.af-explorer__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.af-explorer__search {
+  width: 100%;
+  max-width: 460px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  color: var(--afh-fg);
+  font-size: 13px;
+  padding: 8px 12px;
+  min-height: 40px;
+}
+
+.af-explorer__search:focus {
+  border-color: var(--afh-accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--afh-accent);
+}
+
+.af-explorer__chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.af-explorer__chip {
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 11px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-explorer__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-explorer__chip--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-explorer__count {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-explorer__empty {
+  font-size: 13px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 10px;
+  padding: 18px;
+  text-align: center;
+}
+
+.af-explorer__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 899.98px) {
+  .af-explorer__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.af-explorer__card {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  transition: border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-explorer__card:hover {
+  border-color: var(--afh-border-strong);
+}
+
+.af-explorer__card--open {
+  border-color: var(--afh-accent);
+}
+
+.af-explorer__cardhead {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.af-explorer__cardname {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-explorer__cardkind {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--afh-faint);
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+.af-explorer__carddesc {
+  display: block;
+  font-size: 12px;
+  color: var(--afh-muted);
+  margin-top: 4px;
+  line-height: 1.6;
+}
+
+.af-explorer__cardalias {
+  display: block;
+  font-size: 10.5px;
+  color: var(--afh-faint);
+  margin-top: 4px;
+  font-family: var(--afh-mono);
+}
+
+.af-explorer__cardcaps {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.af-explorer__cappill {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-accent-strong);
+  background: var(--afh-accent-soft);
+  border-radius: var(--af-radius-pill);
+  padding: 1px 8px;
+}
+
+.af-explorer__cardbody {
+  border-top: 1px solid var(--afh-border);
+  padding: 10px 12px;
+  background: var(--afh-surface-2);
+}
+
+.af-explorer__yaml {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  margin: 0 0 10px;
+}
+
+.af-explorer__props {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin-bottom: 10px;
+}
+
+.af-explorer__props th {
+  text-align: left;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--afh-faint);
+  border-bottom: 1px solid var(--afh-border);
+  padding: 4px 8px 4px 0;
+}
+
+.af-explorer__props td {
+  border-bottom: 1px solid var(--afh-border);
+  padding: 5px 8px 5px 0;
+  vertical-align: top;
+  color: var(--afh-muted);
+}
+
+.af-explorer__req {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-danger);
+  border: 1px solid var(--afh-danger);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+
+.af-explorer__def {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-faint);
+  margin-right: 6px;
+}
+
+.af-explorer__propdesc {
+  display: block;
+  color: var(--afh-faint);
+  margin-top: 2px;
+}
+
+.af-explorer__link {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+}
+
+/* ============================================================
+ * S2 — Scrollytelling tutorial (SPEC §4.2)
+ * Narrative LEFT, sticky panel RIGHT (≥1200px); below 1200px the panel
+ * inlines as a mini card after each step.
+ * ============================================================ */
+
+.af-tutorial {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  grid-template-areas: 'steps panel';
+  gap: 28px;
+  margin: 22px 0;
+}
+
+.af-tutorial__steps {
+  min-width: 0;
+  grid-area: steps;
+}
+
+.af-tutorial__step {
+  padding-bottom: 26px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-tutorial__step:last-child {
+  border-bottom: none;
+}
+
+.af-tutorial__stepnum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--afh-border);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  background: var(--afh-surface);
+  margin-right: 8px;
+  transition:
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-tutorial__step--active .af-tutorial__stepnum {
+  background: var(--afh-accent);
+  border-color: var(--afh-accent);
+  color: #fff;
+}
+
+.af-tutorial__steptitle {
+  display: flex;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.af-tutorial__panel {
+  min-width: 0;
+  grid-area: panel;
+}
+
+.af-tutorial__panelsticky {
+  position: sticky;
+  top: 104px;
+  max-height: calc(100vh - 104px - 24px);
+  overflow: auto;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 12px;
+}
+
+.af-tutorial__codehead {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 5px 10px;
+}
+
+.af-tutorial__pre {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 0 0 8px 8px;
+  padding: 10px 12px;
+  margin: 0;
+  overflow-x: auto;
+}
+
+.af-tutorial__code--mini .af-tutorial__pre {
+  max-height: 260px;
+  overflow: auto;
+}
+
+.af-tutorial__nodes {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-tutorial__nodewrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-tutorial__node {
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-tutorial__node--dim {
+  opacity: 0.35;
+}
+
+/* Mini inline panels: desktop hides them, mobile hides the sticky panel. */
+.af-tutorial__mini {
+  display: none;
+  margin-top: 14px;
+}
+
+@media (max-width: 1199.98px) {
+  .af-tutorial {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'steps';
+  }
+
+  .af-tutorial__panel {
+    display: none;
+  }
+
+  .af-tutorial__mini {
+    display: block;
+  }
+}
+
+.af-tutorial__codehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.af-tutorial__codeaction {
+  margin-left: auto;
+}
