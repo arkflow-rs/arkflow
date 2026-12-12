@@ -139,12 +139,13 @@ fn committed_docs_artifacts_match_the_registry() {
     let committed_path = docs_root().join("reference/component-inventory.json");
     match std::fs::read_to_string(&committed_path) {
         Ok(committed) => {
-            let committed_value: serde_json::Value = serde_json::from_str(&committed).unwrap_or_else(|error| {
-                panic!(
-                    "the committed inventory does not parse ({error}); regenerating now would \
+            let committed_value: serde_json::Value = serde_json::from_str(&committed)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "the committed inventory does not parse ({error}); regenerating now would \
                      lose all editorial v3 fields — fix reference/component-inventory.json first"
-                )
-            });
+                    )
+                });
             merge_editorial_fields(&mut inventory, &committed_value);
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
