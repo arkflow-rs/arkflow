@@ -13,6 +13,13 @@ on:
   pull_request:
     branches: [ "main" ]
 
+# Each image builds a native fat-LTO release per platform — long jobs that
+# also write to a shared per-image ghcr buildcache tag. Keep only the
+# latest run per ref so back-to-back pushes don't pile up or race on it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # Use docker.io for Docker Hub if empty
   REGISTRY: ghcr.io
@@ -23,35 +30,45 @@ env:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
       packages: write
-      # This is used to complete the identity challenge
-      # with sigstore/fulcio when running outside of PRs.
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # Per-image table shared with the merge job via the &images anchor.
+        image: &images
           # Engine image (existing artifact) — no suffix.
-          - suffix: ""
+          - key: engine
+            suffix: ""
             dockerfile: docker/Dockerfile
             context: .
             rust: true
           # Hub (arkflow-server) image.
-          - suffix: "-server"
+          - key: server
+            suffix: "-server"
             dockerfile: docker/Dockerfile.server
             context: .
             rust: true
           # Console image (Vite build + nginx same-origin proxy).
-          - suffix: "-console"
+          - key: console
+            suffix: "-console"
             dockerfile: console/Dockerfile
             context: ./console
             rust: false
+        # One native runner per architecture (both free for public repos);
+        # no QEMU cross-compilation for the fat-LTO release link.
+        platform:
+          - name: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - name: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
     env:
       # Per-image name: ghcr.io/<org>/<repo>[-server|-console]
-      IMAGE_NAME: ${{ github.repository }}${{ matrix.suffix }}
+      IMAGE_NAME: ${{ github.repository }}${{ matrix.image.suffix }}
 
     steps:
       - name: Checkout repository
@@ -63,7 +80,7 @@ jobs:
       # (BuildKit cache and image layers need the room), then add swap on the
       # large /mnt volume so the LTO link can page instead of dying.
       - name: Free disk space
-        if: matrix.rust
+        if: matrix.image.rust
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
@@ -72,7 +89,7 @@ jobs:
           df -h /
 
       - name: Add swap for the release LTO link
-        if: matrix.rust
+        if: matrix.image.rust
         run: |
           sudo fallocate -l 10G /mnt/swapfile
           sudo chmod 600 /mnt/swapfile
@@ -80,21 +97,13 @@ jobs:
           sudo swapon /mnt/swapfile
           free -h
 
-      # Install the cosign tool except on PR
-      # https://github.com/sigstore/cosign-installer
-      - name: Install cosign
-        if: github.event_name != 'pull_request'
-        uses: sigstore/cosign-installer@59acb6260d9c0ba8f4a2f9d9b48431a222b68e20 #v3.5.0
-        with:
-          cosign-release: 'v2.2.4'
-
       # Set up BuildKit Docker container builder to be able to build
       # multi-platform images and export cache
       # https://github.com/docker/setup-buildx-action
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0
 
-      # Login against a Docker registry except on PR
+      # Login against a registry except on PR
       # https://github.com/docker/login-action
       - name: Log into registry ${{ env.REGISTRY }}
         if: github.event_name != 'pull_request'
@@ -112,17 +121,20 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
 
-      # Build and push Docker image with Buildx (don't push on PR)
+      # Build per-platform and, outside PRs, push by digest so the two
+      # architecture jobs never race on tags; the merge job combines them.
       # https://github.com/docker/build-push-action
-      - name: Build and push Docker image
+      - name: Build and push Docker image by digest
         id: build-and-push
         uses: docker/build-push-action@0565240e2d4ab88bba5387d719585280857ece09 # v5.0.0
         with:
-          file: ${{ matrix.dockerfile }}
-          context: ${{ matrix.context }}
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          file: ${{ matrix.image.dockerfile }}
+          context: ${{ matrix.image.context }}
+          platforms: ${{ matrix.platform.name }}
           labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # PRs build-and-cache only (nothing to merge/push yet).
+          outputs: ${{ github.event_name != 'pull_request' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=cacheonly' }}
           # The cargo-chef dependency layers are multi-GB; stored as gha
           # cache they blew the 10GB Actions cache quota and kept evicting
           # the Rust and coverage target caches (cold rebuilds everywhere).
@@ -131,17 +143,111 @@ jobs:
           cache-from: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache', env.IMAGE_NAME) || 'type=gha' }}
           cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache,mode=max', env.IMAGE_NAME) || 'type=gha,mode=max' }}
 
-      # Sign the resulting Docker image digest except on PRs.
+      # Hand the pushed digest to the merge job as a 1-day artifact.
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.build-and-push.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.image.key }}-${{ matrix.platform.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Combine the per-platform images (pushed by digest) into a single
+  # multi-arch manifest list per image, push it under the metadata tags,
+  # and sign the result.
+  merge:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+      # This is used to complete the identity challenge
+      # with sigstore/fulcio when signing outside of PRs.
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: *images
+    env:
+      # Per-image name: ghcr.io/<org>/<repo>[-server|-console]
+      IMAGE_NAME: ${{ github.repository }}${{ matrix.image.suffix }}
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.image.key }}-*
+          merge-multiple: true
+
+      # https://github.com/sigstore/cosign-installer
+      - name: Install cosign
+        uses: sigstore/cosign-installer@59acb6260d9c0ba8f4a2f9d9b48431a222b68e20 #v3.5.0
+        with:
+          cosign-release: 'v2.2.4'
+
+      # https://github.com/docker/setup-buildx-action
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0
+
+      # https://github.com/docker/login-action
+      - name: Log into registry ${{ env.REGISTRY }}
+        uses: docker/login-action@343f7c4344506bcbf9b4de18042ae17996df046d # v3.0.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # https://github.com/docker/metadata-action
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@96383f45573cb7f253c731d3b3ab81c87ef81934 # v5.0.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      # Create the multi-arch manifest list from the downloaded digests and
+      # push it under all metadata tags.
+      - name: Create manifest list and push
+        id: merge-manifest
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
+            $(printf "${REGISTRY}/${IMAGE_NAME}@sha256:%s " *)
+          DIGEST=$(docker buildx imagetools inspect \
+            "${REGISTRY}/${IMAGE_NAME}:${{ steps.meta.outputs.version }}" \
+            | awk '/^Digest:/ {print $2}')
+          if [ -z "$DIGEST" ]; then
+            echo "failed to resolve the merged manifest digest" >&2
+            exit 1
+          fi
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Inspect image
+        run: |
+          docker buildx imagetools inspect \
+            "${REGISTRY}/${IMAGE_NAME}:${{ steps.meta.outputs.version }}"
+
+      # Sign the resulting multi-arch manifest digest.
       # This will only write to the public Rekor transparency log when the Docker
       # repository is public to avoid leaking data.  If you would like to publish
       # transparency data even for private images, pass --force to cosign below.
       # https://github.com/sigstore/cosign
       - name: Sign the published Docker image
-        if: ${{ github.event_name != 'pull_request' }}
         env:
           # https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable
           TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.build-and-push.outputs.digest }}
+          DIGEST: ${{ steps.merge-manifest.outputs.digest }}
         # This step uses the identity token to provision an ephemeral certificate
         # against the sigstore community Fulcio instance.
-        run: echo "${TAGS}" | xargs -I {} cosign sign --yes {}@${DIGEST}
+        run: echo "${TAGS}" | xargs -I {} cosign sign --yes "{}@${DIGEST}"
