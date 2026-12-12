@@ -3,7 +3,7 @@
 
 # Retry transient failures before declaring a link dead.
 retry_wait_time = 5
-retries = 3
+max_retries = 3
 timeout = 20
 
 # Be gentle with external sites.
