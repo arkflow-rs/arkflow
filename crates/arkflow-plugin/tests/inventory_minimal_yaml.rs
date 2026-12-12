@@ -119,8 +119,11 @@ fn wrap_fragment(kind: &str, fragment: &Value) -> Result<Value, String> {
     }))
 }
 
-#[test]
-fn inventory_minimal_yaml_fragments_parse_and_validate() {
+// #[tokio::test], not #[test]: the SQL-family fragments construct sqlx
+// pools during engine validation, and sqlx requires an active Tokio context
+// (same reason docs_snippets_validate.rs is async).
+#[tokio::test]
+async fn inventory_minimal_yaml_fragments_parse_and_validate() {
     // Same full-registry guard as the snapshot test: the fragments only make
     // sense against the complete component catalogue.
     if !cfg!(feature = "connectors-kafka") {
