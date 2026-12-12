@@ -4193,7 +4193,7 @@
         "会话窗口",
         "窗口"
       ],
-      "minimal_yaml": "buffer:\n  type: session_window\n  gap: 30s"
+      "minimal_yaml": "buffer:\n  type: session_window\n  gap: 30s\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral"
     },
     {
       "kind": "buffer",
@@ -4240,7 +4240,7 @@
         "滑动窗口",
         "窗口"
       ],
-      "minimal_yaml": "buffer:\n  type: sliding_window\n  window_size: 100\n  interval: 5s\n  slide_size: 20"
+      "minimal_yaml": "buffer:\n  type: sliding_window\n  window_size: 100\n  interval: 5s\n  slide_size: 20\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral"
     },
     {
       "kind": "buffer",
@@ -4299,7 +4299,7 @@
         "窗口",
         "定时窗口"
       ],
-      "minimal_yaml": "buffer:\n  type: tumbling_window\n  interval: 1m"
+      "minimal_yaml": "buffer:\n  type: tumbling_window\n  interval: 1m\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral"
     },
     {
       "kind": "codec",

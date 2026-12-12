@@ -774,7 +774,11 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         aliases: ['会话窗口', '窗口'],
         minimalYaml: `buffer:
   type: session_window
-  gap: 30s`,
+  gap: 30s
+
+state:
+  backend: embedded_kv
+  durability: ephemeral`,
       },
       {
         name: 'sliding_window',
@@ -788,7 +792,11 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
   type: sliding_window
   window_size: 100
   interval: 5s
-  slide_size: 20`,
+  slide_size: 20
+
+state:
+  backend: embedded_kv
+  durability: ephemeral`,
         streamRejected: true,
       },
       {
@@ -801,7 +809,11 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
         aliases: ['滚动窗口', '窗口', '定时窗口'],
         minimalYaml: `buffer:
   type: tumbling_window
-  interval: 1m`,
+  interval: 1m
+
+state:
+  backend: embedded_kv
+  durability: ephemeral`,
       },
     ],
   },
