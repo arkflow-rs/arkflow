@@ -191,7 +191,39 @@ async fn inventory_minimal_yaml_fragments_parse_and_validate() {
         config
             .stream_ids()
             .unwrap_or_else(|e| panic!("fragment for {kind}/{name} failed stream validation: {e}"));
+
+        // Components without `stream_ok` are legacy, Job-DAG-only types
+        // (sliding_window is the only one). Their fragments exist to
+        // document the legacy fields — the component reference page states
+        // plainly that Stream compilation rejects them — so the engine must
+        // refuse the fragment AND the refusal must carry the migration
+        // guidance. Anything else would either display an illegal form as
+        // runnable or break the documented migration path.
+        let stream_ok = component["capabilities"]
+            .as_array()
+            .map(|capabilities| {
+                capabilities
+                    .iter()
+                    .any(|capability| capability.as_str() == Some("stream_ok"))
+            })
+            .unwrap_or(true);
         let validation = arkflow_core::configuration::validate_config(&config);
+        if !stream_ok {
+            assert!(
+                !validation.valid,
+                "legacy fragment for {kind}/{name} must be rejected in Stream configs\n--- document ---\n{document_text}",
+            );
+            assert!(
+                validation.errors.iter().any(|issue| {
+                    let message = &issue.message;
+                    message.contains("sliding") || message.contains("Job")
+                }),
+                "the rejection must carry the migration guidance, got: {:?}",
+                validation.errors
+            );
+            checked += 1;
+            continue;
+        }
         assert!(
             validation.valid,
             "fragment for {kind}/{name} failed engine validation: {:?}\n--- document ---\n{document_text}",
