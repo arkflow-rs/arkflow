@@ -130,16 +130,30 @@ fn committed_docs_artifacts_match_the_registry() {
     require_default_features();
     arkflow_plugin::initialize().expect("the built-in component catalogue registers");
 
-    // The committed inventory is read (when present and parseable) so its
-    // editorial v3 fields survive regeneration; the schema artifact is pure
-    // registry output and never merges.
+    // The committed inventory is read (when present) so its editorial v3
+    // fields survive regeneration; the schema artifact is pure registry
+    // output and never merges. A committed file that cannot be read back or
+    // parsed must abort regeneration — silently skipping preservation would
+    // overwrite every capability/scenario/alias/fragment in one go.
     let mut inventory = arkflow_core::component::export_registry();
-    if let Ok(committed) =
-        std::fs::read_to_string(docs_root().join("reference/component-inventory.json"))
-    {
-        if let Ok(committed_value) = serde_json::from_str::<serde_json::Value>(&committed) {
+    let committed_path = docs_root().join("reference/component-inventory.json");
+    match std::fs::read_to_string(&committed_path) {
+        Ok(committed) => {
+            let committed_value: serde_json::Value = serde_json::from_str(&committed).unwrap_or_else(|error| {
+                panic!(
+                    "the committed inventory does not parse ({error}); regenerating now would \
+                     lose all editorial v3 fields — fix reference/component-inventory.json first"
+                )
+            });
             merge_editorial_fields(&mut inventory, &committed_value);
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // First-time generation: nothing committed to preserve.
+        }
+        Err(error) => panic!(
+            "cannot read the committed inventory ({error}); regenerating now would lose all \
+             editorial v3 fields"
+        ),
     }
 
     let artifacts = [
