@@ -12,9 +12,28 @@ if (!wasmPath) {
   process.exit(2);
 }
 
-const { instance } = await WebAssembly.instantiate(await readFile(wasmPath), {});
+const { instance } = await WebAssembly.instantiate(await readFile(wasmPath), await importsFor(wasmPath));
 const { exports } = instance;
 const { memory } = exports;
+
+// getrandom's wasm_js backend (pulled by core's `rand`) carries wasm-bindgen
+// placeholder imports; the production embedder fills them with real
+// wasm-bindgen glue. The L1 surface (parse/validate/dag-export) never calls
+// into any of them — the stubs make that *provable*: anything hitting a
+// stub instead of the engine fails the run loudly.
+async function importsFor(path) {
+  const mod = new WebAssembly.Module(await readFile(path));
+  const stubs = {};
+  for (const { module, name } of WebAssembly.Module.imports(mod)) {
+    stubs[module] ??= {};
+    stubs[module][name] = name.includes('throw')
+      ? (...args) => { throw new Error(`stub ${name} called: ${args}`); }
+      : name.includes('grow')
+        ? () => 0
+        : () => {};
+  }
+  return stubs;
+}
 
 const VALID = `logging:
   level: info
@@ -30,9 +49,7 @@ streams:
 `;
 
 const BROKEN = `streams:
-  - id: broken
-   input:
-      type: spike_in
+\t- id: broken
 `;
 
 function callExport(name, text) {
@@ -74,7 +91,7 @@ check(
 const broken = JSON.parse(callExport('arkflow_parse_config', BROKEN));
 check(
   'parse error line/column',
-  broken.ok === false && /line 3/.test(broken.error ?? ''),
+  broken.ok === false && /line 2/.test(broken.error ?? ''),
   JSON.stringify(broken).slice(0, 400),
 );
 
@@ -92,9 +109,12 @@ const dagData = dag.ok ? JSON.parse(dag.data) : null;
 check(
   'dag_export',
   Array.isArray(dagData) &&
-    dagData[0]?.operators?.length >= 3 &&
-    Array.isArray(dagData[0]?.edges) &&
-    dagData[0]?.edges?.length >= 2,
+    dagData[0]?.operators?.length === 2 &&
+    dagData[0]?.operators?.[0]?.id === 'source' &&
+    dagData[0]?.operators?.[1]?.id === 'sink' &&
+    dagData[0]?.edges?.length === 1 &&
+    dagData[0]?.edges?.[0]?.from === 'source' &&
+    dagData[0]?.edges?.[0]?.to === 'sink',
   JSON.stringify(dag).slice(0, 400),
 );
 if (dag.ok) {

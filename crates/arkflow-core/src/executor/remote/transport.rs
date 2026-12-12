@@ -331,6 +331,7 @@ pub(crate) struct TcpEdgeTransport {
     pub peer_node: Option<String>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[async_trait::async_trait]
 impl EdgeTransport for TcpEdgeTransport {
     async fn connect(&self, _quad: Quad) -> Result<Box<dyn RemoteStream>, Error> {
@@ -435,6 +436,7 @@ impl EdgeTransport for TcpEdgeTransport {
 
 /// Plaintext transport constructor for tests and existing call sites; the
 /// TLS-carrying form is built by the graph from the job's edge context.
+#[cfg(not(target_family = "wasm"))]
 impl TcpEdgeTransport {
     #[cfg(test)]
     pub(crate) fn plaintext(addr: std::net::SocketAddr, max_attempts: usize) -> Self {
@@ -447,6 +449,7 @@ impl TcpEdgeTransport {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn extract_peer_node_ids(
     certs: Option<&[rustls::pki_types::CertificateDer<'_>]>,
 ) -> Vec<String> {
@@ -530,7 +533,12 @@ impl From<Error> for ConnectionFailure {
 /// with the application-layer handshake.
 #[derive(Clone)]
 pub struct DataPlaneTlsConfig {
+    // wasm builds strip the TLS stack (rustls/tokio-rustls stay out of the
+    // wasm graph — see docs/research/arkflow-wasm-spike.md): the type remains
+    // so signatures above compile, with no capability behind it.
+    #[cfg(not(target_family = "wasm"))]
     connector: std::sync::Arc<tokio_rustls::TlsConnector>,
+    #[cfg(not(target_family = "wasm"))]
     acceptor: std::sync::Arc<tokio_rustls::TlsAcceptor>,
 }
 
@@ -539,6 +547,7 @@ pub struct DataPlaneTlsConfig {
 /// HMAC handshake, so the name is only the chain-verification carrier.
 pub(crate) const DATA_PLANE_TLS_SERVER_NAME: &str = "arkflow-data-plane";
 
+#[cfg(not(target_family = "wasm"))]
 impl DataPlaneTlsConfig {
     /// Build both directions from PEM material. Any parse or key-mismatch
     /// error is explicit: a half-loaded TLS config must fail startup, not
@@ -625,6 +634,7 @@ impl DataPlaneTlsConfig {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn fail_tls_name(error: &str) -> Error {
     Error::Config(format!("data-plane TLS server name invalid: {error}"))
 }

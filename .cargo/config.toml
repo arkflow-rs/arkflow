@@ -1,0 +1,6 @@
+# Spike branch only (docs/research/arkflow-wasm-spike.md). Scoped to the
+# wasm target — native builds never see these flags.
+# getrandom 0.3 requires the backend selection cfg for wasm32-unknown-unknown
+# (paired with the `wasm_js` feature in arkflow-core's wasm dependency table).
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", 'getrandom_backend="wasm_js"']

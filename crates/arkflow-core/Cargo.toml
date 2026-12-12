@@ -11,7 +11,6 @@ license.workspace = true
 [dependencies]
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
-opentelemetry-otlp = { workspace = true }
 tracing-opentelemetry = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
 async-trait = { workspace = true }
@@ -38,12 +37,6 @@ rand = { workspace = true }
 redb = { workspace = true }
 num_cpus = "1.17.0"
 
-tokio-rustls = { workspace = true, features = ["ring"] }
-rustls-pemfile = { workspace = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-x509-parser = { workspace = true }
-# Exactly one provider so rustls can pick a process default without ambiguity.
-
 # --- WASM divergence (spike branch only; see docs/research/arkflow-wasm-spike.md)
 # The native build is byte-identical to mainline: the not(wasm) table re-arms
 # the same unconditional specs. Only the wasm32 build swaps specs whose
@@ -54,6 +47,11 @@ x509-parser = { workspace = true }
 # below drops it (the in-memory engine never touches file compression codecs).
 datafusion = { workspace = true }
 tokio = { workspace = true }
+tokio-rustls = { workspace = true, features = ["ring"] }
+rustls-pemfile = { workspace = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+x509-parser = { workspace = true }
+opentelemetry-otlp = { workspace = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # In-memory subset only. NOT workspace-inherited on purpose: workspace deps
@@ -71,7 +69,19 @@ tokio = { version = "1", default-features = false, features = [
     "macros",
     "io-util",
     "rt",
+    "time",
 ] }
+# rand -> getrandom 0.3 refuses to compile for wasm32-unknown-unknown without
+# the wasm_js feature AND the `--cfg getrandom_backend="wasm_js"` rustflag
+# (scoped to the wasm target in .cargo/config.toml).
+getrandom = { version = "0.3", features = ["wasm_js"] }
+# The native table also owns the whole rustls stack (rustls/tokio-rustls/
+# rustls-pemfile/x509-parser) and opentelemetry-otlp: rustls' default
+# provider is aws_lc_rs -> aws-lc-sys (vendored C; even ring's C core has no
+# wasm-capable clang on macOS), and opentelemetry-otlp's reqwest HTTP bridge
+# uses Response::chunk(), which does not exist on reqwest's wasm API. wasm
+# builds ship tracing-only logging and no TLS data plane (see
+# docs/research/arkflow-wasm-spike.md).
 
 [dev-dependencies]
 rcgen = "0.14"

@@ -517,6 +517,23 @@ fn build_subscriber(
 /// Builds the OTel layer and its provider WITHOUT installing either: the
 /// caller installs the provider only after the subscriber that carries the
 /// layer is the one actually installed (see [`build_subscriber`]).
+#[cfg(target_family = "wasm")]
+fn build_otel_layer<S>(
+    _config: &crate::config::TracingConfig,
+) -> (
+    Option<Box<dyn tracing_subscriber::Layer<S> + Send + Sync>>,
+    Option<opentelemetry_sdk::trace::SdkTracerProvider>,
+)
+where
+    S: tracing::Subscriber + Send + Sync,
+    S: for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    // The OTLP span exporter (and its reqwest wasm-incompatible HTTP bridge)
+    // stays out of wasm builds — see docs/research/arkflow-wasm-spike.md.
+    (None, None)
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn build_otel_layer<S>(
     config: &crate::config::TracingConfig,
 ) -> (

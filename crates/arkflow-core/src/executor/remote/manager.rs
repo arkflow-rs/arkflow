@@ -7,11 +7,15 @@ use super::auth::{
 };
 use super::codec::{DataDecoder, DataEncoder};
 use super::transport::{
-    connect_backoff, extract_peer_node_ids, read_dispatch, read_frame_with_limits,
-    read_receipt_frame, verify_peer_node_san, write_frame_sealed, write_frame_with_limit,
-    write_sealed_or_plain, AcceptedQueue, AcceptedStream, ConnectionFailure, DataPlaneTlsConfig,
-    EdgeTransport, RemoteStream,
+    connect_backoff, read_dispatch, read_frame_with_limits, read_receipt_frame,
+    verify_peer_node_san, write_frame_sealed, write_frame_with_limit, write_sealed_or_plain,
+    AcceptedQueue, AcceptedStream, ConnectionFailure, DataPlaneTlsConfig, EdgeTransport,
+    RemoteStream,
 };
+// TLS-accept-path helper; the TLS data plane is native-only (see
+// docs/research/arkflow-wasm-spike.md).
+#[cfg(not(target_family = "wasm"))]
+use super::transport::extract_peer_node_ids;
 use super::wire::{
     FrameHeader, FrameKind, Quad, ReceiptFrame, ReceiptKind, TieredFrame, WireSignal,
     MAX_FRAME_LEN, MIN_FRAME_LEN,
@@ -1142,12 +1146,21 @@ impl NetworkManager {
                 } else {
                     None
                 };
+                #[cfg(not(target_family = "wasm"))]
                 let transport: Arc<dyn EdgeTransport> = Arc::new(super::TcpEdgeTransport {
                     addr,
                     max_attempts: 5,
                     tls: self.config.tls.clone(),
                     peer_node: Some(update.peer_node.clone()),
                 });
+                // wasm builds ship no TCP data plane (see
+                // docs/research/arkflow-wasm-spike.md): live remote wiring is
+                // rejected instead of constructing a transport that cannot
+                // exist there.
+                #[cfg(target_family = "wasm")]
+                let transport: Arc<dyn EdgeTransport> = return Err(Error::Config(
+                    "remote TCP data-plane edges are not available in wasm builds".into(),
+                ));
                 pending_outbound.push((wiring, addr, transport, new_auth));
             } else {
                 let secret_arc: Option<Arc<[u8]>> = match update.edge_secret.as_deref() {
@@ -1372,6 +1385,7 @@ impl NetworkManager {
 
     /// Binds the TCP data-plane listener and feeds accepted connections into
     /// the serve loop. Returns the bound port (for registry advertisement).
+    #[cfg(not(target_family = "wasm"))]
     pub async fn bind_tcp(self: &Arc<Self>, addr: std::net::SocketAddr) -> Result<u16, Error> {
         if self.config.credentials.is_none() {
             // Serving without credentials would skip the session handshake for
