@@ -3,6 +3,8 @@ sidebar_position: 5
 description: Roll a streaming job out to a fleet through the control plane Hub.
 ---
 
+<TrackMark track="unattended-ops" />
+
 # How to: roll out jobs with the control plane
 
 Run the same declarative job you debugged locally on a fleet of compute

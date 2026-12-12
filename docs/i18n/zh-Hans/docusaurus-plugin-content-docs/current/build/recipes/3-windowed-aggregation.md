@@ -3,6 +3,8 @@ sidebar_position: 3
 description: 将消息分批到滚动或会话窗口中,并用 SQL 聚合。
 ---
 
+<TrackMark track="iot-windowing" />
+
 # 实战:在窗口中聚合
 
 把消息按时间窗口分批,并用 SQL 计算每个窗口的聚合值。

@@ -3,6 +3,8 @@ sidebar_position: 1
 description: Consume JSON messages from Kafka and append them into a SQL database.
 ---
 
+<TrackMark track="kafka-to-iceberg" />
+
 # How to: consume Kafka and write to SQL
 
 Move JSON events from a Kafka topic into a MySQL (or PostgreSQL/SQLite) table

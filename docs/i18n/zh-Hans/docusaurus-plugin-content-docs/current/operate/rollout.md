@@ -3,6 +3,8 @@ sidebar_position: 5
 description: 通过控制平面 Hub 将流处理作业灰度发布到机群。
 ---
 
+<TrackMark track="unattended-ops" />
+
 # 操作指南:通过控制平面灰度发布作业
 
 把你在本地调试好的同一份声明式作业,运行到由控制平面 Hub 管理的计算节点机群上。

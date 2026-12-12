@@ -3,6 +3,8 @@ sidebar_position: 1
 description: ArkFlow 中的事件时间、水位线、空闲分区与迟到事件处理。
 ---
 
+<TrackMark track="iot-windowing" />
+
 # 事件时间与水位线
 
 **事件时间(Event time)** 是事件在源头实际发生的时刻,携带在数据本身中。

@@ -1339,5 +1339,133 @@
   "home.nav.githubAria": {
     "message": "GitHub 仓库",
     "description": "Aria label of the homepage GitHub icon link"
+  },
+  "af.tracks.completed": {
+    "message": "已完成 ✓",
+    "description": "Track card CTA when every page is visited"
+  },
+  "af.tracks.continue": {
+    "message": "继续 ({done}/{total}) →",
+    "description": "Track card CTA when the track is partially read"
+  },
+  "af.tracks.start": {
+    "message": "开始 →",
+    "description": "Track card CTA when the track is not started"
+  },
+  "af.tracks.guide": {
+    "message": "指南",
+    "description": "Track meta label when a track has no runnable configs"
+  },
+  "af.docsHome.quickApi": {
+    "message": "HTTP API 参考",
+    "description": "Quick link to the HTTP API reference"
+  },
+  "af.docsHome.quickErrors": {
+    "message": "错误码表",
+    "description": "Quick link to the error code table"
+  },
+  "af.docsHome.quickCli": {
+    "message": "CLI 速查",
+    "description": "Quick link to the CLI cheat sheet"
+  },
+  "af.docsHome.quickCompat": {
+    "message": "兼容性矩阵",
+    "description": "Quick link to the compatibility matrix"
+  },
+  "af.palette.chip.all": {
+    "message": "All",
+    "description": "Command palette chip: everything"
+  },
+  "af.palette.chip.learn": {
+    "message": "Learn",
+    "description": "Command palette chip: Learn space"
+  },
+  "af.palette.chip.components": {
+    "message": "Components",
+    "description": "Command palette chip: Components space"
+  },
+  "af.palette.chip.sql": {
+    "message": "SQL",
+    "description": "Command palette chip: SQL space"
+  },
+  "af.palette.chip.operate": {
+    "message": "Operate",
+    "description": "Command palette chip: Operate space"
+  },
+  "af.palette.chip.api": {
+    "message": "API",
+    "description": "Command palette chip: API & CLI space"
+  },
+  "af.palette.chip.errors": {
+    "message": "错误码",
+    "description": "Command palette chip: error codes"
+  },
+  "af.palette.chip.cli": {
+    "message": "CLI",
+    "description": "Command palette chip: CLI reference"
+  },
+  "af.palette.linkCopied": {
+    "message": "已复制链接",
+    "description": "Palette footer flash after ⌘C"
+  },
+  "af.palette.noResults": {
+    "message": "没有匹配——试试组件名、SQL 关键字或错误码。",
+    "description": "Command palette empty state"
+  },
+  "af.palette.recent": {
+    "message": "最近访问",
+    "description": "Command palette recent group"
+  },
+  "af.palette.spaces": {
+    "message": "空间",
+    "description": "Command palette space entries group"
+  },
+  "af.palette.title": {
+    "message": "搜索文档",
+    "description": "Command palette dialog label"
+  },
+  "af.palette.placeholder": {
+    "message": "搜索文档、组件、SQL、错误码…",
+    "description": "Command palette input placeholder"
+  },
+  "af.palette.hintMove": {
+    "message": "选择",
+    "description": "Palette hint: move"
+  },
+  "af.palette.hintOpen": {
+    "message": "打开",
+    "description": "Palette hint: open"
+  },
+  "af.palette.hintCopy": {
+    "message": "复制链接",
+    "description": "Palette hint: copy link"
+  },
+  "af.palette.hintClose": {
+    "message": "关闭",
+    "description": "Palette hint: close"
+  },
+  "af.palette.indexCount": {
+    "message": "索引 {count} 篇",
+    "description": "Palette footer index size"
+  },
+  "af.palette.aliasPrefix": {
+    "message": "别名",
+    "description": "Alias pill prefix in palette results"
+  },
+  "af.aibar.copy": {
+    "message": "复制页面 Markdown",
+    "description": "AI action bar: copy clean page markdown"
+  },
+  "af.aibar.copied": {
+    "message": "已复制 ✓",
+    "description": "AI action bar: markdown copied state"
+  },
+  "af.aibar.claude": {
+    "message": "在 Claude 中打开本页",
+    "description": "AI action bar: open in Claude"
+  },
+  "af.aibar.chatgpt": {
+    "message": "在 ChatGPT 中打开本页",
+    "description": "AI action bar: open in ChatGPT"
   }
 }

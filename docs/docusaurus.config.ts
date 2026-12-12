@@ -187,8 +187,11 @@ const config: Config = {
         {to: '/docs/develop/benchmark', label: 'Benchmarks', position: 'left'},
         {to: '/blog', label: 'Blog', position: 'left'},
         {
-          type: 'search',
+          // The semantic ⌘K command palette owns search (SPEC §3.2); the
+          // stock search-local modal has no UI affordance anymore.
+          type: 'html',
           position: 'right',
+          value: `<button type="button" class="af-nav-kbtn" data-af-open-palette aria-label="Search (Command K)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Search…</span><kbd>⌘K</kbd></button>`,
         },
         {
           type: 'html',
@@ -315,9 +318,9 @@ const config: Config = {
         // affordances in the unified nav. On the landing page the theme
         // navbar is hidden; src/theme/Root.tsx carries the hotkey there
         // over to /docs and focuses the input on arrival.
-        searchBarShortcut: true,
-        searchBarShortcutHint: true,
-        searchBarShortcutKeymap: 'mod+k',
+        // The command palette owns ⌘K; the stock input (and its shortcut)
+        // has no remaining UI affordance.
+        searchBarShortcut: false,
       },
     ],
   ],

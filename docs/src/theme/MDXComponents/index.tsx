@@ -29,6 +29,10 @@ import {
   WorkbenchMain,
   WorkbenchPanel,
 } from '@site/src/components/mdx/Workbench';
+import TrackGrid, {
+  TrackMark,
+} from '@site/src/components/docs/Tracks';
+import HomeSpaceRow from '@site/src/components/docs/HomeSpaceRow';
 
 // Wrapping swizzle: registers the S1 MDX component family site-wide so
 // markdown authors use <Steps>/<CodeGroup>/<ParamField>/<HoverCard>/
@@ -49,6 +53,9 @@ const MDXComponents = {
   Workbench,
   WorkbenchMain,
   WorkbenchPanel,
+  TrackGrid,
+  TrackMark,
+  HomeSpaceRow,
 } as unknown as typeof MDXComponentsType;
 
 export default MDXComponents;
