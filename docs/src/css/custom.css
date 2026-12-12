@@ -3911,3 +3911,896 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 .navbar__search-input {
   display: none;
 }
+
+/* ============================================================
+ * S2 — Live Playground (SPEC §4.1)
+ * ============================================================ */
+
+.af-playground {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  margin: 18px 0;
+}
+
+/* Placeholder shell before the editor chunk loads (visibility-gated). */
+.af-playground__placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+}
+
+.af-playground__placeholder-chip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+}
+
+.af-playground__placeholder-btn {
+  border: none;
+  background: var(--afh-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 9px 18px;
+  cursor: pointer;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__placeholder-btn:hover {
+  background: var(--afh-btn-bg-hover, var(--afh-accent-strong));
+}
+
+.af-playground__frame {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--afh-surface);
+}
+
+.af-playground__pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.af-playground__pane--editor {
+  border-right: 1px solid var(--afh-border);
+}
+
+.af-playground__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  min-height: 42px;
+  background: var(--afh-surface-2);
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-playground__fname {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-playground__rslabel {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--afh-faint);
+}
+
+.af-playground__headgrow {
+  flex: 1;
+}
+
+.af-playground__presetchips {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.af-playground__presetchip {
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+  padding: 3px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__presetchip:hover {
+  color: var(--afh-fg);
+}
+
+.af-playground__presetchip--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-playground__ghostbtn {
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-muted);
+  padding: 4px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__ghostbtn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-playground__ghostbtn[data-state='copied'] {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+}
+
+.af-playground__runbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: var(--afh-accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  padding: 6px 14px;
+  min-height: 32px;
+  cursor: pointer;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__runbtn:hover {
+  background: var(--afh-accent-strong);
+}
+
+.af-playground__runbtn:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.af-playground__spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: af-pg-spin 0.8s linear infinite;
+}
+
+@keyframes af-pg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.af-playground__editor {
+  flex: 1;
+  min-height: 220px;
+}
+
+.af-playground__editor .cm-editor {
+  height: 100%;
+}
+
+/* Validation marks: line wash + left bar + wavy underline (engine-true
+ * error positions; verbatim message shows in the bar below). */
+.af-pg-errline {
+  background: color-mix(in srgb, var(--afh-danger) 9%, transparent);
+  box-shadow: inset 3px 0 0 var(--afh-danger);
+  text-decoration: underline wavy var(--afh-danger);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.af-playground__errbar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-top: 2px solid var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+.af-playground__errbar-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--afh-danger);
+}
+
+.af-playground__errbar-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.af-playground__errbar-msg {
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  word-break: break-word;
+}
+
+.af-playground__errline-jump {
+  flex: none;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-danger);
+  border: 1px solid var(--afh-danger);
+  border-radius: 5px;
+  background: transparent;
+  padding: 0 6px;
+  min-height: 22px;
+  cursor: pointer;
+}
+
+.af-playground__errline-jump:hover {
+  background: color-mix(in srgb, var(--afh-danger) 12%, transparent);
+}
+
+/* Result tabs */
+.af-playground__rstabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px 0;
+}
+
+.af-playground__rstab {
+  border: 1px solid var(--afh-border);
+  border-radius: 7px;
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__rstab:hover {
+  color: var(--afh-fg);
+}
+
+.af-playground__rstab--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-playground__panel {
+  padding: 12px;
+  min-height: 180px;
+  overflow: auto;
+}
+
+.af-playground__panelnote {
+  font-size: 12.5px;
+  color: var(--afh-faint);
+  margin: 8px 2px;
+}
+
+.af-playground__wasmchip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+/* Honest degradation card — the only thing shown when the engine is
+ * unavailable. Never a fabricated result. */
+.af-playground__degrade {
+  margin: 12px;
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 10px;
+  background: var(--afh-surface-2);
+  padding: 14px;
+}
+
+.af-playground__degrade-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+
+.af-playground__degrade-body {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  margin: 0 0 10px;
+}
+
+.af-playground__cmd {
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0 0 10px;
+}
+
+.af-playground__degrade-links {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.af-playground__degrade-links a {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+}
+
+/* Honest L2 capability card (Output / DLQ tabs) */
+.af-playground__l2card {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface-2);
+  padding: 14px;
+}
+
+.af-playground__l2title {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+
+.af-playground__l2body {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  margin: 0 0 10px;
+}
+
+.af-playground__l2row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.af-playground__enginelabel {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+/* Footer: persistent privacy line + whitelist disclosure */
+.af-playground__foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-top: 1px solid var(--afh-border);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+  background: var(--afh-surface-2);
+}
+
+.af-playground__wl {
+  margin-left: auto;
+}
+
+.af-playground__wl summary {
+  cursor: pointer;
+  color: var(--afh-faint);
+}
+
+.af-playground__wl summary:hover {
+  color: var(--afh-fg);
+}
+
+.af-playground__wlchips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.af-playground__wlchip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-muted);
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  padding: 1px 8px;
+}
+
+.af-playground__wlchip em {
+  font-style: normal;
+  color: var(--afh-danger);
+  margin-left: 4px;
+}
+
+/* Compiled DAG view (real export_dag output) */
+.af-dagview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.af-dagview__chain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-dagview__step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-dagview__card {
+  width: min(280px, 100%);
+  text-align: left;
+}
+
+.af-dagview__card--error {
+  border-color: var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+.af-dagview__errorlane {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.af-dagview__errorlane-title {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-danger);
+}
+
+/* Fullscreen playground page */
+.af-pgpage {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 28px var(--doc-gutter) 56px;
+}
+
+.af-pgpage__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.af-pgpage__title {
+  font-size: 28px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.af-pgpage__lead {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  max-width: 64ch;
+  margin: 6px 0 0;
+}
+
+.af-pgpage__note {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-faint);
+  margin: 12px 2px 0;
+}
+
+/* Narrow viewports: single column + Editor|Result segmented switcher */
+.af-playground__seg {
+  display: none;
+}
+
+@media (max-width: 899.98px) {
+  .af-playground__frame {
+    grid-template-columns: 1fr;
+  }
+
+  .af-playground__pane--editor {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+  }
+
+  .af-playground__pane:not([data-mobile-active]) {
+    display: none;
+  }
+
+  .af-playground__seg {
+    display: flex;
+    gap: 6px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+}
+
+.af-playground__segbtn {
+  flex: 1;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  padding: 8px 0;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.af-playground__segbtn--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+/* ============================================================
+ * S2 — ConceptScope (SPEC §4.3)
+ * Geometry constants: row pitch 92px = card 64px + edge 28px.
+ * Keep in sync with ConceptScope.tsx (ROW / CARD).
+ * ============================================================ */
+
+.af-scope {
+  position: relative;
+  margin: 22px 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(var(--afh-dot, rgba(10, 10, 15, 0.13)) 1px, transparent 1px);
+  background-size: 16px 16px;
+  padding: 18px 18px 14px;
+  --af-scope-side: 132px;
+}
+
+.af-scope__badge {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 9px;
+  background: var(--afh-surface);
+}
+
+.af-scope__canvas {
+  position: relative;
+  max-width: 420px;
+  margin: 10px auto 0;
+}
+
+.af-scope__rowwrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-scope__rowwrap--chained {
+  margin-top: 0;
+}
+
+.af-scope__rowwrap--side {
+  margin-top: 0;
+}
+
+/* Edge inside the scope: exactly 28px so the row pitch stays 92px. */
+.af-scope .af-topology-edge {
+  height: 28px;
+}
+
+.af-scope .af-topology-edge__line {
+  height: 26px;
+}
+
+.af-scope__connector {
+  position: relative;
+  height: 0;
+  width: 100%;
+}
+
+.af-scope__connector::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 28px;
+  width: calc(var(--af-scope-side) * 1.02);
+  height: 1.5px;
+  background: var(--afh-faint);
+  transform-origin: left center;
+  transform: rotate(12deg);
+}
+
+.af-scope__rowwrap--side {
+  transform: translateX(var(--af-scope-side));
+}
+
+.af-scope__card {
+  height: 64px;
+  width: min(240px, 100%);
+  padding: 8px 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  transition:
+    opacity var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease),
+    box-shadow var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-scope__card--glow {
+  border-color: var(--afh-accent);
+  box-shadow: 0 0 0 1px var(--afh-accent);
+}
+
+.af-scope__card--glow-ok {
+  border-color: var(--afh-ok);
+  box-shadow: 0 0 0 1px var(--afh-ok);
+}
+
+.af-scope__card--glow-alarm {
+  border-color: var(--afh-danger);
+  box-shadow: 0 0 0 1px var(--afh-danger);
+}
+
+.af-scope__card--dim {
+  opacity: 0.45;
+}
+
+.af-scope__card--flash-alarm {
+  animation: af-scope-flash-danger 0.5s ease;
+}
+
+.af-scope__card--flash-accent {
+  animation: af-scope-flash-accent 0.5s ease;
+}
+
+@keyframes af-scope-flash-danger {
+  0% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--afh-danger) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+@keyframes af-scope-flash-accent {
+  0% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--afh-accent) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+.af-scope__gauge {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 5px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  overflow: hidden;
+}
+
+.af-scope__gaugefill {
+  display: block;
+  height: 100%;
+  background: var(--afh-accent);
+  transition: width var(--af-motion-base) var(--af-motion-ease);
+}
+
+/* Event dots: deterministic, constant speed along the edges. */
+.af-scope__dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.af-scope__dot {
+  position: absolute;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: var(--af-radius-pill);
+  white-space: nowrap;
+  transition:
+    top 0.7s linear,
+    transform 0.7s linear,
+    opacity 0.18s ease;
+}
+
+.af-scope__dot--ok {
+  background: var(--afh-ok-soft);
+  border: 1px solid var(--afh-ok);
+  color: var(--afh-ok);
+}
+
+.af-scope__dot--alarm {
+  background: var(--afh-danger-soft);
+  border: 1px solid var(--afh-danger);
+  color: var(--afh-danger);
+}
+
+.af-scope__dot--accent {
+  background: var(--afh-accent-soft);
+  border: 1px solid var(--afh-accent);
+  color: var(--afh-accent-strong);
+}
+
+.af-scope__dot--faint {
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border-strong);
+  color: var(--afh-faint);
+}
+
+.af-scope__counters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.af-scope__counter {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-muted);
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  padding: 2px 10px;
+}
+
+.af-scope__caption {
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--afh-muted);
+  max-width: 52ch;
+  margin: 10px auto 0;
+  min-height: 48px;
+}
+
+.af-scope__controls {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.af-scope__btn {
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-muted);
+  padding: 5px 14px;
+  min-height: 34px;
+  min-width: 44px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-scope__btn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-scope__btn--inject {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-scope__btn--inject:hover {
+  color: var(--afh-accent-strong);
+  background: color-mix(in srgb, var(--afh-accent) 16%, transparent);
+}
+
+@media (max-width: 479.98px) {
+  .af-scope {
+    --af-scope-side: 60px;
+    padding: 14px 10px 12px;
+  }
+
+  .af-scope__card {
+    width: min(190px, 86%);
+  }
+
+  .af-scope__badge {
+    position: static;
+    display: inline-block;
+    margin: 0 0 8px;
+  }
+}
+
+/* CodeGroup Try in Playground action (S2) */
+.af-codegroup__try {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-accent-strong);
+  border-radius: 6px;
+  padding: 3px 8px;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__try:hover {
+  background: var(--afh-accent-soft);
+  text-decoration: none;
+}
+
+/* ConceptScope lazy placeholder: reserves vertical space before the scene
+ * chunk loads (kept in the shared docs chunk, so tiny). */
+.af-scope--pending {
+  min-height: 320px;
+  background-image: none;
+}

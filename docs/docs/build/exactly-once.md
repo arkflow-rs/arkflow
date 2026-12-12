@@ -12,6 +12,8 @@ ArkFlow can deliver **exactly-once** (more precisely, *effectively-once*) opt-in
 via a transactional Kafka output. This page describes what that guarantees,
 how to configure it, and where its boundary lies.
 
+<ConceptScope concept="exactly-once" />
+
 ## How it works
 
 A Kafka output configured for exactly-once uses a **transactional producer**:

@@ -10,6 +10,8 @@ is a **bounded channel** between the input and the processors, plus buffer
 components that hold batches on purpose (windows). Backpressure is the visible
 effect: a replayable source simply pauses its fetch, and memory stays bounded.
 
+<ConceptScope concept="backpressure" />
+
 ## Backpressure
 
 A stream's input worker reads as fast as the source allows, while processors

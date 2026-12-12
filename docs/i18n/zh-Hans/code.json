@@ -1467,5 +1467,278 @@
   "af.aibar.chatgpt": {
     "message": "在 ChatGPT 中打开本页",
     "description": "AI action bar: open in ChatGPT"
+  },
+  "af.playground.editorLabel": {
+    "message": "管道配置编辑器"
+  },
+  "af.playground.load": {
+    "message": "加载 Playground"
+  },
+  "af.playground.running": {
+    "message": "运行中…"
+  },
+  "af.playground.run": {
+    "message": "运行"
+  },
+  "af.playground.reset": {
+    "message": "重置"
+  },
+  "af.playground.export": {
+    "message": "导出 YAML"
+  },
+  "af.playground.invalid": {
+    "message": "配置被引擎拒绝"
+  },
+  "af.playground.moreErrors": {
+    "message": "…另有 {count} 条"
+  },
+  "af.playground.engineFailed": {
+    "message": "浏览器引擎加载失败"
+  },
+  "af.playground.result": {
+    "message": "结果"
+  },
+  "af.playground.tabDag": {
+    "message": "DAG 拓扑"
+  },
+  "af.playground.tabOutput": {
+    "message": "输出"
+  },
+  "af.playground.tabDlq": {
+    "message": "DLQ"
+  },
+  "af.playground.degradeTitle": {
+    "message": "浏览器引擎不可用"
+  },
+  "af.playground.degradeBody": {
+    "message": "当前环境未能加载浏览器内 wasm 引擎，此处无法给出任何结果——Playground 绝不渲染伪造结果。请在本地运行同一份配置："
+  },
+  "af.playground.degradeQuickstart": {
+    "message": "快速上手指南 →"
+  },
+  "af.playground.degradeCli": {
+    "message": "CLI 参考 →"
+  },
+  "af.playground.dagBlocked": {
+    "message": "校验未通过——修正高亮错误行后重新运行，即可看到真实编译拓扑。"
+  },
+  "af.playground.dagRunning": {
+    "message": "正在用浏览器内引擎编译…"
+  },
+  "af.playground.dagIdle": {
+    "message": "尚未运行。点「运行」，由真实引擎（浏览器内）编译这份配置。"
+  },
+  "af.playground.l2OutputTitle": {
+    "message": "输出预览将在 L2 开放"
+  },
+  "af.playground.l2DlqTitle": {
+    "message": "DLQ 行将在 L2 开放"
+  },
+  "af.playground.l2Body": {
+    "message": "当前沙盒为 L1：在浏览器内提供真实配置校验与真实 DAG 拓扑编译。数据面执行（输出 / DLQ 行）规划于 L2——在此之前本站绝不伪造执行结果。可在本地原样运行下面的配置："
+  },
+  "af.playground.copied": {
+    "message": "已复制 ✓"
+  },
+  "af.playground.copyCommand": {
+    "message": "复制本地运行命令"
+  },
+  "af.playground.privacy": {
+    "message": "Runs in your browser via WebAssembly — nothing leaves this page."
+  },
+  "af.playground.whitelist": {
+    "message": "沙盒白名单（{count} 个组件）"
+  },
+  "af.playground.deprecated": {
+    "message": "已弃用"
+  },
+  "af.playground.segEditor": {
+    "message": "编辑器"
+  },
+  "af.playground.segResult": {
+    "message": "结果"
+  },
+  "af.playground.pageTitle": {
+    "message": "Playground"
+  },
+  "af.playground.pageDesc": {
+    "message": "在浏览器中校验 ArkFlow 配置并查看其编译后的 DAG 拓扑——真实引擎，数据不出页。"
+  },
+  "af.playground.pageLead": {
+    "message": "真实引擎，浏览器内运行：校验配置并查看编译后的 DAG 拓扑。不伪造任何结果，数据不出本页。"
+  },
+  "af.playground.pageNote": {
+    "message": "L1 沙盒：由真实校验器检查组件存在性与图编译；组件级语义与数据面执行随 L2 提供。"
+  },
+  "af.playground.preset.hello.label": {
+    "message": "Hello 管道"
+  },
+  "af.playground.preset.hello.desc": {
+    "message": "generate → stdout：每秒一条 JSON 读数"
+  },
+  "af.playground.preset.columnar.label": {
+    "message": "Arrow 列式"
+  },
+  "af.playground.preset.columnar.desc": {
+    "message": "JSON 字节 → 类型化 Arrow 列 → JSON"
+  },
+  "af.playground.preset.window.label": {
+    "message": "滚动窗口"
+  },
+  "af.playground.preset.window.desc": {
+    "message": "10 s 窗口缓冲整批释放"
+  },
+  "af.playground.preset.error.label": {
+    "message": "错误输出"
+  },
+  "af.playground.preset.error.desc": {
+    "message": "无法解析的行进入错误通道"
+  },
+  "af.codegroup.try": {
+    "message": "在 Playground 中打开 ↗"
+  },
+  "af.codegroup.tryTitle": {
+    "message": "在浏览器 Playground 中打开这份配置"
+  },
+  "af.scope.deterministic": {
+    "message": "确定性动画"
+  },
+  "af.scope.play": {
+    "message": "播放"
+  },
+  "af.scope.pause": {
+    "message": "暂停"
+  },
+  "af.scope.step": {
+    "message": "单步"
+  },
+  "af.scope.reset": {
+    "message": "重置"
+  },
+  "af.scope.gaugeLevel": {
+    "message": "缓冲填充 {level}%"
+  },
+  "af.scope.watermark.inject": {
+    "message": "触发迟到事件"
+  },
+  "af.scope.dlq.inject": {
+    "message": "注入脏数据"
+  },
+  "af.scope.backpressure.inject": {
+    "message": "施加背压"
+  },
+  "af.scope.exactlyonce.inject": {
+    "message": "注入重复事件"
+  },
+  "af.scope.label.poison": {
+    "message": "毒数据"
+  },
+  "af.scope.label.row": {
+    "message": "行"
+  },
+  "af.scope.label.dup": {
+    "message": "order#7（重复）"
+  },
+  "af.scope.watermark.cap1": {
+    "message": "正常事件流向窗口——event time 决定它们归入哪个窗口。"
+  },
+  "af.scope.watermark.cap2": {
+    "message": "窗口聚合并下发；水位线在其后方推进。"
+  },
+  "af.scope.watermark.cap3": {
+    "message": "准点数据作为窗口输出到达下游。"
+  },
+  "af.scope.watermark.cap4": {
+    "message": "水位线已推进——窗口此后只接受 t ≥ 10:01。"
+  },
+  "af.scope.watermark.cap5": {
+    "message": "迟到事件（t=10:00）在水位线之后到达：被丢弃。"
+  },
+  "af.scope.watermark.cap6": {
+    "message": "水位线已推进，迟到事件被丢弃：event time 决定了谁能被窗口接受。"
+  },
+  "af.scope.watermark.capInject": {
+    "message": "注入的迟到事件在水位线之后到达——按机制定义被丢弃。"
+  },
+  "af.scope.dlq.cap1": {
+    "message": "一条正常数据进入处理器。"
+  },
+  "af.scope.dlq.cap2": {
+    "message": "主流程解析数据；一条毒载荷随后进入。"
+  },
+  "af.scope.dlq.cap3": {
+    "message": "正常数据继续流向下游。"
+  },
+  "af.scope.dlq.cap4": {
+    "message": "毒载荷被分流到错误通道——主流程不停。"
+  },
+  "af.scope.dlq.cap5": {
+    "message": "死信可查询、可重放。"
+  },
+  "af.scope.dlq.capInject": {
+    "message": "注入的毒载荷：分流进 DLQ，主流程不受影响。"
+  },
+  "af.scope.backpressure.cap1": {
+    "message": "快速上游把事件推向有界缓冲。"
+  },
+  "af.scope.backpressure.cap2": {
+    "message": "事件到达，缓冲开始填充。"
+  },
+  "af.scope.backpressure.cap3": {
+    "message": "下游 sink 变慢——缓冲开始积压。"
+  },
+  "af.scope.backpressure.cap4": {
+    "message": "缓冲已满：背压把上游在途工作按住。"
+  },
+  "af.scope.backpressure.cap5": {
+    "message": "下游排空一批，缓冲水位下降。"
+  },
+  "af.scope.backpressure.cap6": {
+    "message": "下游慢→缓冲涨→上游被反压：丢旧 vs 阻塞是配置选择。"
+  },
+  "af.scope.backpressure.capInject": {
+    "message": "注入的减速：缓冲升高，上游被按住直到排空。"
+  },
+  "af.scope.exactlyonce.cap1": {
+    "message": "事件 order#7 进入 checkpoint 阶段。"
+  },
+  "af.scope.exactlyonce.cap2": {
+    "message": "checkpoint 把 order#7 记入 seen-set。"
+  },
+  "af.scope.exactlyonce.cap3": {
+    "message": "order#7 通过一次并被写入。一个重复事件进入。"
+  },
+  "af.scope.exactlyonce.cap4": {
+    "message": "重复事件命中 seen-set：在 checkpoint 被吸收。"
+  },
+  "af.scope.exactlyonce.cap5": {
+    "message": "只发生一次写入——结果保持确定。"
+  },
+  "af.scope.exactlyonce.capInject": {
+    "message": "注入的重复事件：再次被吸收，sink 仍只计一次。"
+  },
+  "af.scope.counter.accepted": {
+    "message": "已接受: {n}"
+  },
+  "af.scope.counter.dropped": {
+    "message": "已丢弃: {n}"
+  },
+  "af.scope.counter.deadLetters": {
+    "message": "死信: {n}"
+  },
+  "af.scope.counter.held": {
+    "message": "在途被持有"
+  },
+  "af.scope.counter.drained": {
+    "message": "已排空"
+  },
+  "af.scope.counter.written": {
+    "message": "已写入: {n}"
+  },
+  "af.scope.counter.seen": {
+    "message": "seen-set: order#7"
+  },
+  "af.scope.counter.deduped": {
+    "message": "已吸收重复: {n}"
   }
 }

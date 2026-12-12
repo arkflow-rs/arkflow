@@ -186,6 +186,7 @@ const config: Config = {
         {to: '/docs/components', label: 'Components', position: 'left'},
         {to: '/docs/develop/benchmark', label: 'Benchmarks', position: 'left'},
         {to: '/blog', label: 'Blog', position: 'left'},
+        {to: '/playground', label: 'Playground', position: 'left'},
         {
           // The semantic ⌘K command palette owns search (SPEC §3.2); the
           // stock search-local modal has no UI affordance anymore.

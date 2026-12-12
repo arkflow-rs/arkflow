@@ -13,9 +13,12 @@ them with SQL, and prints the result to the console.
 
 <Step title="Create a config">
 
-Save this as `config.yaml`:
+Save this as `config.yaml` — or press **Try in Playground** to open it in
+the in-browser engine:
 
-```yaml validate=fragment wrap=engine
+<CodeGroup tryInPlayground>
+
+```yaml validate=fragment wrap=engine title=config.yaml
 logging:
   level: info
 
@@ -36,6 +39,8 @@ streams:
     error_output:
       type: "stdout"
 ```
+
+</CodeGroup>
 
 What this does:
 

@@ -17,6 +17,8 @@ Watermarks matter because windows, joins, and late-event policies all depend
 on them. Without a watermark, a window can never close deterministically and an
 outer join can never emit an unmatched row.
 
+<ConceptScope concept="watermark" />
+
 ## How ArkFlow advances the watermark
 
 A Job declares event time per source, with a timestamp field and a watermark

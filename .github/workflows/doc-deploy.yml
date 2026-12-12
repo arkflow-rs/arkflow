@@ -27,6 +27,35 @@ jobs:
       - name: Install dependencies
         working-directory: ./docs
         run: pnpm install --frozen-lockfile
+      # The Playground chunk (docs/static/wasm/) is built at docs-build time
+      # from the arkflow-wasm L1 crate (PR #1456 contract) — the same
+      # pipeline the wasm.yml gate runs. Toolchain setup mirrors wasm.yml.
+      - name: Setup Rust toolchain (wasm target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache wasm build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/arkflow-wasm
+      - name: Resolve wasm-bindgen-cli version from Cargo.lock
+        id: wasm-bindgen-version
+        working-directory: crates/arkflow-wasm
+        run: echo "version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "|"/, ""); print; exit}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen-cli
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wasm-bindgen-version.outputs.version }}
+      - name: Install wasm-opt (binaryen)
+        env:
+          BINARYEN_VERSION: version_122
+        run: |
+          curl -sL -o /tmp/binaryen.tar.gz \
+            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          mkdir -p /tmp/binaryen
+          tar xzf /tmp/binaryen.tar.gz -C /tmp/binaryen --strip-components=1
+          sudo cp /tmp/binaryen/bin/wasm-opt /usr/local/bin/
+          wasm-opt --version
       - name: Build website
         working-directory: ./docs
         run: pnpm run build

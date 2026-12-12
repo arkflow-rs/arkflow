@@ -14,6 +14,8 @@ operator an explicit error policy, routes failed records to the stream's
 can write, and trips a circuit breaker before a bad stream can empty itself
 into the DLQ unnoticed.
 
+<ConceptScope concept="dlq" />
+
 ```yaml validate=fragment wrap=stream
 error_output:
   type: kafka
