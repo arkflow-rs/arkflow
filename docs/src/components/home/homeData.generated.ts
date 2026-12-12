@@ -359,7 +359,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
   url: http://localhost:8086
   org: arkflow
   bucket: metrics
-  token: "\${INFLUX_TOKEN}"
+  token: "\${env:INFLUX_TOKEN:-}"
   measurement: sensor
   tags:
     - field: sensor
@@ -398,8 +398,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
   url: http://localhost:19530
   collection: documents
   vector_field: embedding
-  id_field: doc_id
-  api_key: "\${env:MILVUS_CREDENTIALS}"`,
+  id_field: doc_id`,
       },
       {
         name: 'mongodb',
@@ -598,7 +597,6 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
   - type: embedding
     api_base: https://api.openai.com/v1
     model: text-embedding-3-small
-    api_key: "\${env:OPENAI_API_KEY}"
     field: text
     batch_size: 32`,
       },
@@ -625,7 +623,6 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
   - type: llm
     api_base: https://api.openai.com/v1
     model: gpt-4o-mini
-    api_key: "\${env:OPENAI_API_KEY}"
     field: text
     system_prompt: You classify support tickets with one word.
     concurrency: 4`,

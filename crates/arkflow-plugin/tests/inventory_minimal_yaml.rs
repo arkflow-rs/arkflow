@@ -119,6 +119,25 @@ fn inventory_minimal_yaml_fragments_parse_and_validate() {
             .as_str()
             .unwrap_or_else(|| panic!("component {kind}/{name} is missing minimal_yaml"));
 
+        // A displayable fragment must validate anywhere, so every secret
+        // reference it embeds needs an environment-independent default
+        // (`${env:VAR:-}`); a bare `${env:VAR}` would make the engine's
+        // secret resolution depend on the machine (CI regression: milvus).
+        let mut rest = yaml_text;
+        while let Some(start) = rest.find("${") {
+            let end = rest[start..]
+                .find('}')
+                .unwrap_or_else(|| panic!("unterminated secret reference in {kind}/{name}"))
+                + start;
+            let reference = &rest[start..=end];
+            assert!(
+                reference.starts_with("${env:") && reference.contains(":-"),
+                "fragment for {kind}/{name} embeds a secret reference without an \
+                 environment-independent default: {reference}"
+            );
+            rest = &rest[end + 1..];
+        }
+
         let fragment: Value = serde_yaml::from_str(yaml_text)
             .unwrap_or_else(|e| panic!("fragment for {kind}/{name} does not parse as YAML: {e}"));
         let document = wrap_fragment(kind, &fragment)

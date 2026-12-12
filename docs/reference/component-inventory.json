@@ -1696,7 +1696,7 @@
         "时序",
         "指标"
       ],
-      "minimal_yaml": "output:\n  type: influxdb\n  url: http://localhost:8086\n  org: arkflow\n  bucket: metrics\n  token: \"${INFLUX_TOKEN}\"\n  measurement: sensor\n  tags:\n    - field: sensor\n      tag_name: sensor\n  fields:\n    - field: value\n      field_name: value\n      field_type: float\n  timestamp_field: timestamp"
+      "minimal_yaml": "output:\n  type: influxdb\n  url: http://localhost:8086\n  org: arkflow\n  bucket: metrics\n  token: \"${env:INFLUX_TOKEN:-}\"\n  measurement: sensor\n  tags:\n    - field: sensor\n      tag_name: sensor\n  fields:\n    - field: value\n      field_name: value\n      field_type: float\n  timestamp_field: timestamp"
     },
     {
       "kind": "output",
@@ -2006,7 +2006,7 @@
         "向量数据库",
         "向量"
       ],
-      "minimal_yaml": "output:\n  type: milvus\n  url: http://localhost:19530\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id\n  api_key: \"${env:MILVUS_CREDENTIALS}\""
+      "minimal_yaml": "output:\n  type: milvus\n  url: http://localhost:19530\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id"
     },
     {
       "kind": "output",
@@ -3252,7 +3252,7 @@
         "嵌入",
         "向量"
       ],
-      "minimal_yaml": "processors:\n  - type: embedding\n    api_base: https://api.openai.com/v1\n    model: text-embedding-3-small\n    api_key: \"${env:OPENAI_API_KEY}\"\n    field: text\n    batch_size: 32"
+      "minimal_yaml": "processors:\n  - type: embedding\n    api_base: https://api.openai.com/v1\n    model: text-embedding-3-small\n    field: text\n    batch_size: 32"
     },
     {
       "kind": "processor",
@@ -3395,7 +3395,7 @@
         "大模型",
         "AI"
       ],
-      "minimal_yaml": "processors:\n  - type: llm\n    api_base: https://api.openai.com/v1\n    model: gpt-4o-mini\n    api_key: \"${env:OPENAI_API_KEY}\"\n    field: text\n    system_prompt: You classify support tickets with one word.\n    concurrency: 4"
+      "minimal_yaml": "processors:\n  - type: llm\n    api_base: https://api.openai.com/v1\n    model: gpt-4o-mini\n    field: text\n    system_prompt: You classify support tickets with one word.\n    concurrency: 4"
     },
     {
       "kind": "processor",
