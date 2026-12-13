@@ -1,50 +1,54 @@
 ---
 description: ArkFlow documentation page.
+toc_max_heading_level: 2
 ---
 
 # Scalar Functions
 
 ## Math Functions
 
-- [abs](#abs)
-- [acos](#acos)
-- [acosh](#acosh)
-- [asin](#asin)
-- [asinh](#asinh)
-- [atan](#atan)
-- [atan2](#atan2)
-- [atanh](#atanh)
-- [cbrt](#cbrt)
-- [ceil](#ceil)
-- [cos](#cos)
-- [cosh](#cosh)
-- [cot](#cot)
-- [degrees](#degrees)
-- [exp](#exp)
-- [factorial](#factorial)
-- [floor](#floor)
-- [gcd](#gcd)
-- [isnan](#isnan)
-- [iszero](#iszero)
-- [lcm](#lcm)
-- [ln](#ln)
-- [log](#log)
-- [log10](#log10)
-- [log2](#log2)
-- [nanvl](#nanvl)
-- [pi](#pi)
-- [pow](#pow)
-- [power](#power)
-- [radians](#radians)
-- [random](#random)
-- [round](#round)
-- [signum](#signum)
-- [sin](#sin)
-- [sinh](#sinh)
-- [sqrt](#sqrt)
-- [tan](#tan)
-- [tanh](#tanh)
-- [trunc](#trunc)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`abs`](#abs) | `abs(numeric_expression)` | Returns the absolute value of a number. |
+| [`acos`](#acos) | `acos(numeric_expression)` | Returns the arc cosine or inverse cosine of a number. |
+| [`acosh`](#acosh) | `acosh(numeric_expression)` | Returns the area hyperbolic cosine or inverse hyperbolic cosine of a number. |
+| [`asin`](#asin) | `asin(numeric_expression)` | Returns the arc sine or inverse sine of a number. |
+| [`asinh`](#asinh) | `asinh(numeric_expression)` | Returns the area hyperbolic sine or inverse hyperbolic sine of a number. |
+| [`atan`](#atan) | `atan(numeric_expression)` | Returns the arc tangent or inverse tangent of a number. |
+| [`atan2`](#atan2) | `atan2(expression_y, expression_x)` | Returns the arc tangent or inverse tangent of `expression_y / expression_x`. |
+| [`atanh`](#atanh) | `atanh(numeric_expression)` | Returns the area hyperbolic tangent or inverse hyperbolic tangent of a number. |
+| [`cbrt`](#cbrt) | `cbrt(numeric_expression)` | Returns the cube root of a number. |
+| [`ceil`](#ceil) | `ceil(numeric_expression)` | Returns the nearest integer greater than or equal to a number. |
+| [`cos`](#cos) | `cos(numeric_expression)` | Returns the cosine of a number. |
+| [`cosh`](#cosh) | `cosh(numeric_expression)` | Returns the hyperbolic cosine of a number. |
+| [`cot`](#cot) | `cot(numeric_expression)` | Returns the cotangent of a number. |
+| [`degrees`](#degrees) | `degrees(numeric_expression)` | Converts radians to degrees. |
+| [`exp`](#exp) | `exp(numeric_expression)` | Returns the base-e exponential of a number. |
+| [`factorial`](#factorial) | `factorial(numeric_expression)` | Factorial. Returns 1 if value is less than 2. |
+| [`floor`](#floor) | `floor(numeric_expression)` | Returns the nearest integer less than or equal to a number. |
+| [`gcd`](#gcd) | `gcd(expression_x, expression_y)` | Returns the greatest common divisor of `expression_x` and `expression_y`. Returns 0 if both inputs are zero. |
+| [`isnan`](#isnan) | `isnan(numeric_expression)` | Returns true if a given number is +NaN or -NaN otherwise returns false. |
+| [`iszero`](#iszero) | `iszero(numeric_expression)` | Returns true if a given number is +0.0 or -0.0 otherwise returns false. |
+| [`lcm`](#lcm) | `lcm(expression_x, expression_y)` | Returns the least common multiple of `expression_x` and `expression_y`. Returns 0 if either input is zero. |
+| [`ln`](#ln) | `ln(numeric_expression)` | Returns the natural logarithm of a number. |
+| [`log`](#log) | `log(base, numeric_expression)` | Returns the base-x logarithm of a number. Can either provide a specified base, or if omitted then takes the base-10 of a number. |
+| [`log10`](#log10) | `log10(numeric_expression)` | Returns the base-10 logarithm of a number. |
+| [`log2`](#log2) | `log2(numeric_expression)` | Returns the base-2 logarithm of a number. |
+| [`nanvl`](#nanvl) | `nanvl(expression_x, expression_y)` | Returns the first argument if it's not _NaN_. |
+| [`pi`](#pi) | `pi()` | Returns an approximate value of π. |
+| [`pow`](#pow) | `—` | _Alias of [power](#power)._ |
+| [`power`](#power) | `power(base, exponent)` | Returns a base expression raised to the power of an exponent. |
+| [`radians`](#radians) | `radians(numeric_expression)` | Converts degrees to radians. |
+| [`random`](#random) | `random()` | Returns a random float value in the range [0, 1). |
+| [`round`](#round) | `round(numeric_expression[, decimal_places])` | Rounds a number to the nearest integer. |
+| [`signum`](#signum) | `signum(numeric_expression)` | Returns the sign of a number. |
+| [`sin`](#sin) | `sin(numeric_expression)` | Returns the sine of a number. |
+| [`sinh`](#sinh) | `sinh(numeric_expression)` | Returns the hyperbolic sine of a number. |
+| [`sqrt`](#sqrt) | `sqrt(numeric_expression)` | Returns the square root of a number. |
+| [`tan`](#tan) | `tan(numeric_expression)` | Returns the tangent of a number. |
+| [`tanh`](#tanh) | `tanh(numeric_expression)` | Returns the hyperbolic tangent of a number. |
+| [`trunc`](#trunc) | `trunc(numeric_expression[, decimal_places])` | Truncates a number to a whole number or truncated to the specified decimal places. |
+
 
 ### `abs`
 
@@ -523,13 +527,16 @@ trunc(numeric_expression[, decimal_places])
 
 ## Conditional Functions
 
-- [coalesce](#coalesce)
-- [greatest](#greatest)
-- [ifnull](#ifnull)
-- [least](#least)
-- [nullif](#nullif)
-- [nvl](#nvl)
-- [nvl2](#nvl2)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`coalesce`](#coalesce) | `coalesce(expression1[, ..., expression_n])` | Returns the first of its arguments that is not _null_. Returns _null_ if all arguments are _null_. This function is often used to substitute a default value for _null_ values. |
+| [`greatest`](#greatest) | `greatest(expression1[, ..., expression_n])` | Returns the greatest value in a list of expressions. Returns _null_ if all expressions are _null_. |
+| [`ifnull`](#ifnull) | `—` | _Alias of [nvl](#nvl)._ |
+| [`least`](#least) | `least(expression1[, ..., expression_n])` | Returns the smallest value in a list of expressions. Returns _null_ if all expressions are _null_. |
+| [`nullif`](#nullif) | `nullif(expression1, expression2)` | Returns _null_ if _expression1_ equals _expression2_; otherwise it returns _expression1_. |
+| [`nvl`](#nvl) | `nvl(expression1, expression2)` | Returns _expression2_ if _expression1_ is NULL otherwise it returns _expression1_. |
+| [`nvl2`](#nvl2) | `nvl2(expression1, expression2, expression3)` | Returns _expression2_ if _expression1_ is not NULL; otherwise it returns _expression3_. |
+
 
 ### `coalesce`
 
@@ -702,46 +709,49 @@ nvl2(expression1, expression2, expression3)
 
 ## String Functions
 
-- [ascii](#ascii)
-- [bit_length](#bit_length)
-- [btrim](#btrim)
-- [char_length](#char_length)
-- [character_length](#character_length)
-- [chr](#chr)
-- [concat](#concat)
-- [concat_ws](#concat_ws)
-- [contains](#contains)
-- [ends_with](#ends_with)
-- [find_in_set](#find_in_set)
-- [initcap](#initcap)
-- [instr](#instr)
-- [left](#left)
-- [length](#length)
-- [levenshtein](#levenshtein)
-- [lower](#lower)
-- [lpad](#lpad)
-- [ltrim](#ltrim)
-- [octet_length](#octet_length)
-- [overlay](#overlay)
-- [position](#position)
-- [repeat](#repeat)
-- [replace](#replace)
-- [reverse](#reverse)
-- [right](#right)
-- [rpad](#rpad)
-- [rtrim](#rtrim)
-- [split_part](#split_part)
-- [starts_with](#starts_with)
-- [strpos](#strpos)
-- [substr](#substr)
-- [substr_index](#substr_index)
-- [substring](#substring)
-- [substring_index](#substring_index)
-- [to_hex](#to_hex)
-- [translate](#translate)
-- [trim](#trim)
-- [upper](#upper)
-- [uuid](#uuid)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`ascii`](#ascii) | `ascii(str)` | Returns the Unicode character code of the first character in a string. |
+| [`bit_length`](#bit_length) | `bit_length(str)` | Returns the bit length of a string. |
+| [`btrim`](#btrim) | `btrim(str[, trim_str])` | Trims the specified trim string from the start and end of a string. If no trim string is provided, all whitespace is removed from the start and end of the input string. |
+| [`char_length`](#char_length) | `—` | _Alias of [character_length](#character_length)._ |
+| [`character_length`](#character_length) | `character_length(str)` | Returns the number of characters in a string. |
+| [`chr`](#chr) | `chr(expression)` | Returns the character with the specified ASCII or Unicode code value. |
+| [`concat`](#concat) | `concat(str[, ..., str_n])` | Concatenates multiple strings together. |
+| [`concat_ws`](#concat_ws) | `concat_ws(separator, str[, ..., str_n])` | Concatenates multiple strings together with a specified separator. |
+| [`contains`](#contains) | `contains(str, search_str)` | Return true if search_str is found within string (case-sensitive). |
+| [`ends_with`](#ends_with) | `ends_with(str, substr)` | Tests if a string ends with a substring. |
+| [`find_in_set`](#find_in_set) | `find_in_set(str, strlist)` | Returns a value in the range of 1 to N if the string str is in the string list strlist consisting of N substrings. |
+| [`initcap`](#initcap) | `initcap(str)` | Capitalizes the first character in each word in the input string. Words are delimited by non-alphanumeric characters. |
+| [`instr`](#instr) | `—` | _Alias of [strpos](#strpos)._ |
+| [`left`](#left) | `left(str, n)` | Returns a specified number of characters from the left side of a string. |
+| [`length`](#length) | `—` | _Alias of [character_length](#character_length)._ |
+| [`levenshtein`](#levenshtein) | `levenshtein(str1, str2)` | Returns the [`Levenshtein distance`](https://en.wikipedia.org/wiki/Levenshtein_distance) between the two given strings. |
+| [`lower`](#lower) | `lower(str)` | Converts a string to lower-case. |
+| [`lpad`](#lpad) | `lpad(str, n[, padding_str])` | Pads the left side of a string with another string to a specified string length. |
+| [`ltrim`](#ltrim) | `ltrim(str[, trim_str])` | Trims the specified trim string from the beginning of a string. If no trim string is provided, all whitespace is removed from the start of the input string. |
+| [`octet_length`](#octet_length) | `octet_length(str)` | Returns the length of a string in bytes. |
+| [`overlay`](#overlay) | `overlay(str PLACING substr FROM pos [FOR count])` | Returns the string which is replaced by another string from the specified position and specified count length. |
+| [`position`](#position) | `—` | _Alias of [strpos](#strpos)._ |
+| [`repeat`](#repeat) | `repeat(str, n)` | Returns a string with an input string repeated a specified number. |
+| [`replace`](#replace) | `replace(str, substr, replacement)` | Replaces all occurrences of a specified substring in a string with a new substring. |
+| [`reverse`](#reverse) | `reverse(str)` | Reverses the character order of a string. |
+| [`right`](#right) | `right(str, n)` | Returns a specified number of characters from the right side of a string. |
+| [`rpad`](#rpad) | `rpad(str, n[, padding_str])` | Pads the right side of a string with another string to a specified string length. |
+| [`rtrim`](#rtrim) | `rtrim(str[, trim_str])` | Trims the specified trim string from the end of a string. If no trim string is provided, all whitespace is removed from the end of the input string. |
+| [`split_part`](#split_part) | `split_part(str, delimiter, pos)` | Splits a string based on a specified delimiter and returns the substring in the specified position. |
+| [`starts_with`](#starts_with) | `starts_with(str, substr)` | Tests if a string starts with a substring. |
+| [`strpos`](#strpos) | `strpos(str, substr)` | Returns the starting position of a specified substring in a string. Positions begin at 1. If the substring does not exist in the string, the function returns 0. |
+| [`substr`](#substr) | `substr(str, start_pos[, length])` | Extracts a substring of a specified number of characters from a specific starting position in a string. |
+| [`substr_index`](#substr_index) | `substr_index(str, delim, count)` | Returns the substring from str before count occurrences of the delimiter delim. |
+| [`substring`](#substring) | `—` | _Alias of [substr](#substr)._ |
+| [`substring_index`](#substring_index) | `—` | _Alias of [substr_index](#substr_index)._ |
+| [`to_hex`](#to_hex) | `to_hex(int)` | Converts an integer to a hexadecimal string. |
+| [`translate`](#translate) | `translate(str, chars, translation)` | Translates characters in a string to specified translation characters. |
+| [`trim`](#trim) | `—` | _Alias of [btrim](#btrim)._ |
+| [`upper`](#upper) | `upper(str)` | Converts a string to upper-case. |
+| [`uuid`](#uuid) | `uuid()` | Returns [`UUID v4`](<https://en.wikipedia.org/wiki/Universally_unique_identifier#Version_4_(random)>) string value which is unique per row. |
+
 
 ### `ascii`
 
@@ -1725,8 +1735,11 @@ uuid()
 
 ## Binary String Functions
 
-- [decode](#decode)
-- [encode](#encode)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`decode`](#decode) | `decode(expression, format)` | Decode binary data from textual representation in string. |
+| [`encode`](#encode) | `encode(expression, format)` | Encode binary data into a textual representation. |
+
 
 ### `decode`
 
@@ -1925,28 +1938,31 @@ Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guid
 
 ## Time and Date Functions
 
-- [current_date](#current_date)
-- [current_time](#current_time)
-- [current_timestamp](#current_timestamp)
-- [date_bin](#date_bin)
-- [date_format](#date_format)
-- [date_part](#date_part)
-- [date_trunc](#date_trunc)
-- [datepart](#datepart)
-- [datetrunc](#datetrunc)
-- [from_unixtime](#from_unixtime)
-- [make_date](#make_date)
-- [now](#now)
-- [to_char](#to_char)
-- [to_date](#to_date)
-- [to_local_time](#to_local_time)
-- [to_timestamp](#to_timestamp)
-- [to_timestamp_micros](#to_timestamp_micros)
-- [to_timestamp_millis](#to_timestamp_millis)
-- [to_timestamp_nanos](#to_timestamp_nanos)
-- [to_timestamp_seconds](#to_timestamp_seconds)
-- [to_unixtime](#to_unixtime)
-- [today](#today)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`current_date`](#current_date) | `current_date()` | Returns the current UTC date. |
+| [`current_time`](#current_time) | `current_time()` | Returns the current UTC time. |
+| [`current_timestamp`](#current_timestamp) | `—` | _Alias of [now](#now)._ |
+| [`date_bin`](#date_bin) | `date_bin(interval, expression, origin-timestamp)` | Calculates time intervals and returns the start of the interval nearest to the specified timestamp. Use `date_bin` to downsample time series data by grouping rows into time-based "bins" or "windows" and applying an aggregate or selector function to each window. |
+| [`date_format`](#date_format) | `—` | _Alias of [to_char](#to_char)._ |
+| [`date_part`](#date_part) | `date_part(part, expression)` | Returns the specified part of the date as an integer. |
+| [`date_trunc`](#date_trunc) | `date_trunc(precision, expression)` | Truncates a timestamp value to a specified precision. |
+| [`datepart`](#datepart) | `—` | _Alias of [date_part](#date_part)._ |
+| [`datetrunc`](#datetrunc) | `—` | _Alias of [date_trunc](#date_trunc)._ |
+| [`from_unixtime`](#from_unixtime) | `from_unixtime(expression[, timezone])` | Converts an integer to RFC3339 timestamp format (`YYYY-MM-DDT00:00:00.000000000Z`). Integers and unsigned integers are interpreted as nanoseconds since the unix epoch (`1970-01-01T00:00:00Z`) return the corresponding timestamp. |
+| [`make_date`](#make_date) | `make_date(year, month, day)` | Make a date from year/month/day component parts. |
+| [`now`](#now) | `now()` | Returns the current UTC timestamp. |
+| [`to_char`](#to_char) | `to_char(expression, format)` | Returns a string representation of a date, time, timestamp or duration based on a [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html). Unlike the PostgreSQL equivalent of this function numerical formatting is not supported. |
+| [`to_date`](#to_date) | `to_date('2017-05-31', '%Y-%m-%d')` | Converts a value to a date (`YYYY-MM-DD`). |
+| [`to_local_time`](#to_local_time) | `to_local_time(expression)` | Converts a timestamp with a timezone to a timestamp without a timezone (with no offset or timezone information). This function handles daylight saving time changes. |
+| [`to_timestamp`](#to_timestamp) | `to_timestamp(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00Z`). Supports strings, integer, unsigned integer, and double types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats] are provided. Integers, unsigned integers, and doubles are interpreted as seconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_micros`](#to_timestamp_micros) | `to_timestamp_micros(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as microseconds since the unix epoch (`1970-01-01T00:00:00Z`) Returns the corresponding timestamp. |
+| [`to_timestamp_millis`](#to_timestamp_millis) | `to_timestamp_millis(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) are provided. Integers and unsigned integers are interpreted as milliseconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_nanos`](#to_timestamp_nanos) | `to_timestamp_nanos(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000000000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as nanoseconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_seconds`](#to_timestamp_seconds) | `to_timestamp_seconds(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as seconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_unixtime`](#to_unixtime) | `to_unixtime(expression[, ..., format_n])` | Converts a value to seconds since the unix epoch (`1970-01-01T00:00:00Z`). Supports strings, dates, timestamps and double types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) are provided. |
+| [`today`](#today) | `—` | _Alias of [current_date](#current_date)._ |
+
 
 ### `current_date`
 
@@ -2509,98 +2525,101 @@ _Alias of [current_date](#current_date)._
 
 ## Array Functions
 
-- [array_any_value](#array_any_value)
-- [array_append](#array_append)
-- [array_cat](#array_cat)
-- [array_concat](#array_concat)
-- [array_contains](#array_contains)
-- [array_dims](#array_dims)
-- [array_distance](#array_distance)
-- [array_distinct](#array_distinct)
-- [array_element](#array_element)
-- [array_empty](#array_empty)
-- [array_except](#array_except)
-- [array_extract](#array_extract)
-- [array_has](#array_has)
-- [array_has_all](#array_has_all)
-- [array_has_any](#array_has_any)
-- [array_indexof](#array_indexof)
-- [array_intersect](#array_intersect)
-- [array_join](#array_join)
-- [array_length](#array_length)
-- [array_max](#array_max)
-- [array_ndims](#array_ndims)
-- [array_pop_back](#array_pop_back)
-- [array_pop_front](#array_pop_front)
-- [array_position](#array_position)
-- [array_positions](#array_positions)
-- [array_prepend](#array_prepend)
-- [array_push_back](#array_push_back)
-- [array_push_front](#array_push_front)
-- [array_remove](#array_remove)
-- [array_remove_all](#array_remove_all)
-- [array_remove_n](#array_remove_n)
-- [array_repeat](#array_repeat)
-- [array_replace](#array_replace)
-- [array_replace_all](#array_replace_all)
-- [array_replace_n](#array_replace_n)
-- [array_resize](#array_resize)
-- [array_reverse](#array_reverse)
-- [array_slice](#array_slice)
-- [array_sort](#array_sort)
-- [array_to_string](#array_to_string)
-- [array_union](#array_union)
-- [arrays_overlap](#arrays_overlap)
-- [cardinality](#cardinality)
-- [empty](#empty)
-- [flatten](#flatten)
-- [generate_series](#generate_series)
-- [list_any_value](#list_any_value)
-- [list_append](#list_append)
-- [list_cat](#list_cat)
-- [list_concat](#list_concat)
-- [list_contains](#list_contains)
-- [list_dims](#list_dims)
-- [list_distance](#list_distance)
-- [list_distinct](#list_distinct)
-- [list_element](#list_element)
-- [list_empty](#list_empty)
-- [list_except](#list_except)
-- [list_extract](#list_extract)
-- [list_has](#list_has)
-- [list_has_all](#list_has_all)
-- [list_has_any](#list_has_any)
-- [list_indexof](#list_indexof)
-- [list_intersect](#list_intersect)
-- [list_join](#list_join)
-- [list_length](#list_length)
-- [list_max](#list_max)
-- [list_ndims](#list_ndims)
-- [list_pop_back](#list_pop_back)
-- [list_pop_front](#list_pop_front)
-- [list_position](#list_position)
-- [list_positions](#list_positions)
-- [list_prepend](#list_prepend)
-- [list_push_back](#list_push_back)
-- [list_push_front](#list_push_front)
-- [list_remove](#list_remove)
-- [list_remove_all](#list_remove_all)
-- [list_remove_n](#list_remove_n)
-- [list_repeat](#list_repeat)
-- [list_replace](#list_replace)
-- [list_replace_all](#list_replace_all)
-- [list_replace_n](#list_replace_n)
-- [list_resize](#list_resize)
-- [list_reverse](#list_reverse)
-- [list_slice](#list_slice)
-- [list_sort](#list_sort)
-- [list_to_string](#list_to_string)
-- [list_union](#list_union)
-- [make_array](#make_array)
-- [make_list](#make_list)
-- [range](#range)
-- [string_to_array](#string_to_array)
-- [string_to_list](#string_to_list)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`array_any_value`](#array_any_value) | `array_any_value(array)` | Returns the first non-null element in the array. |
+| [`array_append`](#array_append) | `array_append(array, element)` | Appends an element to the end of an array. |
+| [`array_cat`](#array_cat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`array_concat`](#array_concat) | `array_concat(array[, ..., array_n])` | Concatenates arrays. |
+| [`array_contains`](#array_contains) | `—` | _Alias of [array_has](#array_has)._ |
+| [`array_dims`](#array_dims) | `array_dims(array)` | Returns an array of the array's dimensions. |
+| [`array_distance`](#array_distance) | `array_distance(array1, array2)` | Returns the Euclidean distance between two input arrays of equal length. |
+| [`array_distinct`](#array_distinct) | `array_distinct(array)` | Returns distinct values from the array after removing duplicates. |
+| [`array_element`](#array_element) | `array_element(array, index)` | Extracts the element with the index n from the array. |
+| [`array_empty`](#array_empty) | `—` | _Alias of [empty](#empty)._ |
+| [`array_except`](#array_except) | `array_except(array1, array2)` | Returns an array of the elements that appear in the first array but not in the second. |
+| [`array_extract`](#array_extract) | `—` | _Alias of [array_element](#array_element)._ |
+| [`array_has`](#array_has) | `array_has(array, element)` | Returns true if the array contains the element. |
+| [`array_has_all`](#array_has_all) | `array_has_all(array, sub-array)` | Returns true if all elements of sub-array exist in array. |
+| [`array_has_any`](#array_has_any) | `array_has_any(array, sub-array)` | Returns true if any elements exist in both arrays. |
+| [`array_indexof`](#array_indexof) | `—` | _Alias of [array_position](#array_position)._ |
+| [`array_intersect`](#array_intersect) | `array_intersect(array1, array2)` | Returns an array of elements in the intersection of array1 and array2. |
+| [`array_join`](#array_join) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`array_length`](#array_length) | `array_length(array, dimension)` | Returns the length of the array dimension. |
+| [`array_max`](#array_max) | `array_max(array)` | Returns the maximum value in the array. |
+| [`array_ndims`](#array_ndims) | `array_ndims(array, element)` | Returns the number of dimensions of the array. |
+| [`array_pop_back`](#array_pop_back) | `array_pop_back(array)` | Returns the array without the last element. |
+| [`array_pop_front`](#array_pop_front) | `array_pop_front(array)` | Returns the array without the first element. |
+| [`array_position`](#array_position) | `array_position(array, element)` | Returns the position of the first occurrence of the specified element in the array. |
+| [`array_positions`](#array_positions) | `array_positions(array, element)` | Searches for an element in the array, returns all occurrences. |
+| [`array_prepend`](#array_prepend) | `array_prepend(element, array)` | Prepends an element to the beginning of an array. |
+| [`array_push_back`](#array_push_back) | `—` | _Alias of [array_append](#array_append)._ |
+| [`array_push_front`](#array_push_front) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`array_remove`](#array_remove) | `array_remove(array, element)` | Removes the first element from the array equal to the given value. |
+| [`array_remove_all`](#array_remove_all) | `array_remove_all(array, element)` | Removes all elements from the array equal to the given value. |
+| [`array_remove_n`](#array_remove_n) | `array_remove_n(array, element, max))` | Removes the first `max` elements from the array equal to the given value. |
+| [`array_repeat`](#array_repeat) | `array_repeat(element, count)` | Returns an array containing element `count` times. |
+| [`array_replace`](#array_replace) | `array_replace(array, from, to)` | Replaces the first occurrence of the specified element with another specified element. |
+| [`array_replace_all`](#array_replace_all) | `array_replace_all(array, from, to)` | Replaces all occurrences of the specified element with another specified element. |
+| [`array_replace_n`](#array_replace_n) | `array_replace_n(array, from, to, max)` | Replaces the first `max` occurrences of the specified element with another specified element. |
+| [`array_resize`](#array_resize) | `array_resize(array, size, value)` | Resizes the list to contain size elements. Initializes new elements with value or empty if value is not set. |
+| [`array_reverse`](#array_reverse) | `array_reverse(array)` | Returns the array with the order of the elements reversed. |
+| [`array_slice`](#array_slice) | `array_slice(array, begin, end)` | Returns a slice of the array based on 1-indexed start and end positions. |
+| [`array_sort`](#array_sort) | `array_sort(array, desc, nulls_first)` | Sort array. |
+| [`array_to_string`](#array_to_string) | `array_to_string(array, delimiter[, null_string])` | Converts each element to its text representation. |
+| [`array_union`](#array_union) | `array_union(array1, array2)` | Returns an array of elements that are present in both arrays (all elements from both arrays) with out duplicates. |
+| [`arrays_overlap`](#arrays_overlap) | `—` | _Alias of [array_has_any](#array_has_any)._ |
+| [`cardinality`](#cardinality) | `cardinality(array)` | Returns the total number of elements in the array. |
+| [`empty`](#empty) | `empty(array)` | Returns 1 for an empty array or 0 for a non-empty array. |
+| [`flatten`](#flatten) | `flatten(array)` | Converts an array of arrays to a flat array. |
+| [`generate_series`](#generate_series) | `generate_series(start, stop, step)` | Similar to the range function, but it includes the upper bound. |
+| [`list_any_value`](#list_any_value) | `—` | _Alias of [array_any_value](#array_any_value)._ |
+| [`list_append`](#list_append) | `—` | _Alias of [array_append](#array_append)._ |
+| [`list_cat`](#list_cat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`list_concat`](#list_concat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`list_contains`](#list_contains) | `—` | _Alias of [array_has](#array_has)._ |
+| [`list_dims`](#list_dims) | `—` | _Alias of [array_dims](#array_dims)._ |
+| [`list_distance`](#list_distance) | `—` | _Alias of [array_distance](#array_distance)._ |
+| [`list_distinct`](#list_distinct) | `—` | _Alias of [array_distinct](#array_distinct)._ |
+| [`list_element`](#list_element) | `—` | _Alias of [array_element](#array_element)._ |
+| [`list_empty`](#list_empty) | `—` | _Alias of [empty](#empty)._ |
+| [`list_except`](#list_except) | `—` | _Alias of [array_except](#array_except)._ |
+| [`list_extract`](#list_extract) | `—` | _Alias of [array_element](#array_element)._ |
+| [`list_has`](#list_has) | `—` | _Alias of [array_has](#array_has)._ |
+| [`list_has_all`](#list_has_all) | `—` | _Alias of [array_has_all](#array_has_all)._ |
+| [`list_has_any`](#list_has_any) | `—` | _Alias of [array_has_any](#array_has_any)._ |
+| [`list_indexof`](#list_indexof) | `—` | _Alias of [array_position](#array_position)._ |
+| [`list_intersect`](#list_intersect) | `—` | _Alias of [array_intersect](#array_intersect)._ |
+| [`list_join`](#list_join) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`list_length`](#list_length) | `—` | _Alias of [array_length](#array_length)._ |
+| [`list_max`](#list_max) | `—` | _Alias of [array_max](#array_max)._ |
+| [`list_ndims`](#list_ndims) | `—` | _Alias of [array_ndims](#array_ndims)._ |
+| [`list_pop_back`](#list_pop_back) | `—` | _Alias of [array_pop_back](#array_pop_back)._ |
+| [`list_pop_front`](#list_pop_front) | `—` | _Alias of [array_pop_front](#array_pop_front)._ |
+| [`list_position`](#list_position) | `—` | _Alias of [array_position](#array_position)._ |
+| [`list_positions`](#list_positions) | `—` | _Alias of [array_positions](#array_positions)._ |
+| [`list_prepend`](#list_prepend) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`list_push_back`](#list_push_back) | `—` | _Alias of [array_append](#array_append)._ |
+| [`list_push_front`](#list_push_front) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`list_remove`](#list_remove) | `—` | _Alias of [array_remove](#array_remove)._ |
+| [`list_remove_all`](#list_remove_all) | `—` | _Alias of [array_remove_all](#array_remove_all)._ |
+| [`list_remove_n`](#list_remove_n) | `—` | _Alias of [array_remove_n](#array_remove_n)._ |
+| [`list_repeat`](#list_repeat) | `—` | _Alias of [array_repeat](#array_repeat)._ |
+| [`list_replace`](#list_replace) | `—` | _Alias of [array_replace](#array_replace)._ |
+| [`list_replace_all`](#list_replace_all) | `—` | _Alias of [array_replace_all](#array_replace_all)._ |
+| [`list_replace_n`](#list_replace_n) | `—` | _Alias of [array_replace_n](#array_replace_n)._ |
+| [`list_resize`](#list_resize) | `—` | _Alias of [array_resize](#array_resize)._ |
+| [`list_reverse`](#list_reverse) | `—` | _Alias of [array_reverse](#array_reverse)._ |
+| [`list_slice`](#list_slice) | `—` | _Alias of [array_slice](#array_slice)._ |
+| [`list_sort`](#list_sort) | `—` | _Alias of [array_sort](#array_sort)._ |
+| [`list_to_string`](#list_to_string) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`list_union`](#list_union) | `—` | _Alias of [array_union](#array_union)._ |
+| [`make_array`](#make_array) | `make_array(expression1[, ..., expression_n])` | Returns an array using the specified input expressions. |
+| [`make_list`](#make_list) | `—` | _Alias of [make_array](#make_array)._ |
+| [`range`](#range) | `range(start, stop, step)` | Returns an Arrow array between start and stop with step. The range start..end contains all values with start `<=` x `<` end. It is empty if start `>=` end. Step cannot be 0. |
+| [`string_to_array`](#string_to_array) | `string_to_array(str, delimiter[, null_str])` | Splits a string into an array of substrings based on a delimiter. Any substrings matching the optional `null_str` argument are replaced with NULL. |
+| [`string_to_list`](#string_to_list) | `—` | _Alias of [string_to_array](#string_to_array)._ |
+
 
 ### `array_any_value`
 
@@ -3984,9 +4003,12 @@ _Alias of [string_to_array](#string_to_array)._
 
 ## Struct Functions
 
-- [named_struct](#named_struct)
-- [row](#row)
-- [struct](#struct)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`named_struct`](#named_struct) | `named_struct(expression1_name, expression1_input[, ..., expression_n_name, expression_n_input])` | Returns an Arrow struct using the specified name and input expressions pairs. |
+| [`row`](#row) | `—` | _Alias of [struct](#struct)._ |
+| [`struct`](#struct) | `struct(expression1[, ..., expression_n])` | Returns an Arrow struct using the specified input expressions optionally named. |
+
 
 ### `named_struct`
 
@@ -4080,11 +4102,14 @@ select struct(a as field_a, b) from t;
 
 ## Map Functions
 
-- [element_at](#element_at)
-- [map](#map)
-- [map_extract](#map_extract)
-- [map_keys](#map_keys)
-- [map_values](#map_values)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`element_at`](#element_at) | `—` | _Alias of [map_extract](#map_extract)._ |
+| [`map`](#map) | `map(key, value)` | Returns an Arrow map with the specified key-value pairs. |
+| [`map_extract`](#map_extract) | `map_extract(map, key)` | Returns a list containing the value for the given key or an empty list if the key is not present in the map. |
+| [`map_keys`](#map_keys) | `map_keys(map)` | Returns a list of all keys in the map. |
+| [`map_values`](#map_values) | `map_values(map)` | Returns a list of all values in the map. |
+
 
 ### `element_at`
 
@@ -4222,12 +4247,15 @@ SELECT map_values(map([100, 5], [42, 43]));
 
 ## Hashing Functions
 
-- [digest](#digest)
-- [md5](#md5)
-- [sha224](#sha224)
-- [sha256](#sha256)
-- [sha384](#sha384)
-- [sha512](#sha512)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`digest`](#digest) | `digest(expression, algorithm)` | Computes the binary hash of an expression using the specified algorithm. |
+| [`md5`](#md5) | `md5(expression)` | Computes an MD5 128-bit checksum for a string expression. |
+| [`sha224`](#sha224) | `sha224(expression)` | Computes the SHA-224 hash of a binary string. |
+| [`sha256`](#sha256) | `sha256(expression)` | Computes the SHA-256 hash of a binary string. |
+| [`sha384`](#sha384) | `sha384(expression)` | Computes the SHA-384 hash of a binary string. |
+| [`sha512`](#sha512) | `sha512(expression)` | Computes the SHA-512 hash of a binary string. |
+
 
 ### `digest`
 
@@ -4412,9 +4440,12 @@ union_extract(union, field_name)
 
 ## Other Functions
 
-- [arrow_cast](#arrow_cast)
-- [arrow_typeof](#arrow_typeof)
-- [get_field](#get_field)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`arrow_cast`](#arrow_cast) | `arrow_cast(expression, datatype)` | Casts a value to a specific Arrow data type. |
+| [`arrow_typeof`](#arrow_typeof) | `arrow_typeof(expression)` | Returns the name of the underlying [Arrow data type](https://docs.rs/arrow/latest/arrow/datatypes/enum.DataType.html) of the expression. |
+| [`get_field`](#get_field) | `get_field(expression1, expression2)` | Returns a field within a map or a struct with the given key. |
+
 
 ### `arrow_cast`
 
@@ -4512,18 +4543,21 @@ get_field(expression1, expression2)
 
 ## JSON Functions
 
-- [json_contains](#json_contains)
-- [json_get](#json_get)
-- [json_get_str](#json_get_str)
-- [json_get_int](#json_get_int)
-- [json_get_float](#json_get_float)
-- [json_get_bool](#json_get_bool)
-- [json_get_json](#json_get_json)
-- [json_get_array](#json_get_array)
-- [json_object_keys](#json_object_keys)
-- [json_as_text](#json_as_text)
-- [json_length](#json_length)
-- [json_union_to_text](#json_union_to_text)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`json_contains`](#json_contains) | `json_contains(json, key)` | Returns true if a JSON string has a specific key. This function is used for the `?` operator. |
+| [`json_get`](#json_get) | `json_get(json, key)` | Get a value from a JSON string by its "path". This function is used for the `->` operator. |
+| [`json_get_str`](#json_get_str) | `json_get_str(json, key)` | Get a string value from a JSON string by its "path". |
+| [`json_get_int`](#json_get_int) | `json_get_int(json, key)` | Get an integer value from a JSON string by its "path". |
+| [`json_get_float`](#json_get_float) | `json_get_float(json, key)` | Get a float value from a JSON string by its "path". |
+| [`json_get_bool`](#json_get_bool) | `json_get_bool(json, key)` | Get a boolean value from a JSON string by its "path". |
+| [`json_get_json`](#json_get_json) | `json_get_json(json, key)` | Get a nested raw JSON string from a JSON string by its "path". |
+| [`json_get_array`](#json_get_array) | `json_get_array(json, key)` | Get a value from a JSON string as an Arrow list, navigating by path keys. |
+| [`json_object_keys`](#json_object_keys) | `json_object_keys(json)` | Get the keys of a JSON object as a list. Alias: `json_keys`. |
+| [`json_as_text`](#json_as_text) | `json_as_text(json, key)` | Get any value from a JSON string by its "path", represented as a string. This function is used for the `->>` operator. |
+| [`json_length`](#json_length) | `json_length(json, key)` | Get the length of a JSON string or array. |
+| [`json_union_to_text`](#json_union_to_text) | `json_union_to_text(value)` | Render a JSON-union typed value back to its JSON text form. Accepts exactly |
+
 
 ### `json_contains`
 

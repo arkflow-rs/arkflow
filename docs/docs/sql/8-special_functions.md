@@ -1,13 +1,17 @@
 ---
 description: Expansion functions such as unnest for arrays, maps, and structs.
+toc_max_heading_level: 2
 ---
 
 # Special Functions
 
 ## Expansion Functions
 
-- [unnest](#unnest)
-- [unnest(struct)](#unnest-struct)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`unnest`](#unnest) | `—` | Expands an array or map into rows. |
+| [`unnest(struct)`](#unnest-struct) | `—` | Expand a struct fields into individual columns. |
+
 
 ### `unnest`
 
