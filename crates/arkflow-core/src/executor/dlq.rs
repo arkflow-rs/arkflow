@@ -253,11 +253,7 @@ pub(crate) fn dlq_sink_retryable(error: &Error, kernel_timed_out: bool) -> bool 
 }
 
 /// The `__dlq_error_kind` value for a failed stage.
-pub(crate) fn dlq_error_kind(
-    stage: DlqStage,
-    error: &Error,
-    kernel_timed_out: bool,
-) -> &'static str {
+pub fn dlq_error_kind(stage: DlqStage, error: &Error, kernel_timed_out: bool) -> &'static str {
     if kernel_timed_out || matches!(error, Error::Timeout) {
         return "timeout";
     }
@@ -269,7 +265,7 @@ pub(crate) fn dlq_error_kind(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DlqStage {
+pub enum DlqStage {
     Codec,
     Processor,
     Output,
@@ -366,7 +362,7 @@ fn truncate_str(value: &str, max_bytes: u64) -> (String, bool) {
 /// and output stages, one row per failed message at the codec stage). When
 /// `raw_payloads` is set (codec stage), `__dlq_payload` is those raw bytes;
 /// otherwise each payload is the row serialized as a JSON object.
-pub(crate) fn build_envelope_batch(
+pub fn build_envelope_batch(
     job_id: &str,
     operator: &str,
     error_kind: &str,

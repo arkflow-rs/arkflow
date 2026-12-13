@@ -96,7 +96,13 @@ impl Input for GenerateInput {
             next.unwrap_or(now)
         };
         if due > now {
+            // The wasm sandbox has no tokio timer driver: a playground run
+            // delivers batches immediately (interval cadence is a live-stream
+            // concern, and every L2 scenario fits in one synchronous pass).
+            #[cfg(not(target_family = "wasm"))]
             tokio::time::sleep(due - now).await;
+            #[cfg(target_family = "wasm")]
+            let _ = due - now;
         }
 
         let mut batch_size = self.batch_size;
@@ -173,7 +179,10 @@ impl InputBuilder for GenerateInputBuilder {
 /// decode one payload into SEVERAL rows (a multi-record NDJSON template),
 /// and every record must appear in every copy. The single-row case
 /// collapses to the all-zero index.
-fn replicate_rows(
+///
+/// Public for the wasm sandbox's execute path, which replays the generate
+/// source synchronously (same helper, so the semantics cannot drift).
+pub fn replicate_rows(
     template: &arkflow_core::MessageBatch,
     copies: usize,
 ) -> Result<arkflow_core::MessageBatch, Error> {
