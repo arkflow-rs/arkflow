@@ -10,6 +10,7 @@
 //   6. capabilities: execute:true + execute_caps (l2-execute-contract.md)
 //   7-10. L2: real row execution, dead-letter routing, input_jsonl data,
 //        INPUT_LIMIT + UNSUPPORTED_OPERATOR structured errors.
+//   11. own-source codec dead-letter split (contract §source-codec).
 //
 // Usage: node ci/smoke.mjs target/arkflow-wasm/pkg-node
 import { createRequire } from 'node:module';
@@ -55,6 +56,29 @@ const DLQ_FIXTURE = `streams:
       type: stdout
     error_output:
       type: drop
+`;
+
+// L2 execute fixture: the SOURCE CODEC's dlq policy on the component
+// own-source path (the Playground's runPipeline(yaml, '') shape) — bad
+// payloads dead-letter via the codec stage and never reach the output.
+const CODEC_DLQ_FIXTURE = `streams:
+  - id: codec-dlq
+    input:
+      type: memory
+      messages:
+        - '{"sensor": "temp_1", "value": 21.5}'
+        - 'definitely-not-json'
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+    error_output:
+      type: drop
+    dlq:
+      max_payload_bytes: 65536
 `;
 
 const BROKEN = 'streams:\n\t- id: broken\n';
@@ -202,6 +226,25 @@ check(
     dlqRun.dlq[0]?.row_ref === 2 &&
     (dlqRun.dlq[0]?.ts ?? 0) > 0,
   JSON.stringify(dlqRun).slice(0, 400),
+);
+
+// 8b. Own-source codec route (contract §source-codec, v1.1): the input
+// component's isolating decoder emits marker rows for bad payloads; the
+// executor dead-letters them (on_error: dlq) before the graph — they
+// never leak into the output as __arkflow_row_* columns.
+const codecDlqRun = parseJson(run_pipeline(CODEC_DLQ_FIXTURE, ''));
+check(
+  'run_pipeline own-source codec dlq splits marker rows',
+  codecDlqRun.status === 'ok' &&
+    codecDlqRun.outputs?.['codec-dlq']?.rows === 1 &&
+    codecDlqRun.outputs?.['codec-dlq']?.sample?.[0]?.sensor === 'temp_1' &&
+    !JSON.stringify(codecDlqRun.outputs).includes('__arkflow_row_') &&
+    Array.isArray(codecDlqRun.dlq) && codecDlqRun.dlq.length === 1 &&
+    /codec:/.test(codecDlqRun.dlq[0]?.stage ?? '') &&
+    codecDlqRun.dlq[0]?.code === 'parse_error' &&
+    codecDlqRun.dlq[0]?.row_ref === 2 &&
+    (codecDlqRun.dlq[0]?.ts ?? 0) > 0,
+  JSON.stringify(codecDlqRun).slice(0, 400),
 );
 
 // 9. User data through run_pipeline's input_jsonl + hard input limit.
