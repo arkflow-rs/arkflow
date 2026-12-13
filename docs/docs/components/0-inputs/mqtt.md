@@ -12,6 +12,11 @@ channel-based input it follows the engine's cancellation-safety contract:
 dropping a pending read never loses an already-decoded message (see
 [Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
 
+Startup waits for the broker to accept every configured topic filter. If
+the broker rejects a filter, ArkFlow reports the rejected filter and does
+not start with a partial subscription. The subscription handshake times
+out after 10 seconds.
+
 ## When to use it (and when not to)
 
 Use MQTT when the producers are constrained devices or an existing broker

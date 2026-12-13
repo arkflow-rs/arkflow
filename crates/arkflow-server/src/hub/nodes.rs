@@ -1522,6 +1522,7 @@ impl Hub {
     }
 
     pub async fn commands(&self, auth: AgentAuth) -> Result<Vec<AgentCommand>, HubError> {
+        let rollout_gate = self.rollout_gate.read().await;
         let mut nodes = self.nodes.write().await;
         let node = authenticated_node(&mut nodes, &auth)?;
         let now = now_ms();
@@ -1655,6 +1656,7 @@ impl Hub {
                 );
             }
         }
+        drop(rollout_gate);
         for job_id in expired_job_ids {
             if let Some(job) = self.job(&job_id).await? {
                 self.reconcile_job(&job).await?;

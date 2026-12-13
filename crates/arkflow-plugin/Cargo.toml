@@ -130,6 +130,7 @@ parquet = { version = "58.4", features = ["arrow"], optional = true }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true }
 axum = { workspace = true }
+matchit = { workspace = true }
 tower = "0.5"
 tower-http = { version = "0.7.0", features = ["cors", "trace"] }
 # S3/GCS/Azure/http object stores: their cloud features pull ring (vendored
