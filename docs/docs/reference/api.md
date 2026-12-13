@@ -29,7 +29,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **63 paths, 68 operations** under the versioned prefix `/api/v1`, parsed from the router in `crates/arkflow-server/src/api/mod.rs`. The machine-readable form is [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json); `pnpm docs:check` fails when a route exists in one but not the other. Conditional OIDC login routes appear only when OIDC is configured.
+Generated route inventory: **88 paths, 102 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -48,37 +48,59 @@ Generated route inventory: **63 paths, 68 operations** under the versioned prefi
 | `/components` | `GET` | local + hub |
 | `/components/{kind}/{name}` | `GET` | local + hub |
 | `/config` | `GET` | local |
+| `/config-approvals` | `GET` `POST` | hub |
 | `/config-approvals/{id}` | `GET` | hub |
 | `/config-approvals/{id}/decide` | `POST` | hub |
 | `/config/apply` | `POST` | local |
+| `/config/diff` | `GET` | local |
 | `/config/rollback/{id}` | `POST` | local |
 | `/config/validate` | `POST` | local |
 | `/config/versions` | `GET` | local |
 | `/configuration` | `GET` | local |
 | `/configuration/apply` | `POST` | local |
 | `/configuration/diff` | `GET` | local |
+| `/configuration/draft` | `GET` `PUT` | local |
 | `/configuration/rollback/{id}` | `POST` | local |
 | `/configuration/validate` | `POST` | local |
 | `/configuration/versions` | `GET` | local |
+| `/credentials/{credential_id}` | `DELETE` | hub |
+| `/credentials/{credential_id}/rotate` | `POST` | hub |
 | `/events` | `GET` | local + hub |
 | `/events/stream` | `GET` | hub |
 | `/jobs` | `GET` `POST` | hub |
 | `/jobs/{id}` | `GET` | hub |
 | `/jobs/{id}/actions/{action}` | `POST` | hub |
+| `/jobs/{id}/checkpoints` | `GET` `POST` | hub |
 | `/jobs/{id}/desired-state` | `PUT` | hub |
 | `/jobs/{id}/detail` | `GET` | hub |
 | `/jobs/{id}/plan` | `GET` | hub |
+| `/jobs/{id}/savepoints` | `GET` `POST` | hub |
 | `/jobs/{id}/status` | `GET` | hub |
 | `/jobs/{id}/upgrades` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}` | `GET` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/actions` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/rollback` | `POST` | hub |
 | `/jobs/{id}/versions` | `GET` | hub |
 | `/jobs/validate` | `POST` | hub |
 | `/metrics` | `GET` | local + hub |
 | `/node` | `GET` | local |
+| `/node-credentials/{credential_id}` | `DELETE` | hub |
+| `/node-credentials/{credential_id}/rotate` | `POST` | hub |
 | `/nodes` | `GET` | local + hub |
 | `/nodes/{node_id}/configuration` | `GET` | hub |
+| `/nodes/{node_id}/configuration/apply` | `POST` | hub |
+| `/nodes/{node_id}/configuration/diff` | `GET` | hub |
+| `/nodes/{node_id}/configuration/rollback/{version}` | `POST` | hub |
+| `/nodes/{node_id}/configuration/validate` | `POST` | hub |
+| `/nodes/{node_id}/configuration/versions` | `GET` | hub |
+| `/nodes/{node_id}/credentials` | `GET` `POST` | hub |
 | `/nodes/{node_id}/drain` | `POST` | hub |
 | `/nodes/{node_id}/labels` | `PUT` | hub |
+| `/nodes/{node_id}/maintenance` | `POST` `DELETE` | hub |
 | `/nodes/{node_id}/streams/{id}` | `GET` | hub |
+| `/nodes/{node_id}/streams/{id}/{action}` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/actions/restart` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/desired-state` | `PUT` | hub |
 | `/operations` | `GET` | local + hub |
 | `/operations/{id}` | `GET` `DELETE` | local + hub |
 | `/operations/status` | `GET` | hub |
@@ -94,6 +116,9 @@ Generated route inventory: **63 paths, 68 operations** under the versioned prefi
 | `/streams/{id}/stop` | `POST` | local |
 | `/system` | `GET` | local + hub |
 | `/users` | `GET` `POST` | hub |
+| `/users/{user_id}` | `GET` `PATCH` `DELETE` | hub |
+| `/users/{user_id}/credentials` | `GET` `POST` | hub |
+| `/users/{user_id}/revoke-tokens` | `POST` | hub |
 | `/webhooks` | `GET` `PUT` | hub |
 | `/webhooks/{webhook_id}/test` | `POST` | hub |
 

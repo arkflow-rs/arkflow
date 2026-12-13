@@ -2,7 +2,7 @@
 
 ## Why
 
-四维体检在 API 面摸出两类系统性缺陷：**错误形态三类不同构**——合法 JSON 缺字段走 axum 原始 `422 text/plain`（无 code、无 body 内 correlation_id），坏 JSON 走自定义 400 JSON（code 还叫 `invalid_query` 名不副实），业务错误走 problem() JSON（P1-4）；**资源缺失语义分裂**——rollback 不存在的版本返回 `422` + 内部 IO 错误文案直接外泄（`Configuration error: IO error: No such file or directory`），而同族 streams 端点返回规范的 404 `stream_not_found`（P1-5）。更根本的：`openapi.json` 是正则刮源码产生的**路由桩**——68 个操作全部 `"See the reference page"` 占位、零请求/响应 Schema，且无任何机制拦截「新增路由漏刮即静默消失」（本次实测 63/68 无漏是运气不是护栏）。本提案一次性规范化错误信封、把 OpenAPI 升级为真实 Schema 与示例、并建立 Rust 侧路由对账 CI 门禁。
+四维体检在 API 面摸出两类系统性缺陷：**错误形态三类不同构**——合法 JSON 缺字段走 axum 原始 `422 text/plain`（无 code、无 body 内 correlation_id），坏 JSON 走自定义 400 JSON（code 还叫 `invalid_query` 名不副实），业务错误走 problem() JSON（P1-4）；**资源缺失语义分裂**——rollback 不存在的版本返回 `422` + 内部 IO 错误文案直接外泄（`Configuration error: IO error: No such file or directory`），而同族 streams 端点返回规范的 404 `stream_not_found`（P1-5）。更根本的：`openapi.json` 是正则刮源码产生的**路由桩**——68 个操作全部 `"See the reference page"` 占位、零请求/响应 Schema，且无任何机制拦截「新增路由漏刮即静默消失」（本次实测 63/68 无漏是运气不是护栏）。实现期的路由对账实测证实了这一失效模式：正则无法匹配 rustfmt 多行尾逗号格式的 `.route()` 注册，**16 个注册（34 个操作）被静默丢弃**——真实操作全集是 102 个（88 路径），提案行文中的 68 只是旧产物的下界；体检探活的 68/68「零漏」只验证了 openapi→runtime 单方向。本提案一次性规范化错误信封、把 OpenAPI 升级为真实 Schema 与示例、并建立 Rust 侧路由对账 CI 门禁。
 
 ## What Changes
 
