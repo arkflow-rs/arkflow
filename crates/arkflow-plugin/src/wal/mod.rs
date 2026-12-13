@@ -21,6 +21,11 @@
 mod compression;
 mod crc;
 mod manifest;
+// The S3 backend is the only object_store user outside the file input's
+// cloud schemes; `object_store`'s aws/azure/gcp features pull ring (vendored
+// C/asm), so the module is native-only (see the WASM divergence table in
+// Cargo.toml).
+#[cfg(not(target_family = "wasm"))]
 mod s3;
 mod segment;
 
@@ -32,5 +37,8 @@ mod segment;
 static INIT: std::sync::Mutex<Option<()>> = std::sync::Mutex::new(None);
 
 pub fn init() -> Result<(), arkflow_core::Error> {
-    crate::init_latched(&INIT, s3::register)
+    #[cfg(not(target_family = "wasm"))]
+    return crate::init_latched(&INIT, s3::register);
+    #[cfg(target_family = "wasm")]
+    return crate::init_latched(&INIT, || Ok(()));
 }

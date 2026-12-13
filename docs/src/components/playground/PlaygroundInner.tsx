@@ -36,7 +36,9 @@ import {loadWasmEngine} from './wasmClient';
 import type {
   WasmCapabilities,
   WasmDag,
+  WasmDlqEntry,
   WasmEngine,
+  WasmRunResponse,
   WasmValidationError,
 } from './wasmClient';
 import DagView from './DagView';
@@ -188,6 +190,191 @@ function buildLocalCommand(yamlText: string): string {
   return `cat <<'ARKFLOW_EOF' | arkflow -c -\n${yamlText}\nARKFLOW_EOF`;
 }
 
+// --- L2 result views (real RunResponse rendering) ---------------------------
+// Both render ONLY what the engine returned (l2-execute-contract.md §3);
+// when there is no run response (L1 build) the caller shows the honest L2
+// capability card instead.
+
+/** Sample column set: the union of keys across the kept sample rows. */
+function sampleColumns(sample: Record<string, unknown>[]): string[] {
+  const columns: string[] = [];
+  for (const row of sample) {
+    for (const key of Object.keys(row)) {
+      if (!columns.includes(key)) {
+        columns.push(key);
+      }
+    }
+  }
+  return columns.slice(0, 12);
+}
+
+function formatCell(value: unknown): string {
+  if (value === null || value === undefined) {
+    return 'null';
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
+  const outputs = response.outputs ?? {};
+  const streamIds = Object.keys(outputs);
+  // Structured errors render even without partial outputs (pre-flight
+  // rejections carry none).
+  const errorView = response.error ? (
+    <div className="af-playground__runerror" role="alert">
+      <strong>{response.error.code}</strong> {response.error.message}
+      {response.error.line != null && (
+        <span className="af-playground__enginelabel">
+          {' '}
+          (line {response.error.line}
+          {response.error.col != null ? `:${response.error.col}` : ''})
+        </span>
+      )}
+    </div>
+  ) : null;
+  if (streamIds.length === 0) {
+    return errorView;
+  }
+  return (
+    <>
+      {errorView}
+      {streamIds.map((streamId) => {
+        const output = outputs[streamId];
+        const sample = output.sample ?? [];
+        const columns = sampleColumns(sample);
+        return (
+          <div key={streamId} className="af-playground__runblock">
+            <p className="af-playground__runstat">
+              <span className="af-playground__runstat-id">{streamId}</span>
+              {output.rows}{' '}
+              {translate({
+                id: 'af.playground.outputRows',
+                message: 'rows',
+                description: 'Playground output tab: row count unit',
+              })}
+              {output.sample == null
+                ? translate({
+                    id: 'af.playground.outputCounted',
+                    message: ' · counted only (this sink drops its rows)',
+                    description: 'Playground output tab: counting-only sink note',
+                  })
+                : output.truncated
+                  ? translate(
+                      {
+                        id: 'af.playground.outputTruncated',
+                        message: ' · captured the first {captured} rows',
+                        description: 'Playground output tab: truncated capture note',
+                      },
+                      {captured: sample.length},
+                    )
+                  : ''}
+            </p>
+            {sample.length > 0 && (
+              <div className="af-playground__tablewrap">
+                <table className="af-playground__table">
+                  <thead>
+                    <tr>
+                      {columns.map((column) => (
+                        <th key={column}>{column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sample.map((row, index) => (
+                      <tr key={index}>
+                        {columns.map((column) => (
+                          <td key={column}>{formatCell(row[column])}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
+  const dlq = response.dlq ?? [];
+  if (dlq.length === 0) {
+    // A failed run has no dead letters because it never routed rows —
+    // surface the structured error instead of a misleading all-clear.
+    if (response.error) {
+      return (
+        <div className="af-playground__runerror" role="alert">
+          <strong>{response.error.code}</strong> {response.error.message}
+        </div>
+      );
+    }
+    return (
+      <p className="af-playground__panelnote">
+        {translate({
+          id: 'af.playground.dlqEmpty',
+          message: 'No dead letters — every row flowed through the pipeline.',
+          description: 'Playground DLQ tab when the run produced no dead letters',
+        })}
+      </p>
+    );
+  }
+  const rows = dlq.map((entry: WasmDlqEntry, index) => (
+    <tr key={index}>
+      <td>{new Date(entry.ts).toLocaleTimeString()}</td>
+      <td>
+        <code className="af-playground__codechip">{entry.stage}</code>
+      </td>
+      <td>
+        <code
+          className={clsx('af-playground__codechip', 'af-playground__codechip--err')}
+        >
+          {entry.code}
+        </code>
+      </td>
+      <td className="af-playground__dlqmsg">{entry.message}</td>
+      <td>{entry.row_ref ?? ''}</td>
+    </tr>
+  ));
+  return (
+    <>
+      {response.status === 'error' && response.error && (
+        <div className="af-playground__runerror" role="alert">
+          <strong>{response.error.code}</strong> {response.error.message}
+        </div>
+      )}
+      <div className="af-playground__tablewrap">
+        <table className="af-playground__table">
+          <thead>
+            <tr>
+              <th>
+                {translate({id: 'af.playground.dlqTs', message: 'time', description: 'Playground DLQ tab column header'})}
+              </th>
+              <th>
+                {translate({id: 'af.playground.dlqStage', message: 'stage', description: 'Playground DLQ tab column header'})}
+              </th>
+              <th>
+                {translate({id: 'af.playground.dlqCode', message: 'code', description: 'Playground DLQ tab column header'})}
+              </th>
+              <th>
+                {translate({id: 'af.playground.dlqMessage', message: 'message', description: 'Playground DLQ tab column header'})}
+              </th>
+              <th>
+                {translate({id: 'af.playground.dlqRow', message: 'row', description: 'Playground DLQ tab column header'})}
+              </th>
+            </tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 export default function PlaygroundInner({
   initialConfig,
   height = 320,
@@ -210,6 +397,7 @@ export default function PlaygroundInner({
   const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
   const [caps, setCaps] = useState<WasmCapabilities | null>(null);
+  const [runResponse, setRunResponse] = useState<WasmRunResponse | null>(null);
   const [resultTab, setResultTab] = useState<'dag' | 'output' | 'dlq'>('dag');
   const [mobilePane, setMobilePane] = useState<'editor' | 'result'>('editor');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -353,6 +541,12 @@ export default function PlaygroundInner({
         return;
       }
       setDag(dagResponse.dag ?? null);
+      // L2: when the engine chunk declares execute, replay the pipeline for
+      // real. An empty input_jsonl means the config's own generate/memory
+      // source provides the data (every shipped preset is self-contained).
+      // An L1 or degraded build has no runPipeline — the Output/DLQ tabs
+      // keep their honest capability cards.
+      setRunResponse(active.runPipeline ? active.runPipeline(yamlText, '') : null);
       setStatus('succeeded');
       setResultTab('dag');
     } catch (error) {
@@ -369,6 +563,7 @@ export default function PlaygroundInner({
     applyDoc(doc);
     applyDiags([]);
     setDag(null);
+    setRunResponse(null);
     setEngineError(null);
     setStatus('idle');
     setResultTab('dag');
@@ -591,6 +786,16 @@ export default function PlaygroundInner({
               </p>
             )}
           </div>
+        ) : runResponse ? (
+          // L2 build: the engine replayed the pipeline — render the real
+          // output sample / dead-letter rows it returned.
+          <div className="af-playground__panel" role="tabpanel">
+            {resultTab === 'output' ? (
+              <RunOutputView response={runResponse} />
+            ) : (
+              <RunDlqView response={runResponse} />
+            )}
+          </div>
         ) : (
           <div className="af-playground__panel" role="tabpanel">
             <div className="af-playground__l2card">
@@ -621,7 +826,18 @@ export default function PlaygroundInner({
                 </button>
                 {caps && (
                   <span className="af-playground__enginelabel">
-                    arkflow {caps.version} · L1 (execute: {String(caps.execute)})
+                    arkflow {caps.version} ·{' '}
+                    {caps.execute
+                      ? translate({
+                          id: 'af.playground.engineL2',
+                          message: 'L2 (real in-browser execution)',
+                          description: 'Engine label when the build executes pipelines',
+                        })
+                      : translate({
+                          id: 'af.playground.engineL1',
+                          message: 'L1 (validation + DAG only)',
+                          description: 'Engine label when the build cannot execute',
+                        })}
                   </span>
                 )}
               </div>

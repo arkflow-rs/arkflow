@@ -18,14 +18,17 @@
 //! job re-exercises the same five states through a real WASM runtime
 //! (`crates/arkflow-wasm/ci/smoke.mjs`).
 
-use arkflow_wasm::{capabilities, export_dag, parse_and_validate, run_sample};
+use arkflow_wasm::{capabilities, export_dag, parse_and_validate};
 use serde_json::Value;
 
-const GENERATE_SOURCE: &str = "    input:\n      type: generate\n      config:\n        kind: text\n        format: fixed\n        size: 1\n";
+// L2 registers the REAL generate builder, so validation now enforces the
+// component's actual schema (context + interval).
+const GENERATE_SOURCE: &str =
+    "    input:\n      type: generate\n      context: 'hello'\n      interval: 1s\n";
 
-const VALID: &str = "logging:\n  level: info\nstreams:\n  - id: playground\n    input:\n      type: generate\n      config:\n        kind: text\n        format: fixed\n        size: 1\n    pipeline:\n      thread_num: 1\n      processors:\n        - type: json_to_arrow\n    output:\n      type: stdout\n";
+const VALID: &str = "logging:\n  level: info\nstreams:\n  - id: playground\n    input:\n      type: generate\n      context: 'hello'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: json_to_arrow\n    output:\n      type: stdout\n";
 
-const WINDOW: &str = "streams:\n  - id: win\n    input:\n      type: generate\n      config:\n        kind: text\n        format: fixed\n        size: 1\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: stdout\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n";
+const WINDOW: &str = "streams:\n  - id: win\n    input:\n      type: generate\n      context: 'hello'\n      interval: 1s\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n";
 
 fn parse(content: &str) -> Value {
     serde_json::from_str(&parse_and_validate(content)).expect("contract responses are valid JSON")
@@ -36,12 +39,33 @@ fn dag(content: &str) -> Value {
 }
 
 #[test]
-fn capabilities_declare_the_l1_surface() {
+fn capabilities_declare_the_l2_surface() {
     let caps: Value = serde_json::from_str(&capabilities()).unwrap();
-    assert_eq!(caps["execute"], false, "L1 never executes");
+    assert_eq!(caps["execute"], true, "L2 executes");
     assert_eq!(caps["validate"], true);
     assert_eq!(caps["dag"], true);
     assert!(caps["version"].is_string());
+    // Contract §1: an execute:true build MUST carry execute_caps — the
+    // frontend treats the pair as a drift signal otherwise.
+    let caps_inner = &caps["execute_caps"];
+    assert!(
+        !caps_inner.is_null(),
+        "execute:true without execute_caps is a contract drift"
+    );
+    let limits = &caps_inner["limits"];
+    assert_eq!(limits["max_input_rows"], 10_000);
+    assert_eq!(limits["max_input_rows_hard"], 100_000);
+    assert_eq!(limits["max_payload_bytes"], 8 * 1024 * 1024);
+    assert_eq!(limits["timeout_ms"], 5_000);
+    assert_eq!(limits["wasm_linear_memory_bytes"], 256 * 1024 * 1024);
+    assert_eq!(limits["capture_rows"], 1_000);
+    let operators = caps_inner["operators"].as_array().expect("operators list");
+    for expected in ["generate", "memory", "json_to_arrow", "arrow_to_json"] {
+        assert!(
+            operators.iter().any(|op| op == expected),
+            "operators must advertise {expected}: {operators:?}"
+        );
+    }
     let components = caps["components"].as_array().expect("components list");
     assert!(
         components
@@ -83,7 +107,7 @@ fn syntax_errors_carry_precise_locations() {
 #[test]
 fn unknown_component_surfaces_with_config_path() {
     let unknown = format!(
-        "streams:\n  - id: s\n{GENERATE_SOURCE}    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: kafka_missing\n"
+        "streams:\n  - id: s\n{GENERATE_SOURCE}    pipeline:\n      processors: []\n    output:\n      type: kafka_missing\n"
     );
     let response = parse(&unknown);
     assert_eq!(response["ok"], false);
@@ -104,7 +128,7 @@ fn unknown_component_surfaces_with_config_path() {
 
 #[test]
 fn deprecated_component_is_rejected() {
-    let deprecated = "streams:\n  - id: s\n    input:\n      type: generate\n      config:\n        kind: text\n        format: fixed\n        size: 1\n    buffer:\n      type: sliding_window\n      window_size: 10\n      interval: 1s\n      slide_size: 5\n    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: stdout\n";
+    let deprecated = "streams:\n  - id: s\n    input:\n      type: generate\n      context: 'hello'\n      interval: 1s\n    buffer:\n      type: sliding_window\n      window_size: 10\n      interval: 1s\n      slide_size: 5\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
     let response = parse(deprecated);
     assert_eq!(
         response["ok"], false,
@@ -169,7 +193,7 @@ fn window_buffer_exports_a_window_operator() {
 #[test]
 fn export_dag_rejects_multi_stream_documents() {
     let two_streams = format!(
-        "streams:\n  - id: a\n{GENERATE_SOURCE}    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: stdout\n  - id: b\n{GENERATE_SOURCE}    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: stdout\n"
+        "streams:\n  - id: a\n{GENERATE_SOURCE}    pipeline:\n      processors: []\n    output:\n      type: stdout\n  - id: b\n{GENERATE_SOURCE}    pipeline:\n      processors: []\n    output:\n      type: stdout\n"
     );
     let response = dag(&two_streams);
     assert_eq!(response["ok"], false);
@@ -183,28 +207,12 @@ fn export_dag_rejects_multi_stream_documents() {
 }
 
 #[test]
-fn run_sample_never_fakes_execution() {
-    let response: Value = serde_json::from_str(&run_sample(VALID, "[{\"a\": 1}]")).unwrap();
-    assert_eq!(
-        response["ok"], false,
-        "L1 must never return an execution result"
-    );
-    assert!(
-        response["error"]
-            .as_str()
-            .unwrap()
-            .contains("not available"),
-        "expected the honest rejection in: {response}"
-    );
-}
-
-#[test]
 fn validation_is_isomorphic_to_the_engine_validator() {
     // The sandbox must add no validation logic of its own: the exported
     // errors are a pure location-extraction pass over the very report the
     // native `--validate` path produces. Guard that with a direct
     // comparison against `configuration::validate_config`.
-    let broken = "streams:\n  - id: s\n    input:\n      type: kafka_missing\n    pipeline:\n      thread_num: 1\n      processors: []\n    output:\n      type: stdout\n";
+    let broken = "streams:\n  - id: s\n    input:\n      type: kafka_missing\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
     let config = arkflow_core::config::EngineConfig::from_yaml_str(broken)
         .expect("the document parses; the failure is semantic");
     let engine_report = arkflow_core::configuration::validate_config(&config);

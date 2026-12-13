@@ -63,8 +63,23 @@ for (const preset of presets) {
   console.log(`PASS ${name} — ${validated.summary.streams} stream(s), ${dag.dag.nodes.length} DAG nodes`);
 }
 
+// l2-execute-contract.md §1: an L2 build declares execute:true REQUIRES
+// execute_caps (the frontend treats the pair as a drift signal); a
+// degraded build would declare execute:false + degrade_reason instead.
 const caps = JSON.parse(engine.capabilities());
-if (caps.execute !== false || caps.validate !== true || caps.dag !== true) {
+const limits = caps.execute_caps?.limits ?? {};
+const capsOk =
+  caps.execute === true &&
+  caps.validate === true &&
+  caps.dag === true &&
+  caps.execute_caps != null &&
+  limits.max_input_rows === 10000 &&
+  limits.max_input_rows_hard === 100000 &&
+  limits.max_payload_bytes === 8 * 1024 * 1024 &&
+  limits.timeout_ms === 5000 &&
+  limits.wasm_linear_memory_bytes === 256 * 1024 * 1024 &&
+  limits.capture_rows === 1000;
+if (!capsOk) {
   console.error(`FAIL capabilities contract drifted: ${JSON.stringify(caps)}`);
   failed += 1;
 } else {

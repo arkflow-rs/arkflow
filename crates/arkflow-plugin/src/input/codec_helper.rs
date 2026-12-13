@@ -44,18 +44,29 @@ pub(crate) fn classify_stream_error(error: datafusion::common::DataFusionError) 
             warn!("record batch stream IO failure; reconnecting: {io}");
             Error::Disconnection
         }
-        Dfe::ObjectStore(store) => match *store {
-            // Access-control failures are deterministic: reconnecting
-            // replays the same prefix into the same denial.
-            object_store::Error::PermissionDenied { .. }
-            | object_store::Error::Unauthenticated { .. } => Error::Process(format!(
-                "record batch stream object-store access failure (deterministic): {store}"
-            )),
-            other => {
-                warn!("record batch stream object-store failure; reconnecting: {other}");
+        Dfe::ObjectStore(store) => {
+            // Permission discrimination names the `object_store` crate,
+            // native-only in the wasm graph (no direct dependency there);
+            // object-store-backed inputs do not run in the sandbox anyway.
+            #[cfg(not(target_family = "wasm"))]
+            match *store {
+                // Access-control failures are deterministic: reconnecting
+                // replays the same prefix into the same denial.
+                object_store::Error::PermissionDenied { .. }
+                | object_store::Error::Unauthenticated { .. } => Error::Process(format!(
+                    "record batch stream object-store access failure (deterministic): {store}"
+                )),
+                other => {
+                    warn!("record batch stream object-store failure; reconnecting: {other}");
+                    Error::Disconnection
+                }
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                let _ = store;
                 Error::Disconnection
             }
-        },
+        }
         // Table-provider connectors (sqlite/duckdb/postgres) surface
         // dropped connections and transport errors through `External`.
         Dfe::External(source) => {

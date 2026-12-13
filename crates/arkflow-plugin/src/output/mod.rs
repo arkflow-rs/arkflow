@@ -22,9 +22,14 @@ use arkflow_core::Error;
 pub mod amqp09;
 pub mod codec_helper;
 pub mod drop;
+// reqwest-network outputs are native-only: the wasm sandbox has no network,
+// and reqwest's native streaming/timeout APIs (`Response::chunk`,
+// `ClientBuilder::timeout`) do not exist on its wasm surface.
+#[cfg(not(target_family = "wasm"))]
 pub mod http;
 #[cfg(feature = "connectors-iceberg")]
 pub mod iceberg;
+#[cfg(not(target_family = "wasm"))]
 pub mod influxdb;
 #[cfg(feature = "connectors-kafka")]
 pub mod kafka;
@@ -53,8 +58,11 @@ fn register_components() -> Result<(), Error> {
     // `mut` is exercised only when family features append their init steps;
     // with every family off the vec is complete at construction.
     #[allow(unused_mut)]
-    let mut steps: Vec<fn() -> Result<(), Error>> =
-        vec![drop::init, http::init, influxdb::init, stdout::init];
+    let mut steps: Vec<fn() -> Result<(), Error>> = vec![drop::init, stdout::init];
+    #[cfg(not(target_family = "wasm"))]
+    steps.push(http::init);
+    #[cfg(not(target_family = "wasm"))]
+    steps.push(influxdb::init);
     #[cfg(feature = "connectors-amqp09")]
     steps.push(amqp09::init);
     #[cfg(feature = "connectors-kafka")]

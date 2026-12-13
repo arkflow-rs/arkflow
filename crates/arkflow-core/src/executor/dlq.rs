@@ -21,6 +21,7 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_family = "wasm"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Envelope column: the Job/stream identifier (`Utf8`).
@@ -253,11 +254,7 @@ pub(crate) fn dlq_sink_retryable(error: &Error, kernel_timed_out: bool) -> bool 
 }
 
 /// The `__dlq_error_kind` value for a failed stage.
-pub(crate) fn dlq_error_kind(
-    stage: DlqStage,
-    error: &Error,
-    kernel_timed_out: bool,
-) -> &'static str {
+pub fn dlq_error_kind(stage: DlqStage, error: &Error, kernel_timed_out: bool) -> &'static str {
     if kernel_timed_out || matches!(error, Error::Timeout) {
         return "timeout";
     }
@@ -269,7 +266,7 @@ pub(crate) fn dlq_error_kind(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DlqStage {
+pub enum DlqStage {
     Codec,
     Processor,
     Output,
@@ -359,6 +356,24 @@ fn truncate_str(value: &str, max_bytes: u64) -> (String, bool) {
     (text, true)
 }
 
+/// Wall-clock unix milliseconds. `std::time::SystemTime` panics on
+/// wasm32-unknown-unknown (no clock syscall on that target), so the wasm
+/// build reads the host clock through `js_sys::Date` instead; the native
+/// build is unchanged.
+pub fn unix_now_ms() -> i64 {
+    #[cfg(target_family = "wasm")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
 /// Build the DLQ envelope: one row per failed record, the fixed
 /// seven-column schema, payload truncation applied.
 ///
@@ -366,7 +381,7 @@ fn truncate_str(value: &str, max_bytes: u64) -> (String, bool) {
 /// and output stages, one row per failed message at the codec stage). When
 /// `raw_payloads` is set (codec stage), `__dlq_payload` is those raw bytes;
 /// otherwise each payload is the row serialized as a JSON object.
-pub(crate) fn build_envelope_batch(
+pub fn build_envelope_batch(
     job_id: &str,
     operator: &str,
     error_kind: &str,
@@ -421,10 +436,7 @@ pub(crate) fn build_envelope_batch(
         }
     }
 
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0);
+    let now_ms = unix_now_ms();
 
     let schema = Arc::new(Schema::new(vec![
         Field::new(DLQ_JOB_ID_COLUMN, DataType::Utf8, false),

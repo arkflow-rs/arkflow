@@ -1,1598 +1,109 @@
 {
-  "theme.NotFound.title": {
-    "message": "找不到页面",
-    "description": "The title of the 404 page"
-  },
-  "theme.NotFound.lead": {
-    "message": "The page you are looking for may have been renamed or removed. Try the search box in the navbar, or start from one of these:"
-  },
-  "theme.NotFound.docsHome": {
-    "message": "Docs home"
-  },
-  "theme.NotFound.quickstart": {
-    "message": "Quickstart"
-  },
-  "theme.NotFound.api": {
-    "message": "HTTP API"
-  },
-  "theme.NotFound.issue": {
-    "message": "Report an issue"
-  },
-  "theme.ErrorPageContent.title": {
-    "message": "页面已崩溃。",
-    "description": "The title of the fallback page when the page crashed"
-  },
-  "theme.BackToTopButton.buttonAriaLabel": {
-    "message": "回到顶部",
-    "description": "The ARIA label for the back to top button"
-  },
-  "theme.blog.archive.title": {
-    "message": "历史博文",
-    "description": "The page & hero title of the blog archive page"
-  },
-  "theme.blog.archive.description": {
-    "message": "历史博文",
-    "description": "The page & hero description of the blog archive page"
-  },
-  "theme.blog.paginator.navAriaLabel": {
-    "message": "博文列表分页导航",
-    "description": "The ARIA label for the blog pagination"
-  },
-  "theme.blog.paginator.newerEntries": {
-    "message": "较新的博文",
-    "description": "The label used to navigate to the newer blog posts page (previous page)"
-  },
-  "theme.blog.paginator.olderEntries": {
-    "message": "较旧的博文",
-    "description": "The label used to navigate to the older blog posts page (next page)"
-  },
-  "theme.blog.post.paginator.navAriaLabel": {
-    "message": "博文分页导航",
-    "description": "The ARIA label for the blog posts pagination"
-  },
-  "theme.blog.post.paginator.newerPost": {
-    "message": "较新一篇",
-    "description": "The blog post button label to navigate to the newer/previous post"
-  },
-  "theme.blog.post.paginator.olderPost": {
-    "message": "较旧一篇",
-    "description": "The blog post button label to navigate to the older/next post"
-  },
-  "theme.colorToggle.ariaLabel.mode.system": {
-    "message": "system mode",
-    "description": "The name for the system color mode"
-  },
-  "theme.colorToggle.ariaLabel.mode.light": {
-    "message": "浅色模式",
-    "description": "The name for the light color mode"
-  },
-  "theme.colorToggle.ariaLabel.mode.dark": {
-    "message": "暗黑模式",
-    "description": "The name for the dark color mode"
-  },
-  "theme.colorToggle.ariaLabel": {
-    "message": "切换浅色/暗黑模式（当前为{mode}）",
-    "description": "The ARIA label for the color mode toggle"
-  },
-  "theme.tags.tagsPageLink": {
-    "message": "查看所有标签",
-    "description": "The label of the link targeting the tag list page"
-  },
-  "theme.docs.DocCard.categoryDescription.plurals": {
-    "message": "{count} 个项目",
-    "description": "The default description for a category card in the generated index about how many items this category includes"
-  },
-  "theme.docs.breadcrumbs.navAriaLabel": {
-    "message": "页面路径",
-    "description": "The ARIA label for the breadcrumbs"
-  },
-  "theme.docs.paginator.navAriaLabel": {
-    "message": "文件选项卡",
-    "description": "The ARIA label for the docs pagination"
-  },
-  "theme.docs.paginator.previous": {
-    "message": "上一页",
-    "description": "The label used to navigate to the previous doc"
-  },
-  "theme.docs.paginator.next": {
-    "message": "下一页",
-    "description": "The label used to navigate to the next doc"
-  },
-  "theme.docs.versionBadge.label": {
-    "message": "版本：{versionLabel}"
-  },
-  "theme.docs.tagDocListPageTitle.nDocsTagged": {
-    "message": "{count} 篇文档带有标签",
-    "description": "Pluralized label for \"{count} docs tagged\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)"
-  },
-  "theme.docs.tagDocListPageTitle": {
-    "message": "{nDocsTagged}「{tagName}」",
-    "description": "The title of the page for a docs tag"
-  },
-  "theme.common.editThisPage": {
-    "message": "编辑此页",
-    "description": "The link label to edit the current page"
-  },
-  "theme.docs.versions.unreleasedVersionLabel": {
-    "message": "此为 {siteTitle} {versionLabel} 版尚未发行的文档。",
-    "description": "The label used to tell the user that he's browsing an unreleased doc version"
-  },
-  "theme.docs.versions.unmaintainedVersionLabel": {
-    "message": "此为 {siteTitle} {versionLabel} 版的文档，现已不再积极维护。",
-    "description": "The label used to tell the user that he's browsing an unmaintained doc version"
-  },
-  "theme.docs.versions.latestVersionSuggestionLabel": {
-    "message": "最新的文档请参阅 {latestVersionLink} ({versionLabel})。",
-    "description": "The label used to tell the user to check the latest version"
-  },
-  "theme.docs.versions.latestVersionLinkLabel": {
-    "message": "最新版本",
-    "description": "The label used for the latest version suggestion link label"
-  },
-  "theme.common.headingLinkTitle": {
-    "message": "{heading}的直接链接",
-    "description": "Title for link to heading"
-  },
-  "theme.lastUpdated.atDate": {
-    "message": "于 {date} ",
-    "description": "The words used to describe on which date a page has been last updated"
-  },
-  "theme.lastUpdated.byUser": {
-    "message": "由 {user} ",
-    "description": "The words used to describe by who the page has been last updated"
-  },
-  "theme.lastUpdated.lastUpdatedAtBy": {
-    "message": "最后{byUser}{atDate}更新",
-    "description": "The sentence used to display when a page has been last updated, and by who"
-  },
-  "theme.navbar.mobileVersionsDropdown.label": {
-    "message": "选择版本",
-    "description": "The label for the navbar versions dropdown on mobile view"
-  },
-  "theme.tags.tagsListLabel": {
-    "message": "标签：",
-    "description": "The label alongside a tag list"
-  },
-  "theme.admonition.caution": {
-    "message": "警告",
-    "description": "The default label used for the Caution admonition (:::caution)"
-  },
-  "theme.admonition.danger": {
-    "message": "危险",
-    "description": "The default label used for the Danger admonition (:::danger)"
-  },
-  "theme.admonition.info": {
-    "message": "信息",
-    "description": "The default label used for the Info admonition (:::info)"
-  },
-  "theme.admonition.note": {
-    "message": "备注",
-    "description": "The default label used for the Note admonition (:::note)"
-  },
-  "theme.admonition.tip": {
-    "message": "提示",
-    "description": "The default label used for the Tip admonition (:::tip)"
-  },
-  "theme.admonition.warning": {
-    "message": "注意",
-    "description": "The default label used for the Warning admonition (:::warning)"
-  },
-  "theme.AnnouncementBar.closeButtonAriaLabel": {
-    "message": "关闭",
-    "description": "The ARIA label for close button of announcement bar"
-  },
-  "theme.blog.sidebar.navAriaLabel": {
-    "message": "最近博文导航",
-    "description": "The ARIA label for recent posts in the blog sidebar"
-  },
-  "theme.DocSidebarItem.expandCategoryAriaLabel": {
-    "message": "展开侧边栏分类 '{label}'",
-    "description": "The ARIA label to expand the sidebar category"
-  },
-  "theme.DocSidebarItem.collapseCategoryAriaLabel": {
-    "message": "折叠侧边栏分类 '{label}'",
-    "description": "The ARIA label to collapse the sidebar category"
-  },
-  "theme.IconExternalLink.ariaLabel": {
-    "message": "(opens in new tab)",
-    "description": "The ARIA label for the external link icon"
-  },
-  "theme.NavBar.navAriaLabel": {
-    "message": "主导航",
-    "description": "The ARIA label for the main navigation"
-  },
-  "theme.NotFound.p1": {
-    "message": "我们找不到您要找的页面。",
-    "description": "The first paragraph of the 404 page"
-  },
-  "theme.NotFound.p2": {
-    "message": "请联系原始链接来源网站的所有者，并告知他们链接已损坏。",
-    "description": "The 2nd paragraph of the 404 page"
-  },
-  "theme.TOCCollapsible.toggleButtonLabel": {
-    "message": "本页总览",
-    "description": "The label used by the button on the collapsible TOC component"
-  },
-  "theme.blog.post.readingTime.plurals": {
-    "message": "阅读需 {readingTime} 分钟",
-    "description": "Pluralized label for \"{readingTime} min read\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)"
-  },
-  "theme.CodeBlock.copy": {
-    "message": "复制",
-    "description": "The copy button label on code blocks"
-  },
-  "theme.CodeBlock.copied": {
-    "message": "复制成功",
-    "description": "The copied button label on code blocks"
-  },
-  "theme.CodeBlock.copyButtonAriaLabel": {
-    "message": "复制代码到剪贴板",
-    "description": "The ARIA label for copy code blocks button"
-  },
-  "theme.blog.post.readMore": {
-    "message": "阅读更多",
-    "description": "The label used in blog post item excerpts to link to full blog posts"
-  },
-  "theme.blog.post.readMoreLabel": {
-    "message": "阅读 {title} 的全文",
-    "description": "The ARIA label for the link to full blog posts from excerpts"
-  },
-  "theme.CodeBlock.wordWrapToggle": {
-    "message": "切换自动换行",
-    "description": "The title attribute for toggle word wrapping button of code block lines"
-  },
-  "theme.docs.breadcrumbs.home": {
-    "message": "主页面",
-    "description": "The ARIA label for the home page in the breadcrumbs"
-  },
-  "theme.navbar.mobileLanguageDropdown.label": {
-    "message": "选择语言",
-    "description": "The label for the mobile language switcher dropdown"
-  },
-  "theme.docs.sidebar.collapseButtonTitle": {
-    "message": "收起侧边栏",
-    "description": "The title attribute for collapse button of doc sidebar"
-  },
-  "theme.docs.sidebar.collapseButtonAriaLabel": {
-    "message": "收起侧边栏",
-    "description": "The title attribute for collapse button of doc sidebar"
-  },
-  "theme.docs.sidebar.navAriaLabel": {
-    "message": "文档侧边栏",
-    "description": "The ARIA label for the sidebar navigation"
-  },
-  "theme.docs.sidebar.closeSidebarButtonAriaLabel": {
-    "message": "关闭导航栏",
-    "description": "The ARIA label for close button of mobile sidebar"
-  },
-  "theme.navbar.mobileSidebarSecondaryMenu.backButtonLabel": {
-    "message": "← 回到主菜单",
-    "description": "The label of the back button to return to main menu, inside the mobile navbar sidebar secondary menu (notably used to display the docs sidebar)"
-  },
-  "theme.docs.sidebar.toggleSidebarButtonAriaLabel": {
-    "message": "切换导航栏",
-    "description": "The ARIA label for hamburger menu button of mobile navigation"
-  },
-  "theme.navbar.mobileDropdown.collapseButton.expandAriaLabel": {
-    "message": "Expand the dropdown",
-    "description": "The ARIA label of the button to expand the mobile dropdown navbar item"
-  },
-  "theme.navbar.mobileDropdown.collapseButton.collapseAriaLabel": {
-    "message": "Collapse the dropdown",
-    "description": "The ARIA label of the button to collapse the mobile dropdown navbar item"
-  },
-  "theme.docs.sidebar.expandButtonTitle": {
-    "message": "展开侧边栏",
-    "description": "The ARIA label and title attribute for expand button of doc sidebar"
-  },
-  "theme.docs.sidebar.expandButtonAriaLabel": {
-    "message": "展开侧边栏",
-    "description": "The ARIA label and title attribute for expand button of doc sidebar"
-  },
-  "theme.SearchPage.existingResultsTitle": {
-    "message": "“{query}”的搜索结果",
-    "description": "The search page title for non-empty query"
-  },
-  "theme.SearchPage.emptyResultsTitle": {
-    "message": "搜索文档",
-    "description": "The search page title for empty query"
-  },
-  "theme.SearchPage.searchContext.everywhere": {
-    "message": "所有"
-  },
-  "theme.SearchPage.documentsFound.plurals": {
-    "message": "共找到 {count} 篇文档",
-    "description": "Pluralized label for \"{count} documents found\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)"
-  },
-  "theme.SearchPage.noResultsText": {
-    "message": "没有找到任何文档",
-    "description": "The paragraph for empty search result"
-  },
-  "theme.SearchBar.noResultsText": {
-    "message": "没有找到任何文档"
-  },
-  "theme.SearchBar.seeAllOutsideContext": {
-    "message": "查看“{context}”以外的全部结果"
-  },
-  "theme.SearchBar.searchInContext": {
-    "message": "查看“{context}”以内的全部结果"
-  },
-  "theme.SearchBar.seeAll": {
-    "message": "查看全部结果"
-  },
-  "theme.SearchBar.label": {
-    "message": "搜索",
-    "description": "The ARIA label and placeholder for search button"
-  },
-  "theme.blog.post.plurals": {
-    "message": "{count} 篇博文",
-    "description": "Pluralized label for \"{count} posts\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)"
-  },
-  "theme.blog.tagTitle": {
-    "message": "{nPosts} 含有标签「{tagName}」",
-    "description": "The title of the page for a blog tag"
-  },
-  "theme.blog.author.pageTitle": {
-    "message": "{authorName} - {nPosts}",
-    "description": "The title of the page for a blog author"
-  },
-  "theme.blog.authorsList.pageTitle": {
-    "message": "作者",
-    "description": "The title of the authors page"
-  },
-  "theme.blog.authorsList.viewAll": {
-    "message": "查看所有作者",
-    "description": "The label of the link targeting the blog authors page"
-  },
-  "theme.blog.author.noPosts": {
-    "message": "该作者尚未撰写任何文章。",
-    "description": "The text for authors with 0 blog post"
-  },
-  "theme.contentVisibility.unlistedBanner.title": {
-    "message": "未列出页",
-    "description": "The unlisted content banner title"
-  },
-  "theme.contentVisibility.unlistedBanner.message": {
-    "message": "此页面未列出。搜索引擎不会对其索引，只有拥有直接链接的用户才能访问。",
-    "description": "The unlisted content banner message"
-  },
-  "theme.contentVisibility.draftBanner.title": {
-    "message": "草稿页",
-    "description": "The draft content banner title"
-  },
-  "theme.contentVisibility.draftBanner.message": {
-    "message": "此页面是草稿，仅在开发环境中可见，不会包含在正式版本中。",
-    "description": "The draft content banner message"
-  },
-  "theme.ErrorPageContent.tryAgain": {
-    "message": "重试",
-    "description": "The label of the button to try again rendering when the React error boundary captures an error"
-  },
-  "theme.common.skipToMainContent": {
-    "message": "跳到主要内容",
-    "description": "The skip to content label used for accessibility, allowing to rapidly navigate to main content with keyboard tab/enter navigation"
-  },
-  "theme.tags.tagsPageTitle": {
-    "message": "标签",
-    "description": "The title of the tag list page"
-  },
-  "home.meta.title": {
-    "message": "流处理，构建于 Arrow。",
-    "description": "Homepage browser tab title"
-  },
-  "home.meta.description": {
-    "message": "ArkFlow 是基于 Apache Arrow 与 DataFusion 的 Rust 流处理引擎：53 个组件、可选开启的 exactly-once、可选的 Hub 控制平面，以及内嵌 Python SDK。",
-    "description": "Homepage meta description"
-  },
-  "home.code.tabs.label": {
-    "message": "代码示例",
-    "description": "Aria label of the code tabs row"
-  },
-  "home.components.filter.label": {
-    "message": "过滤组件",
-    "description": "Label of the component filter input"
-  },
-  "home.components.filter.placeholder": {
-    "message": "筛选组件或搜索 卡夫卡、向量…",
-    "description": "Placeholder of the component filter input (mentions alias search)"
-  },
-  "home.components.filter.clear": {
-    "message": "清除过滤",
-    "description": "Aria label of the filter clear button"
-  },
-  "home.copy.failed": {
-    "message": "复制失败——请手动选择文本并复制。",
-    "description": "Receipt shown when copying to the clipboard fails"
-  },
-  "home.hero.factsLabel": {
-    "message": "ArkFlow 一览",
-    "description": "Aria label of the hero facts list"
-  },
-  "home.trust.label": {
-    "message": "信任与兼容性",
-    "description": "Aria label of the trust strip"
-  },
-  "home.capabilities.kernel.flowLabel": {
-    "message": "Streams 与 Jobs 编译为 JobSpec 并运行在 executor 上",
-    "description": "Aria label of the kernel compile-flow strip"
-  },
-  "home.capabilities.ecosystem.statsLabel": {
-    "message": "组件数量",
-    "description": "Aria label of the component count grid"
-  },
-  "home.badge.experimentalTitle": {
-    "message": "实验性（Alpha）——API 可能在任意版本中变更。",
-    "description": "Tooltip of the Python SDK experimental badge"
-  },
-  "home.capabilities.python.codeLabel": {
-    "message": "与 Polars、DuckDB 的零拷贝批次交换",
-    "description": "Aria label of the PyCapsule mini code block"
-  },
-  "home.capabilities.hub.gridLabel": {
-    "message": "Hub 能力",
-    "description": "Aria label of the hub mini grid"
-  },
-  "home.receipt.prefix": {
-    "message": "已复制：",
-    "description": "Receipt prefix before the copied payload"
-  },
-  "home.code.copy.yaml": {
-    "message": "复制 YAML 示例",
-    "description": "Aria label: copy YAML example"
-  },
-  "home.code.copy.python": {
-    "message": "复制 Python 示例",
-    "description": "Aria label: copy Python example"
-  },
-  "home.code.copy.cli": {
-    "message": "复制 CLI 命令",
-    "description": "Aria label: copy CLI commands"
-  },
-  "home.footer.quickstart": {
-    "message": "快速开始",
-    "description": "Footer docs column"
-  },
-  "home.footer.buildStreams": {
-    "message": "构建 Streams",
-    "description": "Footer docs column"
-  },
-  "home.footer.jobDags": {
-    "message": "Job DAG",
-    "description": "Footer docs column"
-  },
-  "home.footer.exactlyOnce": {
-    "message": "Exactly-once",
-    "description": "Footer docs column"
-  },
-  "home.footer.cliReference": {
-    "message": "CLI 参考",
-    "description": "Footer docs column"
-  },
-  "home.footer.github": {
-    "message": "GitHub",
-    "description": "Footer project column"
-  },
-  "home.footer.discord": {
-    "message": "Discord",
-    "description": "Footer project column"
-  },
-  "home.footer.cncf": {
-    "message": "CNCF Landscape",
-    "description": "Footer project column"
-  },
-  "home.footer.productHunt": {
-    "message": "Product Hunt",
-    "description": "Footer project column"
-  },
-  "home.footer.pluginExamples": {
-    "message": "插件示例",
-    "description": "Footer project column"
-  },
-  "home.footer.benchCopy": {
-    "message": "复制 benchmark 命令",
-    "description": "Aria label of the benchmark copy button"
-  },
-  "home.receipt.benchmark": {
-    "message": "已复制：cargo run -p arkflow --release --example benchmark",
-    "description": "Receipt after copying the benchmark command"
-  },
-  "home.footer.comp.catalog": {
-    "message": "目录",
-    "description": "Footer components column"
-  },
-  "home.footer.comp.inputs": {
-    "message": "输入",
-    "description": "Footer components column"
-  },
-  "home.footer.comp.processors": {
-    "message": "处理器",
-    "description": "Footer components column"
-  },
-  "home.footer.comp.outputs": {
-    "message": "输出",
-    "description": "Footer components column"
-  },
-  "home.footer.comp.codecs": {
-    "message": "Codecs",
-    "description": "Footer components column"
-  },
-  "home.nav.docs": {
-    "message": "文档",
-    "description": "Homepage nav link: docs"
-  },
-  "home.nav.components": {
-    "message": "组件",
-    "description": "Homepage nav link: components (in-page anchor)"
-  },
-  "home.nav.benchmarks": {
-    "message": "基准测试",
-    "description": "Homepage nav link: benchmarks"
-  },
-  "home.nav.github": {
-    "message": "GitHub",
-    "description": "Homepage nav link: GitHub"
-  },
-  "home.nav.primary": {
-    "message": "主导航",
-    "description": "Aria label of the homepage nav"
-  },
-  "home.nav.closeMenu": {
-    "message": "关闭导航菜单",
-    "description": "Aria label of the open mobile menu button"
-  },
-  "home.nav.openMenu": {
-    "message": "打开导航菜单",
-    "description": "Aria label of the closed mobile menu button"
-  },
-  "home.kind.input": {
-    "message": "输入",
-    "description": "Component kind label: inputs"
-  },
-  "home.kind.output": {
-    "message": "输出",
-    "description": "Component kind label: outputs"
-  },
-  "home.kind.processor": {
-    "message": "处理器",
-    "description": "Component kind label: processors"
-  },
-  "home.kind.buffer": {
-    "message": "缓冲",
-    "description": "Component kind label: buffers"
-  },
-  "home.kind.codec": {
-    "message": "编解码器",
-    "description": "Component kind label: codecs"
-  },
-  "home.kind.temporary": {
-    "message": "临时存储",
-    "description": "Component kind label: temporary stores"
-  },
-  "home.hero.cta.getStarted": {
-    "message": "快速开始",
-    "description": "Hero primary call to action"
-  },
-  "home.hero.cta.github": {
-    "message": "在 GitHub 上查看",
-    "description": "Hero secondary call to action"
-  },
-  "home.window.hero.title": {
-    "message": "ArkFlow Console",
-    "description": "Title of the illustrative console window on the hero"
-  },
-  "home.trust.license": {
-    "message": "许可证",
-    "description": "Trust strip: license"
-  },
-  "home.trust.cncf": {
-    "message": "已收录",
-    "description": "Trust strip: CNCF Landscape listing"
-  },
-  "home.trust.productHunt": {
-    "message": "Featured",
-    "description": "Trust strip: Product Hunt feature"
-  },
-  "home.trust.msrv": {
-    "message": "最低 Rust 版本",
-    "description": "Trust strip: minimum supported Rust version"
-  },
-  "home.trust.arrow": {
-    "message": "列式格式",
-    "description": "Trust strip: Arrow role"
-  },
-  "home.trust.datafusion": {
-    "message": "SQL 引擎",
-    "description": "Trust strip: DataFusion role"
-  },
-  "home.status.running": {
-    "message": "运行中",
-    "description": "Status: running"
-  },
-  "home.status.paused": {
-    "message": "已暂停",
-    "description": "Status: paused"
-  },
-  "home.window.hero.sideLabel": {
-    "message": "控制台导航示意图",
-    "description": "Aria label of the console sidebar mock"
-  },
-  "home.window.hub.aiTitle": {
-    "message": "仅提案（Proposal-only）。仅在 Hub 启用 ai_copilot 时可见。",
-    "description": "Tooltip of the AI Copilot pill"
-  },
-  "home.window.hub.dagLabel": {
-    "message": "示意图 Job DAG：kafka 源进入 tumbling window，再写入 iceberg sink。",
-    "description": "Aria label of the Job DAG illustration"
-  },
-  "home.code.meta.lines": {
-    "message": "{count} 行 · {language}",
-    "description": "Code tab footer: line count and language"
-  },
-  "home.code.meta.commands": {
-    "message": "{count} 条命令 · Shell",
-    "description": "Code tab footer: command count"
-  },
-  "home.components.bufferNote": {
-    "message": "{sliding} 在 Stream 配置中会被拒绝——请改用 Job DAG。",
-    "description": "Note under the buffers group about the stream compiler rejecting sliding windows"
-  },
-  "home.components.temporaryNote": {
-    "message": "外部查找状态，通过 codec 读取。",
-    "description": "Note under the temporary group"
-  },
-  "home.components.boundaries": {
-    "message": "AI/RAG 处理器调用 OpenAI 兼容的 HTTP API——引擎不内嵌模型权重。Iceberg 输出只写已有表。Python SDK 状态：{experimental}。",
-    "description": "Boundary note under the component catalog"
-  },
-  "home.badge.experimental": {
-    "message": "实验性（Alpha）· API 可能变更",
-    "description": "Python SDK status badge"
-  },
-  "home.hero.title.1": {
-    "message": "流处理，",
-    "description": "Hero title line 1"
-  },
-  "home.hero.title.2": {
-    "message": "构建于 Arrow。",
-    "description": "Hero title line 2 (gradient)"
-  },
-  "home.hero.sub": {
-    "message": "用 YAML 或 Python 定义流水线。同一个 Rust 引擎在 Apache Arrow 与 DataFusion 内核上运行——起步无需集群，扩展时即可成机群。",
-    "description": "Hero subtitle"
-  },
-  "home.hero.fact.components": {
-    "message": "组件",
-    "description": "Hero fact: component count"
-  },
-  "home.hero.fact.exactlyOnce": {
-    "message": "Exactly-once",
-    "description": "Hero fact: exactly-once"
-  },
-  "home.hero.fact.optIn": {
-    "message": "需显式开启",
-    "description": "Hero fact qualifier: opt-in"
-  },
-  "home.hero.fact.controlPlane": {
-    "message": "控制平面",
-    "description": "Hero fact: control plane"
-  },
-  "home.capabilities.kicker": {
-    "message": "一个引擎",
-    "description": "Capabilities section kicker"
-  },
-  "home.capabilities.title": {
-    "message": "从内核开始构建。",
-    "description": "Capabilities section heading"
-  },
-  "home.capabilities.sub": {
-    "message": "Streams 与 Jobs 编译为同一个 JobSpec，运行在同一列式引擎上。可靠性、组件目录、Python SDK——一切都建立在这样的内核之上。",
-    "description": "Capabilities section lead"
-  },
-  "home.capabilities.kernel.title": {
-    "message": "统一列式内核",
-    "description": "Kernel card heading"
-  },
-  "home.capabilities.kernel.body": {
-    "message": "Streams 与 Jobs 编译为同一个 {jobspec}，共享同一执行器。算子链融合；有界 {flume} 通道施加背压；每个批次都是 Arrow {recordbatch}。",
-    "description": "Kernel card body"
-  },
-  "home.capabilities.reliability.label": {
-    "message": "可靠性",
-    "description": "Reliability card label"
-  },
-  "home.capabilities.reliability.title": {
-    "message": "可靠性，逐条写清",
-    "description": "Reliability card heading"
-  },
-  "home.capabilities.reliability.wal": {
-    "message": "可选 WAL",
-    "description": "WAL item title"
-  },
-  "home.badge.optIn": {
-    "message": "需显式开启",
-    "description": "Badge: opt-in"
-  },
-  "home.capabilities.reliability.walBody": {
-    "message": "本地磁盘或 S3，Zstd 压缩。刷盘策略 {perEntry}、{groupCommit} 或 {periodic}。",
-    "description": "WAL item body"
-  },
-  "home.capabilities.reliability.walMicro": {
-    "message": "默认投递语义：at-least-once。",
-    "description": "WAL default delivery note"
-  },
-  "home.capabilities.reliability.eos": {
-    "message": "端到端 exactly-once",
-    "description": "Exactly-once item title"
-  },
-  "home.capabilities.reliability.eosBody": {
-    "message": "Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。Iceberg 只写已有表，不自动建表。",
-    "description": "Exactly-once item body"
-  },
-  "home.capabilities.reliability.dlq": {
-    "message": "结构化 DLQ",
-    "description": "DLQ item title"
-  },
-  "home.badge.schema": {
-    "message": "schema",
-    "description": "Badge: schema"
-  },
-  "home.capabilities.reliability.dlqBody": {
-    "message": "{onError} · 7 个 {dlqCols} 列 · 64 KiB 载荷截断 · {breaker} 熔断。",
-    "description": "DLQ item body"
-  },
-  "home.capabilities.reliability.dlqMicro": {
-    "message": "连接、鉴权与超时错误保持 fatal（直接失败）。",
-    "description": "DLQ fatal-errors note"
-  },
-  "home.capabilities.ecosystem.label": {
-    "message": "生态",
-    "description": "Ecosystem card label"
-  },
-  "home.capabilities.ecosystem.title": {
-    "message": "{count} 个组件，无需胶水代码",
-    "description": "Ecosystem card heading; count comes from the generated inventory data"
-  },
-  "home.capabilities.ecosystem.body": {
-    "message": "{inputs} 个输入、{outputs} 个输出、{processors} 个处理器、{buffers} 个缓冲、{codecs} 个编解码器，以及 {temporary} 个临时存储。AI/RAG 能力就在同一目录中。",
-    "description": "Ecosystem card body; counts are interpolated from the generated inventory data"
-  },
-  "home.capabilities.ecosystem.link": {
-    "message": "浏览组件目录",
-    "description": "Ecosystem card link"
-  },
-  "home.capabilities.python.title": {
-    "message": "Python，内嵌运行。",
-    "description": "Python card heading"
-  },
-  "home.capabilities.python.body": {
-    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。",
-    "description": "Python card body"
-  },
-  "home.capabilities.python.link": {
-    "message": "阅读 SDK 文档",
-    "description": "Python card link"
-  },
-  "home.window.hub.ai": {
-    "message": "AI Copilot · 仅提案",
-    "description": "DAG bar pill: AI copilot status"
-  },
-  "home.capabilities.hub.title": {
-    "message": "机群是可选的。",
-    "description": "Hub card heading"
-  },
-  "home.capabilities.hub.body": {
-    "message": "可选的 Hub–Agent 控制平面：PostgreSQL 租约 HA、mTLS、每节点 {arkn} 凭据，以及可选开启的双人 Rollout 审批。11 视图控制台包含 xyflow Job DAG 编辑器与仅提案（Proposal-only）的 AI Copilot；只有 Hub 启用 {aiCopilot} 时才会显示。",
-    "description": "Hub card body"
-  },
-  "home.capabilities.hub.link": {
-    "message": "了解控制平面",
-    "description": "Hub card link"
-  },
-  "home.capabilities.hub.mini.ha": {
-    "message": "高可用",
-    "description": "Hub mini grid: HA label"
-  },
-  "home.capabilities.hub.mini.security": {
-    "message": "安全",
-    "description": "Hub mini grid: security label"
-  },
-  "home.capabilities.hub.mini.change": {
-    "message": "变更",
-    "description": "Hub mini grid: change label"
-  },
-  "home.capabilities.hub.mini.changeValue": {
-    "message": "双人审批（可选）",
-    "description": "Hub mini grid: opt-in two-person approval"
-  },
-  "home.capabilities.hub.mini.console": {
-    "message": "控制台",
-    "description": "Hub mini grid: console label"
-  },
-  "home.capabilities.hub.mini.consoleValue": {
-    "message": "11 个视图 · xyflow DAG",
-    "description": "Hub mini grid: console views"
-  },
-  "home.code.kicker": {
-    "message": "读懂配置",
-    "description": "Code section kicker"
-  },
-  "home.code.title": {
-    "message": "所有说法都在配置里。",
-    "description": "Code section heading"
-  },
-  "home.code.sub": {
-    "message": "以下每个场景都是仓库中的真实示例文件。选一个场景，切换 YAML/Python/CLI，复制即可运行。",
-    "description": "Code section lead"
-  },
-  "home.code.notes.title": {
-    "message": "客观边界",
-    "description": "Notes panel heading"
-  },
-  "home.code.notes.1Title": {
-    "message": "Streams 拒绝滑动窗口与 join。",
-    "description": "Note 1 title"
-  },
-  "home.code.notes.1Body": {
-    "message": "流编译器拒绝在 Stream 配置中使用 {sliding} 与 {join} 缓冲——请改用带事件时间和键控状态的 Job DAG 建模拓扑。",
-    "description": "Note 1 body"
-  },
-  "home.code.notes.2Title": {
-    "message": "持久化需要显式开启。",
-    "description": "Note 2 title"
-  },
-  "home.code.notes.2Body": {
-    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。",
-    "description": "Note 2 body"
-  },
-  "home.code.notes.3Title": {
-    "message": "AI 与 Python 有边界。",
-    "description": "Note 3 title"
-  },
-  "home.code.notes.3Body": {
-    "message": "AI 处理器调用 OpenAI 兼容的 HTTP API，不内嵌模型权重。Iceberg 只写已有表。Python SDK 处于实验性（Alpha）阶段，API 可能在任意版本中变更。",
-    "description": "Note 3 body"
-  },
-  "home.code.notes.foot": {
-    "message": "仓库中登记的每个示例配置都会在 CI 中深度校验。",
-    "description": "Notes footer: CI validation"
-  },
-  "home.components.kicker": {
-    "message": "生态",
-    "description": "Components section kicker"
-  },
-  "home.components.title": {
-    "message": "{count} 个组件，六类，一份配置。",
-    "description": "Components section heading; count comes from the generated inventory data"
-  },
-  "home.components.sub": {
-    "message": "下面的每个 ID 都已在引擎中注册并有文档。先过滤目录，再打开任意组件的参考页。",
-    "description": "Components section lead"
-  },
-  "home.hub.spec.ha": {
-    "message": "PostgreSQL 租约 HA",
-    "description": "Hub spec: lease HA"
-  },
-  "home.hub.spec.haBody": {
-    "message": "基于租约的选主，配合 epoch 写栅栏——备节点接管时不会重复写入。",
-    "description": "Hub spec body: lease HA"
-  },
-  "home.hub.spec.mtls": {
-    "message": "mTLS 与受限凭据",
-    "description": "Hub spec: mTLS"
-  },
-  "home.hub.spec.mtlsBody": {
-    "message": "Hub、Agent 与数据面流量可走 mTLS（{matrix}；Helm 默认启用）。每个节点获得一个 {arkn} 凭据，并按凭据限流。",
-    "description": "Hub spec body: mTLS"
-  },
-  "home.hub.spec.approvals": {
-    "message": "双人审批（可选）",
-    "description": "Hub spec: opt-in two-person approval"
-  },
-  "home.hub.spec.approvalsBody": {
-    "message": "双人审批为可选开启（{flag}）。启用后，配置变更与 Rollout 需通过{gate}，背后是 OIDC、RBAC 与审计追踪。",
-    "description": "Hub spec body: approvals"
-  },
-  "home.hub.spec.observability": {
-    "message": "Prometheus 与可选 OTel",
-    "description": "Hub spec: observability"
-  },
-  "home.hub.spec.observabilityBody": {
-    "message": "文本指标，外加 {ready} 与 {live} 探针。OpenTelemetry 链路追踪为可选开启。",
-    "description": "Hub spec body: observability"
-  },
-  "home.hub.kicker": {
-    "message": "控制平面",
-    "description": "Hub section kicker"
-  },
-  "home.hub.title": {
-    "message": "从一个二进制，到受管机群。",
-    "description": "Hub section heading"
-  },
-  "home.hub.sub": {
-    "message": "Hub–Agent 控制平面是可选的。当你需要时：HA、mTLS、审批、审计，以及面向整个机群的一个控制台。",
-    "description": "Hub section lead"
-  },
-  "home.hub.link": {
-    "message": "阅读控制平面文档",
-    "description": "Hub section link"
-  },
-  "home.cta.kicker": {
-    "message": "开始",
-    "description": "CTA kicker"
-  },
-  "home.cta.title": {
-    "message": "从一个二进制开始。",
-    "description": "CTA heading"
-  },
-  "home.cta.sub": {
-    "message": "本地运行一条流水线，校验配置；等机群真的出现时，再加 Hub。",
-    "description": "CTA lead"
-  },
-  "home.cta.noAccount": {
-    "message": "无需账号",
-    "description": "CTA note: no account required"
-  },
-  "home.footer.brandLine": {
-    "message": "用 Rust 构建的列式流处理引擎，基于 Apache Arrow 与 DataFusion。",
-    "description": "Footer brand one-liner"
-  },
-  "home.footer.col.docs": {
-    "message": "文档",
-    "description": "Footer column title: docs"
-  },
-  "home.footer.col.components": {
-    "message": "组件",
-    "description": "Footer column title: components"
-  },
-  "home.footer.col.project": {
-    "message": "项目",
-    "description": "Footer column title: project"
-  },
-  "home.footer.col.benchmark": {
-    "message": "Benchmark",
-    "description": "Footer column title: benchmark"
-  },
-  "home.footer.benchNote": {
-    "message": "自己运行。仓库不发布任何 QPS 宣称。",
-    "description": "Honest benchmark note: run it yourself, no QPS claims"
-  },
-  "home.footer.backToTop": {
-    "message": "返回顶部 ↑",
-    "description": "Footer: back to top link"
-  },
-  "home.window.hero.tag": {
-    "message": "Streams",
-    "description": "Streams heading in the console mock"
-  },
-  "home.window.hero.caption": {
-    "message": "示意界面——静态示例视图。可自由点击；此处没有实时数据。",
-    "description": "Caption of the hero console window (sample views)"
-  },
-  "home.window.hub.tag": {
-    "message": "Hub Console · xyflow Job DAG",
-    "description": "Tag of the hub window: xyflow Job DAG view"
-  },
-  "home.window.hub.parallelism": {
-    "message": "并行度 {value}",
-    "description": "DAG bar pill: job parallelism"
-  },
-  "home.window.hub.node.sinkSub": {
-    "message": "已有表",
-    "description": "DAG sink node sub-label: writes existing tables only"
-  },
-  "home.window.hub.fleet": {
-    "message": "机群",
-    "description": "Fleet strip label"
-  },
-  "home.window.hub.caption": {
-    "message": "示意界面——Job DAG 与集群视图。Fleet 状态条为演示轮换，非实时数据。",
-    "description": "Caption of the hub window (Job DAG and fleet view)"
-  },
-  "home.window.hub.node.source": {
-    "message": "source",
-    "description": "DAG node kind: source"
-  },
-  "home.window.hub.node.window": {
-    "message": "window",
-    "description": "DAG node kind: window"
-  },
-  "home.window.hub.node.sink": {
-    "message": "sink",
-    "description": "DAG node kind: sink"
-  },
-  "home.hero.dockerGuide": {
-    "message": "Docker 指南",
-    "description": "Link text to the Docker operations guide"
-  },
-  "home.eos.icebergRequirements": {
-    "message": "文档所述条件",
-    "description": "Link text: the Iceberg output's documented exactly-once requirements"
-  },
-  "home.hub.tlsMatrix": {
-    "message": "TLS 矩阵",
-    "description": "Link text to the TLS matrix doc"
-  },
-  "home.hub.approvalGate": {
-    "message": "审批门禁",
-    "description": "Link text to the configuration approval-gate docs"
-  },
-  "af.blog.minRead": {
-    "message": "{count} 分钟阅读",
-    "description": "Blog card reading time"
-  },
-  "af.blog.team": {
-    "message": "ArkFlow 团队",
-    "description": "Fallback blog author name"
-  },
-  "af.blog.featured": {
-    "message": "精选",
-    "description": "Featured blog post label"
-  },
-  "af.blog.read": {
-    "message": "阅读",
-    "description": "Blog card read link"
-  },
-  "af.blog.kicker": {
-    "message": "博客",
-    "description": "Blog page kicker"
-  },
-  "af.blog.titleAccent": {
-    "message": "版本发布。",
-    "description": "Blog hero gradient title word"
-  },
-  "af.blog.sub": {
-    "message": "版本说明、Python 集成，以及 ArkFlow 流处理引擎背后的工程实践。",
-    "description": "Blog hero description"
-  },
-  "af.blog.topics": {
-    "message": "主题",
-    "description": "Blog topics card title"
-  },
-  "af.blog.topicsTitle": {
-    "message": "主题",
-    "description": "Blog topics card heading"
-  },
-  "af.blog.back": {
-    "message": "返回博客",
-    "description": "Blog post back link"
-  },
-  "af.code.line": {
-    "message": "1 行",
-    "description": "Code block footer: one line"
-  },
-  "af.code.lines": {
-    "message": "{count} 行",
-    "description": "Code block footer: number of lines"
-  },
-  "af.code.copied": {
-    "message": "已复制：{title}",
-    "description": "Code block footer receipt after copying"
-  },
-  "af.code.copyFailed": {
-    "message": "复制失败——请手动选择代码复制。",
-    "description": "Code block footer receipt when copying fails"
-  },
-  "af.blog.title": {
-    "message": "工程笔记与{accent}",
-    "description": "Blog hero title; {accent} is the gradient word"
-  },
-  "home.capability.streamOk": {
-    "message": "Stream ✓",
-    "description": "Capability badge: usable in Stream configs"
-  },
-  "home.capability.jobOk": {
-    "message": "Job DAG ✓",
-    "description": "Capability badge: usable in Job DAG configs"
-  },
-  "home.scenario.stream": {
-    "message": "流处理",
-    "description": "Scenario tag: streaming"
-  },
-  "home.scenario.batch": {
-    "message": "批处理",
-    "description": "Scenario tag: batch"
-  },
-  "home.scenario.ai": {
-    "message": "AI",
-    "description": "Scenario tag: AI"
-  },
-  "home.scenario.cdc": {
-    "message": "CDC",
-    "description": "Scenario tag: change data capture"
-  },
-  "home.scenario.timeseries": {
-    "message": "时序",
-    "description": "Scenario tag: time series"
-  },
-  "home.preview.deprecated": {
-    "message": "仅 Job DAG（旧版）",
-    "description": "Badge for components rejected in Stream configs"
-  },
-  "home.preview.close": {
-    "message": "关闭预览",
-    "description": "Aria label of the preview close button"
-  },
-  "home.preview.migration": {
-    "message": "流编译器拒绝在 Stream 配置中使用该 buffer。滑动窗口可通过 {jobs} 使用；详见 {streams}。",
-    "description": "Deprecation notice body for sliding_window"
-  },
-  "home.preview.migrationJobs": {
-    "message": "Job DAG window 算子",
-    "description": "Link text: Job DAG window operator docs"
-  },
-  "home.preview.migrationStreams": {
-    "message": "迁移说明",
-    "description": "Link text: the streams page carrying the migration note"
-  },
-  "home.preview.codeLabel": {
-    "message": "最小 YAML · stream 条目",
-    "description": "Label above the minimal YAML fragment"
-  },
-  "home.preview.copyLabel": {
-    "message": "复制 {name} 的最小 YAML",
-    "description": "Aria label of the preview copy button"
-  },
-  "home.preview.hint": {
-    "message": "只读片段——粘贴到配置里的 stream 条目下即可。",
-    "description": "Hint that the fragment is a read-only slice"
-  },
-  "home.preview.reference": {
-    "message": "查看完整参考",
-    "description": "Link to the component's full reference page"
-  },
-  "home.components.filter.groups": {
-    "message": "按类型与场景筛选",
-    "description": "Aria label of the kind/scenario filter chip rows"
-  },
-  "home.kind.all": {
-    "message": "全部",
-    "description": "Kind filter: all"
-  },
-  "home.scenario.any": {
-    "message": "全部场景",
-    "description": "Scenario filter: any scenario"
-  },
-  "home.components.depLink": {
-    "message": "sliding_window 迁移说明",
-    "description": "Aria label of the deprecated chip direct migration link"
-  },
-  "home.components.depLinkTitle": {
-    "message": "迁移说明",
-    "description": "Tooltip of the deprecated chip migration link"
-  },
-  "home.window.hero.streamAria": {
-    "message": "查看流 {name} 的配置",
-    "description": "Aria label of a stream row in the console mock"
-  },
-  "home.window.hero.sampleNote": {
-    "message": "示例流——点击行可查看其真实配置。",
-    "description": "Streams view note: rows open the real example configs"
-  },
-  "home.window.hero.stat.components": {
-    "message": "组件",
-    "description": "Overview stat: components"
-  },
-  "home.window.hero.stat.streams": {
-    "message": "示例流",
-    "description": "Overview stat: sample streams"
-  },
-  "home.window.hero.stat.version": {
-    "message": "引擎版本",
-    "description": "Overview stat: engine version"
-  },
-  "home.window.hero.stat.fleet": {
-    "message": "集群节点（示例）",
-    "description": "Overview stat: fleet nodes (sample)"
-  },
-  "home.window.hero.jobsBody": {
-    "message": "一个示例 Job DAG：kafka 源 → 滚动窗口 → iceberg 汇，每 30s 做一次 checkpoint。",
-    "description": "Jobs view body (sample job summary)"
-  },
-  "home.window.hero.back": {
-    "message": "Streams",
-    "description": "Back link of the stream detail view"
-  },
-  "home.window.hero.copyStream": {
-    "message": "复制流 {name} 的配置",
-    "description": "Aria label of the stream-detail copy button"
-  },
-  "home.window.hub.demo": {
-    "message": "演示",
-    "description": "Fleet strip demo marker"
-  },
-  "home.install.dockerHint": {
-    "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。",
-    "description": "Install tab hint: Docker (the image expects a mounted config)"
-  },
-  "home.install.binaryLabel": {
-    "message": "二进制",
-    "description": "Install tab label: prebuilt binary"
-  },
-  "home.install.binaryHint": {
-    "message": "generate_example.yaml 会打印 10 行示例数据后退出——无需任何服务，无需配置文件。",
-    "description": "Install tab hint: binary one-liner (what the example does)"
-  },
-  "home.install.cargoHint": {
-    "message": "从已发布的 crate 构建——需要 Rust 1.97+ 工具链。",
-    "description": "Install tab hint: cargo install (toolchain requirement)"
-  },
-  "home.install.pythonHint": {
-    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。{sdk}。",
-    "description": "Install tab hint: Python SDK (experimental status)"
-  },
-  "home.install.sdkLink": {
-    "message": "SDK 文档",
-    "description": "Link text to the Python SDK docs"
-  },
-  "home.install.tabsLabel": {
-    "message": "安装方式",
-    "description": "Aria label of the install method tabs"
-  },
-  "home.install.copyLabel": {
-    "message": "复制 {method} 安装命令",
-    "description": "Aria label of the install-tab copy button"
-  },
-  "home.code.scenarios.label": {
-    "message": "示例场景",
-    "description": "Aria label of the scenario chip row"
-  },
-  "home.code.scenarios.components": {
-    "message": "本例用到的组件",
-    "description": "Label above the scenario component deep links"
-  },
-  "home.scenarioTab.dlq.label": {
-    "message": "基础",
-    "description": "Code scenario label: dead-letter-queue essentials"
-  },
-  "home.scenarioTab.dlq.blurb": {
-    "message": "结构化死信队列：codec 与 processor 把坏消息路由到固定 schema 的错误流。",
-    "description": "Code scenario blurb: dead-letter-queue essentials"
-  },
-  "home.scenarioTab.telemetry.label": {
-    "message": "遥测窗口",
-    "description": "Code scenario label: tumbling-window telemetry"
-  },
-  "home.scenarioTab.telemetry.blurb": {
-    "message": "IoT 遥测：对模拟传感器读数按 10 秒滚动窗口做 SQL 聚合。",
-    "description": "Code scenario blurb: tumbling-window telemetry"
-  },
-  "home.scenarioTab.cdc.label": {
-    "message": "CDC 入仓",
-    "description": "Code scenario label: Debezium CDC into PostgreSQL"
-  },
-  "home.scenarioTab.cdc.blurb": {
-    "message": "CDC 入仓：Debezium 变更 upsert 进带主键的 PostgreSQL 表。",
-    "description": "Code scenario blurb: Debezium CDC into PostgreSQL"
-  },
-  "home.scenarioTab.orders.label": {
-    "message": "订单入 MySQL",
-    "description": "Code scenario label: order stream into MySQL"
-  },
-  "home.scenarioTab.orders.blurb": {
-    "message": "订单流：Kafka 订单经 SQL 聚合后 upsert 进 MySQL。",
-    "description": "Code scenario blurb: order stream into MySQL"
-  },
-  "home.scenarioTab.webhook.label": {
-    "message": "Webhook 持久化",
-    "description": "Code scenario label: durable webhook ingestion"
-  },
-  "home.scenarioTab.webhook.blurb": {
-    "message": "Webhook 接入：WAL 持久化后转发到 Kafka。",
-    "description": "Code scenario blurb: durable webhook ingestion"
-  },
-  "home.scenarioTab.fleet.label": {
-    "message": "集群发布",
-    "description": "Code scenario label: Hub-managed node config"
-  },
-  "home.scenarioTab.fleet.blurb": {
-    "message": "Hub 托管边缘集群灰度发布的节点配置。",
-    "description": "Code scenario blurb: Hub-managed node config"
-  },
-  "home.nav.blog": {
-    "message": "博客",
-    "description": "Homepage nav link: blog"
-  },
-  "home.nav.searchLabel": {
-    "message": "搜索文档（Command K）",
-    "description": "Aria label of the ⌘K search trigger"
-  },
-  "home.nav.search": {
-    "message": "搜索…",
-    "description": "Homepage nav search trigger text"
-  },
-  "docs.space.learn.description": {
-    "message": "Learn — 教程、概念与任务实战",
-    "description": "L2 space bar description for the Learn space"
-  },
-  "docs.space.components.description": {
-    "message": "Components — 输入、处理器、输出与编解码",
-    "description": "L2 space bar description for the Components space"
-  },
-  "docs.space.sql.description": {
-    "message": "SQL — 流式 SQL 语言参考",
-    "description": "L2 space bar description for the SQL space"
-  },
-  "docs.space.operate.description": {
-    "message": "Operate — 部署、控制面与运维",
-    "description": "L2 space bar description for the Operate space"
-  },
-  "docs.space.reference.description": {
-    "message": "API & CLI — 接口参考与扩展开发",
-    "description": "L2 space bar description for the API & CLI space"
-  },
-  "af.codegroup.copy": {
-    "message": "复制",
-    "description": "Copy button label in a code group"
-  },
-  "af.codegroup.copied": {
-    "message": "已复制 ✓",
-    "description": "Label after a successful copy in a code group"
-  },
-  "af.codegroup.copyFailed": {
-    "message": "复制失败",
-    "description": "Label after a failed copy in a code group"
-  },
-  "af.hovercard.viewReference": {
-    "message": "查看参考 →",
-    "description": "Deep-link label inside a hover card"
-  },
-  "home.nav.githubAria": {
-    "message": "GitHub 仓库",
-    "description": "Aria label of the homepage GitHub icon link"
-  },
-  "af.tracks.completed": {
-    "message": "已完成 ✓",
-    "description": "Track card CTA when every page is visited"
-  },
-  "af.tracks.continue": {
-    "message": "继续 ({done}/{total}) →",
-    "description": "Track card CTA when the track is partially read"
-  },
-  "af.tracks.start": {
-    "message": "开始 →",
-    "description": "Track card CTA when the track is not started"
-  },
-  "af.tracks.guide": {
-    "message": "指南",
-    "description": "Track meta label when a track has no runnable configs"
-  },
-  "af.docsHome.quickApi": {
-    "message": "HTTP API 参考",
-    "description": "Quick link to the HTTP API reference"
-  },
-  "af.docsHome.quickErrors": {
-    "message": "错误码表",
-    "description": "Quick link to the error code table"
-  },
-  "af.docsHome.quickCli": {
-    "message": "CLI 速查",
-    "description": "Quick link to the CLI cheat sheet"
-  },
-  "af.docsHome.quickCompat": {
-    "message": "兼容性矩阵",
-    "description": "Quick link to the compatibility matrix"
-  },
-  "af.palette.chip.all": {
-    "message": "All",
-    "description": "Command palette chip: everything"
-  },
-  "af.palette.chip.learn": {
-    "message": "Learn",
-    "description": "Command palette chip: Learn space"
-  },
-  "af.palette.chip.components": {
-    "message": "Components",
-    "description": "Command palette chip: Components space"
-  },
-  "af.palette.chip.sql": {
-    "message": "SQL",
-    "description": "Command palette chip: SQL space"
-  },
-  "af.palette.chip.operate": {
-    "message": "Operate",
-    "description": "Command palette chip: Operate space"
-  },
-  "af.palette.chip.api": {
-    "message": "API",
-    "description": "Command palette chip: API & CLI space"
-  },
-  "af.palette.chip.errors": {
-    "message": "错误码",
-    "description": "Command palette chip: error codes"
-  },
-  "af.palette.chip.cli": {
-    "message": "CLI",
-    "description": "Command palette chip: CLI reference"
-  },
-  "af.palette.linkCopied": {
-    "message": "已复制链接",
-    "description": "Palette footer flash after ⌘C"
-  },
-  "af.palette.noResults": {
-    "message": "没有匹配——试试组件名、SQL 关键字或错误码。",
-    "description": "Command palette empty state"
-  },
-  "af.palette.recent": {
-    "message": "最近访问",
-    "description": "Command palette recent group"
-  },
-  "af.palette.spaces": {
-    "message": "空间",
-    "description": "Command palette space entries group"
-  },
-  "af.palette.title": {
-    "message": "搜索文档",
-    "description": "Command palette dialog label"
-  },
-  "af.palette.placeholder": {
-    "message": "搜索文档、组件、SQL、错误码…",
-    "description": "Command palette input placeholder"
-  },
-  "af.palette.hintMove": {
-    "message": "选择",
-    "description": "Palette hint: move"
-  },
-  "af.palette.hintOpen": {
-    "message": "打开",
-    "description": "Palette hint: open"
-  },
-  "af.palette.hintCopy": {
-    "message": "复制链接",
-    "description": "Palette hint: copy link"
-  },
-  "af.palette.hintClose": {
-    "message": "关闭",
-    "description": "Palette hint: close"
-  },
-  "af.palette.indexCount": {
-    "message": "索引 {count} 篇",
-    "description": "Palette footer index size"
-  },
-  "af.palette.aliasPrefix": {
-    "message": "别名",
-    "description": "Alias pill prefix in palette results"
-  },
-  "af.aibar.copy": {
-    "message": "复制页面 Markdown",
-    "description": "AI action bar: copy clean page markdown"
-  },
-  "af.aibar.copied": {
-    "message": "已复制 ✓",
-    "description": "AI action bar: markdown copied state"
+  "af.aibar.chatgpt": {
+    "description": "AI action bar: open in ChatGPT",
+    "message": "在 ChatGPT 中打开本页"
   },
   "af.aibar.claude": {
-    "message": "在 Claude 中打开本页",
-    "description": "AI action bar: open in Claude"
+    "description": "AI action bar: open in Claude",
+    "message": "在 Claude 中打开本页"
   },
-  "af.aibar.chatgpt": {
-    "message": "在 ChatGPT 中打开本页",
-    "description": "AI action bar: open in ChatGPT"
-  },
-  "af.playground.editorLabel": {
-    "message": "管道配置编辑器"
-  },
-  "af.playground.load": {
-    "message": "加载 Playground"
-  },
-  "af.playground.running": {
-    "message": "运行中…"
-  },
-  "af.playground.run": {
-    "message": "运行"
-  },
-  "af.playground.reset": {
-    "message": "重置"
-  },
-  "af.playground.export": {
-    "message": "导出 YAML"
-  },
-  "af.playground.invalid": {
-    "message": "配置被引擎拒绝"
-  },
-  "af.playground.moreErrors": {
-    "message": "…另有 {count} 条"
-  },
-  "af.playground.engineFailed": {
-    "message": "浏览器引擎加载失败"
-  },
-  "af.playground.result": {
-    "message": "结果"
-  },
-  "af.playground.tabDag": {
-    "message": "DAG 拓扑"
-  },
-  "af.playground.tabOutput": {
-    "message": "输出"
-  },
-  "af.playground.tabDlq": {
-    "message": "DLQ"
-  },
-  "af.playground.degradeTitle": {
-    "message": "浏览器引擎不可用"
-  },
-  "af.playground.degradeBody": {
-    "message": "当前环境未能加载浏览器内 wasm 引擎，此处无法给出任何结果——Playground 绝不渲染伪造结果。请在本地运行同一份配置："
-  },
-  "af.playground.degradeQuickstart": {
-    "message": "快速上手指南 →"
-  },
-  "af.playground.degradeCli": {
-    "message": "CLI 参考 →"
-  },
-  "af.playground.dagBlocked": {
-    "message": "校验未通过——修正高亮错误行后重新运行，即可看到真实编译拓扑。"
-  },
-  "af.playground.dagRunning": {
-    "message": "正在用浏览器内引擎编译…"
-  },
-  "af.playground.dagIdle": {
-    "message": "尚未运行。点「运行」，由真实引擎（浏览器内）编译这份配置。"
-  },
-  "af.playground.l2OutputTitle": {
-    "message": "输出预览将在 L2 开放"
-  },
-  "af.playground.l2DlqTitle": {
-    "message": "DLQ 行将在 L2 开放"
-  },
-  "af.playground.l2Body": {
-    "message": "当前沙盒为 L1：在浏览器内提供真实配置校验与真实 DAG 拓扑编译。数据面执行（输出 / DLQ 行）规划于 L2——在此之前本站绝不伪造执行结果。可在本地原样运行下面的配置："
-  },
-  "af.playground.copied": {
+  "af.aibar.copied": {
+    "description": "AI action bar: markdown copied state",
     "message": "已复制 ✓"
   },
-  "af.playground.copyCommand": {
-    "message": "复制本地运行命令"
+  "af.aibar.copy": {
+    "description": "AI action bar: copy clean page markdown",
+    "message": "复制页面 Markdown"
   },
-  "af.playground.privacy": {
-    "message": "Runs in your browser via WebAssembly — nothing leaves this page."
+  "af.apiwb.all": {
+    "message": "全部"
   },
-  "af.playground.whitelist": {
-    "message": "沙盒白名单（{count} 个组件）"
+  "af.apiwb.jump": {
+    "message": "跳转到端点…"
   },
-  "af.playground.deprecated": {
-    "message": "已弃用"
+  "af.apiwb.pathParam": {
+    "message": "路由 {path} 的路径参数。"
   },
-  "af.playground.segEditor": {
-    "message": "编辑器"
+  "af.apiwb.required": {
+    "message": "必填"
   },
-  "af.playground.segResult": {
-    "message": "结果"
+  "af.apiwb.schemas": {
+    "message": "SCHEMAS"
   },
-  "af.playground.pageTitle": {
-    "message": "Playground"
+  "af.apiwb.staticNote": {
+    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
   },
-  "af.playground.pageDesc": {
-    "message": "在浏览器中校验 ArkFlow 配置并查看其编译后的 DAG 拓扑——真实引擎，数据不出页。"
+  "af.blog.back": {
+    "description": "Blog post back link",
+    "message": "返回博客"
   },
-  "af.playground.pageLead": {
-    "message": "真实引擎，浏览器内运行：校验配置并查看编译后的 DAG 拓扑。不伪造任何结果，数据不出本页。"
+  "af.blog.featured": {
+    "description": "Featured blog post label",
+    "message": "精选"
   },
-  "af.playground.pageNote": {
-    "message": "L1 沙盒：由真实校验器检查组件存在性与图编译；组件级语义与数据面执行随 L2 提供。"
+  "af.blog.kicker": {
+    "description": "Blog page kicker",
+    "message": "博客"
   },
-  "af.playground.preset.hello.label": {
-    "message": "Hello 管道"
+  "af.blog.minRead": {
+    "description": "Blog card reading time",
+    "message": "{count} 分钟阅读"
   },
-  "af.playground.preset.hello.desc": {
-    "message": "generate → stdout：每秒一条 JSON 读数"
+  "af.blog.read": {
+    "description": "Blog card read link",
+    "message": "阅读"
   },
-  "af.playground.preset.columnar.label": {
-    "message": "Arrow 列式"
+  "af.blog.sub": {
+    "description": "Blog hero description",
+    "message": "版本说明、Python 集成，以及 ArkFlow 流处理引擎背后的工程实践。"
   },
-  "af.playground.preset.columnar.desc": {
-    "message": "JSON 字节 → 类型化 Arrow 列 → JSON"
+  "af.blog.team": {
+    "description": "Fallback blog author name",
+    "message": "ArkFlow 团队"
   },
-  "af.playground.preset.window.label": {
-    "message": "滚动窗口"
+  "af.blog.title": {
+    "description": "Blog hero title; {accent} is the gradient word",
+    "message": "工程笔记与{accent}"
   },
-  "af.playground.preset.window.desc": {
-    "message": "10 s 窗口缓冲整批释放"
+  "af.blog.titleAccent": {
+    "description": "Blog hero gradient title word",
+    "message": "版本发布。"
   },
-  "af.playground.preset.error.label": {
-    "message": "错误输出"
+  "af.blog.topics": {
+    "description": "Blog topics card title",
+    "message": "主题"
   },
-  "af.playground.preset.error.desc": {
-    "message": "无法解析的行进入错误通道"
+  "af.blog.topicsTitle": {
+    "description": "Blog topics card heading",
+    "message": "主题"
+  },
+  "af.code.copied": {
+    "description": "Code block footer receipt after copying",
+    "message": "已复制：{title}"
+  },
+  "af.code.copyFailed": {
+    "description": "Code block footer receipt when copying fails",
+    "message": "复制失败——请手动选择代码复制。"
+  },
+  "af.code.line": {
+    "description": "Code block footer: one line",
+    "message": "1 行"
+  },
+  "af.code.lines": {
+    "description": "Code block footer: number of lines",
+    "message": "{count} 行"
+  },
+  "af.codegroup.copied": {
+    "description": "Label after a successful copy in a code group",
+    "message": "已复制 ✓"
+  },
+  "af.codegroup.copy": {
+    "description": "Copy button label in a code group",
+    "message": "复制"
+  },
+  "af.codegroup.copyFailed": {
+    "description": "Label after a failed copy in a code group",
+    "message": "复制失败"
   },
   "af.codegroup.try": {
     "message": "在 Playground 中打开 ↗"
@@ -1600,83 +111,303 @@
   "af.codegroup.tryTitle": {
     "message": "在浏览器 Playground 中打开这份配置"
   },
-  "af.scope.deterministic": {
-    "message": "确定性动画"
+  "af.docsHome.quickApi": {
+    "description": "Quick link to the HTTP API reference",
+    "message": "HTTP API 参考"
   },
-  "af.scope.play": {
-    "message": "播放"
+  "af.docsHome.quickCli": {
+    "description": "Quick link to the CLI cheat sheet",
+    "message": "CLI 速查"
   },
-  "af.scope.pause": {
-    "message": "暂停"
+  "af.docsHome.quickCompat": {
+    "description": "Quick link to the compatibility matrix",
+    "message": "兼容性矩阵"
   },
-  "af.scope.step": {
-    "message": "单步"
+  "af.docsHome.quickErrors": {
+    "description": "Quick link to the error code table",
+    "message": "错误码表"
   },
-  "af.scope.reset": {
-    "message": "重置"
+  "af.explorer.aliases": {
+    "message": "别名: {list}"
   },
-  "af.scope.gaugeLevel": {
-    "message": "缓冲填充 {level}%"
+  "af.explorer.allCaps": {
+    "message": "全部能力"
   },
-  "af.scope.watermark.inject": {
-    "message": "触发迟到事件"
+  "af.explorer.allKinds": {
+    "message": "全部类别"
   },
-  "af.scope.dlq.inject": {
-    "message": "注入脏数据"
+  "af.explorer.count": {
+    "message": "共 {total} 个组件,匹配 {count} 个"
   },
-  "af.scope.backpressure.inject": {
-    "message": "施加背压"
+  "af.explorer.empty": {
+    "message": "没有组件命中当前筛选——清除搜索词或筛选条件再试。"
   },
-  "af.scope.exactlyonce.inject": {
-    "message": "注入重复事件"
+  "af.explorer.openRef": {
+    "message": "打开参考页 →"
   },
-  "af.scope.label.poison": {
-    "message": "毒数据"
+  "af.explorer.propName": {
+    "message": "键"
   },
-  "af.scope.label.row": {
+  "af.explorer.propNote": {
+    "message": "说明"
+  },
+  "af.explorer.propType": {
+    "message": "类型"
+  },
+  "af.explorer.required": {
+    "message": "必填"
+  },
+  "af.explorer.searchLabel": {
+    "message": "搜索组件"
+  },
+  "af.explorer.searchPlaceholder": {
+    "message": "搜索组件——试试 卡夫卡、向量、window…"
+  },
+  "af.hovercard.viewReference": {
+    "description": "Deep-link label inside a hover card",
+    "message": "查看参考 →"
+  },
+  "af.palette.aliasPrefix": {
+    "description": "Alias pill prefix in palette results",
+    "message": "别名"
+  },
+  "af.palette.chip.all": {
+    "description": "Command palette chip: everything",
+    "message": "All"
+  },
+  "af.palette.chip.api": {
+    "description": "Command palette chip: API & CLI space",
+    "message": "API"
+  },
+  "af.palette.chip.cli": {
+    "description": "Command palette chip: CLI reference",
+    "message": "CLI"
+  },
+  "af.palette.chip.components": {
+    "description": "Command palette chip: Components space",
+    "message": "Components"
+  },
+  "af.palette.chip.errors": {
+    "description": "Command palette chip: error codes",
+    "message": "错误码"
+  },
+  "af.palette.chip.learn": {
+    "description": "Command palette chip: Learn space",
+    "message": "Learn"
+  },
+  "af.palette.chip.operate": {
+    "description": "Command palette chip: Operate space",
+    "message": "Operate"
+  },
+  "af.palette.chip.sql": {
+    "description": "Command palette chip: SQL space",
+    "message": "SQL"
+  },
+  "af.palette.hintClose": {
+    "description": "Palette hint: close",
+    "message": "关闭"
+  },
+  "af.palette.hintCopy": {
+    "description": "Palette hint: copy link",
+    "message": "复制链接"
+  },
+  "af.palette.hintMove": {
+    "description": "Palette hint: move",
+    "message": "选择"
+  },
+  "af.palette.hintOpen": {
+    "description": "Palette hint: open",
+    "message": "打开"
+  },
+  "af.palette.indexCount": {
+    "description": "Palette footer index size",
+    "message": "索引 {count} 篇"
+  },
+  "af.palette.linkCopied": {
+    "description": "Palette footer flash after ⌘C",
+    "message": "已复制链接"
+  },
+  "af.palette.noResults": {
+    "description": "Command palette empty state",
+    "message": "没有匹配——试试组件名、SQL 关键字或错误码。"
+  },
+  "af.palette.placeholder": {
+    "description": "Command palette input placeholder",
+    "message": "搜索文档、组件、SQL、错误码…"
+  },
+  "af.palette.recent": {
+    "description": "Command palette recent group",
+    "message": "最近访问"
+  },
+  "af.palette.spaces": {
+    "description": "Command palette space entries group",
+    "message": "空间"
+  },
+  "af.palette.title": {
+    "description": "Command palette dialog label",
+    "message": "搜索文档"
+  },
+  "af.playground.copied": {
+    "message": "已复制 ✓"
+  },
+  "af.playground.copyCommand": {
+    "message": "复制本地运行命令"
+  },
+  "af.playground.dagBlocked": {
+    "message": "校验未通过——修正高亮错误行后重新运行，即可看到真实编译拓扑。"
+  },
+  "af.playground.dagIdle": {
+    "message": "尚未运行。点「运行」，由真实引擎（浏览器内）编译这份配置。"
+  },
+  "af.playground.dagRunning": {
+    "message": "正在用浏览器内引擎编译…"
+  },
+  "af.playground.degradeBody": {
+    "message": "当前环境未能加载浏览器内 wasm 引擎，此处无法给出任何结果——Playground 绝不渲染伪造结果。请在本地运行同一份配置："
+  },
+  "af.playground.degradeCli": {
+    "message": "CLI 参考 →"
+  },
+  "af.playground.degradeQuickstart": {
+    "message": "快速上手指南 →"
+  },
+  "af.playground.degradeTitle": {
+    "message": "浏览器引擎不可用"
+  },
+  "af.playground.deprecated": {
+    "message": "已弃用"
+  },
+  "af.playground.dlqCode": {
+    "message": "错误码"
+  },
+  "af.playground.dlqEmpty": {
+    "message": "无死信——每一行都完整流过了管道。"
+  },
+  "af.playground.dlqMessage": {
+    "message": "错误信息"
+  },
+  "af.playground.dlqRow": {
+    "message": "行号"
+  },
+  "af.playground.dlqStage": {
+    "message": "阶段"
+  },
+  "af.playground.dlqTs": {
+    "message": "时间"
+  },
+  "af.playground.editorLabel": {
+    "message": "管道配置编辑器"
+  },
+  "af.playground.engineFailed": {
+    "message": "浏览器引擎加载失败"
+  },
+  "af.playground.engineL1": {
+    "message": "L1（仅校验与 DAG）"
+  },
+  "af.playground.engineL2": {
+    "message": "L2（浏览器真执行）"
+  },
+  "af.playground.export": {
+    "message": "导出 YAML"
+  },
+  "af.playground.invalid": {
+    "message": "配置被引擎拒绝"
+  },
+  "af.playground.l2Body": {
+    "message": "当前沙盒为 L1：在浏览器内提供真实配置校验与真实 DAG 拓扑编译。数据面执行（输出 / DLQ 行）规划于 L2——在此之前本站绝不伪造执行结果。可在本地原样运行下面的配置："
+  },
+  "af.playground.l2DlqTitle": {
+    "message": "DLQ 行将在 L2 开放"
+  },
+  "af.playground.l2OutputTitle": {
+    "message": "输出预览将在 L2 开放"
+  },
+  "af.playground.load": {
+    "message": "加载 Playground"
+  },
+  "af.playground.moreErrors": {
+    "message": "…另有 {count} 条"
+  },
+  "af.playground.outputCounted": {
+    "message": " · 仅计数（该 sink 会丢弃行）"
+  },
+  "af.playground.outputRows": {
     "message": "行"
   },
-  "af.scope.label.dup": {
-    "message": "order#7（重复）"
+  "af.playground.outputTruncated": {
+    "message": " · 已采集前 {captured} 行"
   },
-  "af.scope.watermark.cap1": {
-    "message": "正常事件流向窗口——event time 决定它们归入哪个窗口。"
+  "af.playground.pageChip": {
+    "message": "L2 · 校验 + DAG + 真执行"
   },
-  "af.scope.watermark.cap2": {
-    "message": "窗口聚合并下发；水位线在其后方推进。"
+  "af.playground.pageDesc": {
+    "message": "校验 ArkFlow 配置、查看编译后的 DAG 拓扑，并在浏览器里真实运行——真引擎，数据不离页面。"
   },
-  "af.scope.watermark.cap3": {
-    "message": "准点数据作为窗口输出到达下游。"
+  "af.playground.pageLead": {
+    "message": "真引擎，就在你的浏览器里：校验配置、查看编译后的 DAG，并在真实数据行上运行——脏行进死信，好行继续流动。一切真实，数据不离页面。"
   },
-  "af.scope.watermark.cap4": {
-    "message": "水位线已推进——窗口此后只接受 t ≥ 10:01。"
+  "af.playground.pageNote": {
+    "message": "L2 沙箱：白名单子集（generate/memory → json_to_arrow/arrow_to_json → stdout/drop，线性管道）真实执行；窗口缓冲、vrl 与网络类组件一期不参与，将以结构化原因拒绝。"
   },
-  "af.scope.watermark.cap5": {
-    "message": "迟到事件（t=10:00）在水位线之后到达：被丢弃。"
+  "af.playground.pageTitle": {
+    "message": "Playground"
   },
-  "af.scope.watermark.cap6": {
-    "message": "水位线已推进，迟到事件被丢弃：event time 决定了谁能被窗口接受。"
+  "af.playground.preset.columnar.desc": {
+    "message": "JSON 字节 → 类型化 Arrow 列 → JSON"
   },
-  "af.scope.watermark.capInject": {
-    "message": "注入的迟到事件在水位线之后到达——按机制定义被丢弃。"
+  "af.playground.preset.columnar.label": {
+    "message": "Arrow 列式"
   },
-  "af.scope.dlq.cap1": {
-    "message": "一条正常数据进入处理器。"
+  "af.playground.preset.error.desc": {
+    "message": "无法解析的行进入错误通道"
   },
-  "af.scope.dlq.cap2": {
-    "message": "主流程解析数据；一条毒载荷随后进入。"
+  "af.playground.preset.error.label": {
+    "message": "错误输出"
   },
-  "af.scope.dlq.cap3": {
-    "message": "正常数据继续流向下游。"
+  "af.playground.preset.hello.desc": {
+    "message": "generate → stdout：每秒一条 JSON 读数"
   },
-  "af.scope.dlq.cap4": {
-    "message": "毒载荷被分流到错误通道——主流程不停。"
+  "af.playground.preset.hello.label": {
+    "message": "Hello 管道"
   },
-  "af.scope.dlq.cap5": {
-    "message": "死信可查询、可重放。"
+  "af.playground.preset.window.desc": {
+    "message": "10 s 窗口缓冲整批释放"
   },
-  "af.scope.dlq.capInject": {
-    "message": "注入的毒载荷：分流进 DLQ，主流程不受影响。"
+  "af.playground.preset.window.label": {
+    "message": "滚动窗口"
+  },
+  "af.playground.privacy": {
+    "message": "Runs in your browser via WebAssembly — nothing leaves this page."
+  },
+  "af.playground.reset": {
+    "message": "重置"
+  },
+  "af.playground.result": {
+    "message": "结果"
+  },
+  "af.playground.run": {
+    "message": "运行"
+  },
+  "af.playground.running": {
+    "message": "运行中…"
+  },
+  "af.playground.segEditor": {
+    "message": "编辑器"
+  },
+  "af.playground.segResult": {
+    "message": "结果"
+  },
+  "af.playground.tabDag": {
+    "message": "DAG 拓扑"
+  },
+  "af.playground.tabDlq": {
+    "message": "DLQ"
+  },
+  "af.playground.tabOutput": {
+    "message": "输出"
+  },
+  "af.playground.whitelist": {
+    "message": "沙盒白名单（{count} 个组件）"
   },
   "af.scope.backpressure.cap1": {
     "message": "快速上游把事件推向有界缓冲。"
@@ -1699,6 +430,57 @@
   "af.scope.backpressure.capInject": {
     "message": "注入的减速：缓冲升高，上游被按住直到排空。"
   },
+  "af.scope.backpressure.inject": {
+    "message": "施加背压"
+  },
+  "af.scope.counter.accepted": {
+    "message": "已接受: {n}"
+  },
+  "af.scope.counter.deadLetters": {
+    "message": "死信: {n}"
+  },
+  "af.scope.counter.deduped": {
+    "message": "已吸收重复: {n}"
+  },
+  "af.scope.counter.drained": {
+    "message": "已排空"
+  },
+  "af.scope.counter.dropped": {
+    "message": "已丢弃: {n}"
+  },
+  "af.scope.counter.held": {
+    "message": "在途被持有"
+  },
+  "af.scope.counter.seen": {
+    "message": "seen-set: order#7"
+  },
+  "af.scope.counter.written": {
+    "message": "已写入: {n}"
+  },
+  "af.scope.deterministic": {
+    "message": "确定性动画"
+  },
+  "af.scope.dlq.cap1": {
+    "message": "一条正常数据进入处理器。"
+  },
+  "af.scope.dlq.cap2": {
+    "message": "主流程解析数据；一条毒载荷随后进入。"
+  },
+  "af.scope.dlq.cap3": {
+    "message": "正常数据继续流向下游。"
+  },
+  "af.scope.dlq.cap4": {
+    "message": "毒载荷被分流到错误通道——主流程不停。"
+  },
+  "af.scope.dlq.cap5": {
+    "message": "死信可查询、可重放。"
+  },
+  "af.scope.dlq.capInject": {
+    "message": "注入的毒载荷：分流进 DLQ，主流程不受影响。"
+  },
+  "af.scope.dlq.inject": {
+    "message": "注入脏数据"
+  },
   "af.scope.exactlyonce.cap1": {
     "message": "事件 order#7 进入 checkpoint 阶段。"
   },
@@ -1717,82 +499,1336 @@
   "af.scope.exactlyonce.capInject": {
     "message": "注入的重复事件：再次被吸收，sink 仍只计一次。"
   },
-  "af.scope.counter.accepted": {
-    "message": "已接受: {n}"
+  "af.scope.exactlyonce.inject": {
+    "message": "注入重复事件"
   },
-  "af.scope.counter.dropped": {
-    "message": "已丢弃: {n}"
+  "af.scope.gaugeLevel": {
+    "message": "缓冲填充 {level}%"
   },
-  "af.scope.counter.deadLetters": {
-    "message": "死信: {n}"
+  "af.scope.label.dup": {
+    "message": "order#7（重复）"
   },
-  "af.scope.counter.held": {
-    "message": "在途被持有"
+  "af.scope.label.poison": {
+    "message": "毒数据"
   },
-  "af.scope.counter.drained": {
-    "message": "已排空"
+  "af.scope.label.row": {
+    "message": "行"
   },
-  "af.scope.counter.written": {
-    "message": "已写入: {n}"
+  "af.scope.pause": {
+    "message": "暂停"
   },
-  "af.scope.counter.seen": {
-    "message": "seen-set: order#7"
+  "af.scope.play": {
+    "message": "播放"
   },
-  "af.scope.counter.deduped": {
-    "message": "已吸收重复: {n}"
+  "af.scope.reset": {
+    "message": "重置"
   },
-  "af.apiwb.all": {
+  "af.scope.step": {
+    "message": "单步"
+  },
+  "af.scope.watermark.cap1": {
+    "message": "正常事件流向窗口——event time 决定它们归入哪个窗口。"
+  },
+  "af.scope.watermark.cap2": {
+    "message": "窗口聚合并下发；水位线在其后方推进。"
+  },
+  "af.scope.watermark.cap3": {
+    "message": "准点数据作为窗口输出到达下游。"
+  },
+  "af.scope.watermark.cap4": {
+    "message": "水位线已推进——窗口此后只接受 t ≥ 10:01。"
+  },
+  "af.scope.watermark.cap5": {
+    "message": "迟到事件（t=10:00）在水位线之后到达：被丢弃。"
+  },
+  "af.scope.watermark.cap6": {
+    "message": "水位线已推进，迟到事件被丢弃：event time 决定了谁能被窗口接受。"
+  },
+  "af.scope.watermark.capInject": {
+    "message": "注入的迟到事件在水位线之后到达——按机制定义被丢弃。"
+  },
+  "af.scope.watermark.inject": {
+    "message": "触发迟到事件"
+  },
+  "af.tracks.completed": {
+    "description": "Track card CTA when every page is visited",
+    "message": "已完成 ✓"
+  },
+  "af.tracks.continue": {
+    "description": "Track card CTA when the track is partially read",
+    "message": "继续 ({done}/{total}) →"
+  },
+  "af.tracks.guide": {
+    "description": "Track meta label when a track has no runnable configs",
+    "message": "指南"
+  },
+  "af.tracks.start": {
+    "description": "Track card CTA when the track is not started",
+    "message": "开始 →"
+  },
+  "docs.space.components.description": {
+    "description": "L2 space bar description for the Components space",
+    "message": "Components — 输入、处理器、输出与编解码"
+  },
+  "docs.space.learn.description": {
+    "description": "L2 space bar description for the Learn space",
+    "message": "Learn — 教程、概念与任务实战"
+  },
+  "docs.space.operate.description": {
+    "description": "L2 space bar description for the Operate space",
+    "message": "Operate — 部署、控制面与运维"
+  },
+  "docs.space.reference.description": {
+    "description": "L2 space bar description for the API & CLI space",
+    "message": "API & CLI — 接口参考与扩展开发"
+  },
+  "docs.space.sql.description": {
+    "description": "L2 space bar description for the SQL space",
+    "message": "SQL — 流式 SQL 语言参考"
+  },
+  "home.badge.experimental": {
+    "description": "Python SDK status badge",
+    "message": "实验性（Alpha）· API 可能变更"
+  },
+  "home.badge.experimentalTitle": {
+    "description": "Tooltip of the Python SDK experimental badge",
+    "message": "实验性（Alpha）——API 可能在任意版本中变更。"
+  },
+  "home.badge.optIn": {
+    "description": "Badge: opt-in",
+    "message": "需显式开启"
+  },
+  "home.badge.schema": {
+    "description": "Badge: schema",
+    "message": "schema"
+  },
+  "home.capabilities.ecosystem.body": {
+    "description": "Ecosystem card body; counts are interpolated from the generated inventory data",
+    "message": "{inputs} 个输入、{outputs} 个输出、{processors} 个处理器、{buffers} 个缓冲、{codecs} 个编解码器，以及 {temporary} 个临时存储。AI/RAG 能力就在同一目录中。"
+  },
+  "home.capabilities.ecosystem.label": {
+    "description": "Ecosystem card label",
+    "message": "生态"
+  },
+  "home.capabilities.ecosystem.link": {
+    "description": "Ecosystem card link",
+    "message": "浏览组件目录"
+  },
+  "home.capabilities.ecosystem.statsLabel": {
+    "description": "Aria label of the component count grid",
+    "message": "组件数量"
+  },
+  "home.capabilities.ecosystem.title": {
+    "description": "Ecosystem card heading; count comes from the generated inventory data",
+    "message": "{count} 个组件，无需胶水代码"
+  },
+  "home.capabilities.hub.body": {
+    "description": "Hub card body",
+    "message": "可选的 Hub–Agent 控制平面：PostgreSQL 租约 HA、mTLS、每节点 {arkn} 凭据，以及可选开启的双人 Rollout 审批。11 视图控制台包含 xyflow Job DAG 编辑器与仅提案（Proposal-only）的 AI Copilot；只有 Hub 启用 {aiCopilot} 时才会显示。"
+  },
+  "home.capabilities.hub.gridLabel": {
+    "description": "Aria label of the hub mini grid",
+    "message": "Hub 能力"
+  },
+  "home.capabilities.hub.link": {
+    "description": "Hub card link",
+    "message": "了解控制平面"
+  },
+  "home.capabilities.hub.mini.change": {
+    "description": "Hub mini grid: change label",
+    "message": "变更"
+  },
+  "home.capabilities.hub.mini.changeValue": {
+    "description": "Hub mini grid: opt-in two-person approval",
+    "message": "双人审批（可选）"
+  },
+  "home.capabilities.hub.mini.console": {
+    "description": "Hub mini grid: console label",
+    "message": "控制台"
+  },
+  "home.capabilities.hub.mini.consoleValue": {
+    "description": "Hub mini grid: console views",
+    "message": "11 个视图 · xyflow DAG"
+  },
+  "home.capabilities.hub.mini.ha": {
+    "description": "Hub mini grid: HA label",
+    "message": "高可用"
+  },
+  "home.capabilities.hub.mini.security": {
+    "description": "Hub mini grid: security label",
+    "message": "安全"
+  },
+  "home.capabilities.hub.title": {
+    "description": "Hub card heading",
+    "message": "机群是可选的。"
+  },
+  "home.capabilities.kernel.body": {
+    "description": "Kernel card body",
+    "message": "Streams 与 Jobs 编译为同一个 {jobspec}，共享同一执行器。算子链融合；有界 {flume} 通道施加背压；每个批次都是 Arrow {recordbatch}。"
+  },
+  "home.capabilities.kernel.flowLabel": {
+    "description": "Aria label of the kernel compile-flow strip",
+    "message": "Streams 与 Jobs 编译为 JobSpec 并运行在 executor 上"
+  },
+  "home.capabilities.kernel.title": {
+    "description": "Kernel card heading",
+    "message": "统一列式内核"
+  },
+  "home.capabilities.kicker": {
+    "description": "Capabilities section kicker",
+    "message": "一个引擎"
+  },
+  "home.capabilities.python.body": {
+    "description": "Python card body",
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
+  },
+  "home.capabilities.python.codeLabel": {
+    "description": "Aria label of the PyCapsule mini code block",
+    "message": "与 Polars、DuckDB 的零拷贝批次交换"
+  },
+  "home.capabilities.python.link": {
+    "description": "Python card link",
+    "message": "阅读 SDK 文档"
+  },
+  "home.capabilities.python.title": {
+    "description": "Python card heading",
+    "message": "Python，内嵌运行。"
+  },
+  "home.capabilities.reliability.dlq": {
+    "description": "DLQ item title",
+    "message": "结构化 DLQ"
+  },
+  "home.capabilities.reliability.dlqBody": {
+    "description": "DLQ item body",
+    "message": "{onError} · 7 个 {dlqCols} 列 · 64 KiB 载荷截断 · {breaker} 熔断。"
+  },
+  "home.capabilities.reliability.dlqMicro": {
+    "description": "DLQ fatal-errors note",
+    "message": "连接、鉴权与超时错误保持 fatal（直接失败）。"
+  },
+  "home.capabilities.reliability.eos": {
+    "description": "Exactly-once item title",
+    "message": "端到端 exactly-once"
+  },
+  "home.capabilities.reliability.eosBody": {
+    "description": "Exactly-once item body",
+    "message": "Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。Iceberg 只写已有表，不自动建表。"
+  },
+  "home.capabilities.reliability.label": {
+    "description": "Reliability card label",
+    "message": "可靠性"
+  },
+  "home.capabilities.reliability.title": {
+    "description": "Reliability card heading",
+    "message": "可靠性，逐条写清"
+  },
+  "home.capabilities.reliability.wal": {
+    "description": "WAL item title",
+    "message": "可选 WAL"
+  },
+  "home.capabilities.reliability.walBody": {
+    "description": "WAL item body",
+    "message": "本地磁盘或 S3，Zstd 压缩。刷盘策略 {perEntry}、{groupCommit} 或 {periodic}。"
+  },
+  "home.capabilities.reliability.walMicro": {
+    "description": "WAL default delivery note",
+    "message": "默认投递语义：at-least-once。"
+  },
+  "home.capabilities.sub": {
+    "description": "Capabilities section lead",
+    "message": "Streams 与 Jobs 编译为同一个 JobSpec，运行在同一列式引擎上。可靠性、组件目录、Python SDK——一切都建立在这样的内核之上。"
+  },
+  "home.capabilities.title": {
+    "description": "Capabilities section heading",
+    "message": "从内核开始构建。"
+  },
+  "home.capability.jobOk": {
+    "description": "Capability badge: usable in Job DAG configs",
+    "message": "Job DAG ✓"
+  },
+  "home.capability.streamOk": {
+    "description": "Capability badge: usable in Stream configs",
+    "message": "Stream ✓"
+  },
+  "home.code.copy.cli": {
+    "description": "Aria label: copy CLI commands",
+    "message": "复制 CLI 命令"
+  },
+  "home.code.copy.python": {
+    "description": "Aria label: copy Python example",
+    "message": "复制 Python 示例"
+  },
+  "home.code.copy.yaml": {
+    "description": "Aria label: copy YAML example",
+    "message": "复制 YAML 示例"
+  },
+  "home.code.kicker": {
+    "description": "Code section kicker",
+    "message": "读懂配置"
+  },
+  "home.code.meta.commands": {
+    "description": "Code tab footer: command count",
+    "message": "{count} 条命令 · Shell"
+  },
+  "home.code.meta.lines": {
+    "description": "Code tab footer: line count and language",
+    "message": "{count} 行 · {language}"
+  },
+  "home.code.notes.1Body": {
+    "description": "Note 1 body",
+    "message": "流编译器拒绝在 Stream 配置中使用 {sliding} 与 {join} 缓冲——请改用带事件时间和键控状态的 Job DAG 建模拓扑。"
+  },
+  "home.code.notes.1Title": {
+    "description": "Note 1 title",
+    "message": "Streams 拒绝滑动窗口与 join。"
+  },
+  "home.code.notes.2Body": {
+    "description": "Note 2 body",
+    "message": "WAL 需要 {enabled}；否则默认 at-least-once。Exactly-once 同样需要显式开启：Kafka L3 事务化位点，或在满足{requirements}的前提下使用带水位去重的 Iceberg 原子追加。其他 sink 仍为 at-least-once，可用幂等 sink（如 UPSERT）吸收重复。"
+  },
+  "home.code.notes.2Title": {
+    "description": "Note 2 title",
+    "message": "持久化需要显式开启。"
+  },
+  "home.code.notes.3Body": {
+    "description": "Note 3 body",
+    "message": "AI 处理器调用 OpenAI 兼容的 HTTP API，不内嵌模型权重。Iceberg 只写已有表。Python SDK 处于实验性（Alpha）阶段，API 可能在任意版本中变更。"
+  },
+  "home.code.notes.3Title": {
+    "description": "Note 3 title",
+    "message": "AI 与 Python 有边界。"
+  },
+  "home.code.notes.foot": {
+    "description": "Notes footer: CI validation",
+    "message": "仓库中登记的每个示例配置都会在 CI 中深度校验。"
+  },
+  "home.code.notes.title": {
+    "description": "Notes panel heading",
+    "message": "客观边界"
+  },
+  "home.code.scenarios.components": {
+    "description": "Label above the scenario component deep links",
+    "message": "本例用到的组件"
+  },
+  "home.code.scenarios.label": {
+    "description": "Aria label of the scenario chip row",
+    "message": "示例场景"
+  },
+  "home.code.sub": {
+    "description": "Code section lead",
+    "message": "以下每个场景都是仓库中的真实示例文件。选一个场景，切换 YAML/Python/CLI，复制即可运行。"
+  },
+  "home.code.tabs.label": {
+    "description": "Aria label of the code tabs row",
+    "message": "代码示例"
+  },
+  "home.code.title": {
+    "description": "Code section heading",
+    "message": "所有说法都在配置里。"
+  },
+  "home.components.boundaries": {
+    "description": "Boundary note under the component catalog",
+    "message": "AI/RAG 处理器调用 OpenAI 兼容的 HTTP API——引擎不内嵌模型权重。Iceberg 输出只写已有表。Python SDK 状态：{experimental}。"
+  },
+  "home.components.bufferNote": {
+    "description": "Note under the buffers group about the stream compiler rejecting sliding windows",
+    "message": "{sliding} 在 Stream 配置中会被拒绝——请改用 Job DAG。"
+  },
+  "home.components.depLink": {
+    "description": "Aria label of the deprecated chip direct migration link",
+    "message": "sliding_window 迁移说明"
+  },
+  "home.components.depLinkTitle": {
+    "description": "Tooltip of the deprecated chip migration link",
+    "message": "迁移说明"
+  },
+  "home.components.filter.clear": {
+    "description": "Aria label of the filter clear button",
+    "message": "清除过滤"
+  },
+  "home.components.filter.groups": {
+    "description": "Aria label of the kind/scenario filter chip rows",
+    "message": "按类型与场景筛选"
+  },
+  "home.components.filter.label": {
+    "description": "Label of the component filter input",
+    "message": "过滤组件"
+  },
+  "home.components.filter.placeholder": {
+    "description": "Placeholder of the component filter input (mentions alias search)",
+    "message": "筛选组件或搜索 卡夫卡、向量…"
+  },
+  "home.components.kicker": {
+    "description": "Components section kicker",
+    "message": "生态"
+  },
+  "home.components.sub": {
+    "description": "Components section lead",
+    "message": "下面的每个 ID 都已在引擎中注册并有文档。先过滤目录，再打开任意组件的参考页。"
+  },
+  "home.components.temporaryNote": {
+    "description": "Note under the temporary group",
+    "message": "外部查找状态，通过 codec 读取。"
+  },
+  "home.components.title": {
+    "description": "Components section heading; count comes from the generated inventory data",
+    "message": "{count} 个组件，六类，一份配置。"
+  },
+  "home.copy.failed": {
+    "description": "Receipt shown when copying to the clipboard fails",
+    "message": "复制失败——请手动选择文本并复制。"
+  },
+  "home.cta.kicker": {
+    "description": "CTA kicker",
+    "message": "开始"
+  },
+  "home.cta.noAccount": {
+    "description": "CTA note: no account required",
+    "message": "无需账号"
+  },
+  "home.cta.sub": {
+    "description": "CTA lead",
+    "message": "本地运行一条流水线，校验配置；等机群真的出现时，再加 Hub。"
+  },
+  "home.cta.title": {
+    "description": "CTA heading",
+    "message": "从一个二进制开始。"
+  },
+  "home.eos.icebergRequirements": {
+    "description": "Link text: the Iceberg output's documented exactly-once requirements",
+    "message": "文档所述条件"
+  },
+  "home.footer.backToTop": {
+    "description": "Footer: back to top link",
+    "message": "返回顶部 ↑"
+  },
+  "home.footer.benchCopy": {
+    "description": "Aria label of the benchmark copy button",
+    "message": "复制 benchmark 命令"
+  },
+  "home.footer.benchNote": {
+    "description": "Honest benchmark note: run it yourself, no QPS claims",
+    "message": "自己运行。仓库不发布任何 QPS 宣称。"
+  },
+  "home.footer.brandLine": {
+    "description": "Footer brand one-liner",
+    "message": "用 Rust 构建的列式流处理引擎，基于 Apache Arrow 与 DataFusion。"
+  },
+  "home.footer.buildStreams": {
+    "description": "Footer docs column",
+    "message": "构建 Streams"
+  },
+  "home.footer.cliReference": {
+    "description": "Footer docs column",
+    "message": "CLI 参考"
+  },
+  "home.footer.cncf": {
+    "description": "Footer project column",
+    "message": "CNCF Landscape"
+  },
+  "home.footer.col.benchmark": {
+    "description": "Footer column title: benchmark",
+    "message": "Benchmark"
+  },
+  "home.footer.col.components": {
+    "description": "Footer column title: components",
+    "message": "组件"
+  },
+  "home.footer.col.docs": {
+    "description": "Footer column title: docs",
+    "message": "文档"
+  },
+  "home.footer.col.project": {
+    "description": "Footer column title: project",
+    "message": "项目"
+  },
+  "home.footer.comp.catalog": {
+    "description": "Footer components column",
+    "message": "目录"
+  },
+  "home.footer.comp.codecs": {
+    "description": "Footer components column",
+    "message": "Codecs"
+  },
+  "home.footer.comp.inputs": {
+    "description": "Footer components column",
+    "message": "输入"
+  },
+  "home.footer.comp.outputs": {
+    "description": "Footer components column",
+    "message": "输出"
+  },
+  "home.footer.comp.processors": {
+    "description": "Footer components column",
+    "message": "处理器"
+  },
+  "home.footer.discord": {
+    "description": "Footer project column",
+    "message": "Discord"
+  },
+  "home.footer.exactlyOnce": {
+    "description": "Footer docs column",
+    "message": "Exactly-once"
+  },
+  "home.footer.github": {
+    "description": "Footer project column",
+    "message": "GitHub"
+  },
+  "home.footer.jobDags": {
+    "description": "Footer docs column",
+    "message": "Job DAG"
+  },
+  "home.footer.pluginExamples": {
+    "description": "Footer project column",
+    "message": "插件示例"
+  },
+  "home.footer.productHunt": {
+    "description": "Footer project column",
+    "message": "Product Hunt"
+  },
+  "home.footer.quickstart": {
+    "description": "Footer docs column",
+    "message": "快速开始"
+  },
+  "home.hero.cta.getStarted": {
+    "description": "Hero primary call to action",
+    "message": "快速开始"
+  },
+  "home.hero.cta.github": {
+    "description": "Hero secondary call to action",
+    "message": "在 GitHub 上查看"
+  },
+  "home.hero.dockerGuide": {
+    "description": "Link text to the Docker operations guide",
+    "message": "Docker 指南"
+  },
+  "home.hero.fact.components": {
+    "description": "Hero fact: component count",
+    "message": "组件"
+  },
+  "home.hero.fact.controlPlane": {
+    "description": "Hero fact: control plane",
+    "message": "控制平面"
+  },
+  "home.hero.fact.exactlyOnce": {
+    "description": "Hero fact: exactly-once",
+    "message": "Exactly-once"
+  },
+  "home.hero.fact.optIn": {
+    "description": "Hero fact qualifier: opt-in",
+    "message": "需显式开启"
+  },
+  "home.hero.factsLabel": {
+    "description": "Aria label of the hero facts list",
+    "message": "ArkFlow 一览"
+  },
+  "home.hero.sub": {
+    "description": "Hero subtitle",
+    "message": "用 YAML 或 Python 定义流水线。同一个 Rust 引擎在 Apache Arrow 与 DataFusion 内核上运行——起步无需集群，扩展时即可成机群。"
+  },
+  "home.hero.title.1": {
+    "description": "Hero title line 1",
+    "message": "流处理，"
+  },
+  "home.hero.title.2": {
+    "description": "Hero title line 2 (gradient)",
+    "message": "构建于 Arrow。"
+  },
+  "home.hub.approvalGate": {
+    "description": "Link text to the configuration approval-gate docs",
+    "message": "审批门禁"
+  },
+  "home.hub.kicker": {
+    "description": "Hub section kicker",
+    "message": "控制平面"
+  },
+  "home.hub.link": {
+    "description": "Hub section link",
+    "message": "阅读控制平面文档"
+  },
+  "home.hub.spec.approvals": {
+    "description": "Hub spec: opt-in two-person approval",
+    "message": "双人审批（可选）"
+  },
+  "home.hub.spec.approvalsBody": {
+    "description": "Hub spec body: approvals",
+    "message": "双人审批为可选开启（{flag}）。启用后，配置变更与 Rollout 需通过{gate}，背后是 OIDC、RBAC 与审计追踪。"
+  },
+  "home.hub.spec.ha": {
+    "description": "Hub spec: lease HA",
+    "message": "PostgreSQL 租约 HA"
+  },
+  "home.hub.spec.haBody": {
+    "description": "Hub spec body: lease HA",
+    "message": "基于租约的选主，配合 epoch 写栅栏——备节点接管时不会重复写入。"
+  },
+  "home.hub.spec.mtls": {
+    "description": "Hub spec: mTLS",
+    "message": "mTLS 与受限凭据"
+  },
+  "home.hub.spec.mtlsBody": {
+    "description": "Hub spec body: mTLS",
+    "message": "Hub、Agent 与数据面流量可走 mTLS（{matrix}；Helm 默认启用）。每个节点获得一个 {arkn} 凭据，并按凭据限流。"
+  },
+  "home.hub.spec.observability": {
+    "description": "Hub spec: observability",
+    "message": "Prometheus 与可选 OTel"
+  },
+  "home.hub.spec.observabilityBody": {
+    "description": "Hub spec body: observability",
+    "message": "文本指标，外加 {ready} 与 {live} 探针。OpenTelemetry 链路追踪为可选开启。"
+  },
+  "home.hub.sub": {
+    "description": "Hub section lead",
+    "message": "Hub–Agent 控制平面是可选的。当你需要时：HA、mTLS、审批、审计，以及面向整个机群的一个控制台。"
+  },
+  "home.hub.title": {
+    "description": "Hub section heading",
+    "message": "从一个二进制，到受管机群。"
+  },
+  "home.hub.tlsMatrix": {
+    "description": "Link text to the TLS matrix doc",
+    "message": "TLS 矩阵"
+  },
+  "home.install.binaryHint": {
+    "description": "Install tab hint: binary one-liner (what the example does)",
+    "message": "generate_example.yaml 会打印 10 行示例数据后退出——无需任何服务，无需配置文件。"
+  },
+  "home.install.binaryLabel": {
+    "description": "Install tab label: prebuilt binary",
+    "message": "二进制"
+  },
+  "home.install.cargoHint": {
+    "description": "Install tab hint: cargo install (toolchain requirement)",
+    "message": "从已发布的 crate 构建——需要 Rust 1.97+ 工具链。"
+  },
+  "home.install.copyLabel": {
+    "description": "Aria label of the install-tab copy button",
+    "message": "复制 {method} 安装命令"
+  },
+  "home.install.dockerHint": {
+    "description": "Install tab hint: Docker (the image expects a mounted config)",
+    "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。"
+  },
+  "home.install.pythonHint": {
+    "description": "Install tab hint: Python SDK (experimental status)",
+    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。{sdk}。"
+  },
+  "home.install.sdkLink": {
+    "description": "Link text to the Python SDK docs",
+    "message": "SDK 文档"
+  },
+  "home.install.tabsLabel": {
+    "description": "Aria label of the install method tabs",
+    "message": "安装方式"
+  },
+  "home.kind.all": {
+    "description": "Kind filter: all",
     "message": "全部"
   },
-  "af.apiwb.schemas": {
-    "message": "SCHEMAS"
+  "home.kind.buffer": {
+    "description": "Component kind label: buffers",
+    "message": "缓冲"
   },
-  "af.apiwb.jump": {
-    "message": "跳转到端点…"
+  "home.kind.codec": {
+    "description": "Component kind label: codecs",
+    "message": "编解码器"
   },
-  "af.apiwb.required": {
-    "message": "必填"
+  "home.kind.input": {
+    "description": "Component kind label: inputs",
+    "message": "输入"
   },
-  "af.apiwb.pathParam": {
-    "message": "路由 {path} 的路径参数。"
+  "home.kind.output": {
+    "description": "Component kind label: outputs",
+    "message": "输出"
   },
-  "af.apiwb.staticNote": {
-    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
+  "home.kind.processor": {
+    "description": "Component kind label: processors",
+    "message": "处理器"
   },
-  "af.explorer.searchPlaceholder": {
-    "message": "搜索组件——试试 卡夫卡、向量、window…"
+  "home.kind.temporary": {
+    "description": "Component kind label: temporary stores",
+    "message": "临时存储"
   },
-  "af.explorer.searchLabel": {
-    "message": "搜索组件"
+  "home.meta.description": {
+    "description": "Homepage meta description",
+    "message": "ArkFlow 是基于 Apache Arrow 与 DataFusion 的 Rust 流处理引擎：53 个组件、可选开启的 exactly-once、可选的 Hub 控制平面，以及内嵌 Python SDK。"
   },
-  "af.explorer.allKinds": {
-    "message": "全部类别"
+  "home.meta.title": {
+    "description": "Homepage browser tab title",
+    "message": "流处理，构建于 Arrow。"
   },
-  "af.explorer.allCaps": {
-    "message": "全部能力"
+  "home.nav.benchmarks": {
+    "description": "Homepage nav link: benchmarks",
+    "message": "基准测试"
   },
-  "af.explorer.count": {
-    "message": "共 {total} 个组件,匹配 {count} 个"
+  "home.nav.blog": {
+    "description": "Homepage nav link: blog",
+    "message": "博客"
   },
-  "af.explorer.empty": {
-    "message": "没有组件命中当前筛选——清除搜索词或筛选条件再试。"
+  "home.nav.closeMenu": {
+    "description": "Aria label of the open mobile menu button",
+    "message": "关闭导航菜单"
   },
-  "af.explorer.aliases": {
-    "message": "别名: {list}"
+  "home.nav.components": {
+    "description": "Homepage nav link: components (in-page anchor)",
+    "message": "组件"
   },
-  "af.explorer.propName": {
-    "message": "键"
+  "home.nav.docs": {
+    "description": "Homepage nav link: docs",
+    "message": "文档"
   },
-  "af.explorer.propType": {
-    "message": "类型"
+  "home.nav.github": {
+    "description": "Homepage nav link: GitHub",
+    "message": "GitHub"
   },
-  "af.explorer.propNote": {
-    "message": "说明"
+  "home.nav.githubAria": {
+    "description": "Aria label of the homepage GitHub icon link",
+    "message": "GitHub 仓库"
   },
-  "af.explorer.required": {
-    "message": "必填"
+  "home.nav.openMenu": {
+    "description": "Aria label of the closed mobile menu button",
+    "message": "打开导航菜单"
   },
-  "af.explorer.openRef": {
-    "message": "打开参考页 →"
+  "home.nav.primary": {
+    "description": "Aria label of the homepage nav",
+    "message": "主导航"
+  },
+  "home.nav.search": {
+    "description": "Homepage nav search trigger text",
+    "message": "搜索…"
+  },
+  "home.nav.searchLabel": {
+    "description": "Aria label of the ⌘K search trigger",
+    "message": "搜索文档（Command K）"
+  },
+  "home.preview.close": {
+    "description": "Aria label of the preview close button",
+    "message": "关闭预览"
+  },
+  "home.preview.codeLabel": {
+    "description": "Label above the minimal YAML fragment",
+    "message": "最小 YAML · stream 条目"
+  },
+  "home.preview.copyLabel": {
+    "description": "Aria label of the preview copy button",
+    "message": "复制 {name} 的最小 YAML"
+  },
+  "home.preview.deprecated": {
+    "description": "Badge for components rejected in Stream configs",
+    "message": "仅 Job DAG（旧版）"
+  },
+  "home.preview.hint": {
+    "description": "Hint that the fragment is a read-only slice",
+    "message": "只读片段——粘贴到配置里的 stream 条目下即可。"
+  },
+  "home.preview.migration": {
+    "description": "Deprecation notice body for sliding_window",
+    "message": "流编译器拒绝在 Stream 配置中使用该 buffer。滑动窗口可通过 {jobs} 使用；详见 {streams}。"
+  },
+  "home.preview.migrationJobs": {
+    "description": "Link text: Job DAG window operator docs",
+    "message": "Job DAG window 算子"
+  },
+  "home.preview.migrationStreams": {
+    "description": "Link text: the streams page carrying the migration note",
+    "message": "迁移说明"
+  },
+  "home.preview.reference": {
+    "description": "Link to the component's full reference page",
+    "message": "查看完整参考"
+  },
+  "home.receipt.benchmark": {
+    "description": "Receipt after copying the benchmark command",
+    "message": "已复制：cargo run -p arkflow --release --example benchmark"
+  },
+  "home.receipt.prefix": {
+    "description": "Receipt prefix before the copied payload",
+    "message": "已复制："
+  },
+  "home.scenario.ai": {
+    "description": "Scenario tag: AI",
+    "message": "AI"
+  },
+  "home.scenario.any": {
+    "description": "Scenario filter: any scenario",
+    "message": "全部场景"
+  },
+  "home.scenario.batch": {
+    "description": "Scenario tag: batch",
+    "message": "批处理"
+  },
+  "home.scenario.cdc": {
+    "description": "Scenario tag: change data capture",
+    "message": "CDC"
+  },
+  "home.scenario.stream": {
+    "description": "Scenario tag: streaming",
+    "message": "流处理"
+  },
+  "home.scenario.timeseries": {
+    "description": "Scenario tag: time series",
+    "message": "时序"
+  },
+  "home.scenarioTab.cdc.blurb": {
+    "description": "Code scenario blurb: Debezium CDC into PostgreSQL",
+    "message": "CDC 入仓：Debezium 变更 upsert 进带主键的 PostgreSQL 表。"
+  },
+  "home.scenarioTab.cdc.label": {
+    "description": "Code scenario label: Debezium CDC into PostgreSQL",
+    "message": "CDC 入仓"
+  },
+  "home.scenarioTab.dlq.blurb": {
+    "description": "Code scenario blurb: dead-letter-queue essentials",
+    "message": "结构化死信队列：codec 与 processor 把坏消息路由到固定 schema 的错误流。"
+  },
+  "home.scenarioTab.dlq.label": {
+    "description": "Code scenario label: dead-letter-queue essentials",
+    "message": "基础"
+  },
+  "home.scenarioTab.fleet.blurb": {
+    "description": "Code scenario blurb: Hub-managed node config",
+    "message": "Hub 托管边缘集群灰度发布的节点配置。"
+  },
+  "home.scenarioTab.fleet.label": {
+    "description": "Code scenario label: Hub-managed node config",
+    "message": "集群发布"
+  },
+  "home.scenarioTab.orders.blurb": {
+    "description": "Code scenario blurb: order stream into MySQL",
+    "message": "订单流：Kafka 订单经 SQL 聚合后 upsert 进 MySQL。"
+  },
+  "home.scenarioTab.orders.label": {
+    "description": "Code scenario label: order stream into MySQL",
+    "message": "订单入 MySQL"
+  },
+  "home.scenarioTab.telemetry.blurb": {
+    "description": "Code scenario blurb: tumbling-window telemetry",
+    "message": "IoT 遥测：对模拟传感器读数按 10 秒滚动窗口做 SQL 聚合。"
+  },
+  "home.scenarioTab.telemetry.label": {
+    "description": "Code scenario label: tumbling-window telemetry",
+    "message": "遥测窗口"
+  },
+  "home.scenarioTab.webhook.blurb": {
+    "description": "Code scenario blurb: durable webhook ingestion",
+    "message": "Webhook 接入：WAL 持久化后转发到 Kafka。"
+  },
+  "home.scenarioTab.webhook.label": {
+    "description": "Code scenario label: durable webhook ingestion",
+    "message": "Webhook 持久化"
+  },
+  "home.status.paused": {
+    "description": "Status: paused",
+    "message": "已暂停"
+  },
+  "home.status.running": {
+    "description": "Status: running",
+    "message": "运行中"
+  },
+  "home.trust.arrow": {
+    "description": "Trust strip: Arrow role",
+    "message": "列式格式"
+  },
+  "home.trust.cncf": {
+    "description": "Trust strip: CNCF Landscape listing",
+    "message": "已收录"
+  },
+  "home.trust.datafusion": {
+    "description": "Trust strip: DataFusion role",
+    "message": "SQL 引擎"
+  },
+  "home.trust.label": {
+    "description": "Aria label of the trust strip",
+    "message": "信任与兼容性"
+  },
+  "home.trust.license": {
+    "description": "Trust strip: license",
+    "message": "许可证"
+  },
+  "home.trust.msrv": {
+    "description": "Trust strip: minimum supported Rust version",
+    "message": "最低 Rust 版本"
+  },
+  "home.trust.productHunt": {
+    "description": "Trust strip: Product Hunt feature",
+    "message": "Featured"
+  },
+  "home.window.hero.back": {
+    "description": "Back link of the stream detail view",
+    "message": "Streams"
+  },
+  "home.window.hero.caption": {
+    "description": "Caption of the hero console window (sample views)",
+    "message": "示意界面——静态示例视图。可自由点击；此处没有实时数据。"
+  },
+  "home.window.hero.copyStream": {
+    "description": "Aria label of the stream-detail copy button",
+    "message": "复制流 {name} 的配置"
+  },
+  "home.window.hero.jobsBody": {
+    "description": "Jobs view body (sample job summary)",
+    "message": "一个示例 Job DAG：kafka 源 → 滚动窗口 → iceberg 汇，每 30s 做一次 checkpoint。"
+  },
+  "home.window.hero.sampleNote": {
+    "description": "Streams view note: rows open the real example configs",
+    "message": "示例流——点击行可查看其真实配置。"
+  },
+  "home.window.hero.sideLabel": {
+    "description": "Aria label of the console sidebar mock",
+    "message": "控制台导航示意图"
+  },
+  "home.window.hero.stat.components": {
+    "description": "Overview stat: components",
+    "message": "组件"
+  },
+  "home.window.hero.stat.fleet": {
+    "description": "Overview stat: fleet nodes (sample)",
+    "message": "集群节点（示例）"
+  },
+  "home.window.hero.stat.streams": {
+    "description": "Overview stat: sample streams",
+    "message": "示例流"
+  },
+  "home.window.hero.stat.version": {
+    "description": "Overview stat: engine version",
+    "message": "引擎版本"
+  },
+  "home.window.hero.streamAria": {
+    "description": "Aria label of a stream row in the console mock",
+    "message": "查看流 {name} 的配置"
+  },
+  "home.window.hero.tag": {
+    "description": "Streams heading in the console mock",
+    "message": "Streams"
+  },
+  "home.window.hero.title": {
+    "description": "Title of the illustrative console window on the hero",
+    "message": "ArkFlow Console"
+  },
+  "home.window.hub.ai": {
+    "description": "DAG bar pill: AI copilot status",
+    "message": "AI Copilot · 仅提案"
+  },
+  "home.window.hub.aiTitle": {
+    "description": "Tooltip of the AI Copilot pill",
+    "message": "仅提案（Proposal-only）。仅在 Hub 启用 ai_copilot 时可见。"
+  },
+  "home.window.hub.caption": {
+    "description": "Caption of the hub window (Job DAG and fleet view)",
+    "message": "示意界面——Job DAG 与集群视图。Fleet 状态条为演示轮换，非实时数据。"
+  },
+  "home.window.hub.dagLabel": {
+    "description": "Aria label of the Job DAG illustration",
+    "message": "示意图 Job DAG：kafka 源进入 tumbling window，再写入 iceberg sink。"
+  },
+  "home.window.hub.demo": {
+    "description": "Fleet strip demo marker",
+    "message": "演示"
+  },
+  "home.window.hub.fleet": {
+    "description": "Fleet strip label",
+    "message": "机群"
+  },
+  "home.window.hub.node.sink": {
+    "description": "DAG node kind: sink",
+    "message": "sink"
+  },
+  "home.window.hub.node.sinkSub": {
+    "description": "DAG sink node sub-label: writes existing tables only",
+    "message": "已有表"
+  },
+  "home.window.hub.node.source": {
+    "description": "DAG node kind: source",
+    "message": "source"
+  },
+  "home.window.hub.node.window": {
+    "description": "DAG node kind: window",
+    "message": "window"
+  },
+  "home.window.hub.parallelism": {
+    "description": "DAG bar pill: job parallelism",
+    "message": "并行度 {value}"
+  },
+  "home.window.hub.tag": {
+    "description": "Tag of the hub window: xyflow Job DAG view",
+    "message": "Hub Console · xyflow Job DAG"
+  },
+  "theme.AnnouncementBar.closeButtonAriaLabel": {
+    "description": "The ARIA label for close button of announcement bar",
+    "message": "关闭"
+  },
+  "theme.BackToTopButton.buttonAriaLabel": {
+    "description": "The ARIA label for the back to top button",
+    "message": "回到顶部"
+  },
+  "theme.CodeBlock.copied": {
+    "description": "The copied button label on code blocks",
+    "message": "复制成功"
+  },
+  "theme.CodeBlock.copy": {
+    "description": "The copy button label on code blocks",
+    "message": "复制"
+  },
+  "theme.CodeBlock.copyButtonAriaLabel": {
+    "description": "The ARIA label for copy code blocks button",
+    "message": "复制代码到剪贴板"
+  },
+  "theme.CodeBlock.wordWrapToggle": {
+    "description": "The title attribute for toggle word wrapping button of code block lines",
+    "message": "切换自动换行"
+  },
+  "theme.DocSidebarItem.collapseCategoryAriaLabel": {
+    "description": "The ARIA label to collapse the sidebar category",
+    "message": "折叠侧边栏分类 '{label}'"
+  },
+  "theme.DocSidebarItem.expandCategoryAriaLabel": {
+    "description": "The ARIA label to expand the sidebar category",
+    "message": "展开侧边栏分类 '{label}'"
+  },
+  "theme.ErrorPageContent.title": {
+    "description": "The title of the fallback page when the page crashed",
+    "message": "页面已崩溃。"
+  },
+  "theme.ErrorPageContent.tryAgain": {
+    "description": "The label of the button to try again rendering when the React error boundary captures an error",
+    "message": "重试"
+  },
+  "theme.IconExternalLink.ariaLabel": {
+    "description": "The ARIA label for the external link icon",
+    "message": "(opens in new tab)"
+  },
+  "theme.NavBar.navAriaLabel": {
+    "description": "The ARIA label for the main navigation",
+    "message": "主导航"
+  },
+  "theme.NotFound.api": {
+    "message": "HTTP API"
+  },
+  "theme.NotFound.docsHome": {
+    "message": "Docs home"
+  },
+  "theme.NotFound.issue": {
+    "message": "Report an issue"
+  },
+  "theme.NotFound.lead": {
+    "message": "The page you are looking for may have been renamed or removed. Try the search box in the navbar, or start from one of these:"
+  },
+  "theme.NotFound.p1": {
+    "description": "The first paragraph of the 404 page",
+    "message": "我们找不到您要找的页面。"
+  },
+  "theme.NotFound.p2": {
+    "description": "The 2nd paragraph of the 404 page",
+    "message": "请联系原始链接来源网站的所有者，并告知他们链接已损坏。"
+  },
+  "theme.NotFound.quickstart": {
+    "message": "Quickstart"
+  },
+  "theme.NotFound.title": {
+    "description": "The title of the 404 page",
+    "message": "找不到页面"
+  },
+  "theme.SearchBar.label": {
+    "description": "The ARIA label and placeholder for search button",
+    "message": "搜索"
+  },
+  "theme.SearchBar.noResultsText": {
+    "message": "没有找到任何文档"
+  },
+  "theme.SearchBar.searchInContext": {
+    "message": "查看“{context}”以内的全部结果"
+  },
+  "theme.SearchBar.seeAll": {
+    "message": "查看全部结果"
+  },
+  "theme.SearchBar.seeAllOutsideContext": {
+    "message": "查看“{context}”以外的全部结果"
+  },
+  "theme.SearchPage.documentsFound.plurals": {
+    "description": "Pluralized label for \"{count} documents found\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)",
+    "message": "共找到 {count} 篇文档"
+  },
+  "theme.SearchPage.emptyResultsTitle": {
+    "description": "The search page title for empty query",
+    "message": "搜索文档"
+  },
+  "theme.SearchPage.existingResultsTitle": {
+    "description": "The search page title for non-empty query",
+    "message": "“{query}”的搜索结果"
+  },
+  "theme.SearchPage.noResultsText": {
+    "description": "The paragraph for empty search result",
+    "message": "没有找到任何文档"
+  },
+  "theme.SearchPage.searchContext.everywhere": {
+    "message": "所有"
+  },
+  "theme.TOCCollapsible.toggleButtonLabel": {
+    "description": "The label used by the button on the collapsible TOC component",
+    "message": "本页总览"
+  },
+  "theme.admonition.caution": {
+    "description": "The default label used for the Caution admonition (:::caution)",
+    "message": "警告"
+  },
+  "theme.admonition.danger": {
+    "description": "The default label used for the Danger admonition (:::danger)",
+    "message": "危险"
+  },
+  "theme.admonition.info": {
+    "description": "The default label used for the Info admonition (:::info)",
+    "message": "信息"
+  },
+  "theme.admonition.note": {
+    "description": "The default label used for the Note admonition (:::note)",
+    "message": "备注"
+  },
+  "theme.admonition.tip": {
+    "description": "The default label used for the Tip admonition (:::tip)",
+    "message": "提示"
+  },
+  "theme.admonition.warning": {
+    "description": "The default label used for the Warning admonition (:::warning)",
+    "message": "注意"
+  },
+  "theme.blog.archive.description": {
+    "description": "The page & hero description of the blog archive page",
+    "message": "历史博文"
+  },
+  "theme.blog.archive.title": {
+    "description": "The page & hero title of the blog archive page",
+    "message": "历史博文"
+  },
+  "theme.blog.author.noPosts": {
+    "description": "The text for authors with 0 blog post",
+    "message": "该作者尚未撰写任何文章。"
+  },
+  "theme.blog.author.pageTitle": {
+    "description": "The title of the page for a blog author",
+    "message": "{authorName} - {nPosts}"
+  },
+  "theme.blog.authorsList.pageTitle": {
+    "description": "The title of the authors page",
+    "message": "作者"
+  },
+  "theme.blog.authorsList.viewAll": {
+    "description": "The label of the link targeting the blog authors page",
+    "message": "查看所有作者"
+  },
+  "theme.blog.paginator.navAriaLabel": {
+    "description": "The ARIA label for the blog pagination",
+    "message": "博文列表分页导航"
+  },
+  "theme.blog.paginator.newerEntries": {
+    "description": "The label used to navigate to the newer blog posts page (previous page)",
+    "message": "较新的博文"
+  },
+  "theme.blog.paginator.olderEntries": {
+    "description": "The label used to navigate to the older blog posts page (next page)",
+    "message": "较旧的博文"
+  },
+  "theme.blog.post.paginator.navAriaLabel": {
+    "description": "The ARIA label for the blog posts pagination",
+    "message": "博文分页导航"
+  },
+  "theme.blog.post.paginator.newerPost": {
+    "description": "The blog post button label to navigate to the newer/previous post",
+    "message": "较新一篇"
+  },
+  "theme.blog.post.paginator.olderPost": {
+    "description": "The blog post button label to navigate to the older/next post",
+    "message": "较旧一篇"
+  },
+  "theme.blog.post.plurals": {
+    "description": "Pluralized label for \"{count} posts\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)",
+    "message": "{count} 篇博文"
+  },
+  "theme.blog.post.readMore": {
+    "description": "The label used in blog post item excerpts to link to full blog posts",
+    "message": "阅读更多"
+  },
+  "theme.blog.post.readMoreLabel": {
+    "description": "The ARIA label for the link to full blog posts from excerpts",
+    "message": "阅读 {title} 的全文"
+  },
+  "theme.blog.post.readingTime.plurals": {
+    "description": "Pluralized label for \"{readingTime} min read\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)",
+    "message": "阅读需 {readingTime} 分钟"
+  },
+  "theme.blog.sidebar.navAriaLabel": {
+    "description": "The ARIA label for recent posts in the blog sidebar",
+    "message": "最近博文导航"
+  },
+  "theme.blog.tagTitle": {
+    "description": "The title of the page for a blog tag",
+    "message": "{nPosts} 含有标签「{tagName}」"
+  },
+  "theme.colorToggle.ariaLabel": {
+    "description": "The ARIA label for the color mode toggle",
+    "message": "切换浅色/暗黑模式（当前为{mode}）"
+  },
+  "theme.colorToggle.ariaLabel.mode.dark": {
+    "description": "The name for the dark color mode",
+    "message": "暗黑模式"
+  },
+  "theme.colorToggle.ariaLabel.mode.light": {
+    "description": "The name for the light color mode",
+    "message": "浅色模式"
+  },
+  "theme.colorToggle.ariaLabel.mode.system": {
+    "description": "The name for the system color mode",
+    "message": "system mode"
+  },
+  "theme.common.editThisPage": {
+    "description": "The link label to edit the current page",
+    "message": "编辑此页"
+  },
+  "theme.common.headingLinkTitle": {
+    "description": "Title for link to heading",
+    "message": "{heading}的直接链接"
+  },
+  "theme.common.skipToMainContent": {
+    "description": "The skip to content label used for accessibility, allowing to rapidly navigate to main content with keyboard tab/enter navigation",
+    "message": "跳到主要内容"
+  },
+  "theme.contentVisibility.draftBanner.message": {
+    "description": "The draft content banner message",
+    "message": "此页面是草稿，仅在开发环境中可见，不会包含在正式版本中。"
+  },
+  "theme.contentVisibility.draftBanner.title": {
+    "description": "The draft content banner title",
+    "message": "草稿页"
+  },
+  "theme.contentVisibility.unlistedBanner.message": {
+    "description": "The unlisted content banner message",
+    "message": "此页面未列出。搜索引擎不会对其索引，只有拥有直接链接的用户才能访问。"
+  },
+  "theme.contentVisibility.unlistedBanner.title": {
+    "description": "The unlisted content banner title",
+    "message": "未列出页"
+  },
+  "theme.docs.DocCard.categoryDescription.plurals": {
+    "description": "The default description for a category card in the generated index about how many items this category includes",
+    "message": "{count} 个项目"
+  },
+  "theme.docs.breadcrumbs.home": {
+    "description": "The ARIA label for the home page in the breadcrumbs",
+    "message": "主页面"
+  },
+  "theme.docs.breadcrumbs.navAriaLabel": {
+    "description": "The ARIA label for the breadcrumbs",
+    "message": "页面路径"
+  },
+  "theme.docs.paginator.navAriaLabel": {
+    "description": "The ARIA label for the docs pagination",
+    "message": "文件选项卡"
+  },
+  "theme.docs.paginator.next": {
+    "description": "The label used to navigate to the next doc",
+    "message": "下一页"
+  },
+  "theme.docs.paginator.previous": {
+    "description": "The label used to navigate to the previous doc",
+    "message": "上一页"
+  },
+  "theme.docs.sidebar.closeSidebarButtonAriaLabel": {
+    "description": "The ARIA label for close button of mobile sidebar",
+    "message": "关闭导航栏"
+  },
+  "theme.docs.sidebar.collapseButtonAriaLabel": {
+    "description": "The title attribute for collapse button of doc sidebar",
+    "message": "收起侧边栏"
+  },
+  "theme.docs.sidebar.collapseButtonTitle": {
+    "description": "The title attribute for collapse button of doc sidebar",
+    "message": "收起侧边栏"
+  },
+  "theme.docs.sidebar.expandButtonAriaLabel": {
+    "description": "The ARIA label and title attribute for expand button of doc sidebar",
+    "message": "展开侧边栏"
+  },
+  "theme.docs.sidebar.expandButtonTitle": {
+    "description": "The ARIA label and title attribute for expand button of doc sidebar",
+    "message": "展开侧边栏"
+  },
+  "theme.docs.sidebar.navAriaLabel": {
+    "description": "The ARIA label for the sidebar navigation",
+    "message": "文档侧边栏"
+  },
+  "theme.docs.sidebar.toggleSidebarButtonAriaLabel": {
+    "description": "The ARIA label for hamburger menu button of mobile navigation",
+    "message": "切换导航栏"
+  },
+  "theme.docs.tagDocListPageTitle": {
+    "description": "The title of the page for a docs tag",
+    "message": "{nDocsTagged}「{tagName}」"
+  },
+  "theme.docs.tagDocListPageTitle.nDocsTagged": {
+    "description": "Pluralized label for \"{count} docs tagged\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)",
+    "message": "{count} 篇文档带有标签"
+  },
+  "theme.docs.versionBadge.label": {
+    "message": "版本：{versionLabel}"
+  },
+  "theme.docs.versions.latestVersionLinkLabel": {
+    "description": "The label used for the latest version suggestion link label",
+    "message": "最新版本"
+  },
+  "theme.docs.versions.latestVersionSuggestionLabel": {
+    "description": "The label used to tell the user to check the latest version",
+    "message": "最新的文档请参阅 {latestVersionLink} ({versionLabel})。"
+  },
+  "theme.docs.versions.unmaintainedVersionLabel": {
+    "description": "The label used to tell the user that he's browsing an unmaintained doc version",
+    "message": "此为 {siteTitle} {versionLabel} 版的文档，现已不再积极维护。"
+  },
+  "theme.docs.versions.unreleasedVersionLabel": {
+    "description": "The label used to tell the user that he's browsing an unreleased doc version",
+    "message": "此为 {siteTitle} {versionLabel} 版尚未发行的文档。"
+  },
+  "theme.lastUpdated.atDate": {
+    "description": "The words used to describe on which date a page has been last updated",
+    "message": "于 {date} "
+  },
+  "theme.lastUpdated.byUser": {
+    "description": "The words used to describe by who the page has been last updated",
+    "message": "由 {user} "
+  },
+  "theme.lastUpdated.lastUpdatedAtBy": {
+    "description": "The sentence used to display when a page has been last updated, and by who",
+    "message": "最后{byUser}{atDate}更新"
+  },
+  "theme.navbar.mobileDropdown.collapseButton.collapseAriaLabel": {
+    "description": "The ARIA label of the button to collapse the mobile dropdown navbar item",
+    "message": "Collapse the dropdown"
+  },
+  "theme.navbar.mobileDropdown.collapseButton.expandAriaLabel": {
+    "description": "The ARIA label of the button to expand the mobile dropdown navbar item",
+    "message": "Expand the dropdown"
+  },
+  "theme.navbar.mobileLanguageDropdown.label": {
+    "description": "The label for the mobile language switcher dropdown",
+    "message": "选择语言"
+  },
+  "theme.navbar.mobileSidebarSecondaryMenu.backButtonLabel": {
+    "description": "The label of the back button to return to main menu, inside the mobile navbar sidebar secondary menu (notably used to display the docs sidebar)",
+    "message": "← 回到主菜单"
+  },
+  "theme.navbar.mobileVersionsDropdown.label": {
+    "description": "The label for the navbar versions dropdown on mobile view",
+    "message": "选择版本"
+  },
+  "theme.tags.tagsListLabel": {
+    "description": "The label alongside a tag list",
+    "message": "标签："
+  },
+  "theme.tags.tagsPageLink": {
+    "description": "The label of the link targeting the tag list page",
+    "message": "查看所有标签"
+  },
+  "theme.tags.tagsPageTitle": {
+    "description": "The title of the tag list page",
+    "message": "标签"
   }
 }
