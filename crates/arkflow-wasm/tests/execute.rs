@@ -235,7 +235,7 @@ fn yaml_and_config_errors_keep_the_l1_location_shape() {
     assert_eq!(response["status"], "error", "{response}");
     assert_eq!(response["error"]["code"], "PARSE_ERROR");
     assert_eq!(response["error"]["line"], 2);
-    assert_eq!(response["error"]["column"], 1);
+    assert_eq!(response["error"]["col"], 1);
 
     // Semantic error: message surfaces, no invented position.
     let response = run("streams:\n  - id: s\n    input:\n      type: kafka_missing\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n", "");

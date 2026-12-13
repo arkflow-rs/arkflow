@@ -99,7 +99,7 @@ pub struct RunError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<u64>,
+    pub col: Option<u64>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -161,7 +161,7 @@ impl RunResponse {
                 code,
                 message,
                 line: None,
-                column: None,
+                col: None,
             }),
         }
     }
@@ -185,7 +185,7 @@ impl RunResponse {
                 code,
                 message,
                 line: None,
-                column: None,
+                col: None,
             }),
         }
     }
@@ -305,7 +305,7 @@ fn located_error(code: &'static str, error: &Error) -> RunResponse {
             code,
             message,
             line,
-            column,
+            col: column,
         }),
     }
 }
@@ -782,7 +782,7 @@ fn run_pipeline_impl(content: &str, input_jsonl: &str) -> RunResponse {
                 code: "CONFIG_ERROR",
                 message,
                 line,
-                column,
+                col: column,
             }),
         };
     }
