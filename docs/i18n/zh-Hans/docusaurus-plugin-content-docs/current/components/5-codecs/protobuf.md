@@ -42,16 +42,6 @@ input:
 codec:
   type: protobuf
   message_type: message.Message
-  proto_inputs:
-    - ./examples/message.proto
-```
-
-内联 schema(无本地文件):
-
-```yaml validate=fragment wrap=codec
-codec:
-  type: protobuf
-  message_type: message.Message
   schema_text: 'syntax = "proto3"; package message; message Message { int64 id = 1; string name = 2; }'
 ```
 

@@ -44,6 +44,14 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
   value_field: "data"
 ```
 
+内联 schema(无本地文件):
+
+```yaml validate=fragment wrap=processors
+- type: "arrow_to_protobuf"
+  schema_text: 'syntax = "proto3"; package message; message Message { int64 id = 1; string name = 2; }'
+  message_type: "message.Message"
+```
+
 ## 说明
 
 ### 数据类型映射
