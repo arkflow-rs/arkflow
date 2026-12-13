@@ -20,7 +20,7 @@ description: 安装、版本、性能与控制面的常见问题。
 
 不需要。引擎是 Rust 二进制,可单机运行。Python 可选:`python` processor 需要
 带 `connectors-python` 的构建,嵌入式 Python SDK 是独立 wheel
-(`pip install arkflow`)。集群可选,只在控制面场景需要。
+（[源码构建与 wheel 安装](/zh-Hans/docs/sdk/python/install-and-wheels)）。集群可选,只在控制面场景需要。
 
 ### 为什么文档里的配置报「requires the … feature」?
 

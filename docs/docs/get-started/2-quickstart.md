@@ -1,4 +1,5 @@
 ---
+title: Quickstart
 sidebar_position: 2
 ---
 
@@ -44,9 +45,11 @@ streams:
       processors:
         - type: "json_to_arrow"
         - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value FROM flow WHERE value >= 10"
     output:
       type: "stdout"
+      codec:
+        type: json
     error_output:
       type: "stdout"
 ```
@@ -113,7 +116,7 @@ curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 9.8}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
@@ -126,10 +129,10 @@ The four stages, with the data at each:
 | --- | --- | --- |
 | 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
 | 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
-| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 9.8 reading; output order is not guaranteed without `ORDER BY` |
 | 4. Deliver | `stdout` | One JSON line per surviving row |
 
-Stage 4 prints exactly this (captured from a real run):
+Stage 4 prints these rows as JSON lines (order may vary):
 
 ```text
 {"sensor":"temp_1","value":21.5}
@@ -138,7 +141,9 @@ Stage 4 prints exactly this (captured from a real run):
 ```
 
 Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
-run the four POSTs again — you have a streaming aggregation. Every component
+run the four POSTs again to compute per-sensor averages within each input batch.
+The SQL processor does not accumulate results across requests; use a stateful
+window for cross-batch aggregation. Every component
 page under [Components](/docs/components) shows the same four-stage walkthrough
 with its own data.
 

@@ -11,14 +11,17 @@ Pin your version and read the changelog before upgrading.
 
 :::
 
-## From PyPI
+## Install a wheel
+
+The SDK is not published on PyPI yet. Install a wheel from a trusted ArkFlow
+CI artifact, or build one from source below. Activate a virtual environment
+with the Python version used to build the wheel, then run:
 
 ```bash
-pip install arkflow==<version>
+python -m pip install ./path/to/arkflow-wheel.whl
 ```
 
-The package ships a native wheel: no JVM, no cluster, no separate engine
-process. `pyarrow` is **not** a dependency — batches implement the Arrow
+The native wheel needs no JVM, cluster, or separate engine process. `pyarrow` is **not** a dependency — batches implement the Arrow
 PyCapsule interface directly.
 
 ## Supported platforms and Python
@@ -53,6 +56,9 @@ YAML without an injected callable does.
 ## Build from source
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install maturin
 cd crates/arkflow-py
 maturin develop          # build + install into the active venv
 pytest tests/            # run the SDK test suite
@@ -66,7 +72,7 @@ wheel.
 
 Because the SDK is experimental, always pin:
 
-- `requirements.txt`: `arkflow==0.6.0` (exact pin, no `~=` or `>=`).
+- Record the source tag or commit and pin the resulting wheel artifact.
 - Read the changelog entry for every upgrade before re-pinning.
 
 ## Verification

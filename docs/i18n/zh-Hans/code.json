@@ -680,7 +680,7 @@
   },
   "home.capabilities.python.body": {
     "description": "Python card body",
-    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
   },
   "home.capabilities.python.codeLabel": {
     "description": "Aria label of the PyCapsule mini code block",
@@ -1090,33 +1090,29 @@
     "description": "Link text to the TLS matrix doc",
     "message": "TLS 矩阵"
   },
-  "home.install.binaryHint": {
-    "description": "Install tab hint: binary one-liner (what the example does)",
-    "message": "generate_example.yaml 会打印 10 行示例数据后退出——无需任何服务，无需配置文件。"
-  },
-  "home.install.binaryLabel": {
-    "description": "Install tab label: prebuilt binary",
-    "message": "二进制"
-  },
-  "home.install.cargoHint": {
-    "description": "Install tab hint: cargo install (toolchain requirement)",
-    "message": "从已发布的 crate 构建——需要 Rust 1.97+ 工具链。"
-  },
   "home.install.copyLabel": {
     "description": "Aria label of the install-tab copy button",
     "message": "复制 {method} 安装命令"
   },
   "home.install.dockerHint": {
     "description": "Install tab hint: Docker (the image expects a mounted config)",
-    "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。"
+    "message": "用 Linux amd64 发行镜像运行示例（ARM64 需启用 Docker 模拟）。参见{guide}。"
   },
   "home.install.pythonHint": {
     "description": "Install tab hint: Python SDK (experimental status)",
-    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。{sdk}。"
+    "message": "从源码构建实验性 SDK，目前尚未发布到 PyPI。参见{sdk}。"
   },
   "home.install.sdkLink": {
     "description": "Link text to the Python SDK docs",
     "message": "SDK 文档"
+  },
+  "home.install.sourceHint": {
+    "description": "Install tab hint: source build",
+    "message": "从匹配的发行标签构建引擎。构建环境要求见安装指南。"
+  },
+  "home.install.sourceLabel": {
+    "description": "Install tab label: build from source",
+    "message": "源码构建"
   },
   "home.install.tabsLabel": {
     "description": "Aria label of the install method tabs",

@@ -11865,24 +11865,24 @@ URL: https://arkflow-rs.com/docs/get-started/install
 
 # Install
 
-ArkFlow ships as a single static binary. Install it by building from source
-(Cargo, any platform) or by pulling a published container image (amd64 and
-arm64). This page gets you a working binary, verifies it against a real
+ArkFlow runs as a standalone executable. Install it by building from source
+(Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
 pipeline, and covers the deployment shapes production uses.
 
 ## When to use which path
 
 **Build from source** when you want the smallest possible image, a custom
 feature set (see [build profiles](#build-profiles-feature-gating) below), or
-you are developing on the engine. Rust ≥ 1.97 is the only toolchain
-requirement — no protobuf compiler is needed, because Protobuf codec `.proto`
-files compile at runtime through the bundled pure-Rust `protox` compiler (the
-build has no `build.rs` and never shells out to `protoc`).
+you are developing on the engine. Use Rust ≥ 1.97 and the native build
+dependencies for your enabled features. The full Linux build uses a C/C++
+toolchain (including Clang and CMake), `pkg-config`, and development packages
+for OpenSSL, SQLite, Python, and libcurl. See the [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)
+for the exact Debian package list used by the container build.
 
-**Use the container image** when you deploy on Docker or Kubernetes. Release
-tags are published by CI as `ghcr.io/arkflow-rs/arkflow:<version>` for both
-amd64 and arm64 — the arm64 image is a native build, not an emulation layer,
-so Apple Silicon and ARM servers run at full speed.
+**Use the container image** for Docker or Kubernetes. A released image uses
+the Git tag including its `v`, for example `ghcr.io/arkflow-rs/arkflow:v0.6.0`.
+That image is Linux amd64 only; on ARM64 use Docker emulation or build the
+native image from source.
 
 Don't overthink a first install: a plain `cargo build --release` gives you the
 full-featured binary. The one habit to avoid is floating `:latest` in
@@ -11897,7 +11897,7 @@ cd arkflow
 cargo build --release          # the binary lands at ./target/release/arkflow
 ```
 
-Point it at any config — even a one-line file — and validate:
+After creating `config.yaml` from the next section, validate it before running:
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -11938,7 +11938,10 @@ streams:
           query: "SELECT * FROM flow WHERE value >= 10"
     output:
       type: stdout
+      codec:
+        type: json
 EOF
+./target/release/arkflow --config config.yaml --validate
 ./target/release/arkflow --config config.yaml
 ```
 
@@ -11996,7 +11999,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 ### Container images
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 and arm64 manifests
+docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
@@ -12072,10 +12075,7 @@ other services required.
 
 ## 1. Install the SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install arkflow
-```
+Follow [Install and wheels](/docs/sdk/python/install-and-wheels) to build the SDK from source or install a CI wheel. Run the examples below in the same Python virtual environment.
 
 First import emits an experimental warning — expected.
 
@@ -12236,9 +12236,11 @@ streams:
       processors:
         - type: "json_to_arrow"
         - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value FROM flow WHERE value >= 10"
     output:
       type: "stdout"
+      codec:
+        type: json
     error_output:
       type: "stdout"
 ```
@@ -12305,7 +12307,7 @@ curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 9.8}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
@@ -12318,10 +12320,10 @@ The four stages, with the data at each:
 | --- | --- | --- |
 | 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
 | 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
-| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 9.8 reading; output order is not guaranteed without `ORDER BY` |
 | 4. Deliver | `stdout` | One JSON line per surviving row |
 
-Stage 4 prints exactly this (captured from a real run):
+Stage 4 prints these rows as JSON lines (order may vary):
 
 ```text
 {"sensor":"temp_1","value":21.5}
@@ -12330,7 +12332,9 @@ Stage 4 prints exactly this (captured from a real run):
 ```
 
 Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
-run the four POSTs again — you have a streaming aggregation. Every component
+run the four POSTs again to compute per-sensor averages within each input batch.
+The SQL processor does not accumulate results across requests; use a stateful
+window for cross-batch aggregation. Every component
 page under [Components](/docs/components) shows the same four-stage walkthrough
 with its own data.
 
@@ -15347,24 +15351,22 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a **released tag** (`0.6.0` in the examples) or a digest. `:latest`
-moves under your feet: a redeploy can silently pick up a different engine,
-and a rollback becomes guesswork. The published images are multi-arch
-(amd64 + arm64) — the arm64 variant is a native build, not emulation.
-Build-your-own is for custom feature sets; the release images carry the
-full-featured binary.
+Pin a published image tag (for example `v0.6.0`, including the `v`) or a
+digest. Avoid floating `:latest` in production. The `v0.6.0` image is Linux
+amd64 only. On ARM64, run the commands below with Docker emulation enabled
+or [build a native image from source](#build-your-own-image).
 
 ## Run the engine
 
-The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
+The default image command is `/app/arkflow --config /app/etc/config.yaml`, so mounting
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-p 8080:8080`** exposes the HTTP health server (`/health`, `/readiness`,
@@ -15391,9 +15393,9 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+docker run --rm --platform linux/amd64 \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -15425,12 +15427,12 @@ recreated container loses all of it. Mount one volume and point the
 durable paths inside it:
 
 ```diff
- docker run -d --name arkflow \
+ docker run --platform linux/amd64 -d --name arkflow \
    -p 8080:8080 \
-   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
--  ghcr.io/arkflow-rs/arkflow:0.6.0
+   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
+-  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**
@@ -15477,7 +15479,7 @@ compute node configured in Agent mode (`health_check.hub_urls`). See
 
 No. The engine is a Rust binary and runs standalone. Python is optional: the
 `python` processor requires a build with `connectors-python`, and the embedded
-Python SDK is a separate wheel (`pip install arkflow`). A cluster is optional
+Python SDK is a [separately built wheel](/docs/sdk/python/install-and-wheels). A cluster is optional
 and only needed for the control plane.
 
 ### Why does a config that works in the docs fail with "requires the … feature"?
@@ -17494,7 +17496,7 @@ mismatch, or an import error naming a missing shared library.
 1. Confirm the interpreter and platform match the wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` and
    `pip debug --verbose`.
-2. Install with `pip install arkflow==<version>` and pin the version; the SDK is
+2. [Build or install a matching wheel](/docs/sdk/python/install-and-wheels) and pin the artifact; the SDK is
    experimental and may break between releases.
 3. In a venv, confirm `pip` and `python` refer to the same environment.
 
@@ -19692,8 +19694,8 @@ is the complete record; these pages are the task-oriented summary.
 
 | Version | What's new | Documentation snapshot |
 | --- | --- | --- |
-| [0.7.0](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
-| 0.6.x | Current released line before 0.7 | [0.6.x](/docs/0.6.x/) |
+| [0.7.0 preview](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
+| 0.6.x | Current stable release line | [0.6.x](/docs/0.6.x/) |
 | 0.5.x | Historical | 0.5.x |
 | 0.3.x | Historical | 0.3.x |
 | 0.2.x | Historical | 0.2.x |
@@ -19955,14 +19957,17 @@ Pin your version and read the changelog before upgrading.
 
 :::
 
-## From PyPI
+## Install a wheel
+
+The SDK is not published on PyPI yet. Install a wheel from a trusted ArkFlow
+CI artifact, or build one from source below. Activate a virtual environment
+with the Python version used to build the wheel, then run:
 
 ```bash
-pip install arkflow==<version>
+python -m pip install ./path/to/arkflow-wheel.whl
 ```
 
-The package ships a native wheel: no JVM, no cluster, no separate engine
-process. `pyarrow` is **not** a dependency — batches implement the Arrow
+The native wheel needs no JVM, cluster, or separate engine process. `pyarrow` is **not** a dependency — batches implement the Arrow
 PyCapsule interface directly.
 
 ## Supported platforms and Python
@@ -19997,6 +20002,9 @@ YAML without an injected callable does.
 ## Build from source
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install maturin
 cd crates/arkflow-py
 maturin develop          # build + install into the active venv
 pytest tests/            # run the SDK test suite
@@ -20010,7 +20018,7 @@ wheel.
 
 Because the SDK is experimental, always pin:
 
-- `requirements.txt`: `arkflow==0.6.0` (exact pin, no `~=` or `>=`).
+- Record the source tag or commit and pin the resulting wheel artifact.
 - Read the changelog entry for every upgrade before re-pinning.
 
 ## Verification
@@ -20096,7 +20104,7 @@ changelog before upgrading.
 
 :::
 
-`pip install arkflow` embeds the ArkFlow engine in your Python process: stream
+The [embedded SDK](/docs/sdk/python/install-and-wheels) runs the ArkFlow engine in your Python process: stream
 execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule interchange
 with Polars/DuckDB/PyArrow, optional durable state, and a graduation path to
 `arkflow-server` via YAML export.
