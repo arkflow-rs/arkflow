@@ -128,8 +128,8 @@ stream 的窗口 buffer 编译为 JobSpec Window 算子后，沙箱经内核公�
 
 ### 6.5 实测体积（wasm-opt -Oz 后 gzip -9）
 
-- base chunk：**1,683,833 bytes（1.61 MB）**——预算 ≤ 2.0MB 维持（一期 1,662,375；增幅来自白名单/注册面与 DLQ 信封的二期条目）。
-- heavy chunk：**6,961,547 bytes（6.64 MB）**——按需懒加载，不进首包。
+- base chunk：**1,684,051 bytes（1.61 MB）**——预算 ≤ 2.0MB 维持（一期 1,662,375；增幅来自白名单/注册面、DAG 源节点 codec meta 与 DLQ 信封的二期条目）。
+- heavy chunk：**6,961,697 bytes（6.64 MB）**——按需懒加载，不进首包。
 
 ### 6.6 验收锚点（已验证）
 

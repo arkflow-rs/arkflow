@@ -23,16 +23,16 @@
 ## Phase 3: 真构建与冒烟
 
 - [x] 3.1 wasm32 真构建（base + phase2 双 artifact）
-- [ ] 3.2 `ci/smoke.mjs` 扩展：`--heavy` 模式（quickstart SQL、窗口、扇入、protobuf 往返、debezium、batch），base 保持 11 态
-- [ ] 3.3 build-wasm.sh 双产物 + gzip 体积记录（base ≤2.0MB 守门不变）
-- [ ] 3.4 docs 站 chunk 管线（build-wasm-chunk.mjs 双产物 + manifest）
-- [ ] 3.5 Playground wasmClient/PlaygroundInner 重型 chunk 按需加载 + 预设更新
+- [x] 3.2 `ci/smoke.mjs` 扩展：`--heavy` 模式（quickstart SQL、窗口、扇入、protobuf 往返、debezium、batch），base 保持 11 态
+- [x] 3.3 build-wasm.sh 双产物 + gzip 体积记录（base ≤2.0MB 守门不变）
+- [x] 3.4 docs 站 chunk 管线（build-wasm-chunk.mjs 双产物 + manifest）
+- [x] 3.5 Playground wasmClient/PlaygroundInner 重型 chunk 按需加载 + 预设更新
 
 ## Phase 4: 文档与治理
 
-- [ ] 4.1 `docs/l2-execute-contract.md` §6 二期（组件清单、窗口语义、双 chunk、实测体积）
-- [ ] 4.2 docs/docs + zh-Hans：protobuf 组件页内联 schema 字段；Playground 能力说明
-- [ ] 4.3 `metadata_conformance.rs` CONFIG_TYPES 行更新（protobuf codec/两 processor）
-- [ ] 4.4 openspec validate --all --strict
+- [x] 4.1 `docs/l2-execute-contract.md` §6 二期（组件清单、窗口语义、双 chunk、实测体积）
+- [x] 4.2 docs/docs + zh-Hans：protobuf 组件页内联 schema 字段；Playground 能力说明
+- [x] 4.3 `metadata_conformance.rs` CONFIG_TYPES 行更新（protobuf codec/两 processor）
+- [x] 4.4 openspec validate --all --strict
 - [ ] 4.5 Playground 无头浏览器实测新组件真数据面 + 截图留证
 - [ ] 4.6 PR + CI 全绿盯守
