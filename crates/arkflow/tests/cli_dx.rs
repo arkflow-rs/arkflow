@@ -209,7 +209,7 @@ fn test_dead_letters_bad_rows_through_the_real_envelope() {
 #[test]
 fn test_honestly_skips_the_kafka_source_and_names_it() {
     let dir = tempfile::tempdir().unwrap();
-    let yaml = "logging:\n  level: info\nstreams:\n  - id: kafka-trial\n    input:\n      type: kafka\n      brokers: [localhost:9092]\n      topics: [trial]\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: arrow_to_json\n    output:\n      type: stdout\n";
+    let yaml = "logging:\n  level: info\nstreams:\n  - id: kafka-trial\n    input:\n      type: kafka\n      brokers: [localhost:9092]\n      topics: [trial]\n      consumer_group: arkflow-trial\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: arrow_to_json\n    output:\n      type: stdout\n";
     let path = write_config(&dir, "kafka-trial.yaml", yaml);
     let sample = dir.path().join("sample.jsonl");
     std::fs::write(&sample, "{\"value\":1}\n").unwrap();
