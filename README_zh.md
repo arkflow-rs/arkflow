@@ -346,6 +346,16 @@ streams:
 
 - Conalog(国家: 韩国)
 
+正在使用 ArkFlow?请在 [issue #252 "Who's using ArkFlow?"](https://github.com/arkflow-rs/arkflow/issues/252) 下留言,
+使用下面的模板填写。发表该留言即表示同意列入本节。
+
+```text
+Organization/Company(组织/公司):
+Country(国家):
+Usage scenario(使用场景):
+Usage environment(使用环境): 测试/生产
+```
+
 ## ArkFlow 插件
 
 [ArkFlow 插件示例](https://github.com/arkflow-rs/arkflow-plugin-examples)

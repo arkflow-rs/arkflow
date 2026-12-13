@@ -364,6 +364,16 @@ streams:
 
 - Conalog(Country: South Korea)
 
+Using ArkFlow? Tell us by commenting on [issue #252, "Who's using ArkFlow?"](https://github.com/arkflow-rs/arkflow/issues/252) with the
+template below. Posting that comment opts in to being listed in this section.
+
+```text
+Organization/Company:
+Country:
+Usage scenario:
+Usage environment: testing / production
+```
+
 ## ArkFlow Plugin
 
 [ArkFlow Plugin Examples](https://github.com/arkflow-rs/arkflow-plugin-examples)
