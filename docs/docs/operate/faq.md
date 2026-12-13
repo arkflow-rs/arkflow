@@ -21,7 +21,7 @@ compute node configured in Agent mode (`health_check.hub_urls`). See
 
 No. The engine is a Rust binary and runs standalone. Python is optional: the
 `python` processor requires a build with `connectors-python`, and the embedded
-Python SDK is a separate wheel (`pip install arkflow`). A cluster is optional
+Python SDK is a [separately built wheel](/docs/sdk/python/install-and-wheels). A cluster is optional
 and only needed for the control plane.
 
 ### Why does a config that works in the docs fail with "requires the … feature"?

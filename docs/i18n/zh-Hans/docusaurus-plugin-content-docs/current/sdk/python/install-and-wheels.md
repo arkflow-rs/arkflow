@@ -11,13 +11,16 @@ description: 安装 arkflow wheel 或从源码构建;固定版本。
 
 :::
 
-## 从 PyPI 安装
+## 安装 wheel
+
+SDK 暂未发布到 PyPI。请从可信的 ArkFlow CI 构建产物下载 wheel，或按下文从源码构建。
+激活与 wheel 构建版本匹配的 Python 虚拟环境后运行：
 
 ```bash
-pip install arkflow==<version>
+python -m pip install ./path/to/arkflow-wheel.whl
 ```
 
-该包发布原生 wheel:无需 JVM、无需集群、无需独立引擎进程。`pyarrow`
+原生 wheel 无需 JVM、集群或独立引擎进程。`pyarrow`
 **不是**依赖——批次直接实现 Arrow PyCapsule 接口。
 
 ## 支持的平台与 Python
@@ -51,6 +54,9 @@ Unknown input type: kafka (requires the 'connectors-kafka' feature)
 ## 从源码构建
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install maturin
 cd crates/arkflow-py
 maturin develop          # 构建并安装到当前 venv
 pytest tests/            # 运行 SDK 测试套件
@@ -63,7 +69,7 @@ pytest tests/            # 运行 SDK 测试套件
 
 SDK 是实验性的,务必固定:
 
-- `requirements.txt`:`arkflow==0.6.0`(精确固定,不用 `~=` 或 `>=`)。
+- 记录源码标签或提交，并固定对应的 wheel 构建产物。
 - 每次升级前先读 changelog 对应条目,再重新固定。
 
 ## 验证
