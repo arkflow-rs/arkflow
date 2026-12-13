@@ -31,6 +31,8 @@ mod nodes;
 #[cfg(test)]
 mod openapi_registry;
 #[cfg(test)]
+mod openapi_registry_hub;
+#[cfg(test)]
 mod openapi_schemas;
 mod operations;
 #[cfg(test)]
