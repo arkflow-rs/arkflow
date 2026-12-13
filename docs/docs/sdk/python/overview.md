@@ -13,7 +13,7 @@ changelog before upgrading.
 
 :::
 
-`pip install arkflow` embeds the ArkFlow engine in your Python process: stream
+The [embedded SDK](/docs/sdk/python/install-and-wheels) runs the ArkFlow engine in your Python process: stream
 execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule interchange
 with Polars/DuckDB/PyArrow, optional durable state, and a graduation path to
 `arkflow-server` via YAML export.

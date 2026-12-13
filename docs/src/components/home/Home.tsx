@@ -503,12 +503,11 @@ function Capabilities(): ReactNode {
                   id="home.capabilities.python.body"
                   values={{
                     arkflowPy: <code>arkflow-py</code>,
-                    pipInstall: <code>pip install arkflow</code>,
                     toYaml: <code>to_yaml()</code>,
                   }}
                   description="Python card body">
                   {
-                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process ({pipInstall}). Arrow PyCapsule gives Polars and DuckDB zero-copy batches; connector-backed pipelines export with {toYaml} to run in the binary or Hub.'
+                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process. Arrow PyCapsule gives Polars and DuckDB zero-copy batches; connector-backed pipelines export with {toYaml} to run in the binary or Hub.'
                   }
                 </Translate>
               </p>
@@ -523,7 +522,6 @@ function Capabilities(): ReactNode {
               </pre>
             </div>
             <div className={styles.tagrow}>
-              <span className={styles.tag}>pip install arkflow</span>
               <span className={styles.tag}>Polars / DuckDB</span>
               <span className={styles.tag}>to_yaml()</span>
             </div>
