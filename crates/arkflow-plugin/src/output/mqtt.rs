@@ -123,15 +123,6 @@ impl<T: MqttClient> MqttSession<T> {
     }
 }
 
-#[cfg(test)]
-impl<T> std::ops::Deref for MqttSession<T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        &self.client
-    }
-}
-
 impl<T> Drop for MqttSession<T> {
     fn drop(&mut self) {
         if let Some(driver) = self.driver.take() {
@@ -323,6 +314,15 @@ impl<T: MqttClient + 'static> MqttOutput<T> {
         Ok(())
     }
 
+    async fn request_sender(&self) -> Result<mpsc::Sender<PublishCommand>, Error> {
+        self.client
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.requests.clone())
+            .ok_or_else(|| Error::Connection("MQTT output has no active session".into()))
+    }
+
     /// Bounded lazy reconnect used by the write path: 3 attempts with
     /// exponential backoff (1s, then 2s — the 4s cap is never reached
     /// within 3 attempts), then the error is surfaced.
@@ -381,8 +381,10 @@ async fn publish_all(
                 result,
             })
             .await
-            .map_err(|_| Error::Disconnection)?;
-        completion.await.map_err(|_| Error::Disconnection)??;
+            .map_err(|_| Error::Connection("MQTT driver stopped before queueing publish".into()))?;
+        completion.await.map_err(|_| {
+            Error::Connection("MQTT driver stopped before publish completion".into())
+        })??;
     }
     Ok(())
 }
@@ -452,10 +454,7 @@ impl<T: MqttClient + 'static> Output for MqttOutput<T> {
         // Decide whether to keep the message
         let retain = self.config.retain.unwrap_or(false);
 
-        let first_attempt = match self.client.lock().await.as_ref() {
-            Some(session) => session.requests.clone(),
-            None => return Err(Error::Disconnection),
-        };
+        let first_attempt = self.request_sender().await?;
         if publish_all(&first_attempt, &topic, &payloads, qos_level, retain)
             .await
             .is_err()
@@ -464,10 +463,7 @@ impl<T: MqttClient + 'static> Output for MqttOutput<T> {
             // but must never acknowledge upstream when delivery is unknown.
             warn!("MQTT publish failed; attempting one bounded reconnect + retry");
             self.reconnect().await?;
-            let retry = match self.client.lock().await.as_ref() {
-                Some(session) => session.requests.clone(),
-                None => return Err(Error::Disconnection),
-            };
+            let retry = self.request_sender().await?;
             publish_all(&retry, &topic, &payloads, qos_level, retain).await?;
         }
 
@@ -760,7 +756,7 @@ mod tests {
             .expect("lazy reconnect must recover");
 
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1);
     }
@@ -785,7 +781,7 @@ mod tests {
         );
 
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1, "retry must publish the message");
     }
@@ -908,7 +904,7 @@ mod tests {
 
         // Verify the message was published
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].0, "test/topic");
@@ -943,7 +939,7 @@ mod tests {
 
         // Verify the client is disconnected
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         assert!(!mock_client.connected.load(Ordering::SeqCst));
     }
 
@@ -1004,6 +1000,27 @@ mod tests {
             !output.connected.load(Ordering::SeqCst),
             "connected must stay false after a failed handshake"
         );
+    }
+
+    #[tokio::test]
+    async fn stopped_driver_never_confirms_delivery() {
+        let topic = crate::expr::EvaluateResult::Scalar("test/topic".to_string());
+        let payloads = vec![b"sample".to_vec()];
+
+        // The driver can exit before admission, or after it has accepted
+        // the publish but before the broker confirms delivery.
+        for accepted in [false, true] {
+            let (requests, mut receiver) = mpsc::channel(1);
+            let stop = async move {
+                if accepted {
+                    drop(receiver.recv().await.unwrap());
+                }
+                drop(receiver);
+            };
+            let write = publish_all(&requests, &topic, &payloads, QoS::AtLeastOnce, false);
+            let (_, result) = tokio::join!(stop, write);
+            assert!(matches!(result, Err(Error::Connection(_))));
+        }
     }
 
     async fn read_broker_packet(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
@@ -1115,14 +1132,14 @@ mod tests {
         let output = MqttOutput::<MockMqttClient>::new(test_config(), None).unwrap();
         output.connect().await.unwrap();
         let client_guard = output.client.lock().await;
-        let client = client_guard.as_ref().unwrap();
+        let session = client_guard.as_ref().unwrap();
 
         let payloads: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()];
         let short_topics =
             crate::expr::EvaluateResult::Vec(vec!["t/0".to_string(), "t/1".to_string()]);
 
         let result = publish_all(
-            &client.requests,
+            &session.requests,
             &short_topics,
             &payloads,
             QoS::AtLeastOnce,
@@ -1131,7 +1148,7 @@ mod tests {
         .await;
         assert!(result.is_err(), "a short topic vector must fail loudly");
 
-        let messages = client.published_messages.lock().await;
+        let messages = session.client.published_messages.lock().await;
         assert_eq!(
             messages.len(),
             2,
@@ -1149,13 +1166,13 @@ mod tests {
         let output = MqttOutput::<MockMqttClient>::new(test_config(), None).unwrap();
         output.connect().await.unwrap();
         let client_guard = output.client.lock().await;
-        let client = client_guard.as_ref().unwrap();
+        let session = client_guard.as_ref().unwrap();
 
         let payloads: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec()];
         let topics = crate::expr::EvaluateResult::Vec(vec!["t/0".to_string(), "t/1".to_string()]);
 
         publish_all(
-            &client.requests,
+            &session.requests,
             &topics,
             &payloads,
             QoS::AtLeastOnce,
@@ -1164,7 +1181,7 @@ mod tests {
         .await
         .expect("aligned topics must publish");
 
-        let messages = client.published_messages.lock().await;
+        let messages = session.client.published_messages.lock().await;
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].0, "t/0");
         assert_eq!(messages[1].0, "t/1");
