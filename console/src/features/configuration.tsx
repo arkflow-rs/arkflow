@@ -3,7 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForOperation } from '../api'
-import type { ConfigCandidate, ConfigDiff, ConfigIssue } from '../api'
+import type { ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
+import { Glyph } from './console-icons'
+import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
+import { Note, PaneTitle, SearchBox } from './workbench'
 import { useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
 import { useConfirm } from './confirm'
@@ -25,10 +28,18 @@ export function convertConfiguration(
 export function Configuration({
   onError,
   nodeId,
+  nodes = [],
+  nodesPending = false,
+  nodesUnavailable = false,
+  onSelectNode,
   canMutate = true,
 }: {
   onError: (message: string) => void
   nodeId?: string
+  nodes?: ControlNode[]
+  nodesPending?: boolean
+  nodesUnavailable?: boolean
+  onSelectNode?: (id: string) => void
   canMutate?: boolean
 }) {
   const t = useT()
@@ -65,6 +76,7 @@ export function Configuration({
     staleTime: Infinity,
     enabled: systemKnown && !fleetMode,
   })
+  const [nodeFilter, setNodeFilter] = useState('')
   const [content, setContent] = useState('streams: []\n')
   const [format, setFormat] = useState<ConfigCandidate['format']>('yaml')
   const [issues, setIssues] = useState<ConfigIssue[]>([])
@@ -110,7 +122,14 @@ export function Configuration({
       onError(errorMessage(draftQuery.error))
       return
     }
-    const draft = draftRelevant ? draftQuery.data : undefined
+    // Older engines can return an empty object for “no draft”. Never turn
+    // that into an editable candidate or label it as saved content.
+    const draft =
+      draftRelevant &&
+      typeof draftQuery.data?.content === 'string' &&
+      ['yaml', 'json', 'toml'].includes(draftQuery.data.format)
+        ? draftQuery.data
+        : undefined
     const next = draft ?? { format: 'json' as const, content: JSON.stringify(configQuery.data, null, 2) }
     // If a Copilot proposal already hydrated the editor for this node before
     // the active snapshot request settled, keep the proposal candidate intact
@@ -302,34 +321,96 @@ export function Configuration({
   // Hub mode without a selected node: configuration is node-scoped, so say
   // so instead of surfacing the fleet-wide 404s as load errors.
   if (fleetMode) {
+    const matches = nodes.filter((node) =>
+      [node.id, ...Object.entries(node.labels ?? {}).map(([key, value]) => key + '=' + value)]
+        .join(' ')
+        .toLowerCase()
+        .includes(nodeFilter.trim().toLowerCase()),
+    )
     return (
-      <section className="panel config">
-        <div className="panel-title">
-          <div>
-            <h3>{t('config.title')}</h3>
-            <small>{t('config.hubSelectNode')}</small>
-          </div>
-        </div>
-        <p className="empty">{pendingProposal ? t('copilot.selectNodeFirst') : t('config.hubFleetNotice')}</p>
+      <section className="panel work-pane config-choice">
+        <PaneTitle
+          title={t('work.chooseNode')}
+          count={!nodesPending && !nodesUnavailable ? t('list.total', { count: matches.length }) : undefined}
+        >
+          {onSelectNode && (
+            <SearchBox label={t('work.nodeSearch')} value={nodeFilter} onChange={setNodeFilter} />
+          )}
+        </PaneTitle>
+        <Note icon="configuration">
+          {pendingProposal ? t('copilot.selectNodeFirst') : t('config.hubFleetNotice')}
+        </Note>
+        {!onSelectNode ? (
+          <p className="empty">{t('config.hubSelectNode')}</p>
+        ) : nodesPending ? (
+          <SkeletonRows rows={4} />
+        ) : nodesUnavailable ? (
+          <Blank icon="offline" text={t('shell.unavailable')} />
+        ) : !matches.length ? (
+          <Blank icon="node" text={t(nodes.length ? 'work.noMatch' : 'work.noNodes')} />
+        ) : (
+          <>
+            <div className="work-columns node-columns" aria-hidden="true">
+              <span>{t('work.node')}</span>
+              <span>{t('users.status')}</span>
+              <span>{t('work.streams')}</span>
+              <span>{t('work.lastSeen')}</span>
+              <span>{t('work.readConfig')}</span>
+            </div>
+            {matches.map((node) => (
+              <button key={node.id} className="work-row node-columns" onClick={() => onSelectNode(node.id)}>
+                <span className="config-node">
+                  <Glyph name="node" size={19} />
+                  <span>
+                    <strong>{node.id}</strong>
+                    <small>{node.version}</small>
+                  </span>
+                </span>
+                <StateBadge state={node.state} />
+                <span className="config-streams">
+                  {t('work.streams')} · {node.streams_total}
+                </span>
+                <TimeStamp value={node.last_seen_at_ms} />
+                <span className="inspect-link">
+                  {t('work.readConfig')} <Glyph name="chevron" size={15} />
+                </span>
+              </button>
+            ))}
+          </>
+        )}
+      </section>
+    )
+  }
+  const usesDraft = !isHub && !nodeId
+  const loading = configQuery.isPending || (usesDraft && draftQuery.isPending)
+  const unavailable = (configQuery.isError && !configQuery.data) || (usesDraft && draftQuery.isError)
+  if ((loading || unavailable) && !showProposalDiff) {
+    return (
+      <section className="panel work-pane config">
+        <PaneTitle title={t('config.title')} />
+        {loading ? (
+          <SkeletonRows rows={5} />
+        ) : (
+          <Blank
+            icon="offline"
+            text={t('shell.unavailable')}
+            hint={errorMessage(configQuery.error ?? draftQuery.error)}
+          />
+        )}
       </section>
     )
   }
   return (
-    <section className="panel config">
-      <div className="panel-title">
-        <div>
-          <h3>
-            {t('config.title')} {nodeId && `· ${nodeId}`}
-          </h3>
-          <small>
-            {activeSnapshot
-              ? t('config.activeRedacted')
-              : dirty
-                ? t('config.unsavedDraft')
-                : t('config.draftSaved')}
-            {busyLabel && ` · ${busyLabel}`}
-            {!validated && t('config.validateBeforePublish')}
-          </small>
+    <section className="panel work-pane config config-space">
+      <div className="panel-title pane-title">
+        <div className="pane-name">
+          <h3>{nodeId || t('work.document')}</h3>
+          {activeSnapshot && (
+            <small className="read-only">
+              <Glyph name="lock" size={13} />
+              {t('config.activeRedacted')}
+            </small>
+          )}
         </div>
         <div className="actions">
           {copilot.enabled && (
@@ -368,6 +449,7 @@ export function Configuration({
             {t('config.validate')}
           </button>
           <button
+            className="primary-action"
             disabled={!validated || !canMutate || isBusy}
             title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
             onClick={publish}
@@ -389,21 +471,80 @@ export function Configuration({
           )}
         </div>
       )}
-      <textarea
-        aria-label={t('config.editorLabel')}
-        value={content}
-        readOnly={!editable || isBusy}
-        onChange={(event) => {
-          validationTokenRef.current = {
-            nodeId: nodeId ?? '',
-            generation: validationTokenRef.current.generation + 1,
-          }
-          setContent(event.target.value)
-          setIssues([])
-          setValidatedCandidate(undefined)
-        }}
-        spellCheck={false}
-      />
+      <div className="config-grid">
+        <div className="config-code">
+          <div className="file-caption">
+            <span>
+              <Glyph name="code" /> {format.toUpperCase()}
+            </span>
+            <small>{t('work.lines', { count: content.split('\n').length })}</small>
+          </div>
+          <textarea
+            aria-label={t('config.editorLabel')}
+            value={content}
+            readOnly={!editable || isBusy}
+            onChange={(event) => {
+              validationTokenRef.current = {
+                nodeId: nodeId ?? '',
+                generation: validationTokenRef.current.generation + 1,
+              }
+              setContent(event.target.value)
+              setIssues([])
+              setValidatedCandidate(undefined)
+            }}
+            spellCheck={false}
+          />
+          {!activeSnapshot && (
+            <div className="config-status" role="status">
+              {dirty ? t('config.unsavedDraft') : t('config.draftSaved')}
+              {busyLabel
+                ? ' · ' + busyLabel
+                : validated
+                  ? ' · ' + t('work.ready')
+                  : t('config.validateBeforePublish')}
+            </div>
+          )}
+        </div>
+        <div className="config-versions">
+          <h4>
+            <Glyph name="history" size={16} />
+            {t('config.versionHistory')}
+          </h4>
+          {versionsQuery.isPending ? (
+            <SkeletonRows rows={3} />
+          ) : versionsQuery.isError ? (
+            <Blank icon="offline" text={t('shell.unavailable')} />
+          ) : orderedVersions.length === 0 ? (
+            <Blank icon="history" text={t('work.noHistory')} />
+          ) : (
+            orderedVersions.map((version) => (
+              <div className="version" key={version.id}>
+                <span>
+                  <strong>{version.id}</strong>
+                  <span className="file-format">{version.format?.toUpperCase() ?? '—'}</span>
+                  <small>{formatTime(version.created_at_ms)}</small>
+                </span>
+                <div className="actions">
+                  <button
+                    disabled={!predecessorOf(version.id) || isBusy}
+                    title={!predecessorOf(version.id) ? t('config.noPredecessor') : undefined}
+                    onClick={() => void compare(version.id)}
+                  >
+                    {t('config.compare')}
+                  </button>
+                  <button
+                    disabled={!canMutate || isBusy}
+                    title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
+                    onClick={() => void rollback(version.id)}
+                  >
+                    {t('config.rollback')}
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
       {issues.length > 0 && (
         <div className="validation">
           <strong>{t('config.validationIssues', { count: issues.length })}</strong>
@@ -413,34 +554,6 @@ export function Configuration({
             </p>
           ))}
         </div>
-      )}
-      {versions.length > 0 && (
-        <>
-          <h3 className="subheading">{t('config.versionHistory')}</h3>
-          {versions.map((version) => (
-            <div className="version" key={version.id}>
-              <span>
-                <strong>{version.id}</strong> · {version.format} · {formatTime(version.created_at_ms)}
-              </span>
-              <div className="actions">
-                <button
-                  disabled={!predecessorOf(version.id) || isBusy}
-                  title={!predecessorOf(version.id) ? t('config.noPredecessor') : undefined}
-                  onClick={() => void compare(version.id)}
-                >
-                  {t('config.compare')}
-                </button>
-                <button
-                  disabled={!canMutate || isBusy}
-                  title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
-                  onClick={() => void rollback(version.id)}
-                >
-                  {t('config.rollback')}
-                </button>
-              </div>
-            </div>
-          ))}
-        </>
       )}
       {diff && (
         <div className="validation">

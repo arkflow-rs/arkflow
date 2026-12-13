@@ -13,7 +13,9 @@ import {
 } from '../api'
 import { currentLocale, intlLocale, useT } from '../i18n'
 import { useConfirm } from './confirm'
-import { SkeletonRows } from './shared'
+import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
+import { Glyph } from './console-icons'
+import { PaneTitle, SearchBox, useReveal } from './workbench'
 import {
   useJobDetail,
   useJobVersions,
@@ -258,12 +260,15 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
 
   return (
     <>
-      <section className="panel">
-        <div className="panel-title">
-          <div>
-            <h3>{t('jobs.title')}</h3>
-            <span>{t('jobs.countSummary', { visible: visible.length, total: jobs.length })}</span>
-          </div>
+      <section className="panel work-pane job-list">
+        <PaneTitle
+          title={t('jobs.title')}
+          count={
+            jobsQuery.data
+              ? t('jobs.countSummary', { visible: visible.length, total: jobs.length })
+              : undefined
+          }
+        >
           <div className="actions">
             {copilot.enabled && (
               <button
@@ -275,17 +280,23 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                 {t('copilot.aiBuildDag')}
               </button>
             )}
-            <button disabled={!canMutate} onClick={() => setEditor({ mode: 'create' })}>
+            <button
+              className="primary-action"
+              disabled={!canMutate}
+              title={!canMutate ? t('perm.requires', { action: 'operate' }) : undefined}
+              onClick={() => setEditor({ mode: 'create' })}
+            >
+              <Glyph name="plus" size={16} />
               {t('jobs.createJob')}
             </button>
           </div>
-        </div>
-        <div className="toolbar">
-          <input
-            aria-label={t('jobs.filterLabel')}
+        </PaneTitle>
+        <div className="work-tools">
+          <SearchBox
+            label={t('jobs.filterLabel')}
             placeholder={t('jobs.filterPlaceholder')}
             value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={setFilter}
           />
           <select
             aria-label={t('jobs.stateFilterLabel')}
@@ -299,48 +310,73 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
             <option value="failed">{t('jobs.state.failed')}</option>
             <option value="degraded">{t('jobs.state.degraded')}</option>
           </select>
+          {(filter || state !== 'all') && (
+            <button
+              className="reset-filter"
+              onClick={() => {
+                setFilter('')
+                setState('all')
+              }}
+            >
+              {t('common.clearFilters')}
+            </button>
+          )}
         </div>
         {jobsQuery.isPending ? (
           <SkeletonRows rows={4} />
+        ) : jobsQuery.isError && !jobsQuery.data ? (
+          <Blank icon="offline" text={t('shell.unavailable')} />
         ) : visible.length === 0 ? (
-          <p className="empty">
-            {t('jobs.empty')}
-            {(filter || state !== 'all') && (
-              <button
-                onClick={() => {
-                  setFilter('')
-                  setState('all')
-                }}
-              >
-                {t('common.clearFilters')}
-              </button>
-            )}
-          </p>
+          <Blank icon="jobs" text={jobs.length ? t('jobs.empty') : t('work.noJobs')} />
         ) : (
-          <div className="table">
+          <div className="job-rows">
+            <div className="work-columns job-columns" aria-hidden="true">
+              <span>{t('work.jobs')}</span>
+              <span>{t('work.placement')}</span>
+              <span>{t('work.observed')}</span>
+              <span>{t('work.updated')}</span>
+              <span>{t('work.controls')}</span>
+            </div>
             {visible.map((job) => (
               <div
-                className={`row ${selected?.job.job_id === job.job_id ? 'selected' : ''}`}
+                className={`row work-row job-columns ${selectedJobId === job.job_id ? 'selected' : ''}`}
                 key={job.job_id}
               >
-                <button className="link-button" onClick={() => setSelectedJobId(job.job_id)}>
+                <button
+                  className="link-button job-open"
+                  aria-expanded={selectedJobId === job.job_id}
+                  title={t('work.selectJob', { id: job.job_id })}
+                  onClick={() => setSelectedJobId(selectedJobId === job.job_id ? undefined : job.job_id)}
+                >
                   <strong>{job.job_id}</strong>
                   <small>
-                    {t('jobs.rowSummary', {
-                      version: job.version,
-                      generation: job.generation,
-                      nodes: job.node_ids.join(', ') || t('jobs.automaticPlacement'),
-                    })}
+                    {t('jobs.versionGeneration', { version: job.version, generation: job.generation })}
                   </small>
                 </button>
-                <div>
-                  <span className={`state ${job.observed_state}`}>{job.observed_state}</span>
-                  <PausePhaseBadge job={job} />
+                <div className="job-placement">
+                  {job.node_ids.length
+                    ? job.node_ids.map((node) => (
+                        <span key={node}>
+                          <Glyph name="node" size={14} />
+                          {node}
+                        </span>
+                      ))
+                    : t('jobs.automaticPlacement')}
+                </div>
+                <div className="job-state">
+                  <div>
+                    <StateBadge state={job.observed_state} />
+                    <PausePhaseBadge job={job} />
+                  </div>
                   <small>
-                    {t('jobs.desiredSummary', { desired: job.desired_state, convergence: job.convergence })}
+                    {t('jobs.desiredSummary', {
+                      desired: displayName(t, 'console', job.desired_state).toLowerCase(),
+                      convergence: displayName(t, 'console', job.convergence).toLowerCase(),
+                    })}
                   </small>
                   {job.last_error && <small className="error-text">{job.last_error}</small>}
                 </div>
+                <TimeStamp value={job.updated_at_ms} />
                 <div className="actions">
                   {copilot.enabled && (
                     <button
@@ -378,8 +414,14 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           </div>
         )}
       </section>
+      {selectedJobId && !selected && (
+        <section className="panel" aria-live="polite">
+          {pollError ? <Blank icon="offline" text={pollError} /> : <SkeletonRows rows={3} />}
+        </section>
+      )}
       {selected && (
         <JobDetailPanel
+          key={selected.job.job_id}
           detail={selected}
           pollError={pollError}
           nodes={nodes}
@@ -539,6 +581,7 @@ function JobDetailPanel({
   const t = useT()
   const confirm = useConfirm()
   const [tab, setTab] = useState<'overview' | 'plan' | 'tasks' | 'recovery' | 'versions'>('overview')
+  const pane = useReveal<HTMLElement>(detail.job.job_id)
   const checkpoints = detail.checkpoints ?? []
   const pausing = Boolean(detail.job.pause_phase)
   const runArtifact = (kind: 'checkpoint' | 'savepoint') =>
@@ -597,7 +640,12 @@ function JobDetailPanel({
     versions: t('jobs.tabVersions'),
   }
   return (
-    <section className="panel detail">
+    <section
+      className="panel detail work-pane job-inspect"
+      ref={pane}
+      tabIndex={-1}
+      aria-label={t('jobs.detailEyebrow')}
+    >
       <div className="panel-title">
         <div>
           <span className="eyebrow">{t('jobs.detailEyebrow')}</span>
@@ -636,7 +684,12 @@ function JobDetailPanel({
       {pollError && <div className="warning">{t('jobs.livePaused', { error: pollError })}</div>}
       <div className="job-tabs">
         {(['overview', 'plan', 'tasks', 'recovery', 'versions'] as const).map((value) => (
-          <button className={tab === value ? 'active' : ''} key={value} onClick={() => setTab(value)}>
+          <button
+            aria-pressed={tab === value}
+            className={tab === value ? 'active' : ''}
+            key={value}
+            onClick={() => setTab(value)}
+          >
             {tabLabels[value]}
           </button>
         ))}
@@ -645,11 +698,12 @@ function JobDetailPanel({
         <>
           <div className="detail-grid">
             <div>
-              <span className={`state ${detail.job.observed_state}`}>{detail.job.observed_state}</span>
+              <StateBadge state={detail.job.observed_state} />
               <PausePhaseBadge job={detail.job} />
               <p>
-                {t('jobs.desiredLabel')} <strong>{detail.job.desired_state}</strong> ·{' '}
-                {t('jobs.convergenceLabel')} <strong>{detail.job.convergence}</strong>
+                {t('jobs.desiredLabel')}{' '}
+                <strong>{displayName(t, 'console', detail.job.desired_state).toLowerCase()}</strong> ·{' '}
+                <strong>{displayName(t, 'console', detail.job.convergence)}</strong>
               </p>
               {detail.job.pause_phase && (
                 <>
@@ -679,7 +733,7 @@ function JobDetailPanel({
               {Object.entries(detail.metrics ?? {}).length ? (
                 Object.entries(detail.metrics ?? {}).map(([key, value]) => (
                   <div className="metric" key={key}>
-                    <span>{key.replaceAll('_', ' ')}</span>
+                    <span>{displayName(t, 'metric', key)}</span>
                     <strong>
                       {typeof value === 'number'
                         ? value.toLocaleString(intlLocale(currentLocale()))
@@ -707,7 +761,7 @@ function JobDetailPanel({
             detail.nodes.map((node) => (
               <div className="version" key={node.id}>
                 <span>
-                  <strong>{node.id}</strong> · {node.state}
+                  <strong>{node.id}</strong> <StateBadge state={node.state} />
                 </span>
                 <small>{node.capabilities.join(' · ')}</small>
               </div>
@@ -821,7 +875,11 @@ function JobVersions({
   }, [versionsQuery.isError, versionsQuery.error, onError])
   return (
     <div>
-      {versions.length ? (
+      {versionsQuery.isPending || versionsQuery.isPlaceholderData ? (
+        <SkeletonRows />
+      ) : versionsQuery.isError ? (
+        <Blank icon="offline" text={t('shell.unavailable')} />
+      ) : versions.length ? (
         versions.map((version) => (
           <div className="version" key={version.version}>
             <span>

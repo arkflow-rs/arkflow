@@ -643,7 +643,10 @@ describe('fleet maintenance actions', () => {
     )
     globalThis.fetch = fetchMock as unknown as typeof fetch
     renderWithQueries(<Overview onError={vi.fn()} />)
-    expect(await screen.findByText('draining')).toBeInTheDocument()
+    const draining = await screen.findByText('Draining')
+    expect(draining).toHaveAttribute('title', 'draining')
+    fireEvent.click(draining)
+    expect(draining.closest('details')).toHaveAttribute('open')
     expect(screen.queryByRole('button', { name: 'Drain' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument()
   })
