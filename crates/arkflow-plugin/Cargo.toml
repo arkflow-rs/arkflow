@@ -10,6 +10,7 @@ license.workspace = true
 
 
 [dependencies]
+web-time = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
 async-trait = { workspace = true }
 futures-util = { workspace = true }

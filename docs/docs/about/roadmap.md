@@ -35,9 +35,10 @@ wave. Highlights:
 
 Signals you can check today — each links its issue:
 
-- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/docs/get-started/quickstart))
-  already runs a real wasm build of the engine for validation and DAG
-  export; broader wasm execution surface continues from that base
+- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/playground))
+  checks pipeline structure and replays local sources, JSON/CDC transforms,
+  batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
+  Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
 - **Benchmark disclosure** — the reproducible benchmark suite ships with the
   repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),

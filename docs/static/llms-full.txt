@@ -327,9 +327,10 @@ wave. Highlights:
 
 Signals you can check today — each links its issue:
 
-- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/docs/get-started/quickstart))
-  already runs a real wasm build of the engine for validation and DAG
-  export; broader wasm execution surface continues from that base
+- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/playground))
+  checks pipeline structure and replays local sources, JSON/CDC transforms,
+  batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
+  Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
 - **Benchmark disclosure** — the reproducible benchmark suite ships with the
   repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
@@ -12231,6 +12232,7 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 10
+      count: 10
     pipeline:
       thread_num: 4
       processors:
@@ -12245,21 +12247,25 @@ streams:
       type: "stdout"
 ```
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9, 10]} litNodes={[0]}>
 
-Save this as `config.yaml` — or press **Try in Playground** on the panel to
-open it in the in-browser engine.
+Save this as `config.yaml`, or press **Try in Playground** to run the
+single-table SQL filter in your browser. To see a mix of accepted and
+filtered readings, choose **SQL filter** in the [Playground](/playground).
+You can paste one JSON message per line under **Input data** to replace
+the source without editing YAML. Shared links contain the YAML, not the
+separate input data. Remove secrets first.
 
 What this does:
 
-- `generate` emits one batch of synthetic JSON every second.
+- `generate` emits ten synthetic JSON records. Remove `count` to generate continuously.
 - `json_to_arrow` parses the raw bytes into Arrow columns so SQL can read them.
 - `sql` keeps only rows where `value >= 10`.
 - `stdout` writes each batch to the console; `error_output` captures failures.
 
 </TutorialStep>
 
-<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
+<TutorialStep title="Validate" focusLines={[13, 14, 15, 16]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -12271,14 +12277,14 @@ failing stream named, before any data flows. Success is silent.
 
 </TutorialStep>
 
-<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
+<TutorialStep title="Run" focusLines={[17, 18, 19, 20, 21, 22]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
 ```
 
-Filtered batches stream to the console. Stop with `Ctrl+C`; the pipeline holds
-no state, so a restart simply begins a new run.
+The filtered JSON rows appear on the console. If you removed `count`, stop
+with `Ctrl+C`. The pipeline holds no state, so restarting begins a new run.
 
 </TutorialStep>
 

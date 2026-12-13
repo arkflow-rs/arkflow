@@ -12,31 +12,10 @@
  *    limitations under the License.
  */
 
-//! Playground component whitelist for the browser sandbox.
-//!
-//! The real engine resolves components through runtime-injected builder
-//! registries (`arkflow_plugin::initialize()`). Since L2, the plugin's
-//! wasm-safe base compiles for `wasm32-unknown-unknown` (its axum/tower
-//! http stack is native-only; see the plugin's Cargo.toml WASM divergence
-//! table and docs/research/arkflow-wasm-spike.md §3.2), so the browser
-//! build registers the REAL builders for the execute subset
-//! ([`REAL_L2_COMPONENTS`]) and keeps construction stubs for the
-//! validation-only rest. Both register into the same runtime-injected
-//! registries the *unmodified* deep-validation path
-//! (`configuration::validate_config`) dry-runs.
-//!
-//! Honest boundaries, surfaced through `capabilities()`:
-//! - **Real builders only for the L2 subset.** Everything else remains a
-//!   construction stub: the deep validator proves the component type is
-//!   known and the graph compiles, but component-specific configuration
-//!   semantics are NOT checked for stubbed components.
-//! - **Deprecated components are rejected.** A deprecated type registers a
-//!   builder that always fails, so a document referencing it cannot pass
-//!   validation even if the stream compiler ever stopped rejecting it.
-//!
-//! The whitelist is aligned against `docs/reference/component-inventory.json`
-//! (v3) by `tests/registry_alignment.rs` so names cannot drift from the real
-//! registry.
+//! Browser support is keyed by (kind, name), never by name alone.
+//! Native-only components get a structural dry run (required keys and
+//! the real Stream compiler), never a pretend network connection.
+//! Only explicitly enabled components may enter the replay executor.
 
 use std::sync::Arc;
 
@@ -70,77 +49,46 @@ pub struct PlaygroundComponent {
     /// registered builder always fails: validation rejects any document
     /// that references them.
     pub deprecated: bool,
+    required: &'static [&'static str],
 }
 
-/// The Playground's wasm-safe component subset (L1). Every entry must exist
-/// in `docs/reference/component-inventory.json` with the same kind — the
-/// alignment test fails the workspace run if the two drift apart.
-pub const PLAYGROUND_COMPONENTS: &[PlaygroundComponent] = &[
-    PlaygroundComponent {
-        kind: ComponentKind::Input,
-        name: "generate",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Input,
-        name: "memory",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Output,
-        name: "stdout",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Output,
-        name: "drop",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Processor,
-        name: "json_to_arrow",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Processor,
-        name: "arrow_to_json",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Processor,
-        name: "batch",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Buffer,
-        name: "memory",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Buffer,
-        name: "tumbling_window",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Buffer,
-        name: "session_window",
-        deprecated: false,
-    },
-    PlaygroundComponent {
-        kind: ComponentKind::Codec,
-        name: "json",
-        deprecated: false,
-    },
-    // Deprecated: the stream compiler already rejects this buffer with a
-    // migration message (see docs/docs/components/1-buffers/sliding_window.md);
-    // the rejecting stub below keeps that rejection in the sandbox's own
-    // registry too, so the contract holds even if the compiler ever loosens.
-    PlaygroundComponent {
-        kind: ComponentKind::Buffer,
-        name: "sliding_window",
-        deprecated: true,
-    },
-];
+/// Generated from the same inventory as the docs. New components are
+/// structural-only until explicitly enabled here.
+pub const PLAYGROUND_COMPONENTS: &[PlaygroundComponent] =
+    include!(concat!(env!("OUT_DIR"), "/components.rs"));
+
+pub(crate) fn executable(kind: ComponentKind, name: &str) -> bool {
+    use ComponentKind::*;
+    matches!(
+        (kind, name),
+        (Input, "generate" | "memory" | "multiple_inputs")
+            | (Output, "stdout" | "drop")
+            | (
+                Processor,
+                "json_to_arrow" | "arrow_to_json" | "batch" | "sql"
+            )
+            | (Buffer, "memory" | "tumbling_window" | "session_window")
+            | (Codec, "json" | "debezium_json")
+    )
+}
+
+impl PlaygroundComponent {
+    fn check_required(&self, config: &Option<serde_json::Value>) -> Result<(), Error> {
+        for field in self.required {
+            if config
+                .as_ref()
+                .and_then(|v| v.get(*field))
+                .is_none_or(serde_json::Value::is_null)
+            {
+                return Err(Error::Config(format!(
+                    "{:?} '{}' requires '{}' (structural check only)",
+                    self.kind, self.name, field
+                )));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Serialize the whitelist for `capabilities()` consumers.
 pub fn advertised_components() -> Vec<serde_json::Value> {
@@ -151,44 +99,30 @@ pub fn advertised_components() -> Vec<serde_json::Value> {
                 "kind": component.kind,
                 "name": component.name,
                 "deprecated": component.deprecated,
+                "support": if component.deprecated { "rejected" }
+                    else if component.kind == ComponentKind::Processor && component.name == "sql" { "subset" }
+                    else if executable(component.kind, component.name) { "execute" }
+                    else { "structure" },
             })
         })
         .collect()
 }
 
-/// Components whose builders come from the real plugin crate (L2): the
-/// wasm-safe base modules register the same builders the native engine
-/// runs, so browser validation constructs real components and the execute
-/// sandbox drives them. Every name here must stay in `PLAYGROUND_COMPONENTS`
-/// (the whitelist still governs what the UI may reference).
-const REAL_L2_COMPONENTS: &[&str] = &[
-    "generate",
-    "memory",
-    "stdout",
-    "drop",
-    "json_to_arrow",
-    "arrow_to_json",
-    "json",
-];
-
-/// Register the real plugin builders for the L2 subset: the wasm-safe base
-/// modules' own `init()` steps (builder + metadata), exactly what the
-/// native binary runs at startup for these components.
+/// Real plugin builders use the same construction path as native. Stream
+/// buffers are handled by the compiler: memory is a no-op and the two
+/// processing-time windows use the kernel operator, not legacy tokio timers.
 fn register_real_l2_components() {
     let _ = arkflow_plugin::input::generate::init();
     let _ = arkflow_plugin::input::memory::init();
+    let _ = arkflow_plugin::input::multiple_inputs::init();
     let _ = arkflow_plugin::output::stdout::init();
     let _ = arkflow_plugin::output::drop::init();
     let _ = arkflow_plugin::processor::json::init();
+    let _ = arkflow_plugin::processor::batch::init();
     let _ = arkflow_plugin::codec::json::init();
+    let _ = arkflow_plugin::codec::debezium::init();
 }
 
-/// Register the whole whitelist into the engine's runtime-injected builder
-/// registries. Components backed by the real plugin builders
-/// ([`REAL_L2_COMPONENTS`]) are left untouched (theirs were registered
-/// first); the rest get construction stubs; deprecated components get
-/// rejecting stubs.
-///
 /// `register_*_builder` rejects duplicate registrations, so callers guard
 /// with [`register_once`] (the registries are process-lifetime singletons).
 pub fn register_playground_components() {
@@ -196,7 +130,10 @@ pub fn register_playground_components() {
     for component in PLAYGROUND_COMPONENTS {
         // The real builder is already registered (and is the more honest
         // one): a stub would only downgrade construction fidelity.
-        if !component.deprecated && REAL_L2_COMPONENTS.contains(&component.name) {
+        if component.kind != ComponentKind::Buffer
+            && !(component.kind == ComponentKind::Processor && component.name == "sql")
+            && executable(component.kind, component.name)
+        {
             continue;
         }
         match component.kind {
@@ -204,7 +141,7 @@ pub fn register_playground_components() {
                 let builder: Arc<dyn InputBuilder> = if component.deprecated {
                     Arc::new(RejectedInputBuilder(component.name))
                 } else {
-                    Arc::new(StubInputBuilder)
+                    Arc::new(StubInputBuilder(component))
                 };
                 let _ = register_input_builder(component.name, builder);
             }
@@ -212,7 +149,7 @@ pub fn register_playground_components() {
                 let builder: Arc<dyn OutputBuilder> = if component.deprecated {
                     Arc::new(RejectedOutputBuilder(component.name))
                 } else {
-                    Arc::new(StubOutputBuilder)
+                    Arc::new(StubOutputBuilder(component))
                 };
                 let _ = register_output_builder(component.name, builder);
             }
@@ -220,7 +157,7 @@ pub fn register_playground_components() {
                 let builder: Arc<dyn ProcessorBuilder> = if component.deprecated {
                     Arc::new(RejectedProcessorBuilder(component.name))
                 } else {
-                    Arc::new(StubProcessorBuilder)
+                    Arc::new(PlaygroundProcessorBuilder(component))
                 };
                 let _ =
                     arkflow_core::processor::register_processor_builder(component.name, builder);
@@ -237,7 +174,7 @@ pub fn register_playground_components() {
                 let builder: Arc<dyn CodecBuilder> = if component.deprecated {
                     Arc::new(RejectedCodecBuilder(component.name))
                 } else {
-                    Arc::new(StubCodecBuilder)
+                    Arc::new(StubCodecBuilder(component))
                 };
                 let _ = arkflow_core::codec::register_codec_builder(component.name, builder);
             }
@@ -260,16 +197,17 @@ pub fn register_once() {
 // stream.
 // ---------------------------------------------------------------------------
 
-struct StubInputBuilder;
+struct StubInputBuilder(&'static PlaygroundComponent);
 
 impl InputBuilder for StubInputBuilder {
     fn build(
         &self,
         _name: Option<&str>,
-        _config: &Option<serde_json::Value>,
+        config: &Option<serde_json::Value>,
         _codec: Option<Arc<dyn Codec>>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Input>, Error> {
+        self.0.check_required(config)?;
         Ok(Arc::new(StubInput))
     }
 }
@@ -293,16 +231,17 @@ impl Input for StubInput {
     }
 }
 
-struct StubOutputBuilder;
+struct StubOutputBuilder(&'static PlaygroundComponent);
 
 impl OutputBuilder for StubOutputBuilder {
     fn build(
         &self,
         _name: Option<&str>,
-        _config: &Option<serde_json::Value>,
+        config: &Option<serde_json::Value>,
         _codec: Option<Arc<dyn Codec>>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Output>, Error> {
+        self.0.check_required(config)?;
         Ok(Arc::new(StubOutput))
     }
 }
@@ -326,15 +265,32 @@ impl Output for StubOutput {
     }
 }
 
-struct StubProcessorBuilder;
+struct PlaygroundProcessorBuilder(&'static PlaygroundComponent);
 
-impl ProcessorBuilder for StubProcessorBuilder {
+impl ProcessorBuilder for PlaygroundProcessorBuilder {
     fn build(
         &self,
         _name: Option<&str>,
-        _config: &Option<serde_json::Value>,
+        config: &Option<serde_json::Value>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Processor>, Error> {
+        self.0.check_required(config)?;
+        if self.0.name == "sql" {
+            // Out-of-subset queries keep L1 structure/DAG support. The
+            // document admission pass will reject them before execution.
+            if config
+                .as_ref()
+                .and_then(|c| c["query"].as_str())
+                .is_none_or(|q| q.trim().is_empty())
+            {
+                return Err(Error::Config(
+                    "sql requires a non-empty query string".into(),
+                ));
+            }
+            if let Ok(plan) = crate::sql::Select::compile(config.as_ref()) {
+                return Ok(Arc::new(plan));
+            }
+        }
         Ok(Arc::new(StubProcessor))
     }
 }
@@ -392,15 +348,16 @@ impl Buffer for StubBuffer {
     }
 }
 
-struct StubCodecBuilder;
+struct StubCodecBuilder(&'static PlaygroundComponent);
 
 impl CodecBuilder for StubCodecBuilder {
     fn build(
         &self,
         _name: Option<&str>,
-        _config: &Option<serde_json::Value>,
+        config: &Option<serde_json::Value>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Codec>, Error> {
+        self.0.check_required(config)?;
         Ok(Arc::new(StubCodec))
     }
 }

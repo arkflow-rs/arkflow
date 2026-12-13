@@ -172,7 +172,7 @@ fn json_to_arrow_without_codec_still_parses_rows() {
 
 #[test]
 fn unsupported_operators_are_rejected_with_human_messages() {
-    // Window buffers are outside phase 1.
+    // Window buffers need a finite replay or an explicit JSONL override.
     let window = "streams:\n  - id: win\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
     let response = run(window, "");
     assert_eq!(response["status"], "error", "{response}");
@@ -181,16 +181,15 @@ fn unsupported_operators_are_rejected_with_human_messages() {
         response["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("linear"),
+            .contains("finite"),
         "{response}"
     );
 
     // Unsupported processor.
-    let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: batch\n    output:\n      type: stdout\n", "");
+    let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: sql\n          query: 'SELECT * FROM data'\n    output:\n      type: stdout\n", "");
     assert_eq!(response["error"]["code"], "UNSUPPORTED_OPERATOR");
 
-    // An input type outside the sandbox whitelist never even validates:
-    // the registry has no builder for it (CONFIG_ERROR, not preflight).
+    // Native-only file input lacks the required input_type field.
     let response = run("streams:\n  - id: s\n    input:\n      type: file\n      path: '/tmp/data.json'\n      format: json\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n", "");
     assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
 
@@ -287,4 +286,203 @@ fn memory_input_reports_rows_for_a_dropping_sink() {
     assert_eq!(response["outputs"]["dropped"]["rows"], 2, "{response}");
     assert!(response["outputs"]["dropped"]["sample"].is_null());
     assert_eq!(response["outputs"]["dropped"]["truncated"], false);
+}
+
+#[test]
+fn drains_partial_batches_in_order_through_the_remaining_chain() {
+    let yaml = r#"streams:
+  - id: grouped
+    input: {type: memory, messages: []}
+    buffer: {type: memory, capacity: 10, timeout: 1s}
+    pipeline:
+      processors:
+        - {type: batch, count: 2, timeout_ms: 1000}
+        - {type: json_to_arrow}
+        - {type: batch, count: 4, timeout_ms: 1000}
+        - {type: arrow_to_json}
+    output: {type: stdout}
+"#;
+    let response = run(
+        yaml,
+        "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n{\"n\":5}",
+    );
+    assert_eq!(response["status"], "ok", "{response}");
+    let out = &response["outputs"]["grouped"];
+    assert_eq!(out["rows"], 5, "{response}");
+    assert_eq!(out["batches"], 2, "{response}");
+    assert_eq!(out["sample"][4]["n"], 5);
+    assert_eq!(
+        run(&yaml.replace("count: 2", "count: bad"), "")["error"]["code"],
+        "CONFIG_ERROR"
+    );
+}
+
+#[test]
+fn dirty_row_in_a_batch_does_not_drop_its_neighbors() {
+    let yaml = DLQ_SHAPE.replace(
+        "- type: json_to_arrow",
+        "- {type: batch, count: 3, timeout_ms: 1000}\n        - type: json_to_arrow",
+    );
+    let response = run(&yaml, "");
+    assert_eq!(response["outputs"]["dlq-shape"]["rows"], 2, "{response}");
+    assert_eq!(response["dlq"][0]["row_ref"], 2, "{response}");
+}
+
+#[test]
+fn kernel_windows_are_ephemeral_and_drain_at_eof() {
+    for (kind, interval) in [("session_window", "gap"), ("tumbling_window", "interval")] {
+        let yaml = format!(
+            r#"streams:
+  - id: win
+    input:
+      type: memory
+      messages: ['{{"v":1}}','{{"v":2}}']
+    buffer: {{type: {kind}, {interval}: 10s}}
+    state: {{backend: embedded_kv, durability: ephemeral}}
+    pipeline:
+      processors:
+        - type: json_to_arrow
+    output: {{type: stdout}}
+"#
+        );
+        for _ in 0..2 {
+            let response = run(&yaml, "");
+            let out = &response["outputs"]["win"];
+            assert_eq!(out["rows"], 2, "{kind}: {response}");
+            assert_eq!(out["batches"], 1);
+            assert_eq!(out["sample"][1]["v"], 2);
+        }
+    }
+}
+
+#[test]
+fn multiple_inputs_retire_individually_and_apply_child_codecs() {
+    let yaml = r#"streams:
+  - id: multi
+    input:
+      type: multiple_inputs
+      inputs:
+        - {type: memory, name: a, messages: ['{"id":1}'], codec: {type: json}}
+        - type: memory
+          name: b
+          messages: ['{"op":"d","before":{"id":2},"after":null}', '{"op":"c","after":{"id":3}}']
+          codec: {type: debezium_json}
+    pipeline: {processors: []}
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let response = run(yaml, "");
+    let out = &response["outputs"]["multi"];
+    assert_eq!(out["rows"], 3, "{response}");
+    assert_eq!(out["sample"][1]["op"], "d");
+    assert_eq!(out["sample"][1]["id"], 2);
+    assert_eq!(out["sample"][2]["id"], 3);
+    assert_eq!(run(yaml, "test")["error"]["code"], "UNSUPPORTED_OPERATOR");
+    assert_eq!(
+        run(&yaml.replace("name: b", "name: a"), "")["error"]["code"],
+        "CONFIG_ERROR"
+    );
+}
+
+#[test]
+fn native_stages_are_structural_only_and_never_treated_as_sources() {
+    let yaml = r#"streams:
+  - id: remote
+    input:
+      type: multiple_inputs
+      inputs:
+        - {type: memory, messages: []}
+        - {type: kafka, brokers: ['localhost:9092'], topics: [orders], consumer_group: g}
+    pipeline: {processors: []}
+    output: {type: stdout}
+"#;
+    let check: Value = serde_json::from_str(&arkflow_wasm::parse_and_validate(yaml)).unwrap();
+    assert_eq!(check["ok"], true, "{check}");
+    assert!(check["execution_blocker"]
+        .as_str()
+        .unwrap()
+        .contains("kafka"));
+    assert_eq!(run(yaml, "")["error"]["code"], "UNSUPPORTED_OPERATOR");
+    let with_codec = HELLO.replace(
+        "type: stdout",
+        "type: stdout\n      codec: {type: schema_registry, registry_url: 'http://localhost'}",
+    );
+    assert_eq!(
+        run(&with_codec, "")["error"]["code"],
+        "UNSUPPORTED_OPERATOR"
+    );
+    let oversized = HELLO
+        .replace("batch_size: 1", "batch_size: 200000")
+        .replace("count: 5", "count: 200000");
+    assert_eq!(run(&oversized, "")["error"]["code"], "INPUT_LIMIT");
+}
+
+#[test]
+fn sql_select_filters_projects_and_keeps_remainders_out_of_the_dlq() {
+    let config = r#"streams:
+  - id: selected
+    input:
+      type: memory
+      codec: {type: json}
+      messages: ['{"n":1,"device":"A"}','{"n":2,"device":"B"}','{"n":3,"device":"C"}']
+    pipeline:
+      processors:
+        - {type: batch, count: 3, timeout_ms: 1000}
+        - type: sql
+          table_name: readings
+          query: SELECT device AS name FROM readings WHERE n >= 2
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let result = run(config, "");
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(
+        result["outputs"]["selected"]["sample"],
+        serde_json::json!([{"name":"B"},{"name":"C"}]),
+        "{result}"
+    );
+    assert!(result.get("dlq").is_none(), "{result}");
+    let bad_column = run(&config.replace("device AS name", "absent AS name"), "");
+    assert_eq!(
+        bad_column["error"]["code"], "PROCESSOR_ERROR",
+        "{bad_column}"
+    );
+    let full_sql = config.replace("device AS name", "count(DISTINCT device)");
+    let validation: Value =
+        serde_json::from_str(&arkflow_wasm::parse_and_validate(&full_sql)).unwrap();
+    assert_eq!(validation["ok"], true, "{validation}");
+    assert!(validation["execution_blocker"]
+        .as_str()
+        .unwrap()
+        .contains("sql"));
+    let rejected = run(&full_sql, "");
+    assert_eq!(rejected["error"]["code"], "UNSUPPORTED_OPERATOR");
+    assert!(rejected.get("outputs").is_none());
+}
+
+#[test]
+fn sql_aggregates_see_the_actual_source_batches_and_not_all_history() {
+    let config = r#"streams:
+  - id: totals
+    input:
+      type: generate
+      count: 5
+      batch_size: 2
+      interval: 1s
+      context: '{"n":4503599627370497}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: SELECT count(*) AS rows, sum(n) AS total FROM flow
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let result = run(config, "");
+    assert_eq!(
+        result["outputs"]["totals"]["sample"],
+        serde_json::json!([
+            {"rows":2,"total":"9007199254740994"},
+            {"rows":2,"total":"9007199254740994"},
+            {"rows":1,"total":4503599627370497_i64}
+        ]),
+        "{result}"
+    );
 }

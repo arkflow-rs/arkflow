@@ -31,6 +31,7 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 10
+      count: 10
     pipeline:
       thread_num: 4
       processors:
@@ -45,20 +46,20 @@ streams:
       type: "stdout"
 ```
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9, 10]} litNodes={[0]}>
 
-把它存成 `config.yaml`——或者点面板上的 **Try in Playground**，直接在浏览器引擎里打开。
+把它存成 `config.yaml`，或点击 **Try in Playground**，在浏览器中直接运行这条单表 SQL。要对比过滤前后的数据，可在 [Playground](/zh-Hans/playground) 选择「SQL 过滤」。在「输入数据」中每行粘贴一条消息即可替换单一输入源，不用修改 YAML。分享链接会包含 YAML，不包含单独输入的数据；分享前请先移除密钥。
 
 每一步在做什么：
 
-- `generate` 每秒吐出一批合成 JSON。
+- `generate` 生成 10 条 JSON 数据。删除 `count` 后可持续生成。
 - `json_to_arrow` 把原始字节解析成 Arrow 列，SQL 才有列可查。
 - `sql` 只保留 `value >= 10` 的行。
 - `stdout` 把每个批次写到控制台；`error_output` 接住失败。
 
 </TutorialStep>
 
-<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
+<TutorialStep title="Validate" focusLines={[13, 14, 15, 16]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -68,13 +69,13 @@ streams:
 
 </TutorialStep>
 
-<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
+<TutorialStep title="Run" focusLines={[17, 18, 19, 20, 21, 22]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
 ```
 
-过滤后的批次流向控制台。`Ctrl+C` 停止；管道不持有状态，重启只是新一轮的开始。
+过滤后的 JSON 出现在控制台。如果删除了 `count`，可以按 `Ctrl+C` 停止。管道不保存状态，重启后会从头运行。
 
 </TutorialStep>
 

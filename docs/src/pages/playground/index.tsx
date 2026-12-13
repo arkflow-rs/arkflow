@@ -68,7 +68,7 @@ export default function PlaygroundPage(): ReactNode {
       title={translate({id: 'af.playground.pageTitle', message: 'Playground', description: 'Fullscreen Playground page title'})}
       description={translate({
         id: 'af.playground.pageDesc',
-        message: 'Validate ArkFlow configs and inspect their compiled DAG topology — real engine, in your browser.',
+        message: 'Validate ArkFlow YAML, inspect its compiled graph, and replay local data in your browser.',
         description: 'Fullscreen Playground page description',
       })}>
       <main className="af-pgpage">
@@ -80,7 +80,7 @@ export default function PlaygroundPage(): ReactNode {
             <p className="af-pgpage__lead">
               {translate({
                 id: 'af.playground.pageLead',
-                message: 'The real engine, in your browser: validate a config, inspect its compiled DAG, and run it on real rows — dirty rows dead-letter while clean ones keep flowing. Nothing is faked and nothing leaves this page.',
+                message: 'Choose a sample or paste YAML. Inspect the compiled graph, output and dead letters. Data stays in your browser.',
                 description: 'Fullscreen Playground lead sentence',
               })}
             </p>
@@ -88,7 +88,7 @@ export default function PlaygroundPage(): ReactNode {
           <span className="af-playground__wasmchip af-pgpage__chip">
             {translate({
               id: 'af.playground.pageChip',
-              message: 'L2 · validate + DAG + execute',
+              message: 'WebAssembly · local replay',
               description: 'Fullscreen Playground capability chip',
             })}
           </span>
@@ -107,7 +107,7 @@ export default function PlaygroundPage(): ReactNode {
         <p className="af-pgpage__note">
           {translate({
             id: 'af.playground.pageNote',
-            message: 'L2 sandbox: the whitelisted subset (generate/memory → json_to_arrow/arrow_to_json → stdout/drop, linear pipelines) runs for real; window buffers, vrl and network components stay out of phase 1 and are rejected with a structured reason.',
+            message: 'Replay skips generator delays and drains batches and windows at end of input. SQL runs per batch: filter, group by one column, or join the batch to itself. Joining independent tables and external services still requires native ArkFlow.',
             description: 'Fullscreen Playground honest scope note',
           })}
         </p>

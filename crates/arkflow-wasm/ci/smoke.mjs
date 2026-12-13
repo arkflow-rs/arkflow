@@ -287,13 +287,89 @@ const WINDOW_FIXTURE = `streams:
 `;
 const windowShapeRun = parseJson(run_pipeline(WINDOW_FIXTURE, ''));
 check(
-  'run_pipeline rejects out-of-phase-1 shapes (UNSUPPORTED_OPERATOR)',
+  'an unbounded window needs a finite input',
   windowShapeRun.status === 'error' &&
     windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
     windowShapeRun.outputs == null,
   JSON.stringify(windowShapeRun).slice(0, 300),
 );
-void windowRun;
+check('sliding_window stays rejected', windowRun.status === 'error');
+
+for (const [type, duration] of [['tumbling_window', 'interval'], ['session_window', 'gap']]) {
+  const yaml = WINDOW_FIXTURE.replace('interval: 1s', 'interval: 1s\n      count: 3')
+    .replace('tumbling_window', type).replace('interval: 10s', duration + ': 10s');
+  const replay = parseJson(run_pipeline(yaml, ''));
+  check(type + ' drains the real kernel at EOF', replay.status === 'ok' &&
+    replay.outputs.win.rows === 3 && replay.outputs.win.batches === 1, JSON.stringify(replay));
+}
+
+const LOCAL = `streams:
+  - id: local
+    input:
+      type: multiple_inputs
+      inputs:
+        - type: memory
+          name: inserts
+          messages: ['{"op":"c","after":{"id":1}}', '{"op":"c","after":{"id":3}}']
+          codec: {type: debezium_json}
+        - type: memory
+          name: deletes
+          messages: ['{"op":"d","before":{"id":2},"after":null}']
+          codec: {type: debezium_json}
+    pipeline:
+      processors:
+        - {type: batch, count: 2, timeout_ms: 1000}
+        - type: arrow_to_json
+    output: {type: stdout}
+`;
+const replay = parseJson(run_pipeline(LOCAL, ''));
+check('multiple_inputs + Debezium + partial batch', replay.status === 'ok' &&
+  replay.outputs.local.rows === 3 && replay.outputs.local.batches === 2 &&
+  replay.outputs.local.sample[1].id === 2 && replay.outputs.local.sample[1].op === 'd' &&
+  replay.outputs.local.sample[2].id === 3, JSON.stringify(replay));
+
+const selected = LOCAL.replace('type: batch, count: 2, timeout_ms: 1000', 'type: sql, query: SELECT id AS event FROM flow WHERE id >= 2');
+const filtered = parseJson(run_pipeline(selected, ''));
+check('bounded SQL filters and projects real Arrow columns', filtered.status === 'ok' &&
+  !filtered.dlq?.length && filtered.outputs.local.rows === 2 &&
+  JSON.stringify(filtered.outputs.local.sample) === '[{"event":2},{"event":3}]', JSON.stringify(filtered));
+const sqlStream = (query, count = 5, size = 2) => `streams:
+  - id: sql_check
+    input:
+      type: generate
+      interval: 1s
+      count: ${count}
+      batch_size: ${size}
+      context: '{"k":1,"n":4503599627370497}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: ${query}
+    output: {type: stdout, codec: {type: json}}
+`;
+const grouped = parseJson(run_pipeline(sqlStream('SELECT k, COUNT(*) AS events, SUM(n) AS total FROM flow GROUP BY k'), ''));
+const totals = grouped.outputs?.sql_check?.sample ?? [];
+check('SQL groups honor batch boundaries and preserve wide integers', grouped.status === 'ok' &&
+  totals.map(row => row.events).join(',') === '2,2,1' &&
+  totals[0].total === '9007199254740994' && totals[2].total === 4503599627370497, JSON.stringify(grouped));
+const join = 'SELECT a.k AS lhs, b.k AS rhs FROM flow AS a INNER JOIN flow AS b ON a.k = b.k';
+const joined = parseJson(run_pipeline(sqlStream(join, 3, 3), ''));
+check('batch self-join preserves duplicate matches', joined.status === 'ok' &&
+  joined.outputs.sql_check.rows === 9 && joined.outputs.sql_check.sample.every(row => row.lhs === 1 && row.rhs === 1),
+  JSON.stringify(joined));
+const expanded = parseJson(run_pipeline(sqlStream(join, 101, 101), ''));
+check('reject join pair expansion before materialization', expanded.status === 'error' &&
+  expanded.error?.code === 'PROCESSOR_ERROR' && /10000 result pairs/.test(expanded.error.message) &&
+  expanded.outputs == null, JSON.stringify(expanded));
+
+const remote = LOCAL.replace('type: batch, count: 2, timeout_ms: 1000', 'type: sql, query: SELECT count(DISTINCT id) FROM flow');
+const validation = parseJson(parse_and_validate(remote));
+const refusal = parseJson(run_pipeline(remote, ''));
+check('native-only stage validates structure, does not run', validation.ok &&
+  /sql/.test(validation.execution_blocker) && refusal.error?.code === 'UNSUPPORTED_OPERATOR' &&
+  refusal.outputs == null, JSON.stringify({validation, refusal}));
+
 
 console.log(failures === 0 ? 'SMOKE OK' : `SMOKE FAILED (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

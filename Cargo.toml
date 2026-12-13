@@ -32,6 +32,8 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
+# std::time on native, performance.now / Date on browser Workers.
+web-time = "1.1"
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
 tokio-rustls = "0.26"
