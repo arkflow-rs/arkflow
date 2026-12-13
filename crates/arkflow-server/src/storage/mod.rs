@@ -2605,8 +2605,12 @@ impl StorageBackend for ControlPlaneStore {
     }
     async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError> {
         match self {
-            Self::Sqlite(backend) => StorageBackend::resume_rollout(backend, rollout_id, now_ms).await,
-            Self::Postgres(backend) => StorageBackend::resume_rollout(backend, rollout_id, now_ms).await,
+            Self::Sqlite(backend) => {
+                StorageBackend::resume_rollout(backend, rollout_id, now_ms).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::resume_rollout(backend, rollout_id, now_ms).await
+            }
         }
     }
     async fn cancel_rollout(
@@ -2615,8 +2619,12 @@ impl StorageBackend for ControlPlaneStore {
         now_ms: u64,
     ) -> Result<Option<Vec<String>>, StorageError> {
         match self {
-            Self::Sqlite(backend) => StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await,
-            Self::Postgres(backend) => StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await,
+            Self::Sqlite(backend) => {
+                StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await
+            }
         }
     }
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
