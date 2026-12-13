@@ -148,11 +148,25 @@ async fn rollout_safety_promotion_refreshes_standby_id_floors() {
     // Simulate durable ids written by a former leader after the standby
     // started, without touching the standby's process-local atomics.
     let floor = 10_000_000_000_i64;
+    let operation = serde_json::json!({
+        "id": "hop-1",
+        "command_id": format!("cmd-{floor}"),
+        "node_id": "old-node",
+        "operation": "job_start",
+        "resource_id": "old-job",
+        "state": "succeeded",
+        "progress": 100,
+        "created_at_ms": 1,
+    });
+    // Promotion must be able to deserialize the simulated former leader's
+    // record, not only extract the command id for the sequence floor.
+    let operation: super::wire::HubOperation = serde_json::from_value(operation).unwrap();
+    let operation_json = serde_json::to_string(&operation).unwrap();
     store
         .with_connection(|connection| {
             connection.execute(
                 "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES ('hop-1', 'old-node', 'old-job', 'job_start', 'succeeded', 1, 1, ?1)",
-                [format!(r#"{{"command_id":"cmd-{floor}"}}"#)],
+                [operation_json],
             )?;
             connection.execute(
                 "INSERT INTO cp_intents (intent_id, node_id, stream_id, generation, intent_type, state, convergence_state, created_at_ms, updated_at_ms) VALUES (?1, 'old-node', 'old-job', 1, 'set_state', 'cancelled', 'degraded', 1, 1)",
