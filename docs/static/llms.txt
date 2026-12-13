@@ -4,9 +4,10 @@
 
 ## Learn
 
-- [Comparison](https://arkflow-rs.com/docs/about/comparison): Factual boundaries between ArkFlow and Flink, Kafka Streams, Kafka Connect, and Vector.
+- [Comparison](https://arkflow-rs.com/docs/about/comparison): Factual comparison with Redpanda Connect, Arroyo, and RisingWave across seven dimensions — plus factual boundaries with Flink, Kafka Streams, Kafka Connect, and Vector.
 - [Logo usage guidelines](https://arkflow-rs.com/docs/about/logo)
 - [Product overview](https://arkflow-rs.com/docs/about/product-overview): What ArkFlow is, why it exists, and where it fits.
+- [Roadmap](https://arkflow-rs.com/docs/about/roadmap): Where ArkFlow is heading — shipped recently, in progress, and under consideration, with honest sourcing.
 - [Architecture](https://arkflow-rs.com/docs/build/architecture)
 - [Backpressure & ordered delivery](https://arkflow-rs.com/docs/build/backpressure): Bounded channels, window buffering, ordered delivery, and how to diagnose backpressure.
 - [Dead Letter Queues](https://arkflow-rs.com/docs/build/dead-letter-queues): The structured DLQ — operator-level on_error policies, the dead-letter envelope, payload truncation, and the consecutive-error circuit breaker.
@@ -33,7 +34,7 @@
 - [WAL Durability & Performance](https://arkflow-rs.com/docs/build/wal): ArkFlow documentation page.
 - [Event time and watermarks](https://arkflow-rs.com/docs/concepts/event-time-and-watermarks): Event time, watermarks, idle partitions, and late-event handling in ArkFlow.
 - [Stream joins](https://arkflow-rs.com/docs/concepts/stream-joins): Keyed interval joins in ArkFlow — semantics, bounds, and recovery.
-- [Contribute](https://arkflow-rs.com/docs/contribute): Contribute code and documentation to ArkFlow.
+- [Contribute](https://arkflow-rs.com/docs/contribute): Contribute code and documentation to ArkFlow — environment, component pattern, docs gates, and review flow.
 - [Tutorial: operating a fleet with the control plane](https://arkflow-rs.com/docs/get-started/control-plane-fleet): Tutorial — stand up a Hub, register agents, and roll out to a labelled fleet.
 - [Tutorial: your first distributed job](https://arkflow-rs.com/docs/get-started/distributed-job): Tutorial — debug a job locally, then submit it to a Hub fleet.
 - [Tutorial: build a durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Walk through WAL-backed durable ingestion — survive a crash without losing messages.
@@ -56,6 +57,7 @@
 - [Pipeline builder](https://arkflow-rs.com/docs/sdk/python/pipeline-builder): Chain sources, processors, and sinks with the Pipeline builder.
 - [State and recovery](https://arkflow-rs.com/docs/sdk/python/state-and-recovery): Ephemeral, local durable, and S3 WAL state for embedded pipelines.
 - [UDF and Arrow](https://arkflow-rs.com/docs/sdk/python/udf-and-arrow): Arrow PyCapsule interchange, dict ingestion, and vectorized UDFs.
+- [Industrial & IoT edge streaming](https://arkflow-rs.com/docs/solutions/industrial-iot): ArkFlow at the edge — single-binary deployment under resource constraints, outage tolerance, data-quality DLQ, and edge-to-cloud cascades over generic protocols.
 - [SQL](https://arkflow-rs.com/docs/sql): SQL query engine documentation, including comprehensive coverage of data types, operators, query syntax, subqueries, aggregate functions, window functions, and more
 
 ## Components
@@ -159,6 +161,7 @@
 - [Recovery](https://arkflow-rs.com/docs/operate/recovery): Runbook for crash recovery — WAL replay, checkpoint restore, and rollback procedures.
 - [Replay and backfill](https://arkflow-rs.com/docs/operate/replay-and-backfill): Replay and backfill historical data by offset or time range — and how it differs from automatic WAL replay.
 - [How to: roll out jobs with the control plane](https://arkflow-rs.com/docs/operate/rollout): Roll a streaming job out to a fleet through the control plane Hub.
+- [Security & procurement notes](https://arkflow-rs.com/docs/operate/security): What to verify when evaluating ArkFlow for production — transport security, credentials, authorization, audit, supply chain, and honest boundaries.
 - [TLS support matrix](https://arkflow-rs.com/docs/operate/tls-matrix): Encrypted-transport enablement for every ArkFlow network component.
 - [Troubleshooting](https://arkflow-rs.com/docs/operate/troubleshooting): Diagnose ArkFlow by symptom — startup, WAL, checkpoints, connectors, control plane, and SDK.
 

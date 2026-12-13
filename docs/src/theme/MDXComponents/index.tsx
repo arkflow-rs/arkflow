@@ -19,6 +19,8 @@ import Steps, {Step} from '@site/src/components/mdx/Steps';
 import CodeGroup from '@site/src/components/mdx/CodeGroup';
 import ParamField from '@site/src/components/mdx/ParamField';
 import HoverCard from '@site/src/components/mdx/HoverCard';
+import ComparisonMatrix from '@site/src/components/mdx/ComparisonMatrix';
+import DeploymentTiers from '@site/src/components/mdx/DeploymentTiers';
 import Topology, {
   TopologyCard,
   StateDot,
@@ -55,6 +57,8 @@ const MDXComponents = {
   CodeGroup,
   ParamField,
   HoverCard,
+  ComparisonMatrix,
+  DeploymentTiers,
   Topology,
   TopologyCard,
   StateDot,

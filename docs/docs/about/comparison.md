@@ -1,14 +1,51 @@
 ---
 sidebar_position: 2
-description: Factual boundaries between ArkFlow and Flink, Kafka Streams, Kafka Connect, and Vector.
+description: Factual comparison with Redpanda Connect, Arroyo, and RisingWave across seven dimensions — plus factual boundaries with Flink, Kafka Streams, Kafka Connect, and Vector.
 ---
 
 # Comparison
 
-This page states factual boundaries — where each system starts and stops — so
-you can decide what to migrate and what to keep. It is not a scorecard.
+Two tools live on this page. The **matrix** answers "how do the streaming
+engines differ" across seven closed dimensions — every fact sourced from
+public documentation with its access date, unverifiable cells marked
+*unverified* rather than guessed. The **boundaries** section answers "where
+does ArkFlow start and stop" against adjacent systems, so you can decide
+what to migrate and what to keep.
 
-## vs Apache Flink
+Both are statements of difference, not scorecards: these products optimize
+for different goals, and the right choice follows from your workload.
+
+## The seven-dimension matrix
+
+Redpanda Connect, Arroyo, and RisingWave — compared as of **2026-12-13**.
+Click any cell for the fact and its source.
+
+<ComparisonMatrix />
+
+### How the dimensions were chosen
+
+Seven dimensions, closed set (no ad-hoc rows): deployment shape, time to a
+first real pipeline, sandbox/embedding surface, connector breadth, backpressure
+and fault-tolerance semantics, license, and benchmark reproducibility. The
+rules the matrix obeys:
+
+- **Public sources only.** Every fact links the page it was read on, with
+  the access date — facts drift, dates make claims auditable.
+- **Unverified beats guessed.** A cell that could not be confirmed from
+  public materials says so. Second-hand reviews and benchmarks are not
+  sources.
+- **Versions noted.** Products move fast; the matrix states which point in
+  time each column describes.
+- **Neutral phrasing.** Differences are stated; no ranking, no derogatory
+  framing — the migration decision needs facts, not cheering.
+- **No self-made numbers.** ArkFlow's own cells cite the repository and its
+  docs; benchmark claims follow the disclosure protocol, and measured
+  baselines are published only with their full environment (pending a
+  dedicated benchmark effort — no estimates in the meantime).
+
+## Factual boundaries
+
+### vs Apache Flink
 
 | Aspect | ArkFlow | Flink |
 | --- | --- | --- |
@@ -22,7 +59,7 @@ you can decide what to migrate and what to keep. It is not a scorecard.
 Choose ArkFlow when a single process with YAML config and embedded state fits;
 choose Flink when you need its scale, ecosystem, or Flink SQL semantics.
 
-## vs Kafka Streams
+### vs Kafka Streams
 
 | Aspect | ArkFlow | Kafka Streams |
 | --- | --- | --- |
@@ -35,7 +72,7 @@ Choose ArkFlow when the pipeline spans non-Kafka systems or you want
 declarative config without a JVM application; Kafka Streams is strongest when
 the whole pipeline already lives in Kafka and in-JVM processing is acceptable.
 
-## vs Kafka Connect
+### vs Kafka Connect
 
 | Aspect | ArkFlow | Kafka Connect |
 | --- | --- | --- |
@@ -48,7 +85,7 @@ Connect moves data; ArkFlow transforms it. Common pattern: replace a
 Connect-based pipeline when per-record transforms grow into stateful logic —
 see [migrating from Kafka Connect](/docs/migration/from-kafka-connect).
 
-## vs Vector
+### vs Vector
 
 | Aspect | ArkFlow | Vector |
 | --- | --- | --- |
@@ -62,7 +99,7 @@ and topology but adds SQL, stateful windows, joins, and a control plane. VRL
 experience transfers — the [VRL processor](/docs/components/processors/vrl)
 uses the same language.
 
-## What all four share
+## What they all share
 
 Streams, backpressure, and at-least-once defaults. The differences that decide
 migrations are usually: deployment shape, state semantics, and the config
@@ -75,3 +112,4 @@ verifying delivery.
 - [From Kafka Connect](/docs/migration/from-kafka-connect)
 - [From Flink SQL](/docs/migration/from-flink-sql)
 - [Input delivery semantics](/docs/build/delivery-semantics)
+- [Benchmarks](/docs/develop/benchmark) — the reproducibility protocol behind the matrix's honesty rules.
