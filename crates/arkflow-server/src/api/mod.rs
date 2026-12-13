@@ -24,7 +24,13 @@ mod mtls_tests;
 #[cfg(test)]
 mod node_labels_api_tests;
 mod nodes;
+// The OpenAPI registry only feeds the reconciliation test that renders and
+// pins `docs/reference/openapi.json`; gating it keeps the shipped binary
+// free of documentation data and satisfies dead-code lint in the
+// feature-matrix lib builds.
+#[cfg(test)]
 mod openapi_registry;
+#[cfg(test)]
 mod openapi_schemas;
 mod operations;
 #[cfg(test)]
