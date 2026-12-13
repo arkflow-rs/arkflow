@@ -5,7 +5,39 @@ sidebar_label: MQTT
 
 # MQTT
 
-The MQTT input connects to an MQTT broker, subscribes to one or more topics, and receives real-time messages. As a channel-based input it follows the engine's cancellation-safety contract: dropping a pending read never loses an already-decoded message (see [Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
+The MQTT input connects to an MQTT broker, subscribes to one or more topics,
+and receives real-time messages. It is ArkFlow's edge-facing door: devices
+and gateways that already speak MQTT land here with one config block. As a
+channel-based input it follows the engine's cancellation-safety contract:
+dropping a pending read never loses an already-decoded message (see
+[Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
+
+## When to use it (and when not to)
+
+Use MQTT when the producers are constrained devices or an existing broker
+mosquito/EMQX fleet is already in place — telemetry, state topics, commands.
+It is the input half of the edge story: one lightweight process subscribing
+to `sensors/+/temperature` scales from one device to ten thousand without a
+config change.
+
+Do not use it as a durability layer. MQTT QoS 1 gives broker-side
+at-least-once *between broker and this consumer*, but a publisher that fires
+at QoS 0 has already lost the message before ArkFlow sees it. The anti-pattern:
+
+```yaml validate=foreign reason="anti-pattern illustration — QoS 0 telemetry treated as durable ingestion"
+input:
+  type: mqtt
+  host: broker.internal
+  port: 1883
+  client_id: edge-collector
+  topics: [sensors/#]
+  qos: 0        # fire-and-forget: loss happens upstream of ArkFlow,
+                # no pipeline setting can recover it. Keep 1, fix the publisher.
+```
+
+For non-replayable edge payloads that must not be lost, pair the MQTT input
+with stream [durability](/docs/build/wal) — the WAL persists at the input
+boundary regardless of source replayability.
 
 ## Configuration
 
@@ -47,7 +79,7 @@ platform trust store (e.g. public brokers with system-issued certificates).
 Omitting the `tls` block keeps plain TCP. The `client_id` must be unique per
 connection.
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=input
 input:
@@ -64,3 +96,108 @@ input:
   clean_session: true
   keep_alive: 60
 ```
+
+```bash
+mosquitto_pub -h localhost -t sensors/temperature \
+  -m '{"sensor": "temp_1", "value": 21.5}'
+```
+
+## The same data, four stages
+
+One telemetry reading from device to console:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Publish | device → broker | `PUBLISH sensors/temperature {"sensor":"temp_1","value":21.5}` at QoS 1 — broker acks (PUBACK) to the device |
+| 2. Receive | broker → input | The broker forwards to our subscription; the message decodes and enters the stream |
+| 3. Transform | pipeline | Standard decode → SQL chain (see [json_to_arrow](/docs/components/processors/json)) |
+| 4. Deliver | output | Written to the sink; engine-side, the message is a channel delivery — once handed to the pipeline it cannot be lost to a cancelled read |
+
+The MQTT-specific edge is stage 1→2: QoS 1 gives broker-to-consumer
+re-delivery, so a broker restart does not drop in-flight messages for a
+`clean_session: false` subscription with a persistent session.
+
+## Production configuration
+
+The edge-shaped production config: TLS to the broker, credentials by secret
+reference, JSON codec, dead-letter policy, WAL so a crash cannot lose what
+the devices already published:
+
+```yaml validate=full
+streams:
+  - id: edge-telemetry-prod
+    input:
+      type: mqtt
+      host: broker.example.com
+      port: 8883
+      client_id: arkflow-edge-01
+      username: "${env:MQTT_USER}"
+      password: "${env:MQTT_PASSWORD}"
+      topics:
+        - "sensors/+/telemetry"
+      qos: 1
+      clean_session: false
+      keep_alive: 30
+      tls:
+        enabled: true
+        ca: /etc/arkflow/certs/ca.pem
+    pipeline:
+      processors:
+        - type: json_to_arrow
+          on_error: dlq
+        - type: sql
+          query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
+    output:
+      type: kafka
+      brokers: [cloud-broker.example.com:9094]
+      topic:
+        type: value
+        value: edge.telemetry
+    error_output:
+      type: kafka
+      brokers: [cloud-broker.example.com:9094]
+      topic:
+        type: value
+        value: edge.dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+`clean_session: false` with a stable `client_id` keeps the broker-side
+session (and queued QoS 1 messages) across restarts; the WAL covers the
+engine side. This is the edge-to-cloud cascade: preprocess at the edge
+(SQL here), aggregate in the cloud.
+
+## Three MQTT incidents (and their fixes)
+
+**1. The connection drops every few minutes, in a loop.**
+Another process (a stale deployment, a laptop test) is using the same
+`client_id`; MQTT brokers disconnect the older session on id collision, and
+both sides reconnect — forever. Client ids are per-connection identity:
+
+```diff
+-  client_id: "arkflow-edge"
++  client_id: "arkflow-edge-01"
+```
+
+**2. Devices publish, but the dashboard shows gaps.**
+Publishers on QoS 0 lose messages on any network hiccup — before ArkFlow
+exists in the picture. Raise publisher QoS to 1 (the input's `qos` is only
+its own subscription level) and, for persistent sessions, keep
+`clean_session: false` so broker-side queuing bridges short disconnects.
+
+**3. After a broker restart, nothing arrives although the engine logs no
+error.**
+The subscription is gone with the session: `clean_session: true` plus a
+broker restart means the broker forgot the subscription while ArkFlow still
+thinks it holds one. Use `clean_session: false` with a stable client id, or
+verify re-subscription on reconnect in your broker's logs.
+
+## Related
+
+- [MQTT output](/docs/components/outputs/mqtt) — publishing back to the broker.
+- [WAL durability](/docs/build/wal) — protecting non-replayable sources.

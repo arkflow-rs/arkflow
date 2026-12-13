@@ -7,6 +7,43 @@ description: ArkFlow 文档页面。
 
 Kafka 输出(Output)基于 librdkafka 向 Apache Kafka 主题(Topic)生产消息(Message)。它支持按键分区、压缩、可配置的确认机制,以及可选的精确一次(exactly-once)事务性生产。
 
+## 什么时候用(以及什么时候别用)
+
+Kafka 输出是 Kafka 输入的成对答案:处理完的数据回到总线上交给下游消费者,按键分区保持每 key 顺序,配上 `exactly_once` 还能用生产者事务关掉重复窗口。下游系统本来就说 Kafka 时用它;目的地是数据库用 [SQL 输出](/zh-Hans/docs/components/outputs/sql),是 webhook 式 API 用 [HTTP](/zh-Hans/docs/components/outputs/http)。
+
+设计 key 之前先认清一条边界:`key` 表达式必须对**每一行都产出非空字符串**——任何一行 key 为 NULL 都会让整批失败。确定性 key(`COALESCE(expr, 'fallback')`)是标准姿势;反模式是用一个时有时无的字段做 key。
+
+## 最小可跑
+
+```yaml validate=fragment wrap=output
+output:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topic:
+    type: "value"
+    value: "my-topic"
+  key:
+    type: "value"
+    value: "my-key"
+  compression: "snappy"
+```
+
+流运行时在另一个终端消费该 topic(`kafka-console-consumer.sh`),看处理后的行到达。
+
+## 同一份数据的四个阶段
+
+已支付订单流向按区域分的 topic:
+
+| 阶段 | 位置 | 数据的状态 |
+| --- | --- | --- |
+| 一、到达 | 管道 | Arrow 批次:`order_id`、`region`、`amount` |
+| 二、编码 | 编解码器 / `value_field` | 每行变成一条消息载荷(默认:批次按编解码器编码) |
+| 三、路由 | `topic` / `key` 表达式 | 逐行:topic 取自 `region`,key 取自 `order_id`——分区由 key 派生 |
+| 四、生产 | librdkafka | 消息发送;broker 按 `acks` 确认(未设置时走 librdkafka 默认);`exactly_once` 时在生产者事务内 |
+
+阶段四是投递旋钮所在:`acks` 在延迟与持久性之间做交换,事务模式让"生产完成与上游确认之间崩溃"对下游不可见。
+
 ## 配置
 
 | Field | Type | Required | Default | 描述 |
@@ -144,6 +181,24 @@ output:
   offset_commit_group: "orders-copy-group"
   acks: "all"
 ```
+
+## 三个 Kafka 输出事故与修复
+
+**一、上量之后批次开始失败,报"expression ... NULL result"。**
+`key`(或 `topic`)表达式对某一行求值为 NULL——每一行都必须产出非空字符串。把表达式包起来:
+
+```diff
+   key:
+     type: expr
+-    expr: customer_id
++    expr: "COALESCE(customer_id, 'unknown')"
+```
+
+**二、重新部署后,消费者明明开了 `exactly_once` 还是看到重发。**
+事务身份断了:`transactional_id` 必须在**同一逻辑生产者的多次部署间保持稳定**——换了 id,broker 就把它当另一个生产者,旧 id 未提交事务的检测也会卡住。id 按 job 固定,不要按主机。
+
+**三、输出端吞吐只有源速率的一个零头。**
+输出端有意不暴露生产侧攒批旋钮——它给的杠杆是 `compression`(`none`/`gzip`/`snappy`/`lz4`)。未压缩的小消息最吃 broker 带宽;开 `snappy`(或 `lz4`),先对比源速率再考虑加 broker。
 
 ## 注意事项
 

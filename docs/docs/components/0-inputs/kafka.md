@@ -11,6 +11,21 @@ hide_table_of_contents: true
 
 The Kafka input consumes messages from one or more Apache Kafka topics using a consumer group. Offsets are only advanced after the downstream output acknowledges the write (`enable.auto.offset.store=false`), giving <HoverCard k="at-least-once">at-least-once delivery</HoverCard> across crashes.
 
+## When to use it (and when not to)
+
+Kafka is the default answer for replayable production ingestion: durable
+log, consumer-group scaling, exactly-once reachable through transactional
+pairing. Reach for it whenever the upstream already produces to Kafka —
+the input needs no schema knowledge; bytes flow to the pipeline as-is.
+
+Reach for something else when there is no broker to hide behind: webhook-style
+push sources belong to the [HTTP input](/docs/components/inputs/http), and
+edge devices that cannot keep a broker connection belong to MQTT. The
+anti-pattern worth naming: turning Kafka into a queue for request/response
+call-and-response — the input is a streaming consumer, not an RPC client,
+and per-record request semantics (timeouts, correlation, reply topics) have
+no surface here.
+
 <Topology
   title="pipeline position"
   nodes={[
@@ -23,6 +38,46 @@ The Kafka input consumes messages from one or more Apache Kafka topics using a c
 
 <Workbench>
 <WorkbenchMain>
+## Minimal runnable example
+
+The smallest subscribing consumer — run it against any reachable broker:
+
+```yaml validate=fragment wrap=input
+input:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topics:
+    - "my_topic"
+  consumer_group: "my_consumer_group"
+  start_from_latest: false
+```
+
+```bash
+./target/release/arkflow --config kafka-demo.yaml --validate
+./target/release/arkflow --config kafka-demo.yaml
+```
+
+Validation catches unknown fields and missing required keys; a broker that
+refuses the connection fails startup with the broker named. Produce a test
+record from another terminal and watch it flow through the pipeline.
+
+## The same data, four stages
+
+One batch of order events through the standard chain (`codec: json` on the
+input, SQL in the middle, Kafka out):
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Read | input | JSON payload bytes, one batch; every row carries **its own** `__meta_partition` / `__meta_offset` / `__meta_key` / `__meta_timestamp` |
+| 2. Decode | `codec: json` | Payload bytes → Arrow columns (`order_id`, `status`, `amount`) |
+| 3. Transform | `sql` | `SELECT order_id, amount FROM flow WHERE status = 'PAID'` — batch-scoped, plan-cached |
+| 4. Write + ack | output | Rows written to `orders.paid`; only after the write confirms does the batch's contiguous `(topic, partition)` offset segment commit |
+
+The stage-4 rule is the whole durability story: a crash before the ack
+replays the whole batch segment (at-least-once); the transactional pairing
+below closes that duplicate window entirely.
+
 ## Configuration
 
 <ParamField name="type" type="string" required>
@@ -199,6 +254,42 @@ input:
 ```
 
 Under sustained load, larger batches do **not** raise end-to-end latency — queue wait dominates, and higher throughput drains the backlog faster. What does grow is the per-batch processing step (the next `read()` starts after the current batch finishes processing), which shows up as longer per-dispatch processing times, not as slower arrival-to-sink latency.
+
+## Three Kafka incidents (and their fixes)
+
+**1. First deploy skipped a chunk of the topic.**
+`start_from_latest: true` sets `auto.offset.reset=latest` — when a partition
+has no committed offset (a first run!) the consumer starts at the **end** and
+records already sitting in the log are never read. For a first deployment
+against a topic with backlog, start from the earliest:
+
+```diff
+   input:
+     type: kafka
+     brokers: [broker1:9092]
+     topics: [orders]
+     consumer_group: arkflow-orders
+-    start_from_latest: true
++    start_from_latest: false
+```
+
+**2. Downstream sees a handful of duplicates after every crash — nothing
+wrong, but finance complains.**
+That is the at-least-once commit window: offsets are stored on ack, so a
+crash between write and ack replays the batch. If the sink can deduplicate
+by key, done. If the sink is another Kafka topic, close the window with the
+transactional pairing (L3): `transactional_offsets: true` on this input,
+`exactly_once: true` with a matching `offset_commit_group` on the output —
+group offsets then commit only inside the output's producer transactions.
+See [exactly-once](/docs/build/exactly-once).
+
+**3. "I lowered `batch_max_rows` to make latency better" — latency didn't
+move.**
+Batching never waits: the first message is awaited, buffered messages drain
+immediately. `batch_max_rows` bounds the replay unit after a failure, not
+latency. The real latency knobs are broker-side: `fetch_min_bytes` (default
+`1` = answer immediately) and `fetch_wait_max_ms`. See the
+[throughput vs latency](#throughput-vs-latency) section below.
 
 ## Notes
 

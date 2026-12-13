@@ -11,6 +11,15 @@ ArkFlow is observable on three channels: **Prometheus metrics**, a structured
 available on a single node and, with the control plane, aggregated across the
 fleet.
 
+## Reading order for operators
+
+Set up in this order and most incidents diagnose themselves: scrape
+`/metrics` and alert on the [suggested alerts](#suggested-alerts) below
+before anything else; ship JSON logs (`logging.format: json`) to something
+that can grep them; enable the event log query in your runbooks; add OTel
+tracing last, and only if you need cross-node spans. Every channel works
+alone — none is a prerequisite for another.
+
 ## Metrics
 
 Both the engine node and the Hub expose Prometheus text exposition at
@@ -250,6 +259,29 @@ convergence. Alert on its fields rather than scraping raw operations lists.
   rejects oversized placements before dispatch, so sustained growth here
   points at runtime pressure (or a stale assignment); re-check the
   [sizing formula](/docs/build/distributed-jobs#sizing-the-shuffle-data-plane).
+
+## Three observability incidents (and their fixes)
+
+**1. Alert: "throughput dropped to zero" — the pipeline is fine.**
+Counters **reset when the process restarts** (or a Stream re-registers).
+A `rate()` over a window containing a restart reads as a crash-shaped dip.
+Query with `increase()` over stable windows, and treat a reset boundary
+(from the restart event in the log) as the window edge, not an incident.
+
+**2. `/ready` is 503 but `/live` is 200 — is the node broken?**
+They answer different questions: `/live` means "the process runs"; `/ready`
+means "the engine finished starting its Streams and Jobs". A 503 on
+`/ready` with a live process is a startup that has not converged (or
+failed) — read the log tail, not the pod. Alert on `/ready`; use `/live`
+only for restart policy.
+
+**3. Prometheus storage balloons after adding jobs.**
+Cardinality is bounded by design (labels are Job/chain/Stream ids plus
+`node` — never message content), but it still scales with your workload
+count: O(jobs × chains) series per process. Ten thousand one-chain jobs is
+a storage decision, not an engine leak. Aggregate in Prometheus
+(`recording rules`) or place limits at the scraper before blaming the
+engine.
 
 ## Related pages
 

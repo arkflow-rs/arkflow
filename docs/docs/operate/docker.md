@@ -10,6 +10,15 @@ that builds the release binary with `cargo-chef` layer caching and runs it on
 images; the sections below cover running the engine, persisting state, and
 building your own image.
 
+## Choosing the image tag
+
+Pin a **released tag** (`0.6.0` in the examples) or a digest. `:latest`
+moves under your feet: a redeploy can silently pick up a different engine,
+and a rollback becomes guesswork. The published images are multi-arch
+(amd64 + arm64) — the arm64 variant is a native build, not emulation.
+Build-your-own is for custom feature sets; the release images carry the
+full-featured binary.
+
 ## Run the engine
 
 The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
@@ -71,6 +80,37 @@ The release profile uses fat LTO; the build needs ample disk and memory
 (BuildKit cache plus link-time optimization). CI prunes the local image cache
 and adds swap before building for the same reason.
 :::
+
+## Three Docker incidents (and their fixes)
+
+**1. The container restarts and the pipeline starts cold.**
+Everything the default relative paths write lands under `/app` — WAL
+directories, embedded state, checkpoint stores. Without a volume, a
+recreated container loses all of it. Mount one volume and point the
+durable paths inside it:
+
+```diff
+ docker run -d --name arkflow \
+   -p 8080:8080 \
+   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+-  ghcr.io/arkflow-rs/arkflow:0.6.0
++  -v arkflow-data:/app/data \
++  ghcr.io/arkflow-rs/arkflow:0.6.0
+```
+
+**2. Split-placement node never advertises `network_shuffle`.**
+The data plane needs a routable port: `health_check.data_port` +
+`health_check.data_host` (the LAN address peers dial, not `0.0.0.0`) and
+`-p <data_port>:<data_port>`. Without them the node keeps colocated
+placement — quiet, and useless for split jobs (see
+[Distributed Jobs](../build/distributed-jobs.md)).
+
+**3. `--validate` passes on the host, the container fails at startup.**
+The container mounts the config read-only at `/app/etc/config.yaml` — a
+config with relative paths (`./data/wal`) resolves inside the container,
+not the host directory you tested against. Validate *inside* the image
+(the exact command is under "Validate before containerizing" below) and
+keep durable paths under the mounted volume.
 
 ## Control plane and console
 

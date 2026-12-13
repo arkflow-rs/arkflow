@@ -1,34 +1,56 @@
 ---
 components: [vrl]
-description: ArkFlow 文档页面。
+description: ArkFlow documentation page.
 ---
 
 # VRL
 
-VRL 处理器使用 Vector Remap Language(VRL)来变换消息——这是一种为可观测性数据流水线设计的安全表达式语言。每个传入批次都会被映射为 VRL 对象,所配置语句的结果再投影回列式批次。VRL 语法参考见 https://vector.dev/docs/reference/vrl/。
+VRL 处理器用 Vector Remap Language（VRL）变换批次——与 Vector 可观测性管道用的是同一门表达式语言。每个批次映射为 VRL 对象；语句的结果投影回列式批次。语法参考：[vector.dev/docs/reference/vrl](https://vector.dev/docs/reference/vrl/)。
+
+## 什么时候用（以及什么时候别用）
+
+VRL 是**逐行重塑**的利器：改名派生字段、类型转换、字符串解析、逐条条件逻辑——一段可读的程序搞定，不用堆处理器。已经在跑 Vector 的团队几乎可以原样复用 remap 程序；VRL 经验直接迁移。
+
+在热路径上伸手之前认清边界：VRL 是逐行解释器；SQL 处理器按 schema 一次规划、列式执行。批次形状的变换（过滤、聚合、join）是 SQL 或作业算子的地盘——反模式是让 VRL 逐行干一条查询就能集合式干完的活：
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+    - type: vrl
+      statement: |
+        if .value >= 20 {
+          .high = true
+        }
+        .
+      # Marking rows one-by-one to filter downstream is per-row VRL work;
+      # filtering a batch is one set operation — see the sql processor.
+      # VRL earns its keep on row-wise reshaping.
+```
 
 ## 配置
 
-| Field | Type | Required | Default | 描述 |
+| 字段 | 类型 | 必填 | 默认 | 说明 |
 |-------|------|----------|---------|-------------|
-| type | string | yes | — | `vrl` |
-| statement | string | yes | — | 用于变换每条消息的 VRL 程序。 |
-| timezone | string | no | — | 在程序中解析/格式化时间值时使用的时区(如 `UTC`、`Asia/Shanghai`)。 |
+| type | string | 是 | — | `vrl` |
+| statement | string | 是 | — | 对每行运行的 VRL 程序；其结果即输出行 |
+| timezone | string | 否 | — | 程序内解析/格式化时间用的时区（如 `UTC`、`Asia/Shanghai`） |
 
-输入列到 VRL 值的映射采用显式报错而非静默丢失:`UInt64` 值超出 `i64::MAX` 时整批报错(VRL 整数是 i64——不再静默回绕为负数);不在支持集合内的列类型(布尔、整数、浮点、utf8/binary、日期、时间戳、null 之外,如 `List`/`Struct`)会报错并指明列名与类型。请先用 `filter_columns` 或 SQL processor 移除这类列。
+输入列到 VRL 值的映射用显式报错而不是静默丢失：超过 `i64::MAX` 的 `UInt64` 值让整批失败（VRL 整数是 i64——不静默回绕），支持集合之外的列类型（如 `List`/`Struct`）报错时带列名和类型。先删掉或拍平这类列（用 SQL 投影）。
 
-## 示例
+## 最小可跑
 
 ```yaml validate=fragment wrap=processors
 - type: "vrl"
   statement: ".v2, err = .value * 2; ."
 ```
 
-### 完整流水线示例
+装进流里：
 
 ```yaml validate=full
 streams:
-  - input:
+  - id: vrl-demo
+    input:
       type: "generate"
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
@@ -47,26 +69,116 @@ streams:
       type: "stdout"
 ```
 
-## 说明
+## 同一份数据的四个阶段
 
-### 输出批粒度
+一条读数穿过上面的 VRL 程序（HTTP 源，真实运行）：
 
-一个输入批**至多产出一个输出批**。程序对每一输入行执行一次，所有结果行按输入顺序收集进同一个列式批。若某行的结果是**对象数组**，其元素按顺序展开为连续多行（扇出）：例如 2 行输入、首行返回两个对象，则产出一个 3 行的批。若所有行都没有产出结果，processor 不发出任何批。
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
 
-由于多行合并，输出 schema 是该批内出现过的**全部字段的并集**（按首次出现顺序）；某行缺少的字段补为 `null`，列类型取该字段的首个非 null 值。若同一字段在不同行的非 null 值**类型不一致**（如一行整数、另一行字符串或浮点），整批会显式报错并指出字段名与两处类型——一个批只能有一种列类型，请用 `to_float()`/`to_string()` 等统一字段类型。每一行的结果都必须是对象（或对象数组）——任意一行返回标量都会使整批显式报错，而不会被静默填成全 null 行。若程序对每一行都返回空数组 `[]`，则不产出任何批。
+| 阶段 | 位置 | 数据的状态 |
+| --- | --- | --- |
+| 一、接入 | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 二、解码 | `json_to_arrow` | 列 `sensor`、`value`、`timestamp` |
+| 三、变换 | `vrl` | 每行跑一遍程序；`.v2 = value * 2`；语句产出整个对象（`.`）作为输出行 |
+| 四、投递 | `arrow_to_json` → `stdout` | 每行一个对象，字段按首次出现顺序 |
 
-批粒度得以保持对下游按批处理的组件很重要：`vrl` 之后的 SQL 聚合看到的是完整的输入批（每批一个聚合结果），而不是每输入行一个单行批。
+```text title="stdout — real output"
+{"sensor":"temp_1","v2":43.0,"value":21.5}
+```
 
-### 支持的数据类型
+注意字段顺序：输出 schema 是**整批产出字段的并集**、按首次出现排序——`v2` 落在 `sensor` 和 `value` 之间，因为程序第一次产出它就在那个位置。
 
-VRL 值可与以下 Arrow 类型相互映射:
+## 生产配置
 
-- **字符串(String)**(Utf8)
-- **整数(Integer)**:Int8、Int16、Int32、Int64
-- **无符号整数(Unsigned Integer)**:UInt8、UInt16、UInt32、UInt64(映射为 VRL 整数)
-- **浮点数(Float)**:Float32、Float64
-- **布尔值(Boolean)**
-- **二进制(Binary)**
-- **时间戳(Timestamp)**
-- **日期(Date)**:Date32 / Date64(映射为 VRL **整数** epoch 值——Date32 为天数、Date64 为毫秒数——而非 VRL 时间戳)
-- **空值(Null)**
+生产流里的 VRL——解析、富化、规整，下面兜着死信网：
+
+```yaml validate=full
+streams:
+  - id: logs-vrl-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [logs.raw]
+      consumer_group: arkflow-logs
+      codec:
+        type: json
+        on_error: dlq
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "${env:KAFKA_USER}"
+          password: "${env:KAFKA_PASSWORD}"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: vrl
+          timezone: "Asia/Shanghai"
+          statement: |
+            .level = downcase(string(.level) ?? "unknown")
+            .ts, err = from_unix_timestamp(to_int(.timestamp) ?? 0, unit: "milliseconds")
+            .ts_iso, err = format_timestamp(.ts, "%+")
+            .env = "prod"
+            .
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.normalized
+    error_output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.dead
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+熔断器（`max_consecutive_errors`）对 VRL 尤其重要：一个对每行都失败的程序，否则会把整条流悄悄地全部送进死信。
+
+写程序前值得知道的一个性质：**VRL 程序在配置校验期就被编译。** 未定义的函数、忘了处理的可失败参数，都会让 `--validate` 以 VRL 诊断（带出错区间）失败——语法错误到不了运行中的流。上面那条语句过校验后的真实输出：
+
+```text title="stdout — real output"
+{"env":"prod","level":"info","timestamp":1757000000000,"ts":"2025-09-04T15:33:20","ts_iso":"2025-09-04T15:33:20+00:00"}
+```
+
+## 三个 VRL 事故与修复
+
+**一、批次失败，报错带字段名和两个类型。**
+某行给 `.value` 一个整数，后面的行给了字符串——合并的输出批次只能容纳一种列类型，整批失败、两种类型都点名。在程序里规整：
+
+```diff
+         - type: vrl
+-          statement: ".value, err = parse_json(.raw_value); ."
++          statement: |
++            .value = to_float(.value) ?? 0.0
++            .
+```
+
+**二、`UInt64` 列报范围错误让整批失败。**
+VRL 整数是 i64；`UInt64` 列带着超过 `i64::MAX` 的值会大声失败而不是回绕。VRL 之前先删列或转型：
+
+```diff
+     processors:
+       - type: json_to_arrow
++      - type: sql
++        query: "SELECT sensor, value FROM flow"
+       - type: vrl
+         statement: "."
+```
+
+**三、程序跑完行数出乎意料。**
+程序逐行运行，但一个输入批次仍**最多**产出一个输出批次：结果是对象数组时会展开成连续多行（2 行输入、首行产出两个对象 → 一个 3 行批次）；每个结果必须是对象或对象数组。下游 SQL 聚合因此仍把整批当一个聚合看——为它设计，而不是假设行对行输出。

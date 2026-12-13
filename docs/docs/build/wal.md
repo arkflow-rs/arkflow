@@ -7,13 +7,41 @@ description: ArkFlow documentation page.
 # WAL Durability & Performance
 
 ArkFlow's WAL (Write-Ahead Log) persists messages at the input boundary so
-they survive crashes and can be replayed on restart. This page explains
-how to configure the WAL for different workloads, with a focus on the
-three optimization dimensions introduced in 2026-07-28:
-**segment tuning**, **parallel PUT**, and **compression**.
+they survive crashes and can be replayed on restart. This page covers the
+configuration surface for different workloads: **segment tuning**,
+**parallel PUT**, **compression**, and **retention**.
 
 For background on the at-least-once contract and replay semantics, see
 [Input Delivery Semantics](./delivery-semantics.md).
+
+## When you need a WAL (and when you don't)
+
+The WAL decides one question: *who replays after a crash?* With a WAL, the
+answer is "the WAL, from the last acknowledged entry" — regardless of
+whether the source can re-deliver. Without it, the answer is "whatever the
+source's own replayability allows".
+
+**Non-negotiable:** webhook/HTTP ingestion, Modbus polls, file tails —
+sources that cannot re-deliver. The WAL is the only thing between their
+in-flight messages and a crash.
+
+**Useful anyway:** Kafka-backed streams — Kafka re-delivers, but the WAL
+shrinks the re-read window to "written but not acked" instead of "since the
+last group commit", and the S3 backend extends it to nodes with no local
+disk to trust.
+
+**Skip it:** stateless demos and benchmark loops, where replaying is free.
+The anti-pattern is `sync: per_entry` as a reflexive default — it costs a
+disk flush per message and almost nobody needs it:
+
+```yaml validate=fragment wrap=durability
+durability:
+  enabled: true
+  path: ./data/wal
+  sync: per_entry   # strongest guarantee, biggest cost — every message
+                    # fsyncs before processing. group_commit covers most
+                    # workloads; per_entry is for audit-grade ingestion.
+```
 
 ## Quick Start
 
@@ -46,6 +74,24 @@ streams:
 
 This works for most workloads. To tune for higher throughput, lower cost,
 or faster recovery, continue reading.
+
+## The same message, four stages
+
+One webhook delivery through the WAL path:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Append | input boundary | The message is appended to the WAL (local `redb` or object-store segment) **before** the pipeline sees it |
+| 2. Process | pipeline | The batch transforms normally; the WAL entry is staged, not yet acknowledged |
+| 3. Confirm | output ack | The sink write confirms; only then does the WAL cursor advance past the entry |
+| 4. Reclaim | background | Acknowledged entries (sealed segments, object-store) are reclaimed behind the committed floor |
+
+The failure matrix this buys: a crash between 1→2 replays from the WAL; a
+crash between 2→3 replays (the entry was never acknowledged — at-least-once,
+duplicates possible); a crash after 3 replays nothing (cursor already past).
+On the object-store backend, stage 3 completes **only after the entry's
+segment is sealed to the store** — an acknowledged entry is always durable
+there (details below).
 
 ## Source acknowledgement is gated on sealing
 
@@ -229,7 +275,10 @@ of 4 is what the schema records, not a real tuning input.
 :::
 
 **Measured compression ratios** on ArkFlow's own WAL segment payloads
-(Arrow IPC frames with repetitive schema metadata):
+(Arrow IPC frames with repetitive schema metadata — measurement from the
+S3 WAL performance pass, see
+[S3 WAL performance](../develop/s3-wal-performance.md); ratios are
+payload-specific, not general claims):
 
 | Algorithm | Ratio (smaller is better) |
 |-----------|---------------------------|
@@ -421,6 +470,35 @@ before upgrading. Operators enabling automatic reclamation should verify that
 the IAM role/policy grants `s3:DeleteObject` (or equivalent delete permission)
 on the WAL segment prefix and that the object store supports conditional PUTs
 (`If-Match`) for `manifest.json`.
+
+## Three WAL incidents (and their fixes)
+
+**1. Restart takes longer every week.**
+Sealed segments and `manifest.json` grow without bound when retention is
+disabled — restarts LIST and GET historical segments they will never
+restore from. Retention is on by default now; if it was explicitly turned
+off, turn it back on (and see the cost model below for versioned buckets).
+
+```diff
+     retention:
+-      enabled: false
++      enabled: true
++      max_segments: 16
++      max_age: "24h"
+```
+
+**2. A producer's `parallel_put.workers: 4` did nothing.**
+Documented and honest: the knob currently has no effect — segment seals are
+serialized under a lock so the acknowledged frontier can never pass an
+earlier unsealed segment. Keep the default `1`; size the WAL with segment
+tuning and compression instead (details in the warning above).
+
+**3. After enabling durability, ingest latency visibly rose.**
+That is the ack gate: on the object-store backend an acknowledgement waits
+up to one `flush_interval` (plus the segment PUT). At the `balanced` preset
+that is ~1s of worst-case added ack latency. If ack latency matters more
+than PUT cost, lower `flush_interval`/`max_entries` — do not bypass the
+gate, it is what makes "acknowledged" imply "sealed".
 
 ## Example Configs
 

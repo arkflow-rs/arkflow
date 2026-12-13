@@ -10,6 +10,10 @@ description: ArkFlow 文档页面。
 默认值渲染下文的清单。当你需要理解或手工管理 Chart 生成的各个对象时,
 再使用本页。
 
+## 集群里跑的是什么(以及不是什么)
+
+每个引擎节点一个 Deployment、每份节点配置一个 ConfigMap、健康/API 监听一个 Service——ArkFlow 的 Kubernetes 故事刻意无聊:引擎是单个静态二进制,清单包的是一个进程,不是一群特殊角色的集群。有状态是 Kubernetes 唯一不能替你兜底的部分:WAL、状态、检查点路径必须落在 PersistentVolume(或 S3 对象存储)上,否则每次 pod 重启都从零开始。
+
 ## 前提条件
 
 - Kubernetes 集群(版本 >= 1.27)
@@ -189,6 +193,17 @@ volumeMounts:
 - name: data
   mountPath: /app/data
 ```
+
+## 三个 Kubernetes 事故与修复
+
+**一、Pod CrashLoopBackOff,日志报 `port is already in use`。**
+ConfigMap 里的监听端口与 Service 或同 pod 的另一个容器撞了(或者多条流绑同一个固定地址的输入还开了多副本)。带固定监听地址的流(HTTP 输入)一个地址一副本——扩容走 Kafka 分区,不是副本数。
+
+**二、节点被驱逐之后,管道的窗口/状态丢了。**
+持久路径落在 EmptyDir(或根本没挂卷)上。挂 PVC,把 `durability.path`、`state.root`、`checkpoint.object_store_uri` 指进去——或者用 S3 WAL 后端,让 pod 的磁盘不再是承重墙(见下文[持久化存储](#持久化存储可选))。
+
+**三、Pod 日志看着健康,readiness 探针却失败。**
+默认清单探测的是可观测性监听器(专用监听器上的 `/ready`)——如果配置关掉了 `health_check` 或挪了 `observability.ready_path`,探针就在敲死端口。让探针路径对齐配置里的 `health_check.observability` 块,或重新启用该监听器。
 
 ## 故障排查
 

@@ -4,15 +4,51 @@ title: Streams
 description: The anatomy of an ArkFlow stream — input, processors, output, and error output.
 ---
 
+<TrackMark track="quickstart" />
+
 # Streams
 
-A stream is a declarative YAML description of one data path: an **input**
-consumes records, an optional **pipeline** transforms them, and an **output**
-delivers the result. Everything runs on the unified execution kernel — the
-same YAML compiles to a `JobSpec`, so what you read here also holds for
-[jobs](./jobs.md).
+A stream is one declarative YAML data path: an **input** consumes records, an
+optional **pipeline** transforms them, and an **output** delivers the result.
+Everything runs on the unified execution kernel — the same YAML compiles to a
+`JobSpec`, so what you read here also holds for [jobs](jobs.md).
 
-## Anatomy
+## When to reach for a stream (and when not to)
+
+A stream is the right shape when data flows in one direction — consume,
+transform, deliver — with no branching. Order processing, log enrichment,
+webhook fan-out, database CDC into a warehouse: all linear, all streams.
+
+Reach for a [job](jobs.md) instead when you need any of the things a linear
+path cannot express: joins between two sources, event-time windows with
+watermarks, keyed state with checkpoints, or multi-step DAGs. A common
+anti-pattern is forcing joins into a stream with the SQL processor's per-batch
+temporary-table lookups — that works for small dimension tables, but two
+*streaming* sources joined on event time is job territory:
+
+```yaml validate=foreign reason="anti-pattern illustration — a legacy sliding_window buffer that the stream compiler rejects; use a Job DAG instead"
+streams:
+  - input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow
+    pipeline:
+      processors: []
+    buffer:
+      type: sliding_window
+      interval: 1m
+    output:
+      type: stdout
+```
+
+Compiling this fails with `legacy window buffers with 'join'/'sliding_window'
+cannot compile` — the compiler refuses rather than guessing, and the migration
+path is a Job with the DAG `window`/`join` operators.
+
+## Minimal runnable example
+
+Input → processors → output, with an `error_output` alongside:
 
 ```yaml validate=full
 streams:
@@ -42,93 +78,210 @@ streams:
 This is runnable today: `examples/case_order_stream_sql.yaml` in the
 repository is exactly this pipeline, and it is validated by CI.
 
-## The four stages
+```bash
+./target/release/arkflow --config config.yaml --validate
+./target/release/arkflow --config config.yaml
+```
 
-### Input
+`--validate` checks the config's structure — stream ids, job graphs, engine
+settings — and is silent on success. Component-level errors (an unknown
+`type`, a missing required field) surface at startup, when the registry
+instantiates the component; they fail fast with the component named.
 
-The `input` block picks a registered input component by `type` and passes it
-component-specific options. ArkFlow ships 13 inputs — Kafka, HTTP, MQTT,
-NATS, Pulsar, Redis, SQL, files, WebSockets, Modbus, and more. Each input
-documents its config schema on its component page, and every schema is
-available offline through `arkflow components show input <type>`.
+## The same data, four stages
 
-### Pipeline
+One batch of order events, watched through the four positions a stream has:
 
-`processors` is an ordered chain executed inside fused operator chains.
-Records are columnar `MessageBatch`es (Arrow `RecordBatch`); processors that
-need bytes use a [codec](../components/5-codecs/json.md) at the boundary.
-Typical chains decode, transform with [SQL](../components/2-processors/sql.md)
-or [VRL](../components/2-processors/vrl.md), and re-encode. `thread_num`
-controls how many parallel chains process batches; ordering guarantees are
-described in [backpressure & ordering](./backpressure.md).
+**Stage 1 — the input reads.** Kafka delivers records; the input aggregates
+them into one batch and attaches metadata columns (`__meta_source`,
+`__meta_partition`, `__meta_offset`, `__meta_key`, …):
 
-Windows (tumbling, session) attach as buffers — see the
-[buffer components](../components/1-buffers/tumbling_window.md) and the
-[windowed aggregation recipe](./recipes/3-windowed-aggregation.md). (The
-legacy `sliding_window` buffer is rejected by the stream compiler; sliding
-windows are available on the Job DAG `window` operator.)
-Window buffers are stateful: legacy streams must declare
-`state.durability: ephemeral` when state loss is acceptable; use a `jobs`
-entry with a checkpoint policy when the window must recover after restart.
+```text title="after input.read() — one MessageBatch"
+payload (json bytes)                __meta_partition  __meta_offset
+{"order_id":"a1","status":"PAID"}                  0             0
+{"order_id":"a2","status":"NEW"}                   0             1
+{"order_id":"a3","status":"PAID"}                  0             2
+```
 
-### Output
+**Stage 2 — `json_to_arrow` decodes.** The payload bytes become Arrow
+columns; metadata columns stay alongside:
 
-The `output` block delivers each processed batch. Kafka outputs support
-exactly-once transactions; SQL outputs batch inserts; see the
-[component catalog](../components.md) for all sinks. Delivery guarantees are
-set per stream — start with [delivery semantics](./delivery-semantics.md).
+```text
+order_id (Utf8)  status (Utf8)   __meta_offset
+a1               PAID                        0
+a2               NEW                         1
+a3               PAID                        2
+```
 
-### Error output
+**Stage 3 — SQL filters.** The batch is registered as the table `flow`; the
+query projects and filters per batch:
 
-`error_output` is where malformed or failed records go. A poison message
-never blocks the stream: it is routed to this side sink and processing
-continues — the difference between a resilient pipeline and a 3 a.m. incident.
+```text
+order_id (Utf8)  status (Utf8)
+a1               PAID
+a3               PAID
+```
 
-The routed batch arrives in its original schema. With an explicit
-[`on_error` policy](./dead-letter-queues) the failed records are wrapped into
-one dead-letter envelope instead, per failed record, with the operator, error
-kind, reason and payload.
+**Stage 4 — the output writes.** The MySQL output inserts the surviving rows;
+the input's committed offset advances only after that insert is acknowledged.
+If stage 3 had failed, the batch would route to `error_output` instead — the
+stream keeps running.
 
-## Durability
+The same walkthrough for every component lives on its page under
+[Components](/docs/components) — each page shows its own four stages on a
+real dataset.
 
-Add stream-level durability to make the stream crash-safe:
+## Production configuration
+
+The minimal example holds, but production adds three things: durability for
+non-replayable sources, an explicit error policy, and TLS on the network
+hops. One complete stream, nothing omitted:
 
 ```yaml validate=full
 streams:
-  - id: webhooks
+  - id: orders-prod
     input:
-      type: http
-      address: "0.0.0.0:8080"
-      path: "/webhook"
+      type: kafka
+      brokers:
+        - broker1.example.com:9094
+      topics: [shop.orders]
+      consumer_group: arkflow-orders
+      security:                  # TLS + SASL to the broker
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "${env:KAFKA_USER}"
+          password: "${env:KAFKA_PASSWORD}"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
     pipeline:
-      processors: []
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE status = 'PAID'"
+          on_error: dlq          # poison records → dead-letter rows
     output:
-      type: drop
-    durability:
+      type: sql
+      output_type:
+        type: mysql
+        uri: mysql://orders@db.example:3306/arkflow?ssl-mode=VERIFY_IDENTITY
+      table_name: orders
+    error_output:
+      type: kafka
+      brokers: [dlq-broker.example.com:9094]
+      topic:
+        type: value
+        value: stream-dead-letters
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:                  # WAL: source acks only after sink confirms
       enabled: true
-      path: "./data/wal"
-      sync: "group_commit"   # per_entry | group_commit | periodic
+      path: /var/lib/arkflow/wal
+      sync: group_commit
 ```
 
-With durability enabled, every message is fsynced to the WAL before it enters
-the pipeline and the source commits only after the output confirms —
-at-least-once delivery across crashes. This matters most for
-non-replayable sources (HTTP webhooks, Modbus, files): replayable sources
-like Kafka can re-deliver, but the WAL guarantees no loss regardless of
-source settings. See [WAL durability](./wal.md) and
-[exactly-once](./exactly-once.md) for the full ladder.
+What each addition buys: `security` encrypts and authenticates the broker
+hop; `${env:...}` secret references keep credentials out of the file;
+`on_error: dlq` routes poison records into the fixed dead-letter envelope
+instead of failing the batch; `durability` makes the WAL the source's commit
+point, so a crash replays instead of losing. Kafka is replayable, so the WAL
+here covers the sink-side crash window (read → written but not acked); for
+webhooks or Modbus, where the source cannot re-deliver, the same block is
+what stands between you and data loss. The full durability ladder — WAL,
+exactly-once Kafka outputs, checkpointed jobs — is
+[delivery semantics](delivery-semantics.md).
 
-## Validate before you run
+## Three field incidents (and their fixes)
 
-```bash
-./arkflow --config config.yaml --validate
+**1. "column not found" right after adding a SQL processor.**
+The query references `status`, the error says no such column. Root cause: the
+SQL processor received the raw JSON bytes — JSON only becomes queryable
+columns after `json_to_arrow`. Symptom in logs: `SQL ... Invalid column
+reference`.
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT * FROM flow WHERE status = 'PAID'"
 ```
 
-Deep validation covers stream ids, job graphs, and configuration rules —
-see the [CLI reference](../reference/cli.md).
+**2. `legacy window buffers with 'join' cannot compile` after an upgrade.**
+A config that ran on an older binary now refuses to start. Root cause: the
+unified kernel compiles streams and refuses legacy buffer semantics it
+cannot honor. The fix is a real migration, not a flag — moving the window or
+join into a Job DAG:
+
+```diff
+-streams:
+-  - input: {type: kafka, brokers: [localhost:9092], topics: [orders], consumer_group: g}
+-    pipeline: {processors: []}
+-    buffer:
+-      type: sliding_window
+-      interval: 1m
+-    output: {type: stdout}
++jobs:
++  - id: orders-windowed
++    operators:
++      - id: source
++        kind: source
++      - id: window
++        kind: window
++        config:
++          kind: tumbling
++          size_ms: 60000
++          timestamp_field: ts
++          key_field: customer_id
++          value_fields: [amount]
++          trigger: watermark
++          watermark_field: ts
++      - id: sink
++        kind: sink
++    edges:
++      - {id: e1, from: source, to: window, partitioned: true}
++      - {id: e2, from: window, to: sink}
++    sources:
++      - operator_id: source
++        input_type: kafka
++        config: {brokers: [localhost:9092], topics: [orders], consumer_group: g}
++    sinks:
++      - operator_id: sink
++        output_type: stdout
+```
+
+**3. One malformed message took the whole stream down.**
+The log shows a processor error, then the stream exits. Root cause: with no
+`error_output` configured, a failed processor has nowhere to route the bad
+batch — it fails, and the stream stops (legacy fail behavior). A poison
+message in a mostly-clean topic is enough. Declare an `error_output` and an
+explicit policy:
+
+```diff
+     output:
+       type: sql
+       output_type: {type: mysql, uri: mysql://root@localhost:3306/arkflow}
+       table_name: orders
++    error_output:
++      type: stdout
+     pipeline:
+       processors:
+         - type: json_to_arrow
+         - type: sql
+           query: "SELECT * FROM flow WHERE status = 'PAID'"
++          on_error: dlq
+```
+
+`on_error: dlq` wraps each failed record into the dead-letter envelope so the
+good rows around it still flow — see [DLQ](dead-letter-queues.md). Ordering
+note: raising `pipeline.thread_num` does not reorder output — the output
+worker writes batches strictly in input order via sequence numbers — but a
+slow batch holds later ones back (head-of-line), which is a latency cost, not
+a correctness one ([backpressure](backpressure.md)).
 
 ## Next steps
 
-- [Streaming jobs](./jobs.md) — multi-step DAGs with event time and state.
-- [Components](../components.md) — browse all 50 registered components.
-- [Top-level configuration](../reference/configuration.md) — every engine option.
+- [Streaming jobs](jobs.md) — multi-step DAGs with event time and state.
+- [Components](/docs/components) — browse all 53 registered components.
+- [Top-level configuration](/docs/reference/configuration) — every engine option.
