@@ -482,6 +482,7 @@ mod tests {
         let mut snapshot = ChainMetricsSnapshot {
             dlq_routed: 0,
             dlq_dropped: 0,
+            dlq_retry_exhausted: 0,
             circuit_breaker_trips: 0,
             batches_in,
             batches_out: batches_in,
