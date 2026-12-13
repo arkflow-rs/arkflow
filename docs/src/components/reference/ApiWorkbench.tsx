@@ -96,32 +96,76 @@ export default function ApiWorkbench(): ReactNode {
     [plane],
   );
 
-  // Scrollspy: the section closest to the top of the viewport wins.
+  // Scrollspy: the section nearest the top of the scrollport wins, read
+  // live from scroll position (rAF-throttled). The highlight travels
+  // through intermediate endpoints during a smooth jump — that tracking
+  // is the point: an IntersectionObserver-based spy lit sections the
+  // scroll had already left, so after a jump the tree kept showing a
+  // neighbor for ~1.5s. Endpoints near the content bottom never reach
+  // the pane top (scroll clamps), so a clicked-endpoint lock would
+  // disagree with the viewport forever; position is the only truth.
   useEffect(() => {
     const host = contentRef.current;
-    if (!host || typeof IntersectionObserver === 'undefined') {
+    if (!host) {
       return undefined;
     }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) {
-          setActiveId(visible[0].target.id);
+    const compute = () => {
+      const top = host.getBoundingClientRect().top;
+      let best: string | null = null;
+      let bestTop = Number.POSITIVE_INFINITY;
+      for (const section of host.querySelectorAll<HTMLElement>('section[id]')) {
+        const t = section.getBoundingClientRect().top - top;
+        if (t >= -30 && t < bestTop) {
+          bestTop = t;
+          best = section.id;
         }
-      },
-      {rootMargin: '-80px 0px -70% 0px', threshold: 0},
-    );
-    for (const section of host.querySelectorAll('section[id]')) {
-      observer.observe(section);
-    }
-    return () => observer.disconnect();
+      }
+      if (best) {
+        setActiveId(best);
+      }
+    };
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(compute);
+    };
+    host.addEventListener('scroll', onScroll, {passive: true});
+    compute();
+    return () => {
+      cancelAnimationFrame(frame);
+      host.removeEventListener('scroll', onScroll);
+    };
   }, [plane]);
 
   const jump = useCallback((id: string) => {
     setMobileOpen(false);
-    document.getElementById(id)?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    // Instant feedback; the scroll listener above keeps the highlight
+    // honest with the viewport from the first scroll event on.
+    setActiveId(id);
+    const host = contentRef.current;
+    const section = document.getElementById(id);
+    if (host && section) {
+      // Long jumps scroll instantly: a multi-thousand-px smooth flight
+      // outlives any reasonable settle window and leaves the highlight
+      // trailing the viewport by whole sections mid-flight. Adjacent
+      // hops keep the smooth glide.
+      const delta = Math.abs(
+        section.getBoundingClientRect().top - host.getBoundingClientRect().top,
+      );
+      const behavior: ScrollBehavior = delta > host.clientHeight * 1.5 ? 'auto' : 'smooth';
+      section.scrollIntoView({behavior, block: 'start'});
+    }
+    // Convergence poll: a smooth scroll can end without a final scroll
+    // event reaching the listener (coalesced/throttled), leaving the
+    // highlight one section behind. Re-sync for two seconds after every
+    // jump so the tree always converges on the resting position.
+    let ticks = 0;
+    const poll = setInterval(() => {
+      host?.dispatchEvent(new Event('scroll'));
+      if (++ticks >= 8) {
+        clearInterval(poll);
+      }
+    }, 250);
   }, []);
 
   return (

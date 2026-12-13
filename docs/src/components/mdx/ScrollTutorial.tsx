@@ -25,8 +25,9 @@ import {playgroundUrl} from '../playground/configHash';
 
 // Scrollytelling split-screen tutorial (SPEC §4.2): ≥1200px the narrative
 // steps flow in the left column while a sticky right panel shows the ONE
-// shared code card + topology; IntersectionObserver (threshold 0.5) drives
-// which lines wash and which topology nodes stay lit. Below 1200px the
+// shared code card + topology; a viewport reading line (last step whose
+// top crossed 45% of the viewport height) drives which lines wash and
+// which topology nodes stay lit. Below 1200px the
 // panel inlines as a mini card after each step. Motion is 150ms
 // opacity/transform only; prefers-reduced-motion kills it via the global
 // sitewide net and the linkage stays reader-driven (never auto-advances).
@@ -177,41 +178,31 @@ export default function ScrollTutorial({
 
   const stepRefs = useRef<(HTMLElement | null)[]>([]);
 
-  // Reader-driven linkage: the step closest to viewport center (≥50%
-  // visible per SPEC) drives the sticky panel. Never auto-advances.
+  // Reader-driven linkage: the reading line sits at 45% of the viewport
+  // height and the last step whose top has crossed it is active. A fixed
+  // line works for tall and short steps alike — an IntersectionObserver
+  // ratio threshold (SPEC §4.2 ≥50% visible) never fired for steps shorter
+  // than half the viewport. Never auto-advances.
   useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') {
-      return undefined;
-    }
-    const ratios = new Map<number, number>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const index = stepRefs.current.indexOf(entry.target as HTMLElement);
-          if (index >= 0) {
-            ratios.set(index, entry.intersectionRatio);
-          }
+    const compute = () => {
+      // +2px tolerates scroll-position rounding so a step scrolled with
+      // its top exactly on the line counts as crossed.
+      const line = window.innerHeight * 0.45 + 2;
+      let best = 0;
+      for (const [i, element] of stepRefs.current.entries()) {
+        if (element && element.getBoundingClientRect().top <= line) {
+          best = i;
         }
-        let best = -1;
-        let bestRatio = 0.5; // SPEC threshold
-        for (const [index, ratio] of ratios) {
-          if (ratio > bestRatio) {
-            best = index;
-            bestRatio = ratio;
-          }
-        }
-        if (best >= 0) {
-          setActive(best);
-        }
-      },
-      {threshold: [0.5, 0.75, 1]},
-    );
-    for (const element of stepRefs.current) {
-      if (element) {
-        observer.observe(element);
       }
-    }
-    return () => observer.disconnect();
+      setActive(best);
+    };
+    compute();
+    window.addEventListener('scroll', compute, {passive: true});
+    window.addEventListener('resize', compute, {passive: true});
+    return () => {
+      window.removeEventListener('scroll', compute);
+      window.removeEventListener('resize', compute);
+    };
   }, [steps.length]);
 
   const step = steps[active];

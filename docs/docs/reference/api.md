@@ -2,6 +2,7 @@
 sidebar_position: 20
 title: HTTP API reference
 description: Complete route reference for the node API and the Hub operator/agent API (/api/v1).
+layout: wide
 ---
 
 # HTTP API reference

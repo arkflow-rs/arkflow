@@ -21,17 +21,17 @@ import {useDoc} from '@docusaurus/plugin-content-docs/client';
 type Props = WrapperProps<typeof DocItemLayoutType>;
 
 // Wrapping swizzle: stamps the declared layout from front matter
-// (`layout: reading | workbench`, default reading — SPEC §1.3) onto a
-// stable hook element. CSS keys off `[data-layout]`; workbench pages
-// additionally use the <Workbench>/<WorkbenchMain>/<WorkbenchPanel>
-// components for the 55/45 split.
+// (`layout: reading | wide | workbench`, default reading — SPEC §1.3)
+// onto a stable hook element. CSS keys off `[data-layout]`; workbench
+// pages additionally use the <Workbench>/<WorkbenchMain>/<WorkbenchPanel>
+// components for the 55/45 split, and `wide` pages (API workbench) drop
+// the 720px prose cap so the workbench grid gets the full content width.
 
 export default function DocItemLayoutWrapper(props: Props): ReactNode {
   const {frontMatter} = useDoc();
+  const declared = (frontMatter as {layout?: unknown}).layout;
   const layout =
-    (frontMatter as {layout?: unknown}).layout === 'workbench'
-      ? 'workbench'
-      : 'reading';
+    declared === 'workbench' || declared === 'wide' ? declared : 'reading';
   return (
     <div className="af-docitem" data-layout={layout}>
       <Layout {...props} />
