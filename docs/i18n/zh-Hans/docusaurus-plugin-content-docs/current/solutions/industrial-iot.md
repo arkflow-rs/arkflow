@@ -108,8 +108,8 @@ streams:
       host: broker.site.local
       port: 8883
       client_id: arkflow-edge-site-a
-      username: "${env:MQTT_USER}"
-      password: "${env:MQTT_PASSWORD}"
+      username: arkflow
+      password: change-me
       topics:
         - "sensors/+/telemetry"
       qos: 1
