@@ -48,11 +48,19 @@ within a bounded window (30 days, 100k records) and queryable at
 `/api/v1/audit`. Reads require `ReadAudit` (admin and viewer roles; operator
 receives `403`) and an applicable `audit` resource scope. A credential scoped
 to `audit=orders` can query `?resource_id=orders` but cannot list the entire
-collection or another resource. Optional exact-match `actor` and `action`
-filters and inclusive Unix-millisecond `from_ms` / `to_ms` bounds combine with
-`resource_id` in storage before the 1024-record response window and pagination,
-so page totals reflect matching records within that window.
+collection or another resource. Optional exact-match `actor`, `action`, and
+`outcome` filters and inclusive Unix-millisecond `from_ms` / `to_ms` bounds
+combine with `resource_id` in storage before the 1024-record response window
+and pagination, so page totals reflect matching records within that window.
 An inverted time range returns `400 invalid_audit_query`.
+
+Consecutive identical failed writes are sampled into one aggregate audit row:
+a run of failures with the same `action` and `failure_code` updates that row's
+`sample_count` and message annotation (「同类 N 条」) instead of appending one
+row per failure, so a persistently failing re-dispatch loop cannot flood the
+trail. `GET /api/v1/audit/summary` returns the same window grouped by
+`action`, `outcome`, and `failure_code` with real event counts (a sampled row
+contributes its whole `sample_count`).
 
 Job pause and resume are part of the same audit and metrics surface. Both
 mutations are audited as `job.pause` / `job.resume` with the actor, target Job,
