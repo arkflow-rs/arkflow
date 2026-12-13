@@ -51,8 +51,17 @@ pub struct MemoryInput {
 ///   driving the decode;
 /// - inside a current-thread runtime: blocking would deadlock the only
 ///   worker — fail with a configuration error instead of panicking;
-/// - outside any runtime: a temporary current-thread runtime decodes it.
+/// - outside any runtime: a temporary current-thread runtime decodes it;
+/// - on wasm (no tokio runtime at all): a plain executor poll, which is
+///   exact for the wasm-safe codecs (they never actually await).
 fn decode_initial_message(codec: &Arc<dyn Codec>, payload: Vec<u8>) -> Result<MessageBatch, Error> {
+    #[cfg(target_family = "wasm")]
+    {
+        // No tokio runtime exists in the wasm sandbox; the wasm-safe codecs
+        // never actually await, so a plain executor poll suffices.
+        return futures::executor::block_on(codec.decode(vec![payload]));
+    }
+    #[cfg(not(target_family = "wasm"))]
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => {
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {

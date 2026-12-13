@@ -10,7 +10,6 @@ license.workspace = true
 
 
 [dependencies]
-tokio = { workspace = true }
 tokio-util = { workspace = true, features = ["rt"] }
 async-trait = { workspace = true }
 futures-util = { workspace = true }
@@ -22,7 +21,6 @@ rustc-hash = { workspace = true }
 toml = { workspace = true }
 humantime = { workspace = true }
 tracing = { workspace = true }
-datafusion = { workspace = true }
 datafusion-functions-json = { workspace = true }
 datafusion-table-providers = { version = "0.13", optional = true, features = [
     "mysql",
@@ -40,19 +38,19 @@ prost-types = { workspace = true, optional = true }
 apache-avro = { workspace = true }
 protox = { workspace = true, optional = true }
 lazy_static = { workspace = true }
-axum = { workspace = true }
 reqwest = { workspace = true }
 percent-encoding = { workspace = true }
-tower = "0.5"
-tower-http = { version = "0.7.0", features = ["cors", "trace"] }
 base64 = "0.23"
 subtle = { workspace = true }
 flume = { workspace = true }
 dashmap = { workspace = true }
 tempfile = { workspace = true }
 rumqttc = { version = "0.25.1", optional = true }
-rustls-native-certs = { workspace = true }
-rustls-pemfile = { workspace = true }
+# MQTT TLS material loading only (connectors-mqtt, mqtt_tls.rs); rustls-
+# native-certs has no wasm32-unknown-unknown build, so it rides the optional
+# feature instead of the unconditional base.
+rustls-native-certs = { workspace = true, optional = true }
+rustls-pemfile = { workspace = true, optional = true }
 
 # Kafka
 rdkafka = { version = "0.39", optional = true, features = [
@@ -97,9 +95,8 @@ rand = { workspace = true }
 # modbus
 tokio-modbus = { version = "0.17", optional = true, default-features = false, features = ["tcp"] }
 
-# Object Store
-object_store = { version = "0.13", features = ["aws", "azure", "gcp", "http"] }
-bytes = "1"
+# Object Store: `object_store` (cloud features) lives in the
+# not(wasm) table below — ring has no wasm32-unknown-unknown story.
 hdfs-native-object-store = { version = "0.16", optional = true }
 
 # Iceberg output (connectors-iceberg)
@@ -107,10 +104,6 @@ iceberg = { workspace = true, optional = true }
 iceberg-catalog-rest = { workspace = true, optional = true }
 iceberg-storage-opendal = { workspace = true, optional = true }
 reqsign-core = { workspace = true, optional = true }
-
-# Compression (WAL segment optimization)
-zstd = "0.13"
-lz4_flex = "0.14"
 
 # python
 pyo3 = { workspace = true, optional = true, features = ["auto-initialize"] }
@@ -126,6 +119,47 @@ arrow-cast = { workspace = true }
 arrow-schema = "58.4"
 arrow-buffer = "58.4"
 parquet = { version = "58.4", features = ["arrow"], optional = true }
+
+# --- WASM divergence (mirrors crates/arkflow-core/Cargo.toml): the native
+# table re-arms the unconditional specs byte-identically; only the wasm32
+# build swaps the ones that cannot compile there. The unconditional `axum`
+# (http input) drags hyper → tokio-net → mio, which has no
+# wasm32-unknown-unknown implementation (docs/research/arkflow-wasm-spike.md
+# §3.2), so it and its tower stack live native-only, behind the
+# `cfg(not(target_family = "wasm"))` gate on `input::http`.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { workspace = true }
+axum = { workspace = true }
+tower = "0.5"
+tower-http = { version = "0.7.0", features = ["cors", "trace"] }
+# S3/GCS/Azure/http object stores: their cloud features pull ring (vendored
+# C/asm). The wasm sandbox has no network, so the only users — the file
+# input's cloud schemes and the S3 WAL backend — are cfg-gated native-only.
+object_store = { version = "0.13", features = ["aws", "azure", "gcp", "http"] }
+bytes = "1"
+# WAL segment compression codecs (zstd-sys is vendored C).
+zstd = "0.13"
+lz4_flex = "0.14"
+# The workspace spec pins `features = ["avro"]`; avro's datasource chain
+# (arrow-avro → zstd-sys) is vendored C with no wasm32-unknown-unknown
+# target, so the wasm table below drops it — same divergence as arkflow-core
+# (its wasm table is the L1 precedent).
+datafusion = { workspace = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+# In-memory datafusion subset, byte-identical to arkflow-core's wasm entry:
+# no `compression`/`avro` datasource features (vendored C).
+datafusion = { version = "54.1", default-features = false }
+# `full` enables net/process/signal — compiled out by tokio on wasm, but the
+# features still drag in mio 1.x. Same trimmed set as arkflow-core's wasm
+# table; every wasm-safe module only uses sync/macros/io-util/rt/time.
+tokio = { version = "1", default-features = false, features = [
+    "sync",
+    "macros",
+    "io-util",
+    "rt",
+    "time",
+] }
 
 # Feature gating: default enables every family so a default build registers
 # exactly the same components as an ungated build. Use
@@ -163,7 +197,7 @@ connectors-pulsar = ["dep:pulsar"]
 # hdfs scheme of the file input
 connectors-hdfs = ["dep:hdfs-native-object-store"]
 # MQTT input/output
-connectors-mqtt = ["dep:rumqttc"]
+connectors-mqtt = ["dep:rumqttc", "dep:rustls-native-certs", "dep:rustls-pemfile"]
 # NATS input/output
 connectors-nats = ["dep:async-nats"]
 # RabbitMQ (AMQP 0.9/0.9.1) input/output

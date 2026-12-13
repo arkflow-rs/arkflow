@@ -28,10 +28,17 @@ use arkflow_core::Error;
 pub fn compress(kind: &str, level: i32, data: &[u8]) -> Result<Vec<u8>, Error> {
     match kind {
         "none" => Ok(data.to_vec()),
+        #[cfg(not(target_family = "wasm"))]
         "zstd" => {
             zstd::encode_all(data, level).map_err(|e| Error::Process(format!("zstd encode: {}", e)))
         }
+        #[cfg(not(target_family = "wasm"))]
         "lz4" => Ok(lz4_flex::compress(data)),
+        #[cfg(target_family = "wasm")]
+        "zstd" | "lz4" => Err(Error::Process(format!(
+            "compression kind '{kind}' requires the native build (zstd/lz4 are C/vendored \
+             codecs unavailable in the wasm sandbox)"
+        ))),
         other => Err(Error::Process(format!(
             "unknown compression kind: {}",
             other
@@ -45,7 +52,9 @@ pub fn compress(kind: &str, level: i32, data: &[u8]) -> Result<Vec<u8>, Error> {
 pub fn decompress(kind: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
     match kind {
         "none" => Ok(data.to_vec()),
+        #[cfg(not(target_family = "wasm"))]
         "zstd" => zstd::decode_all(data).map_err(|e| Error::Process(format!("zstd decode: {}", e))),
+        #[cfg(not(target_family = "wasm"))]
         "lz4" => {
             // LZ4 framing: try with a generous buffer first, retry with
             // larger buffer if too small. We start at 16× the compressed
@@ -68,6 +77,11 @@ pub fn decompress(kind: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
                 max_size
             )))
         }
+        #[cfg(target_family = "wasm")]
+        "zstd" | "lz4" => Err(Error::Process(format!(
+            "compression kind '{kind}' requires the native build (zstd/lz4 are C/vendored \
+             codecs unavailable in the wasm sandbox)"
+        ))),
         other => Err(Error::Process(format!(
             "unknown compression kind: {}",
             other
