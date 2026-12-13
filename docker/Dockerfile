@@ -31,7 +31,13 @@ RUN if [ "$(uname -m)" = "aarch64" ]; then export CARGO_PROFILE_RELEASE_LTO=thin
  && cargo build --release
 
 # ---- runtime ----
-FROM debian:bookworm-slim AS arkflow
+# debian:trixie-slim matches the builder's distro (rust:1.97-slim is
+# trixie-based): the engine links `libpython3.13.so.1.0` (PyO3/UDF), which
+# trixie's python3 provides. The previous bookworm runtime shipped
+# python3.11, so every published image failed at startup with
+# "libpython3.13.so.1.0: cannot open shared object file" — the image
+# installed the right package name against the wrong distro.
+FROM debian:trixie-slim AS arkflow
 
 WORKDIR /app
 

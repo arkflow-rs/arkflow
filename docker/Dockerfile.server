@@ -24,7 +24,11 @@ RUN cargo chef cook --release --recipe-path recipe.json -p arkflow-server
 COPY . .
 RUN cargo build --release -p arkflow-server
 
-FROM debian:bookworm-slim AS arkflow-server
+# trixie matches the builder's distro (rust:1.97-slim): the Hub binary
+# links `libpython3.13.so.1.0` (PyO3 via arkflow-plugin), which trixie's
+# python3 provides — the bookworm runtime shipped python3.11 and every
+# published server image failed at startup on the missing library.
+FROM debian:trixie-slim AS arkflow-server
 
 WORKDIR /app
 
