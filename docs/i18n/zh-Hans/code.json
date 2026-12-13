@@ -21,9 +21,6 @@
   "af.apiwb.jump": {
     "message": "跳转到端点…"
   },
-  "af.apiwb.pathParam": {
-    "message": "路由 {path} 的路径参数。"
-  },
   "af.apiwb.required": {
     "message": "必填"
   },
@@ -31,7 +28,7 @@
     "message": "SCHEMAS"
   },
   "af.apiwb.staticNote": {
-    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
+    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应 Schema 与示例已从 openapi.json 内联渲染于上方。"
   },
   "af.blog.back": {
     "description": "Blog post back link",

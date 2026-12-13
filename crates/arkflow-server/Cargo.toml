@@ -14,7 +14,11 @@ arkflow-core = { workspace = true }
 arkflow-plugin = { workspace = true, default-features = false }
 axum = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# preserve_order keeps JSON object key order = insertion order in EVERY
+# feature build. Without it the OpenAPI render (openapi_registry) sorts keys
+# under engine-minimal but preserves them under full-feature builds, so the
+# pinned docs/reference/openapi.json snapshot would drift with the build.
+serde_json = { workspace = true, features = ["preserve_order"] }
 serde_yaml = { workspace = true }
 toml = { workspace = true }
 futures-util = { workspace = true }

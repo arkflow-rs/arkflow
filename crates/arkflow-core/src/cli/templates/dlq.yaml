@@ -1,0 +1,27 @@
+# Structured dead-letter queue (DLQ): a codec and a processor with explicit
+# `on_error` policies route failed records to `error_output` in one fixed
+# envelope schema, with payload truncation and a consecutive-error circuit
+# breaker. See docs/docs/build/dead-letter-queues.md.
+streams:
+  - id: dlq-structured
+    input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow-dlq
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      processors:
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE amount > 5"
+          on_error: dlq
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100

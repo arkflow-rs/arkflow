@@ -312,7 +312,7 @@ async fn resource_contract_includes_pagination_and_correlation_id() {
         .await
         .unwrap();
     let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(error["code"], "invalid_query");
+    assert_eq!(error["code"], "invalid_request");
     assert_eq!(error["correlation_id"], "invalid-page");
 
     let response = app
@@ -6351,7 +6351,9 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Rollback to a known version succeeds; an unknown id is a 422.
+    // Rollback to a known version succeeds; an unknown id is a clean 404
+    // (`configuration_version_not_found`) — never a 422 carrying the
+    // internal error chain.
     let (status, rolled) = request_without_body(
         &app,
         "POST",
@@ -6370,7 +6372,15 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
         Some("local-token"),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "configuration_version_not_found");
+    assert!(
+        !body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("error:"),
+        "message leaks the internal error chain: {body}"
+    );
 
     // Authorization gates every configuration route.
     let unauthorized = app
@@ -8607,4 +8617,190 @@ async fn oversized_approval_target_list_rejects_with_stable_code() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["targets"].as_array().map(Vec::len), Some(256));
+}
+
+// ---------------------------------------------------------------------------
+// Error-envelope normalization (openspec polish-api-openapi-schema, D1/D2)
+// ---------------------------------------------------------------------------
+
+fn envelope_local_app(token: Option<&str>) -> Router {
+    let engine = Engine::new(EngineConfig {
+        streams: vec![],
+        jobs: Vec::new(),
+        job_failure_policy: Default::default(),
+        logging: LoggingConfig::default(),
+        node: NodeConfig {
+            control_api: ControlApiConfig {
+                api_token: token.map(str::to_string),
+                ..Default::default()
+            },
+            ..NodeConfig::default()
+        },
+    });
+    router(engine.control_plane(), &ServerConfig::default())
+}
+
+/// D1: an axum extractor rejection (422) is funneled into the standard JSON
+/// envelope — `code=invalid_request`, the serde field positioning preserved
+/// in the message, and the body `correlation_id` equal to the request
+/// header. Never a bare text/plain 422.
+#[tokio::test]
+async fn extractor_rejections_answer_the_standard_json_envelope_422() {
+    let app = envelope_local_app(None);
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::put("/api/v1/configuration/draft")
+                .header("content-type", "application/json")
+                .header("x-correlation-id", "corr-422")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"content": "streams: []"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-correlation-id")
+            .and_then(|value| value.to_str().ok()),
+        Some("corr-422")
+    );
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-422");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing field"),
+        "serde positioning must survive into the message: {body}"
+    );
+}
+
+/// D1 (Hub plane): the same 422 funnel covers hub routes — POST /jobs with
+/// a body missing the required `spec` field.
+#[tokio::test]
+async fn hub_extractor_rejections_answer_the_standard_json_envelope_422() {
+    let app = hub_router(console_hub(), &ServerConfig::default());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/v1/jobs")
+                .header("content-type", "application/json")
+                .header("authorization", "Bearer operator-secret")
+                .header("x-correlation-id", "corr-hub-422")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"node_ids": ["node-a"]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-hub-422");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing field"),
+        "serde positioning must survive into the message: {body}"
+    );
+}
+
+/// D1: a malformed JSON body (400) keeps the standard envelope with the
+/// renamed `invalid_request` code (previously `invalid_query` — the code
+/// also covers body deserialization, so the name must match).
+#[tokio::test]
+async fn malformed_json_body_answers_invalid_request_envelope_400() {
+    let app = envelope_local_app(None);
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/v1/config/apply")
+                .header("content-type", "application/json")
+                .header("x-correlation-id", "corr-400")
+                .body(axum::body::Body::from("{not-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-400");
+}
+
+/// D2: an apply failure message carries no internal error-chain prefix
+/// (`Configuration error: ` / `IO error: ` are stripped before output).
+#[tokio::test]
+async fn configuration_apply_failure_messages_carry_no_internal_prefix() {
+    let app = envelope_local_app(None);
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config/apply",
+        "",
+        serde_json::json!({
+            "format": "json",
+            "content": "{\"streams\":[{\"id\":\"s1\",\"source\":{\"type\":\"no-such-input\"}}]}"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "configuration_apply_failed");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.starts_with("Configuration error:")
+            && !message.starts_with("IO error:")
+            && !message.contains("Configuration error:"),
+        "message leaks the internal error chain: {message}"
+    );
+}
+
+/// D2: the `/config/diff` short alias behaves exactly like
+/// `/configuration/diff` (404 shape for unknown versions here; the full
+/// diff flow is covered by the configuration routes test above).
+#[tokio::test]
+async fn config_diff_short_alias_matches_configuration_diff() {
+    let app = envelope_local_app(None);
+    let (alias_status, alias_body) = get_json(
+        &app,
+        "/api/v1/config/diff?from=missing-from&to=missing-to",
+        "",
+    )
+    .await;
+    let (full_status, full_body) = get_json(
+        &app,
+        "/api/v1/configuration/diff?from=missing-from&to=missing-to",
+        "",
+    )
+    .await;
+    assert_eq!(alias_status, StatusCode::NOT_FOUND);
+    assert_eq!(full_status, StatusCode::NOT_FOUND);
+    // Correlation ids are per-request; code and message must be identical.
+    assert_eq!(
+        alias_body["code"], full_body["code"],
+        "alias must behave identically"
+    );
+    assert_eq!(
+        alias_body["message"], full_body["message"],
+        "alias must behave identically"
+    );
+    assert_eq!(alias_body["code"], "configuration_version_not_found");
+    let message = alias_body["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        message,
+        "Configuration version 'missing-from' does not exist"
+    );
+    assert!(
+        !message.contains("error:") && !message.contains("os error"),
+        "message leaks the internal error chain: {message}"
+    );
 }

@@ -6,7 +6,7 @@ description: "`arkflow` 的全部命令、标志(flag)与退出行为。"
 
 # CLI 参考
 
-`arkflow` 二进制是一个单一可执行文件:它从 YAML 配置运行流与作业,并提供用于发现组件注册表的命令。
+`arkflow` 二进制是一个单一可执行文件:它从 YAML 配置运行流与作业,并提供发现、脚手架与试跑命令。
 
 ```bash
 arkflow [OPTIONS] [COMMAND]
@@ -16,8 +16,9 @@ arkflow [OPTIONS] [COMMAND]
 
 | 选项 | 描述 |
 |--------|-------------|
-| `-c, --config <FILE>` | YAML 配置文件路径。除发现类子命令外必填。 |
+| `-c, --config <FILE>` | YAML 配置文件路径。`-` 从 stdin 读取配置(YAML)。 |
 | `-v, --validate` | 校验配置后退出,不启动引擎。 |
+| `--dry-run` | 仅编译:打印编译后 DAG 摘要(节点、边、组件类型),不运行。 |
 | `--version` | 打印版本并退出。 |
 
 ```bash
@@ -29,7 +30,7 @@ arkflow [OPTIONS] [COMMAND]
 ./target/release/arkflow --config config.yaml --validate
 ```
 
-`--validate` 不止于反序列化:它检查流 id 的唯一性,校验每一条声明的作业规格(图结构与算子引用),并运行引擎的配置规则检查。校验失败会打印 `Invalid configuration: ...` 并以非零状态退出,因此该标志适用于 CI 流水线与准入钩子。
+`--validate` 不止于反序列化:它检查流 id 的唯一性,校验每一条声明的作业规格(图结构与算子引用),并运行引擎的配置规则检查。成功在 stdout 打印 `OK: config is valid`;失败在 stderr 打印 rustc 风格诊断——出错行及前后三行源码、`^^^` 下划线指示,组件名拼写接近注册类型时还有 `did you mean 'kafka'?` 建议。因此该标志适用于 CI 流水线与准入钩子。
 
 ## `components list`
 
@@ -91,14 +92,87 @@ Config schema:
 arkflow schema > arkflow.schema.json
 ```
 
+## `init`
+
+从内置模板生成一份带注释、可直接运行的配置。模板与受治理的 [examples](https://github.com/arkflow-rs/arkflow/tree/main/examples) 逐字节一致——脚手架产物永远与文档同源。
+
+```bash
+arkflow init [TEMPLATE] [--dir DIR]
+```
+
+| 参数 | 描述 |
+|------|------|
+| `[TEMPLATE]` | `quickstart`、`cdc`、`iot-window`、`dlq`。省略时打印模板目录。 |
+| `--dir <DIR>` | 目标目录(默认当前目录)。已存在的文件不会被覆盖。 |
+
+```bash
+$ arkflow init quickstart --dir demo
+Created demo/quickstart.yaml
+Next steps:
+  arkflow --config demo/quickstart.yaml --validate
+  arkflow --config demo/quickstart.yaml
+```
+
+需要外部服务的模板会在下一步提示中说明(例如 `cdc` 需要 Kafka + Debezium);`quickstart` 与 `iot-window` 零外部依赖,生成即可跑。
+
+## `test`
+
+纯内存试跑一条流——不碰 Kafka、数据库、socket:
+
+```bash
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+```
+
+| 选项 | 描述 |
+|------|------|
+| `-c, --config <FILE>` | 要编译并试跑的单流配置(`-` 读 stdin)。 |
+| `--input <FILE>` | JSONL 样本文件,替代流的 source。省略时由本地 source 组件(`generate`、`memory`)驱动。 |
+| `--max-rows <N>` | 捕获输出行数上限(默认 20)。 |
+
+执行器用引擎自身的编译器编译流,把行喂给真实的处理器,并报告捕获的输出行与死信行(与引擎相同的七列 DLQ 信封)。需要外部服务的组件会**诚实地跳过并点名**(`test skipped: requires external service (kafka, source)`)——绝不假装执行。kafka source 配合 `--input` 时,管道对样本执行,同时明示该跳过。
+
+```bash
+$ arkflow test -c trial.yaml --input sample.jsonl
+stream trial: 3 row(s) in, 2 out, 0 dead-lettered
+  out: {"value":3}
+  out: {"value":5}
+```
+
+## `completions`
+
+输出覆盖子命令与 flag 的 shell 补全脚本:
+
+```bash
+# zsh: 放入 fpath,由 compinit 加载
+arkflow completions zsh > ~/.zfunc/_arkflow
+
+# bash
+arkflow completions bash > /etc/bash_completion.d/arkflow
+
+# fish
+arkflow completions fish > ~/.config/fish/completions/arkflow.fish
+```
+
+支持的 shell:`zsh`、`bash`、`fish`。
+
 ## 退出行为
+
+错误信息一律走 **stderr**,结果走 **stdout**——`2>err.log` 能捕获全部失败;管道进入 `head`/`jq` 时按 Unix 惯例安静退出(141),绝不 panic。非 TTY 输出(管道、重定向)自动去除 ANSI 色码。
 
 | 调用方式 | 行为 |
 |------------|----------|
-| `components ...`、`schema` | 打印结果并立即退出;不读取任何配置文件。 |
-| `--validate` | 校验配置,记录日志 `The config is validated.`,随后退出且不启动引擎。 |
-| `--config <FILE>`(默认) | 校验配置,随后启动引擎并阻塞直至关闭。 |
-| 缺少 `--config` 且无子命令 | 错误:`missing --config <FILE> (or run a subcommand: components, schema)`。 |
+| `components ...`、`schema`、`init ...`、`test ...`、`completions ...` | 打印结果并立即退出;不启动引擎。 |
+| `--validate` | 校验配置,stdout 打印 `OK: config is valid`(失败走 stderr 并附带源码上下文诊断),随后退出且不启动引擎。 |
+| `--dry-run` | 校验并编译,打印 DAG 摘要,不运行。 |
+| `--config <FILE>`(默认) | 校验配置,随后启动引擎并阻塞直至关闭。Ctrl+C/SIGTERM 优雅停机并打印一行真实计数汇总:`summary: processed N messages, dlq M, elapsed Ts`。 |
+| 缺少 `--config` 且无子命令 | stderr 错误:`missing --config <FILE> (or run a subcommand: components, schema, init, test, completions)`。 |
+
+| 退出码 | 含义 |
+|-----------|---------|
+| `0` | 成功。 |
+| `1` | 配置加载/校验失败或运行时错误。 |
+| `2` | 用法错误(未知 flag/参数,clap 解析)。 |
+| `141` | 因 `SIGPIPE` 退出——下游管道(`\| head`、`\| jq -e`)提前关闭。设计上安静;不是 panic。 |
 
 ## `arkflow-server`
 
