@@ -1841,7 +1841,7 @@ SELECT regexp_like('aBc', '(b|d)', 'i');
 +--------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_match`
 
@@ -1880,7 +1880,7 @@ regexp_match(str, regexp[, flags])
             +---------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_replace`
 
@@ -1921,7 +1921,7 @@ SELECT regexp_replace('aBc', '(b|d)', 'Ab\\1a', 'i');
 +-------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ## Time and Date Functions
 
@@ -2163,7 +2163,7 @@ make_date(year, month, day)
 +-----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/make_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `now`
 
@@ -2204,7 +2204,7 @@ to_char(expression, format)
 +----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_char.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 #### Aliases
 
@@ -2248,7 +2248,7 @@ to_date('2017-05-31', '%Y-%m-%d')
 +---------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_local_time`
 
@@ -2343,7 +2343,7 @@ to_timestamp(expression[, ..., format_n])
 +--------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_micros`
 
@@ -2375,7 +2375,7 @@ to_timestamp_micros(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_millis`
 
@@ -2407,7 +2407,7 @@ to_timestamp_millis(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_nanos`
 
@@ -2439,7 +2439,7 @@ to_timestamp_nanos(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_seconds`
 
@@ -2471,7 +2471,7 @@ to_timestamp_seconds(expression[, ..., format_n])
 +----------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_unixtime`
 

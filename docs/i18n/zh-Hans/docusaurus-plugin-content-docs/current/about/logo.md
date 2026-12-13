@@ -20,7 +20,7 @@ ArkFlow 名称与 Logo 是 ArkFlow 项目团队的商标,团队保留所有相�
 
 ## 允许的使用
 
-- 在你的网站、博客或社交媒体上,用于链接到 https://arkflow-rs.com/。
+- 在你的网站、博客或社交媒体上,用于链接到 [https://arkflow-rs.com/](https://arkflow-rs.com/)。
 - 在介绍、评测、教程、新闻或涉及 ArkFlow 的演讲中使用,前提是不得暗示获得官方背书。
 - 在你基于 ArkFlow 构建的开源项目的非商业材料中,用于表明这一关联(不得作为你项目的主 Logo)。
 - 用于展示你对 ArkFlow 的贡献或使用。

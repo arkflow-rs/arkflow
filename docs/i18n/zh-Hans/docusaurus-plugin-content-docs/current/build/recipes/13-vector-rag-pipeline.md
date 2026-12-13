@@ -15,7 +15,7 @@ description: 端到端向量 RAG——embedding 文档,存入 Qdrant/Milvus/pgve
 - 一个 OpenAI 兼容的 embedding endpoint(`api_base`,例如本地 vLLM、Ollama 或
   OpenAI),API key 通过 `${env:EMBEDDING_API_KEY}` 提供。
 - 一个已运行、可达的向量库:
-  - [Qdrant](http://localhost:6333)——REST 端口 6333,
+  - [Qdrant](https://qdrant.tech/)——REST 端口 6333,
   - 或带 [pgvector](https://github.com/pgvector/pgvector) 的 PostgreSQL,
   - 或 Milvus。
 - 集合/表必须已存在,且向量维度与 embedding 模型一致(例如

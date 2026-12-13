@@ -40,7 +40,7 @@ ArkFlow 中的一条流水线,是对数据从**输入**经过**处理器**(以�
     </a>
   </div>
   <div class="col col--6 margin-bottom--md">
-    <a class="card padding--md" href="/docs/build/recipes/1-kafka-to-sql">
+    <a class="card padding--md" href="/zh-Hans/docs/build/recipes/kafka-to-sql">
       <div class="card__header"><h3>实战配方</h3></div>
       <div class="card__body">任务指南与端到端案例,每个都有 CI 校验过的示例支撑。</div>
     </a>
