@@ -43,7 +43,7 @@ pipeline:
 - type: "sql"
   query: "SELECT a.id, d.name FROM flow a JOIN dim d ON a.id = d.id"
   pool_size: 8
-  memory_limit_bytes: 536870912   # 每个池化上下文 512 MiB
+  memory_limit_bytes: 536870912   # 512 MiB per pooled context
   query_timeout_ms: 5000
 ```
 

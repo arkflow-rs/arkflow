@@ -833,6 +833,25 @@ sink backpressures the pipeline through the bounded error edge; a failing one
 is retried with capped backoff (30 attempts) before the job fails — and a
 delivery that never reached the DLQ is never acknowledged.
 
+**When the DLQ retries are exhausted, the job fails (fatal) and the loss
+boundary depends on the source's acknowledgement semantics** — the DLQ is a
+delivery aid, not a zero-loss guarantee:
+
+- **At-least-once sources** (Kafka and other ack-based inputs): nothing is
+  lost. The delivery was never acknowledged, so the source's cursor never
+  advanced past it — replay after the failure re-delivers the records
+  (see [delivery semantics](/docs/build/delivery-semantics)).
+- **`NoopAck` sources** (the one-shot `file` input and any source without
+  acknowledgement semantics): that delivery **is really lost**. There is no
+  stored offset to replay from — do not read the DLQ path as a safety net
+  for unacked sources.
+
+The exhaustion is visible: the
+`arkflow_job_chain_dlq_retry_exhausted_total` counter (below) increments on
+the error-sink chain of every job whose DLQ retries ran out, so operations
+can find jobs where this happened and size the retry budget accordingly
+(configurable retry budget is tracked in the structured-DLQ roadmap).
+
 ## Circuit breaker
 
 `dlq.max_consecutive_errors` (unset by default — the breaker is off) bounds
@@ -847,7 +866,10 @@ error-level log names the operator and threshold, and the
 ## Metrics
 
 Each chain exports `arkflow_job_chain_dlq_routed_total`,
-`arkflow_job_chain_dlq_dropped_total` and
+`arkflow_job_chain_dlq_dropped_total`,
+`arkflow_job_chain_dlq_retry_exhausted_total` (DLQ-sink write retries that
+ran out of attempts — the job fails and, for a `NoopAck` source, that
+delivery is really lost) and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
 only. See [Observability](/docs/operate/observability).
 
@@ -5321,6 +5343,20 @@ URL: https://arkflow-rs.com/docs/components/inputs/file
 
 The File input reads JSON / CSV / Parquet / Avro / Arrow files via DataFusion. It supports local paths and cloud object storage (S3, GCS, Azure, HTTP, HDFS), with optional SQL over the file data or integration with the Ballista distributed engine.
 
+## Read semantics: a one-shot batch reader
+
+The `file` input is a **one-shot batch reader**, not a streaming tailer:
+
+- **No acknowledgement semantics** (`NoopAck`): batches are not offset-tracked, so nothing can be replayed from a stored position.
+- **No offset persistence**: restarts never resume where the previous run stopped.
+- **No log rotation handling**: an actively-written or rotated file is read as the snapshot present when the engine reads it.
+- **Reconnect/restart re-reads everything**: after a read failure the engine reconnects and re-reads the data from its start — downstream consumers see duplicates unless they deduplicate or use idempotent outputs. There is no tail/watch/resume capability, and none should be assumed from this component.
+
+If you need persisted offsets, log-rotation-aware streaming collection, or
+tail semantics, that is the separate `file_tail` component's scope (planned
+for a later minor release — see the roadmap in `openspec/PLANNING.md`); the
+existing `file` component intentionally stays a one-shot reader.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -9700,6 +9736,28 @@ schema, which is why the next section's rules about `now()` matter.
 | query | string | yes | — | SQL query executed against the incoming batch |
 | table_name | string | no | `flow` | Table name referencing the incoming batch inside the query |
 | temporary_list | array&lt;object&gt; | no | — | Additional temporary data sources referenceable in the query |
+| pool_size | integer | no | `4` | Number of pooled DataFusion session contexts (the historical hard-coded value; raising it lets more batches query concurrently) |
+| memory_limit_bytes | integer | no | unlimited | DataFusion memory pool cap **per pooled context** (worst-case footprint ≈ `pool_size` × the limit). Memory-reserving operators — the buffered side of a CROSS JOIN, hash joins, hash aggregates, sorts — fail with a structured resources-exhausted error instead of growing the process unbounded |
+| query_timeout_ms | integer | no | no timeout | Per-batch query deadline; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker |
+
+### Resource-bound examples
+
+```yaml validate=fragment wrap=processors
+- type: "sql"
+  query: "SELECT a.id, d.name FROM flow a JOIN dim d ON a.id = d.id"
+  pool_size: 8
+  memory_limit_bytes: 536870912   # 512 MiB per pooled context
+  query_timeout_ms: 5000
+```
+
+:::note
+The memory cap covers DataFusion's pool-reserving operators. Enormous query
+**outputs** are streamed and collected by the processor outside the pool —
+bound batch sizes at the source, and size `memory_limit_bytes` for the
+scratch space of joins/aggregations/sorts, not for the result. A CROSS JOIN
+whose buffered side exceeds the cap fails fast with a structured error; the
+process never dies of an in-query allocation spike.
+:::
 
 ### `temporary_list` item
 
@@ -11869,9 +11927,11 @@ files compile at runtime through the bundled pure-Rust `protox` compiler (the
 build has no `build.rs` and never shells out to `protoc`).
 
 **Use the container image** when you deploy on Docker or Kubernetes. Release
-tags are published by CI as `ghcr.io/arkflow-rs/arkflow:<version>` for both
-amd64 and arm64 — the arm64 image is a native build, not an emulation layer,
-so Apple Silicon and ARM servers run at full speed.
+tags are published by CI as `ghcr.io/arkflow-rs/arkflow:v<version>` (the `v`
+prefix is part of the tag). Release images are multi-arch (amd64 + arm64,
+the arm64 variant a native build, not an emulation layer) starting with the
+release line that carries the dual-arch build; earlier release tags ship
+amd64 only.
 
 Don't overthink a first install: a plain `cargo build --release` gives you the
 full-featured binary. The one habit to avoid is floating `:latest` in
@@ -11985,7 +12045,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 ### Container images
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 and arm64 manifests
+docker pull ghcr.io/arkflow-rs/arkflow:v0.6.0    # amd64 and arm64 manifests
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
@@ -12063,7 +12123,10 @@ other services required.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install arkflow
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow/crates/arkflow-py
+maturin develop    # builds the wheel from source and installs it (no PyPI package yet)
+cd ../..
 ```
 
 First import emits an experimental warning — expected.
@@ -15336,10 +15399,12 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a **released tag** (`0.6.0` in the examples) or a digest. `:latest`
+Pin a **released tag** (`v0.6.0` in the examples) or a digest. `:latest`
 moves under your feet: a redeploy can silently pick up a different engine,
-and a rollback becomes guesswork. The published images are multi-arch
-(amd64 + arm64) — the arm64 variant is a native build, not emulation.
+and a rollback becomes guesswork. Release images are multi-arch (amd64 +
+arm64) starting with the release line that carries the dual-arch build — the
+arm64 variant is a native build, not emulation; earlier release tags ship
+amd64 only.
 Build-your-own is for custom feature sets; the release images carry the
 full-featured binary.
 
@@ -15353,7 +15418,7 @@ docker run -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-p 8080:8080`** exposes the HTTP health server (`/health`, `/readiness`,
@@ -15382,7 +15447,7 @@ before it enters orchestration:
 ```bash
 docker run --rm \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -15417,9 +15482,9 @@ durable paths inside it:
  docker run -d --name arkflow \
    -p 8080:8080 \
    -v $PWD/config.yaml:/app/etc/config.yaml:ro \
--  ghcr.io/arkflow-rs/arkflow:0.6.0
+-  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**
@@ -15466,8 +15531,8 @@ compute node configured in Agent mode (`health_check.hub_urls`). See
 
 No. The engine is a Rust binary and runs standalone. Python is optional: the
 `python` processor requires a build with `connectors-python`, and the embedded
-Python SDK is a separate wheel (`pip install arkflow`). A cluster is optional
-and only needed for the control plane.
+Python SDK installs from source (`maturin develop` — no PyPI package yet). A
+cluster is optional and only needed for the control plane.
 
 ### Why does a config that works in the docs fail with "requires the … feature"?
 
@@ -16159,6 +16224,10 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_chain_batches_in_total` / `_batches_out_total` | counter | `job`, `chain` | Batches accepted / emitted per chain. |
 | `arkflow_job_chain_rows_total` | counter | `job`, `chain` | Rows flowing through the chain. |
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | Processing errors. |
+| `arkflow_job_chain_dlq_routed_total` / `_dlq_dropped_total` | counter | `job`, `chain` | Records routed to `error_output` / discarded by `on_error: drop`. |
+| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ-sink write retries that ran out of attempts: the job fails (fatal) and, for a `NoopAck` source (e.g. the one-shot `file` input), that delivery is really lost. |
+| `arkflow_job_chain_circuit_breaker_trips_total` | counter | `job`, `chain` | Consecutive-error circuit-breaker trips. |
+| `arkflow_sql_pool_in_use` | gauge | — | Pooled SQL session contexts currently leased across the process (0 when no SQL processor runs; rendered unconditionally). |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | Envelopes parked on the chain's outbound edges (backlog). |
 | `arkflow_job_chain_mean_latency_us` | gauge | `job`, `chain` | Mean per-batch processing time (µs). |
 | `arkflow_job_checkpoint_duration_ms` | gauge | `job` | Last checkpoint duration. |
@@ -17483,8 +17552,10 @@ mismatch, or an import error naming a missing shared library.
 1. Confirm the interpreter and platform match the wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` and
    `pip debug --verbose`.
-2. Install with `pip install arkflow==<version>` and pin the version; the SDK is
-   experimental and may break between releases.
+2. Install a pinned version — the SDK is experimental and may break between
+   releases. There is no PyPI package yet: take the wheel from the engine's
+   [GitHub Release](https://github.com/arkflow-rs/arkflow/releases) assets, or
+   build from source.
 3. In a venv, confirm `pip` and `python` refer to the same environment.
 
 **Fix.** Install a compatible wheel or build from source with `maturin develop`
@@ -18608,7 +18679,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | codec | `protobuf` | `codecs-protobuf` | Encodes/decodes Arrow RecordBatches using a Protobuf descriptor. | [reference](../components/codecs/protobuf) |
 | codec | `schema_registry` | `codecs-protobuf` | Decodes Confluent wire-format Protobuf and Avro messages by resolving the schema id from a Schema Registry, with an optional subject compatibility gate. | [reference](../components/codecs/schema-registry) |
 | input | `amqp09` | `connectors-amqp09` | Consumes messages from an AMQP 0.9/0.9.1 broker (such as RabbitMQ). | [reference](../components/inputs/amqp09) |
-| input | `file` | — | Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats. | [reference](../components/inputs/file) |
+| input | `file` | — | One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned `file_tail` component. | [reference](../components/inputs/file) |
 | input | `generate` | — | Generates synthetic text messages on a fixed interval (useful for testing and load simulation). | [reference](../components/inputs/generate) |
 | input | `http` | — | Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream. | [reference](../components/inputs/http) |
 | input | `kafka` | `connectors-kafka` | Consumes messages from Apache Kafka topics with a consumer group. | [reference](../components/inputs/kafka) |
@@ -19944,13 +20015,39 @@ Pin your version and read the changelog before upgrading.
 
 :::
 
-## From PyPI
+## Install
+
+There is **no `arkflow` package on PyPI yet**. Two real install paths exist:
+build from source (works today), or take the wheel attached to an engine
+GitHub Release (each release carries Linux wheels built by CI).
+
+### From source
 
 ```bash
-pip install arkflow==<version>
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow/crates/arkflow-py
+maturin develop          # build + install into the active venv
+pytest tests/            # run the SDK test suite
 ```
 
-The package ships a native wheel: no JVM, no cluster, no separate engine
+`maturin develop` links against the workspace engine, so the full local feature
+set is available in dev builds. Use `maturin build --out dist` to produce a
+wheel.
+
+### From a GitHub Release
+
+Engine releases attach Linux wheels to the
+[release assets](https://github.com/arkflow-rs/arkflow/releases):
+
+```bash
+pip install ./arkflow-<version>-cp312-manylinux*.whl
+```
+
+Download the wheel matching your interpreter (wheels are built against one
+interpreter version — use the matching one). This page will name the PyPI
+package once it is published.
+
+The wheel ships a native module: no JVM, no cluster, no separate engine
 process. `pyarrow` is **not** a dependency — batches implement the Arrow
 PyCapsule interface directly.
 
@@ -19983,23 +20080,12 @@ Injected Python callables (`run_yaml(..., python_processors=...)`) always work �
 they do not need the `connectors-python` feature. A `python` processor entry in
 YAML without an injected callable does.
 
-## Build from source
-
-```bash
-cd crates/arkflow-py
-maturin develop          # build + install into the active venv
-pytest tests/            # run the SDK test suite
-```
-
-`maturin develop` links against the workspace engine, so the full local feature
-set is available in dev builds. Use `maturin build --out dist` to produce a
-wheel.
-
 ## Version pinning
 
 Because the SDK is experimental, always pin:
 
-- `requirements.txt`: `arkflow==0.6.0` (exact pin, no `~=` or `>=`).
+- `requirements.txt`: `arkflow==0.6.0` (exact pin, no `~=` or `>=`) — applies
+  to the distribution installed from a release wheel or a source build.
 - Read the changelog entry for every upgrade before re-pinning.
 
 ## Verification
@@ -20085,7 +20171,9 @@ changelog before upgrading.
 
 :::
 
-`pip install arkflow` embeds the ArkFlow engine in your Python process: stream
+Install the SDK from source (`maturin develop`; there is no `arkflow` package
+on PyPI yet — release wheels ship with each GitHub Release) to embed the
+ArkFlow engine in your Python process: stream
 execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule interchange
 with Polars/DuckDB/PyArrow, optional durable state, and a graduation path to
 `arkflow-server` via YAML export.

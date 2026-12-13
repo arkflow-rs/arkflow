@@ -75,7 +75,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
       {
         name: 'file',
         route: '/docs/components/inputs/file',
-        description: `Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats.`,
+        description: `One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned \`file_tail\` component.`,
         feature: null,
         capabilities: ['job_ok', 'stream_ok'],
         scenarios: ['batch'],
