@@ -80,12 +80,18 @@ export default function PlaygroundPage(): ReactNode {
             <p className="af-pgpage__lead">
               {translate({
                 id: 'af.playground.pageLead',
-                message: 'Real engine, in your browser: validate a config and inspect its compiled DAG topology. Nothing is faked and nothing leaves this page.',
+                message: 'The real engine, in your browser: validate a config, inspect its compiled DAG, and run it on real rows — dirty rows dead-letter while clean ones keep flowing. Nothing is faked and nothing leaves this page.',
                 description: 'Fullscreen Playground lead sentence',
               })}
             </p>
           </div>
-          <span className="af-playground__wasmchip af-pgpage__chip">L1 · validate + DAG</span>
+          <span className="af-playground__wasmchip af-pgpage__chip">
+            {translate({
+              id: 'af.playground.pageChip',
+              message: 'L2 · validate + DAG + execute',
+              description: 'Fullscreen Playground capability chip',
+            })}
+          </span>
         </header>
         {config !== null && (
           <PlaygroundInner
@@ -101,7 +107,7 @@ export default function PlaygroundPage(): ReactNode {
         <p className="af-pgpage__note">
           {translate({
             id: 'af.playground.pageNote',
-            message: 'L1 sandbox: component existence + graph compilation are checked by the real validator; component-specific semantics and data-plane execution ship with L2.',
+            message: 'L2 sandbox: the whitelisted subset (generate/memory → json_to_arrow/arrow_to_json → stdout/drop, linear pipelines) runs for real; window buffers, vrl and network components stay out of phase 1 and are rejected with a structured reason.',
             description: 'Fullscreen Playground honest scope note',
           })}
         </p>

@@ -4,6 +4,6 @@
 // honest in-browser chip; never claim capabilities from this file.
 export default {
   "available": true,
-  "gzipBytes": 1526012,
-  "rawBytes": 5110135
+  "gzipBytes": 1662354,
+  "rawBytes": 5433845
 } as const;
