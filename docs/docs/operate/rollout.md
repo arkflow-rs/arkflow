@@ -16,43 +16,90 @@ nodes, managed by the control plane Hub.
 - Understand the [job configuration shape](/docs/build/jobs) — start with
   the local job example `examples/jobs_local.yaml`
 
-## The pieces
+<ScrollTutorial
+  nodes={[
+    {type: 'OPERATOR', name: 'you', desc: 'submit desired state'},
+    {type: 'HUB', name: 'control plane', desc: 'store · lease · reconcile', accent: true},
+    {type: 'AGENT', name: 'agent', desc: 'one per compute node'},
+    {type: 'KERNEL', name: 'execution kernel', desc: 'same JobSpec as local'},
+  ]}
+>
 
+```yaml validate=fragment wrap=engine title=jobs_local.yaml
+jobs:
+  - id: sensor-window-job
+    version: 1
+    parallelism: 1
+    max_parallelism: 128
+
+    operators:
+      - id: source
+        kind: source
+      - id: sink
+        kind: sink
+    edges:
+      - id: e1
+        from: source
+        to: sink
+        partitioned: true
+
+    sources:
+      - operator_id: source
+        input_type: generate
+        config:
+          type: generate
+          context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
+          interval: 100ms
+          batch_size: 10
+        codec:
+          type: json
+        time:
+          mode: event_time
+          timestamp_field: ts
+          watermark:
+            strategy: bounded_out_of_orderness
+            out_of_orderness_ms: 2000
+            idle_timeout_ms: 60000
+          allowed_lateness_ms: 5000
+          late_event_policy: update
+
+    sinks:
+      - operator_id: sink
+        output_type: stdout
+
+    state:
+      backend: embedded_kv
+      ttl_ms: 3600000
+      format_version: 1
+    checkpoint:
+      interval_ms: 30000
+      retention: 3
+      object_store_uri: "file://./data/checkpoints"
+    recovery: latest_checkpoint
 ```
-┌─────────┐   submit    ┌─────┐   assign    ┌───────┐   run   ┌──────┐
-│  You    │────────────▶│ Hub │────────────▶│ Agent │────────▶│ Kernel│
-└─────────┘             └─────┘             └───────┘         └──────┘
-```
 
-- **Hub** — the control plane server. Stores desired job state, leases nodes,
-  assigns jobs, and reconciles.
-- **Agent** — runs on every compute node. Receives assignments and drives the
-  unified execution kernel.
-- A job validated locally runs unchanged on the fleet because both paths use
-  the same `JobSpec`.
+<TutorialStep title="Debug the job locally" focusLines={[1, 2, 3, 4]} litNodes={[0, 3]}>
 
-## 1. Debug the job locally
+Validate and run the job locally — this is the exact `JobSpec` the Hub will
+distribute. A job validated locally runs unchanged on the fleet because both
+paths compile through the same unified kernel.
 
-```bash
+```bash title="terminal"
 ./target/release/arkflow --config examples/jobs_local.yaml --validate
 ./target/release/arkflow --config examples/jobs_local.yaml
 ```
 
-Expected result: the validation passes and the job runs locally — this is
-the exact `JobSpec` the Hub will distribute.
+</TutorialStep>
 
-## 2. Start the Hub and register agents
+<TutorialStep title="Start the Hub and register agents" focusLines={[24, 25, 26, 27]} litNodes={[1, 2]}>
 
-The Hub is the standalone `arkflow-server` binary, configured through
-environment variables — secure startup refuses to bind without durable
-storage (`ARKFLOW_HUB_STORAGE`) plus both operator and node credentials
-(`ARKFLOW_OPERATOR_TOKEN`, `ARKFLOW_NODE_TOKEN`); `ARKFLOW_NODE_TOKEN` must
-match the agents' shared `node_token` (see
+The Hub is the standalone `arkflow-server` binary. Secure startup refuses to
+bind without durable storage (`ARKFLOW_HUB_STORAGE`) plus operator and node
+credentials (`ARKFLOW_OPERATOR_TOKEN`, `ARKFLOW_NODE_TOKEN`); the node token
+must match the agents' shared `node_token` (see
 [deployment](./control-plane/deploy.md)).
-`examples/control_plane_node.yaml` shows an agent-side deployment
-configuration:
 
-```bash
+```bash title="terminal"
 # terminal 1 — the Hub (secure startup: durable storage + operator/node credentials)
 ARKFLOW_HUB_STORAGE=sqlite:/tmp/arkflow-hub.sqlite \
 ARKFLOW_OPERATOR_TOKEN=replace-with-operator-token \
@@ -75,7 +122,9 @@ Expected result: each agent appears as a leased node in the Hub's fleet API
 (`/api/v1`). A node that goes silent keeps appearing in the fleet but stops
 receiving new assignments until its lease is refreshed.
 
-## 3. Submit the job and verify
+</TutorialStep>
+
+<TutorialStep title="Submit the job and verify" focusLines={[5, 6, 7, 8]} litNodes={[1, 2, 3]}>
 
 Submit the job spec through the control plane HTTP API. Desired state is
 stored by the Hub; agents pick up assignments, run the job through the
@@ -85,6 +134,10 @@ the Hub notices the stale lease and reassigns the job to a healthy node.
 Operator details — deployment, targeting a specific node, and the full
 HTTP API — are in the [control plane overview](./control-plane/overview.md)
 and the [operations guide](./control-plane/operations.md).
+
+</TutorialStep>
+
+</ScrollTutorial>
 
 ## Limits
 

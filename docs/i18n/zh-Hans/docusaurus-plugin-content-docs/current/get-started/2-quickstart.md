@@ -8,11 +8,15 @@ sidebar_position: 2
 
 本指南运行一条小小的流水线:生成模拟 JSON 读数,用 SQL 过滤,然后把结果打印到控制台。
 
-## 1. 创建配置
-
-将以下内容保存为 `config.yaml`:
-
-<CodeGroup tryInPlayground>
+<ScrollTutorial
+  tryInPlayground
+  nodes={[
+    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
+    {type: 'PROCESSOR', name: 'json_to_arrow', desc: 'bytes → Arrow columns'},
+    {type: 'PROCESSOR', name: 'sql', desc: 'value >= 10'},
+    {type: 'SINK', name: 'stdout', desc: 'console', accent: true},
+  ]}
+>
 
 ```yaml validate=fragment wrap=engine title=config.yaml
 logging:
@@ -36,7 +40,9 @@ streams:
       type: "stdout"
 ```
 
-</CodeGroup>
+<TutorialStep title="创建配置" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+
+将以下内容保存为 `config.yaml`——或点面板上的 **Try in Playground**,在浏览器内引擎中打开它。
 
 这段配置的作用:
 
@@ -45,17 +51,25 @@ streams:
 - `sql` 只保留 `value >= 10` 的行。
 - `stdout` 把每一批写到控制台;`error_output` 捕获失败的数据。
 
-## 2. 校验
+</TutorialStep>
+
+<TutorialStep title="校验" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
 ```
 
-## 3. 运行
+</TutorialStep>
+
+<TutorialStep title="运行" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
 ```
+
+</TutorialStep>
+
+</ScrollTutorial>
 
 ## 接下来去哪里
 

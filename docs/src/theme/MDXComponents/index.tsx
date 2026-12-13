@@ -35,6 +35,13 @@ import TrackGrid, {
 import HomeSpaceRow from '@site/src/components/docs/HomeSpaceRow';
 import Playground from '@site/src/components/playground/Playground';
 import ConceptScope from '@site/src/components/mdx/ConceptScopeTag';
+import ScrollTutorial, {
+  TutorialStep,
+} from '@site/src/components/mdx/ScrollTutorial';
+import {
+  ApiWorkbenchTag as ApiWorkbench,
+  ComponentExplorerTag as ComponentExplorer,
+} from '@site/src/components/reference/LazyShells';
 
 // Wrapping swizzle: registers the S1 MDX component family site-wide so
 // markdown authors use <Steps>/<CodeGroup>/<ParamField>/<HoverCard>/
@@ -60,6 +67,10 @@ const MDXComponents = {
   HomeSpaceRow,
   Playground,
   ConceptScope,
+  ScrollTutorial,
+  TutorialStep,
+  ApiWorkbench,
+  ComponentExplorer,
 } as unknown as typeof MDXComponentsType;
 
 export default MDXComponents;

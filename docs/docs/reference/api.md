@@ -98,6 +98,8 @@ Generated route inventory: **63 paths, 68 operations** under the versioned prefi
 
 <!-- API_ROUTE_INVENTORY:END -->
 
+<ApiWorkbench />
+
 ## Conventions
 
 ### Principal echo

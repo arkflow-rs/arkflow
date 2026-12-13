@@ -9,6 +9,68 @@ it through a chain of processors, and writes it to sinks — all defined in a
 single YAML configuration file. This page describes the runtime concepts that
 the rest of the documentation builds on.
 
+<ScrollTutorial
+  nodes={[
+    {type: 'SOURCE', name: 'input', desc: 'kafka · mqtt · http · …'},
+    {type: 'WAL', name: 'durability', desc: 'persist before process'},
+    {type: 'BUFFER', name: 'window', desc: 'tumbling · session'},
+    {type: 'PIPELINE', name: 'processors', desc: 'json_to_arrow · sql · …'},
+    {type: 'SINK', name: 'output', desc: 'ordered · bounded', accent: true},
+  ]}
+>
+
+```yaml validate=full title=stream-anatomy.yaml
+streams:
+  - id: anatomy
+    input:
+      type: generate
+      context: '{ "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+    output:
+      type: stdout
+```
+
+<TutorialStep title="Engine" focusLines={[1, 2]} litNodes={[0, 4]}>
+
+The **engine** is the top-level process: it loads a configuration and runs one
+or more **streams** concurrently, plus an HTTP health-check / control-plane
+server. Each stream is independent; streams share only the process and its
+component registry (inputs, outputs, processors, buffers, codecs).
+
+</TutorialStep>
+
+<TutorialStep title="Stream anatomy" focusLines={[3, 4, 5, 6, 7, 8]} litNodes={[0, 1, 2, 3, 4]}>
+
+A **stream** wires input → durability → buffer → pipeline → output. The
+optional WAL persists at the input boundary; buffers hold batches on purpose
+(windows); the pipeline applies processors; the output writes with ordered
+delivery and an optional `error_output` for failures.
+
+</TutorialStep>
+
+<TutorialStep title="Message model" focusLines={[9, 10, 11, 12]} litNodes={[2, 3]}>
+
+Data flows as a `MessageBatch` — a thin wrapper around an Apache Arrow
+`RecordBatch`. Columnar Arrow gives the engine high throughput and lets SQL
+processors run directly on the data without reserializing.
+
+</TutorialStep>
+
+<TutorialStep title="Concurrency model" focusLines={[13, 14]} litNodes={[3, 4]}>
+
+Each stream runs cooperative async tasks on the Tokio multi-threaded runtime:
+one input worker, several processor workers (`pipeline.thread_num`), one
+output worker with ordered delivery — joined through bounded channels
+(capacity 1024) and a shared shutdown token.
+
+</TutorialStep>
+
+</ScrollTutorial>
+
 ## Engine
 
 The **engine** is the top-level process. It loads a configuration and runs one

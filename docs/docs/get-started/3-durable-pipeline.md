@@ -17,25 +17,16 @@ WAL-backed durability to a pipeline and proves it survives a hard kill.
 completed; no other services required (the source is synthetic, the sink is
 stdout).
 
-## What you will build
+<ScrollTutorial
+  nodes={[
+    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
+    {type: 'WAL', name: 'durability', desc: 'persist first', accent: true},
+    {type: 'PIPELINE', name: 'processors', desc: 'json_to_arrow → arrow_to_json'},
+    {type: 'SINK', name: 'stdout', desc: 'ack only after write'},
+  ]}
+>
 
-```text title="pipeline"
-┌────────┐   persist    ┌─────┐   process   ┌────────┐  ack   ┌────────┐
-│ Input  │─────────────▶│ WAL │────────────▶│ Output │───────▶│ Replay │
-└────────┘   first      └─────┘             └────────┘  only  └────────┘
-                                              confirms        on crash
-```
-
-Every message is persisted to a local write-ahead log **before** it enters
-the pipeline. The output acknowledges, and only then does the source mark the
-message done. If the process dies in between, the unacknowledged messages are
-replayed from the WAL on restart — that is *at-least-once* delivery.
-
-## 1. Write the configuration
-
-Create `durable.yaml`:
-
-```yaml title="durable.yaml" validate=fragment wrap=engine
+```yaml validate=fragment wrap=engine title=durable.yaml
 logging:
   level: info
 
@@ -62,12 +53,25 @@ streams:
       type: stdout
 ```
 
-The `durability` block is the only new part compared to the quickstart:
-`path` is where the WAL lives, and `sync: group_commit` batches disk syncs
-for throughput (use `per_entry` when every message must be on disk
-immediately).
+<TutorialStep title="What you will build" focusLines={[12, 13, 14, 15, 16]} litNodes={[0, 1, 2, 3]}>
 
-## 2. Validate, then run
+Every message is persisted to a local write-ahead log **before** it enters the
+pipeline. The output acknowledges, and only then does the source mark the
+message done. If the process dies in between, the unacknowledged messages are
+replayed from the WAL on restart — that is *at-least-once* delivery.
+
+</TutorialStep>
+
+<TutorialStep title="Write the configuration" focusLines={[8, 9, 10, 17, 18, 19, 20]} litNodes={[0, 1]}>
+
+Create `durable.yaml` with the config on the panel. The `durability` block is
+the only new part compared to the quickstart: `path` is where the WAL lives,
+and `sync: group_commit` batches disk syncs for throughput (use `per_entry`
+when every message must be on disk immediately).
+
+</TutorialStep>
+
+<TutorialStep title="Validate, then run" focusLines={[22, 23, 24, 25, 26, 27, 28]} litNodes={[2]}>
 
 ```bash title="terminal"
 ./target/release/arkflow --config durable.yaml --validate
@@ -79,17 +83,14 @@ directory appear. A variant of this configuration ships as
 [`examples/durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml)
 (with a smaller `count: 10` for CI) and is validated by CI.
 
-## 3. Kill it hard
+</TutorialStep>
 
-In another terminal, find the process and kill it without mercy:
+<TutorialStep title="Kill it hard, watch the replay" focusLines={[17, 18, 19, 20]} litNodes={[1, 3]}>
+
+In another terminal:
 
 ```bash title="terminal"
 pkill -9 arkflow
-```
-
-Restart the engine:
-
-```bash title="terminal"
 ./target/release/arkflow --config durable.yaml
 ```
 
@@ -98,12 +99,16 @@ On startup, ArkFlow detects unacknowledged WAL entries and replays them. The
 (messages in flight at the moment of the crash may be delivered again, which
 is exactly what at-least-once means).
 
-## 4. Verify what you learned
+Checkpoints of what you learned:
 
-- **Where is the durability configured?** On the stream, under `durability:`.
+- **Where is durability configured?** On the stream, under `durability:`.
 - **When is the input acknowledged?** Only after the output confirms the write.
 - **What happens to in-flight messages at a crash?** They are replayed from
   the WAL, so downstream may see duplicates.
+
+</TutorialStep>
+
+</ScrollTutorial>
 
 ## Where to go next
 
