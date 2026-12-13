@@ -14,7 +14,8 @@
 
 //! # ArkFlow embedded Python SDK (EXPERIMENTAL)
 //!
-//! `pip install arkflow` — in-process stream processing on the ArkFlow Tokio +
+//! Built from source (`maturin develop` in this crate; no `arkflow` package
+//! exists on PyPI yet) — in-process stream processing on the ArkFlow Tokio +
 //! Arrow kernel. **The API surface is experimental and may change or break in
 //! any release** until stabilization is announced; the Python package carries
 //! the same notice (import warning + Alpha classifier) and every SDK docs

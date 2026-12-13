@@ -14,7 +14,10 @@ description: 教程——用嵌入式 Python SDK 构建、运行并导出流水�
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install arkflow
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow/crates/arkflow-py
+maturin develop    # 从源码构建并安装(PyPI 上暂无该包)
+cd ../..
 ```
 
 首次导入会出现实验性告警——属预期行为。

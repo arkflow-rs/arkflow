@@ -15,7 +15,10 @@ other services required.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install arkflow
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow/crates/arkflow-py
+maturin develop    # builds the wheel from source and installs it (no PyPI package yet)
+cd ../..
 ```
 
 First import emits an experimental warning — expected.

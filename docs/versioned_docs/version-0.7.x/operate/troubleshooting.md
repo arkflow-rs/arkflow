@@ -291,8 +291,10 @@ mismatch, or an import error naming a missing shared library.
 1. Confirm the interpreter and platform match the wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` and
    `pip debug --verbose`.
-2. Install with `pip install arkflow==<version>` and pin the version; the SDK is
-   experimental and may break between releases.
+2. Install a pinned version — the SDK is experimental and may break between
+   releases. There is no PyPI package yet: take the wheel from the engine's
+   [GitHub Release](https://github.com/arkflow-rs/arkflow/releases) assets, or
+   build from source.
 3. In a venv, confirm `pip` and `python` refer to the same environment.
 
 **Fix.** Install a compatible wheel or build from source with `maturin develop`

@@ -267,8 +267,9 @@ TLS 错误,或 Agent 在多个 Hub 地址间循环。
 1. 确认解释器与平台匹配 wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` 与
    `pip debug --verbose`。
-2. 使用 `pip install arkflow==<version>` 安装并固定版本;SDK 是实验性的,版本
-   之间可能破坏兼容。
+2. 安装固定版本——SDK 是实验性的,版本之间可能破坏兼容。PyPI 上暂无该包:
+   取引擎 [GitHub Release](https://github.com/arkflow-rs/arkflow/releases)
+   资产中的 wheel,或从源码构建。
 3. 在 venv 中确认 `pip` 与 `python` 指向同一环境。
 
 **修复。** 安装兼容 wheel,或在 `crates/arkflow-py` 中用 `maturin develop`

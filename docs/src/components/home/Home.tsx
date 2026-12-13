@@ -503,12 +503,12 @@ function Capabilities(): ReactNode {
                   id="home.capabilities.python.body"
                   values={{
                     arkflowPy: <code>arkflow-py</code>,
-                    pipInstall: <code>pip install arkflow</code>,
+                    maturinDevelop: <code>maturin develop</code>,
                     toYaml: <code>to_yaml()</code>,
                   }}
                   description="Python card body">
                   {
-                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process ({pipInstall}). Arrow PyCapsule gives Polars and DuckDB zero-copy batches; connector-backed pipelines export with {toYaml} to run in the binary or Hub.'
+                    '{arkflowPy} runs the Tokio + Arrow kernel inside your Python process (built from source with {maturinDevelop}). Arrow PyCapsule gives Polars and DuckDB zero-copy batches; connector-backed pipelines export with {toYaml} to run in the binary or Hub.'
                   }
                 </Translate>
               </p>
@@ -523,7 +523,7 @@ function Capabilities(): ReactNode {
               </pre>
             </div>
             <div className={styles.tagrow}>
-              <span className={styles.tag}>pip install arkflow</span>
+              <span className={styles.tag}>maturin develop</span>
               <span className={styles.tag}>Polars / DuckDB</span>
               <span className={styles.tag}>to_yaml()</span>
             </div>
@@ -1091,7 +1091,7 @@ function Cta(): ReactNode {
             <Translate id="home.cta.noAccount" description="CTA note: no account required">
               {'no account required'}
             </Translate>{' '}
-            · ghcr.io/arkflow-rs/arkflow:{ARKFLOW_VERSION}
+            · ghcr.io/arkflow-rs/arkflow:v{ARKFLOW_VERSION}
           </p>
         </Reveal>
       </div>

@@ -33,10 +33,11 @@ type InstallMethod = {
 /**
  * The hero install tabs: Docker / Binary / Cargo / Python. Every command is
  * runnable against published artifacts (the GHCR image built by
- * .github/workflows/docker.yml with the workspace version, the crates.io
- * crate, and the PyPI wheel). The Binary tab's pipeline downloads a real
- * repository example (generate → stdout, exits on its own after 10 rows),
- * so "get a running pipeline" is honest without a config detour.
+ * .github/workflows/docker.yml with the workspace version — release images
+ * carry the `v`-prefixed tag —, the crates.io crate, and the Python SDK from
+ * source). The Binary tab's pipeline downloads a real repository example
+ * (generate → stdout, exits on its own after 10 rows), so "get a running
+ * pipeline" is honest without a config detour.
  */
 export function InstallTabs(): ReactNode {
   const [active, setActive] = useState(0);
@@ -48,7 +49,7 @@ export function InstallTabs(): ReactNode {
     description: 'Receipt prefix before the copied payload',
   });
 
-  const dockerCommand = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:${ARKFLOW_VERSION}`;
+  const dockerCommand = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:v${ARKFLOW_VERSION}`;
 
   const tabs: InstallMethod[] = [
     {
@@ -114,7 +115,14 @@ export function InstallTabs(): ReactNode {
     {
       id: 'python',
       label: 'Python',
-      commands: ['pip install arkflow'],
+      // No PyPI package exists yet — the honesty gate (docs/scripts/
+      // check-install-claims.mjs) rejects the bare PyPI claim. The
+      // source build is the real install path; the SDK docs carry it.
+      commands: [
+        'pip install maturin',
+        'git clone https://github.com/arkflow-rs/arkflow.git',
+        'cd arkflow/crates/arkflow-py && maturin develop',
+      ],
       hint: (
         <Translate
           id="home.install.pythonHint"
@@ -129,8 +137,8 @@ export function InstallTabs(): ReactNode {
               </Link>
             ),
           }}
-          description="Install tab hint: Python SDK (experimental status)">
-          {'Embedded Python SDK — Experimental (Alpha); API may change. {sdk}.'}
+          description="Install tab hint: Python SDK (experimental status, source build)">
+          {'Embedded Python SDK — Experimental (Alpha); API may change. Built from source. {sdk}.'}
         </Translate>
       ),
     },

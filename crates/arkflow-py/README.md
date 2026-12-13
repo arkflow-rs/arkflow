@@ -4,7 +4,9 @@
 > stabilization is announced. Pin your version and read the changelog before
 > upgrading.
 
-`pip install arkflow` — run ArkFlow stream pipelines in-process:
+Install from source (`maturin develop`; there is no `arkflow` package on PyPI
+yet — release wheels ship with each GitHub Release) and run ArkFlow stream
+pipelines in-process:
 zero-cluster execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule
 interchange with Polars/DuckDB/PyArrow, optional single-file durable state,
 and a graduation path to `arkflow-server` via YAML export.

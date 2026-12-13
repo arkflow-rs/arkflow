@@ -680,7 +680,7 @@
   },
   "home.capabilities.python.body": {
     "description": "Python card body",
-    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（{pipInstall}）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（用 {maturinDevelop} 从源码构建）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
   },
   "home.capabilities.python.codeLabel": {
     "description": "Aria label of the PyCapsule mini code block",
@@ -1111,8 +1111,8 @@
     "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。"
   },
   "home.install.pythonHint": {
-    "description": "Install tab hint: Python SDK (experimental status)",
-    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。{sdk}。"
+    "description": "Install tab hint: Python SDK (experimental status, source build)",
+    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。从源码构建。{sdk}。"
   },
   "home.install.sdkLink": {
     "description": "Link text to the Python SDK docs",

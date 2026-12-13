@@ -11,13 +11,35 @@ description: 安装 arkflow wheel 或从源码构建;固定版本。
 
 :::
 
-## 从 PyPI 安装
+## 安装
+
+**PyPI 上尚无 `arkflow` 包**。两条真实安装路径:从源码构建(今天即可用),
+或取引擎 GitHub Release 附件中的 wheel(每次发布由 CI 附带 Linux wheel)。
+
+### 从源码构建
 
 ```bash
-pip install arkflow==<version>
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow/crates/arkflow-py
+maturin develop          # 构建 + 安装到当前 venv
+pytest tests/            # 运行 SDK 测试套件
 ```
 
-该包发布原生 wheel:无需 JVM、无需集群、无需独立引擎进程。`pyarrow`
+`maturin develop` 链接工作区引擎,dev 构建可用完整本地特性集。用
+`maturin build --out dist` 产出 wheel。
+
+### 从 GitHub Release 安装
+
+引擎发布把 Linux wheel 附在[发布资产](https://github.com/arkflow-rs/arkflow/releases)上:
+
+```bash
+pip install ./arkflow-<version>-cp312-manylinux*.whl
+```
+
+下载与解释器匹配的 wheel(wheel 按单一解释器版本构建——请使用匹配版本)。
+PyPI 包上架后本页会更新为对应命令。
+
+wheel 发布原生模块:无需 JVM、无需集群、无需独立引擎进程。`pyarrow`
 **不是**依赖——批次直接实现 Arrow PyCapsule 接口。
 
 ## 支持的平台与 Python
@@ -63,7 +85,8 @@ pytest tests/            # 运行 SDK 测试套件
 
 SDK 是实验性的,务必固定:
 
-- `requirements.txt`:`arkflow==0.6.0`(精确固定,不用 `~=` 或 `>=`)。
+- `requirements.txt`:`arkflow==0.6.0`(精确固定,不用 `~=` 或 `>=`)——对
+  从 Release wheel 或源码构建安装的发行版生效。
 - 每次升级前先读 changelog 对应条目,再重新固定。
 
 ## 验证

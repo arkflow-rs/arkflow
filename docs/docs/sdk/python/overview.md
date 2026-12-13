@@ -13,7 +13,9 @@ changelog before upgrading.
 
 :::
 
-`pip install arkflow` embeds the ArkFlow engine in your Python process: stream
+Install the SDK from source (`maturin develop`; there is no `arkflow` package
+on PyPI yet — release wheels ship with each GitHub Release) to embed the
+ArkFlow engine in your Python process: stream
 execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule interchange
 with Polars/DuckDB/PyArrow, optional durable state, and a graduation path to
 `arkflow-server` via YAML export.
