@@ -672,7 +672,7 @@ pub fn build_config_schema() -> serde_json::Value {
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["input", "output", "pipeline"],
+            "required": ["input", "output"],
             "properties": {
                 "id": {
                     "type": "string",
@@ -697,13 +697,24 @@ pub fn build_config_schema() -> serde_json::Value {
                             "type": "integer",
                             "minimum": 1,
                             "description": "Consecutive disposed records that trip an operator's circuit breaker. Omit to disable the breaker."
+                        },
+                        "sink_retry_max_attempts": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 30,
+                            "description": "How many attempts a failing error-sink write may take before the write failure surfaces."
+                        },
+                        "sink_retry_max_backoff_ms": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 5000,
+                            "description": "Backoff ceiling in milliseconds between error-sink retries."
                         }
                     }
                 },
                 "pipeline": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["processors"],
                     "properties": {
                         "thread_num": {
                             "type": "integer",
