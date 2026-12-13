@@ -9,6 +9,20 @@ description: 结构化 DLQ——算子级 on_error 策略、死信信封、载�
 
 毒消息不应该拖垮健康的流水线，也不应该无声消失。ArkFlow 的结构化 DLQ 为每个算子提供显式的错误策略，把失败记录以**统一的信封 schema** 路由到流的 `error_output`，限制单条失败能写入的内容，并在坏流把自己悄悄灌进 DLQ 之前触发熔断器。
 
+## 什么时候需要它（以及什么时候不需要）
+
+输入不是 schema 有保证的管道都需要本页：webhook（谁都能 POST 任何东西）、别的团队给的 JSON、compacted topic 的墓碑。DLQ 就是"一条畸形记录"与"值班被叫醒"之间的那道墙。
+
+只有输入不可能让你失败时才跳过——generate 进 stdout 的演示——或者**致命失败正是你想要的行为**（合规管道遇到任何异常必须停止而不是改道）。要点名的反模式是把 `on_error: drop` 当安静的默认值：被丢弃的记录按设计不可见，生产端的回归可以连续几天吃掉数据而没人发现缺口：
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+      on_error: drop   # works, but nobody sees the loss — prefer dlq with
+                       # an alert on arkflow_job_chain_dlq_routed_total
+```
+
 ```yaml validate=fragment wrap=stream
 error_output:
   type: kafka
@@ -54,6 +68,21 @@ streams:
       type: stdout
 ```
 
+最小的契约就是两个键：某处一个 `on_error: dlq`，加一个接信封的 `error_output`。校验会拦下有前者无后者的配置（`on_error: dlq` 没配 `error_output` 是配置错误），所以 DLQ 永远不会被配成一个黑洞。
+
+## 同一条记录的四个阶段
+
+一条畸形记录走 DLQ 路径的全过程：
+
+| 阶段 | 位置 | 数据的状态 |
+| --- | --- | --- |
+| 一、失败 | 处理器 | 批次失败（如 SQL 缺列）；正常的行不丢——内核对批次二分、对半重试，直到失败行被隔离 |
+| 二、封装 | DLQ 阶段 | 每条失败行被封装：载荷 + `__dlq_operator`（`processor:sql`）、`__dlq_error_kind`（`transform_error`）、错误消息、时间戳 |
+| 三、路由 | 错误边 | 信封行与正常行的主投递并行流向 `error_output` |
+| 四、落定 | 扇出确认 | **主输出与 DLQ 输出都确认之后**，源游标与 WAL 位点才前进——一条记录永远不会"两处都没到" |
+
+阶段一和阶段四是大多数系统缺的两半：二分意味着一万行的批次里一条毒行不伤其余九千九百九十九行，扇出确认意味着 DLQ 本身永远不会变成丢失点。
+
 ## 哪些失败会被改道
 
 - **codec 失败。** `on_error: dlq` 下，解码失败的消息以标记行随批携带，路由到 `error_output` 时携带**原始字节**；解码成功的消息继续流转。一条坏消息不会连带丢弃同批的好消息。
@@ -88,7 +117,18 @@ streams:
 
 ## 指标
 
-每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total` 与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[投递语义](/zh-Hans/docs/build/delivery-semantics)。
+每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total` 与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
+
+## 三个 DLQ 事故与修复
+
+**一、DLQ 输出端挂了，整条流跟着停摆。**
+DLQ 按设计就在确认路径上——写不出去的死信记录不算处置完毕。失败的 DLQ 输出端会以封顶退避重试（30 次），之后作业失败。这是正确的行为（另一种选择是静默丢失）；修好输出端，或者把信封路由到一个不会挂的地方。
+
+**二、`circuit_breaker_trips` 触发了，流失败，却找不到明显的毒消息。**
+熔断器数的是**连续**被处置的记录（改道或丢弃都算）；任何一条成功记录都会清零，交错出现的失败永远攒不成连击。触发意味着出现了不间断的 `max_consecutive_errors` 条坏记录——典型成因是生产端回归，不是一次性事故。错误日志会指名算子；DLQ 里已有的信封行会告诉你什么变了。
+
+**三、信封载荷被截断，团队以为是数据损坏。**
+`dlq.max_payload_bytes`（默认 65536）同时限制 `__dlq_payload` 与 `__dlq_error_msg`，被切过会标记 `__dlq_truncated: true`——这个上限的存在是为了让超大毒丸不能弄坏 DLQ 输出端本身。完整载荷重要就调大它，对 `__dlq_truncated` 告警，而不是把截断当损坏。
 
 ## 校验
 

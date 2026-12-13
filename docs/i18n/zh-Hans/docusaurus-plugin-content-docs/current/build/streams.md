@@ -1,14 +1,42 @@
 ---
 sidebar_position: 2
-title: 流(Streams)
+title: 流（Streams）
 description: ArkFlow 流的解剖——输入、处理器、输出与错误输出。
 ---
 
-# 流(Streams)
+<TrackMark track="quickstart" />
 
-一条流是对一条数据路径的声明式 YAML 描述:**输入**消费记录,可选的**流水线**对记录做变换,**输出**投递结果。一切都运行在统一执行内核上——同一份 YAML 会编译为 `JobSpec`,因此本文所讲的内容同样适用于[作业](./jobs.md)。
+# 流（Streams）
 
-## 解剖
+一条流就是一条用 YAML 声明的数据通路：**输入**消费记录，可选的**流水线**做变换，**输出**投递结果。一切都运行在统一执行内核上——同一份 YAML 会编译为 `JobSpec`，因此本文的规则同样适用于[作业](./jobs.md)。
+
+## 什么时候用流（以及什么时候别用）
+
+数据单向流动——消费、变换、投递，不分叉——流就是对的形状。订单处理、日志富化、Webhook 分发、数据库 CDC 入仓：全是线性路径，全是流。
+
+需要下面任何一种能力时，请改用[作业](./jobs.md)：两个源的 join、基于事件时间的窗口与水位线、带检查点的 keyed 状态、多步骤 DAG。一个常见的反模式是硬把 join 塞进流里，靠 SQL 处理器的临时表逐批查询——小维度表这么干没问题，但两个**流式**源按事件时间 join 就该用作业：
+
+```yaml validate=foreign reason="anti-pattern illustration — a legacy sliding_window buffer that the stream compiler rejects; use a Job DAG instead"
+streams:
+  - input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow
+    pipeline:
+      processors: []
+    buffer:
+      type: sliding_window
+      interval: 1m
+    output:
+      type: stdout
+```
+
+编译它会直接失败：`legacy window buffers with 'join'/'sliding_window' cannot compile`——编译器拒绝猜测，迁移路径是改用带 DAG `window`/`join` 算子的作业。
+
+## 最小可跑
+
+输入 → 处理器 → 输出，外加一路 `error_output`：
 
 ```yaml validate=full
 streams:
@@ -35,63 +63,174 @@ streams:
       type: stdout
 ```
 
-它今天就能跑:仓库中的 `examples/case_order_stream_sql.yaml` 正是这条流水线,并且由 CI 校验。
+这份配置今天就能跑：仓库里的 `examples/case_order_stream_sql.yaml` 正是这条流水线，且由 CI 校验。
 
-## 四个阶段
+```bash
+./target/release/arkflow --config config.yaml --validate
+./target/release/arkflow --config config.yaml
+```
 
-### 输入
+`--validate` 校验配置的结构层——流 id、作业图、引擎设置——成功时静默。组件级错误（未知的 `type`、缺失的必填字段）在启动时暴露：注册中心实例化组件的那一刻即失败并指名组件。
 
-`input` 块通过 `type` 选择一个已注册的输入组件,并传入该组件的专属选项。ArkFlow 内置 13 种输入——Kafka、HTTP、MQTT、NATS、Pulsar、Redis、SQL、文件、WebSocket、Modbus 等。每种输入在自己的组件页上记录配置 schema,所有 schema 都可以通过 `arkflow components show input <type>` 离线获取。
+## 同一份数据的四个阶段
 
-### 流水线
+一批订单事件，看它流过流的四个位置：
 
-`processors` 是在融合算子链内执行的有序链条。记录是列式的 `MessageBatch`(Arrow `RecordBatch`);需要字节的处理器在边界处借助[编解码器](/zh-Hans/docs/components/codecs/json)。典型的链条是:解码、用 [SQL](/zh-Hans/docs/components/processors/sql) 或 [VRL](/zh-Hans/docs/components/processors/vrl) 变换、再重新编码。`thread_num` 控制并行处理批次的链条数;顺序保证见[背压与有序投递](/zh-Hans/docs/build/backpressure)。
+**阶段一——输入读取。** Kafka 投递记录；输入把它们聚合成一个批次，并附上元数据列（`__meta_source`、`__meta_partition`、`__meta_offset`、`__meta_key`……）：
 
-窗口(滚动、会话)以缓冲形式挂载——参见[缓冲组件](/zh-Hans/docs/components/buffers/tumbling_window)与[窗口聚合配方](/zh-Hans/docs/build/recipes/windowed-aggregation)。(旧式 `sliding_window` 缓冲会被流编译器拒绝;滑动窗口在 Job DAG 的 `window` 算子上可用。)窗口缓冲是有状态的:旧式流在可接受状态丢失时应声明 `state.durability: ephemeral`;若窗口必须在重启后恢复,则使用带检查点策略的 `jobs` 条目。
+```text title="after input.read() — one MessageBatch"
+payload (json bytes)                __meta_partition  __meta_offset
+{"order_id":"a1","status":"PAID"}                  0             0
+{"order_id":"a2","status":"NEW"}                   0             1
+{"order_id":"a3","status":"PAID"}                  0             2
+```
 
-### 输出
+**阶段二——`json_to_arrow` 解码。** 载荷字节变成 Arrow 列；元数据列随行保留：
 
-`output` 块投递每个处理完的批次。Kafka 输出支持精确一次事务;SQL 输出批量插入;所有输出见[组件目录](/zh-Hans/docs/components)。投递保证按流设置——从[投递语义](/zh-Hans/docs/build/delivery-semantics)开始了解。
+```text
+order_id (Utf8)  status (Utf8)   __meta_offset
+a1               PAID                        0
+a2               NEW                         1
+a3               PAID                        2
+```
 
-### 错误输出
+**阶段三——SQL 过滤。** 批次注册为表 `flow`；查询按批做投影与过滤：
 
-`error_output` 是畸形或失败记录的去处。毒消息(poison message)永远不会阻塞流:它被路由到这个旁路输出,处理继续进行——这就是"有韧性的流水线"与"凌晨三点的故障"之间的区别。
+```text
+order_id (Utf8)  status (Utf8)
+a1               PAID
+a3               PAID
+```
 
-改道的批保持原始 schema。配置显式的 [`on_error` 策略](/zh-Hans/docs/build/dead-letter-queues)后,失败记录会按条封装进统一的死信信封,附带算子、错误类别、原因与载荷。
+**阶段四——输出写入。** MySQL 输出把幸存的行插入表；插入确认之后，输入侧的已提交位点才前进。如果阶段三失败，该批次会改道 `error_output`——流继续运行。
 
-## 持久化
+每个组件自己的四阶段演示就在它的组件页上，数据集是同一份真实数据：见[组件目录](/zh-Hans/docs/components)。
 
-为流加上流级持久化,让它具备抗崩溃能力:
+## 生产配置
+
+最小示例站得住，但生产还要加三样：不可重放源的持久化、显式的错误策略、网络链路上的 TLS。一份完整配置，什么都不省略：
 
 ```yaml validate=full
 streams:
-  - id: webhooks
+  - id: orders-prod
     input:
-      type: http
-      address: "0.0.0.0:8080"
-      path: "/webhook"
+      type: kafka
+      brokers:
+        - broker1.example.com:9094
+      topics: [shop.orders]
+      consumer_group: arkflow-orders
+      security:                  # TLS + SASL to the broker
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
     pipeline:
-      processors: []
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE status = 'PAID'"
+          on_error: dlq          # poison records → dead-letter rows
     output:
-      type: drop
-    durability:
+      type: sql
+      output_type:
+        type: mysql
+        uri: mysql://orders@db.example:3306/arkflow?ssl-mode=VERIFY_IDENTITY
+      table_name: orders
+    error_output:
+      type: kafka
+      brokers: [dlq-broker.example.com:9094]
+      topic:
+        type: value
+        value: stream-dead-letters
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:                  # WAL: source acks only after sink confirms
       enabled: true
-      path: "./data/wal"
-      sync: "group_commit"   # per_entry | group_commit | periodic
+      path: /var/lib/arkflow/wal
+      sync: group_commit
 ```
 
-启用持久化后,每条消息在进入流水线前都会 fsync 到 WAL,数据源只有在输出确认后才提交——跨崩溃的至少一次投递。这对不可重放的数据源(HTTP webhook、Modbus、文件)最为重要:Kafka 这类可重放的数据源可以重新投递,但无论数据源如何配置,WAL 都保证不丢。完整的保证阶梯见 [WAL 持久化](/zh-Hans/docs/build/wal)与[精确一次](/zh-Hans/docs/build/exactly-once)。
+每一项买到什么：`security` 加密并认证 broker 链路；生产环境请把占位凭据换成 `${env:...}` 密钥引用，让凭据离开配置文件；`on_error: dlq` 把毒记录路由进固定格式的死信信封而不是失败整批；`durability` 让 WAL 成为数据源的提交点，崩溃即重放而不是丢失。Kafka 可重放，所以这里的 WAL 兜的是输出侧的崩溃窗口（已读、已写、未确认）；对 webhook 或 Modbus 这类源端无法重投的接入，同一个配置块就是你和不丢数据之间的距离。完整的持久化阶梯——WAL、Kafka 精确一次、带检查点的作业——见[投递语义](./delivery-semantics.md)。
 
-## 运行前先校验
+## 线上三个高频坑与修复
 
-```bash
-./arkflow --config config.yaml --validate
+**一、加了 SQL 处理器之后立刻报"column not found"。**
+查询里写了 `status`，错误却说没有这个列。根因：SQL 处理器拿到的是原始 JSON 字节——JSON 要先过 `json_to_arrow` 才有可查询的列。日志特征：`SQL ... Invalid column reference`。
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT * FROM flow WHERE status = 'PAID'"
 ```
 
-深度校验覆盖流 id、作业图与配置规则——参见 [CLI 参考](/zh-Hans/docs/reference/cli)。
+**二、升级后报 `legacy window buffers with 'join' cannot compile`。**
+一份在旧二进制上能跑的配置，升级后拒绝启动。根因：统一内核编译流时拒绝它无法兑现语义的旧缓冲。修复是一次真迁移，不是换个开关——把窗口或 join 挪进作业 DAG：
+
+```diff
+-streams:
+-  - input: {type: kafka, brokers: [localhost:9092], topics: [orders], consumer_group: g}
+-    pipeline: {processors: []}
+-    buffer:
+-      type: sliding_window
+-      interval: 1m
+-    output: {type: stdout}
++jobs:
++  - id: orders-windowed
++    operators:
++      - id: source
++        kind: source
++      - id: window
++        kind: window
++        config:
++          kind: tumbling
++          size_ms: 60000
++          timestamp_field: ts
++          key_field: customer_id
++          value_fields: [amount]
++          trigger: watermark
++          watermark_field: ts
++      - id: sink
++        kind: sink
++    edges:
++      - {id: e1, from: source, to: window, partitioned: true}
++      - {id: e2, from: window, to: sink}
++    sources:
++      - operator_id: source
++        input_type: kafka
++        config: {brokers: [localhost:9092], topics: [orders], consumer_group: g}
++    sinks:
++      - operator_id: sink
++        output_type: stdout
+```
+
+**三、一条畸形消息把整条流带崩。**
+日志先出现处理器错误，随后流退出。根因：没有配置 `error_output` 时，失败的处理无处可去——直接失败，流停止（legacy 行为）。一个混在干净 topic 里的毒消息就够了。声明 `error_output` 和显式策略：
+
+```diff
+     output:
+       type: sql
+       output_type: {type: mysql, uri: mysql://root@localhost:3306/arkflow}
+       table_name: orders
++    error_output:
++      type: stdout
+     pipeline:
+       processors:
+         - type: json_to_arrow
+         - type: sql
+           query: "SELECT * FROM flow WHERE status = 'PAID'"
++          on_error: dlq
+```
+
+`on_error: dlq` 把每条失败记录封装进死信信封，周围的正常行继续流动——见 [DLQ](./dead-letter-queues.md)。顺序说明：调高 `pipeline.thread_num` 不会打乱输出——输出工作节点按序号严格按输入顺序写批次——但慢批次会拖住后面的批次（队头阻塞），这是延迟代价，不是正确性问题（见[背压](./backpressure.md)）。
 
 ## 下一步
 
-- [流式作业](./jobs.md) —— 带事件时间与状态的多步骤 DAG。
-- [组件](/zh-Hans/docs/components) —— 浏览全部 50 个已注册组件。
-- [顶层配置](/zh-Hans/docs/reference/configuration) —— 每一个引擎选项。
+- [流式作业](./jobs.md)——带事件时间与状态的多步骤 DAG。
+- [组件](/zh-Hans/docs/components)——浏览全部 53 个已注册组件。
+- [顶层配置](/zh-Hans/docs/reference/configuration)——每一个引擎选项。

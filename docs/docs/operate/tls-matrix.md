@@ -10,6 +10,16 @@ Every ArkFlow component that opens a network connection, and how to enable
 encrypted transport for it. Components without network capability (memory,
 generate, drop, stdout, and pure-compute processors) have no TLS surface.
 
+## How to use this page
+
+Work outward from your trust boundary, one hop at a time: broker
+connections first (Kafka `security` block, MQTT `tls` block, URL-scheme
+upgrades for NATS/AMQP/Pulsar/Redis), then database URLs (`sslmode`,
+`tls=true`), then the control plane (Hub/Agent env vars, data-plane TLS).
+Every hop that stays plaintext is a hop an attacker on the network path can
+read or tamper with — the matrix is the checklist, the incidents below are
+the ways it goes wrong in practice.
+
 | Component | TLS mechanism |
 |-----------|--------------|
 | control-plane Hub (`arkflow-server`) | `ARKFLOW_HUB_TLS_CERT` + `ARKFLOW_HUB_TLS_KEY`; add `ARKFLOW_HUB_TLS_CA` + `ARKFLOW_HUB_TLS_CLIENT_AUTH` (`agent_required` \| `required` \| `none`) for mTLS with optional `urn:arkflow:node:<id>` SAN binding |
@@ -37,6 +47,34 @@ qdrant, milvus) bypass the system proxy when connecting to loopback
 endpoints. SQLx-backed components (sql, pgvector) are not HTTP clients and
 are unaffected by proxy environment variables. This is never
 what a user means when connecting to a local broker or database.
+
+## Three TLS incidents (and their fixes)
+
+**1. "It works in dev" — then the security team scans the rack.**
+`tls.insecure_skip_verify: true` (Kafka) landed in the dev config and rode
+along to production. The flag exists for throwaway environments only;
+production carries a real CA:
+
+```diff
+     security:
+       protocol: ssl
+       tls:
+-        insecure_skip_verify: true
++        ca: /etc/arkflow/certs/ca.crt
+```
+
+**2. mTLS half-configured — connection fails with a certificate error.**
+`client_cert` without `client_key` (or vice versa) is a validation error
+for MQTT, but Kafka's `tls.cert`/`tls.key` mismatch surfaces at connect
+time. Configure both or neither; `ca` is optional only with a
+platform-trusted broker.
+
+**3. Protocol contradicting the blocks — validation rejects the config.**
+The `security.protocol` is inferred from which sub-blocks exist, and an
+explicit declaration wins. Declaring `plaintext` while a `sasl` block is
+present is a configuration error by design — the inference table at the
+top of each Kafka page is the reference; delete the stale `protocol:` line
+and let inference (or an explicit, consistent declaration) speak.
 
 ## Non-goals
 

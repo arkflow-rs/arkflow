@@ -1,23 +1,56 @@
 ---
 sidebar_position: 3
-description: 编写并运行流式作业——从本地 YAML 作业到由 Hub 管理的分布式部署。
+description: Write and run streaming jobs — from a local YAML job to a Hub-managed distributed deployment.
 ---
 
 # 流式作业
 
-每一个 ArkFlow 工作负载都运行在同一个统一执行内核上,该内核提供带背压的流水线并行、异步屏障检查点、事件时间 / 水位线处理、键控状态以及列式窗口算子。你通过三个配置层级使用这个内核:
+每一个 ArkFlow 工作负载都运行在同一个统一执行内核上——它提供带背压的流水线并行、异步屏障检查点、事件时间/水位线处理、keyed 状态和列式窗口算子。通往这个内核的配置入口有三层：
 
-| 模式 | 在哪里声明 | 在哪里运行 | 适用场景 |
+| 模式 | 声明位置 | 运行位置 | 适用场景 |
 | --- | --- | --- | --- |
-| 流(Stream) | `streams:` | 单进程 | 线性流水线与既有配置;加 `durability` 获得抗崩溃能力。 |
-| 本地作业 | `jobs:` | 单进程 | 需要显式时间、状态、检查点与恢复设置的有状态 DAG 作业。 |
-| 分布式作业 | Hub API / 控制台 | 多个计算节点 | 水平扩展、保存点、集中式运维。 |
+| 流（Stream） | `streams:` | 单进程 | 线性管道与存量配置；加 `durability` 即抗崩溃。 |
+| 本地作业 | `jobs:` | 单进程 | 带显式时间、状态、检查点、恢复设置的有状态 DAG 作业。 |
+| 分布式作业 | Hub API / 控制台 | 多计算节点 | 水平扩展、savepoint、集中式运维。 |
 
-三者共享同一份作业规格,因此你在本地调试的作业可以原样提交到 Hub。流与作业编译进同一个内核——运行时契约见[分布式作业](/zh-Hans/docs/build/distributed-jobs)。
+三层共享同一份作业规格，本地调好的作业可以原样提交给 Hub。流也编译进同一个内核——运行时契约见[分布式作业](./distributed-jobs.md)。
 
-## 编写本地作业
+## 什么时候写作业（以及什么时候别写）
 
-作业是一个有向无环图:`operators` 通过 `edges` 连接,组件化的 `sources` 与 `sinks` 挂载在图中的 `source` 与 `sink` 算子上:
+出现下面任何一种情况就写作业：两个源要按事件时间 join；聚合必须按**事件时间**配水位线关闭而不是墙上时钟；keyed 状态要靠检查点跨重启存活；拓扑有分叉。流表达不了这些——编译器会拒绝窗口 join 和旧式窗口缓冲，而不是瞎猜。
+
+路径线性且无状态（或其"状态"只是 WAL）时，留在流里。要避免的反模式：流加一个 `durability` 块就能解决的事，非要用作业——作业背负着算子图、状态后端、检查点机器，无状态管道用不上却要付费：
+
+```yaml validate=foreign reason="anti-pattern illustration — a stateless pass-through declared as a Job; a Stream with durability is the right shape"
+jobs:
+  - id: pointless-job
+    operators:
+      - id: source
+        kind: source
+      - id: sink
+        kind: sink
+    edges:
+      - {id: e1, from: source, to: sink, partitioned: true}
+    sources:
+      - operator_id: source
+        input_type: generate
+        config: {type: generate, context: 'x', interval: 1s}
+    sinks:
+      - operator_id: sink
+        output_type: stdout
+    state:
+      backend: embedded_kv
+      durability: durable
+      root: ./data/arkflow-state
+    checkpoint:
+      interval_ms: 30000
+      retention: 3
+      object_store_uri: "file://./data/checkpoints"
+```
+
+## 最小可跑：一个本地作业
+
+作业是一张有向无环图：`operators` 由 `edges` 连接，组件 `sources` 和 `sinks` 挂在图的 `source` 与 `sink` 算子上：
 
 ```yaml validate=full
 streams: []
@@ -73,60 +106,67 @@ jobs:
     recovery: latest_checkpoint
 ```
 
-该示例以 [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml) 维护。
-逐字段参考:[顶层配置 → job](/zh-Hans/docs/reference/configuration#job)。
-
-要点:
-
-- `parallelism`(默认 `1`)设置任务并行度;`max_parallelism`(默认 `128`)限定 `partitioned` 边所使用的键组空间。
-- `partitioned: true` 按键组归属路由,因此同一个 key 总会到达同一个下游任务,无论它来自哪个源分区或上游子任务。
-- 算子 `kind` 是 `source`、`map`、`filter`、`aggregate`、`window`、`join`、`sink` 或 `udf` 之一。`join` 算子要求恰好两条入边,作为完整的 DAG join 算子运行——参见[双流 join](/zh-Hans/docs/build/distributed-jobs#双流-join)。
-- 事件时间源需声明 `mode`、`timestamp_field`、水位线参数与迟到事件策略(`drop`、`route` 或 `update`)。
-- 多输入顶点跨输入聚合水位线:超过 5 分钟未发出水位线的输入被视为空闲并从聚合中排除——静默输入(例如混入事件时间扇入的处理时间源)不会再永久冻结窗口触发与状态清理。空闲输入恢复上报且水位落后时会被钳制到单调递增的下游前沿;其间迟到行按所配置的迟到策略处置。
-- 汇聚到同一个窗口的各条源链按链**独立跟踪**水位线,即使两条链读取同一个 topic/partition(例如同一 Kafka topic 由两个消费组喂入同一个窗口)。窗口在所有链的最小值上触发,因此快链无法提前关闭慢链仍有事件的窗口。检查点按原始 `(topic, partition)` 形态持久化各分区水位,后续重新分组的图仍能把已保存进度恢复到每个 gate。
-- 事件时间门(event-time gate)等待窗口开启而持有的行数有上界(每个 gate 1,048,576 行)。水位线停顿时若超出上界,作为防无界增长的最后兜底,最旧的持有投递会被中止(abort),并以节流告警记录累计驱逐规模。语义:abort 回滚的是整个 fan-out 投递——仍被下游持有的兄弟确认可能在停顿解除后失败,导致任务失败并按 at-least-once 重启;重启后重放的行落后于已恢复水位,按既有 late 策略处置(Drop 策略即丢弃)。
-- `resources`(可选)声明每 task 请求——`cpu_millicores` 与/或 `memory_bytes`。作业总请求 = 每 task 值 × 计划任务数。声明的作业参与放置记账:候选节点按**有效**余量排序(上报仪表减去已放置的声明占用),且放置仅在 (已分配 + 分摊) 装得下节点容量时成立(CPU 不超过 `node_cpu_cores × 1000` 毫核;内存不超过 `node_memory_total_bytes` 的 90%)——全无可行节点时给出显式的容量不足错误而不是盲目堆叠。声明 `cpu_millicores` 的作业还会在 `ceil(毫核/1000)`(至少 1)个工作线程的专属 runtime 上执行,单个作业无法占满 Agent 的共享 worker。这是 worker 级隔离,不是 cgroup/容器式硬限制:多作业仍共享 Agent 进程。未声明(默认)的作业行为逐位不变。
-- `rescale: true`(默认 `false`)显式选择扩缩容恢复:在变更了 `parallelism`(或保存状态中的算子在新计划中全部保留的任务集)的情况下重启,按键组归属重分布 keyed 状态,而不是保守失败。参见[分布式 Job → 恢复期扩缩容](/zh-Hans/docs/build/distributed-jobs#恢复期扩缩容)。
-
-### 校验并运行
-
-校验执行与启动时相同的深度构建检查——未知组件、不支持的状态后端与非法的图边都会在任何东西运行之前报错:
+这份示例维护在 [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml)。逐字段参考：[顶层配置 → job](/zh-Hans/docs/reference/configuration#job)。
 
 ```bash
 ./target/release/arkflow --config jobs.yaml --validate
 ./target/release/arkflow --config jobs.yaml
 ```
 
-`./target/release/arkflow schema` 输出整个配置(包括所有 `jobs` 字段)的 JSON Schema,可用于编辑器补全。
+校验与启动执行同一套深度构建检查——未知组件、不支持的状态后端、非法图边，都在任何东西运行之前失败。`./target/release/arkflow schema` 输出整个配置的 JSON Schema（含全部 `jobs` 字段），供编辑器补全。
 
-## 将作业分布到多个节点
+要点：
 
-一个 Hub 加两个计算节点,就足以让作业跑在多台机器上。从仓库维护的示例开始:
+- `parallelism`（默认 `1`）设定任务并行度；`max_parallelism`（默认 `128`）限定 `partitioned` 边使用的 key-group 空间。
+- `partitioned: true` 按 key-group 归属路由——同一个 key 无论由哪个源分区或上游子任务送达，都会到达同一个下游任务。
+- 算子 `kind` 可以是 `source`、`map`、`filter`、`aggregate`、`window`、`join`、`sink` 或 `udf`。`join` 算子要求恰好两条入边，作为完整的 DAG join 算子运行——见[流与流的 join](./distributed-jobs.md#双流-join)。
+- 事件时间源声明 `mode`、`timestamp_field`、水位线参数和迟到策略（`drop`、`route` 或 `update`）。
+- 多输入顶点跨输入聚合水位线：一条输入超过 5 分钟未发出水位线即视为 idle 并被排除在聚合之外——一条沉默的输入（比如混进事件时间扇入里的处理时间源）无法把窗口触发和状态清理永远冻住。idle 输入恢复时若带着过期水位线，会被钳到单调的下游边界；其迟到行按配置的迟到策略处理。
+- 喂给同一个窗口的源**按源链条独立跟踪**——即使两条链读的是同一个 topic/分区（比如同一个 Kafka topic 被两个消费组读进同一个窗口）。窗口按所有链条的最小值触发，快链无法关掉慢链还有事件的窗口。检查点按原始 `(topic, partition)` 形状持久化每个分区的水位线，后续图重组仍能把存好的进度恢复进每个门。
+- 事件时间门在等窗口打开时最多持有 1,048,576 行/门。水位线停滞且超界时，最老的在途投递作为最后手段被中止以对抗无限增长，并以节流的告警报告累计驱逐。语义：中止会回滚整个扇出投递——仍滞留下游的兄弟确认可能在停滞解除后失败，任务失败重启（至少一次）；重启后重放的行落在恢复的水位线之后、按配置的迟到策略处理（`Drop` 策略直接丢弃）。
+- `resources`（可选）声明每任务请求——`cpu_millicores` 和/或 `memory_bytes`。作业总请求 = 单任务值 × 计划任务数。显式声明的作业参与放置核算：候选节点按**有效**余量排序（上报的仪表值减去已放置的声明分配），只有 `(allocated + share)` 装得下的节点才算可行（CPU 在 `node_cpu_cores × 1000` 内；内存在其 `node_memory_total_bytes` 的 90% 内）——没有可行节点会显式报容量不足错误而不是硬堆。声明 `cpu_millicores` 还会让该作业跑在专属运行时上（`ceil(millicores/1000)` 个工作线程，至少 1），单个作业占不满 Agent 的共享工作线程。这是工作线程级隔离，不是 cgroup/容器硬限制：作业仍共享 Agent 进程。不声明（默认）的作业保持逐字节一致的行为。
+- `rescale: true`（默认 `false`）启用改并行度恢复：`parallelism` 变化（或任务集变动但保留了所有有状态算子）的重启会按 key-group 归属重新分发 keyed 状态，而不是失败关闭。见[分布式作业 → 恢复时改并行度](./distributed-jobs.md#恢复期扩缩容)。
+
+## 同一条事件的四个 DAG 阶段
+
+一条传感器读数穿过上面作业图的全过程——以及每个阶段付出的检查点代价：
+
+**阶段一——源接入。** `generate` 源吐出批次并按 `ts` 打事件时间；水位线推进到 `max(ts) − out_of_orderness_ms`。源位点随投递同行。
+
+**阶段二——分区边。** `partitioned: true` 的边哈希出 key-group，把批次路由到拥有它的子任务——`parallelism: 1` 时显然只有唯一任务，但正是这套路由（及其检查点化的 key-group 映射）让之后的改并行度恢复变得安全。
+
+**阶段三——事件时间门。** 行等待自己的窗口能触发。门最多持有 1,048,576 行/门；门的水位线取各源链条的最小值、剔除 idle 输入。晚于 `allowed_lateness_ms` 的行按 `late_event_policy` 处理——`update` 重发修正后的窗口，`route` 送进迟到旁路输出，`drop` 丢弃。
+
+**阶段四——输出写入与屏障。** 输出写批次；确认要等下一道**检查点屏障**穿过了每个算子才算落定，所以写入与检查点之间崩溃会重放该投递（非事务输出是至少一次；事务输出是精确一次）。检查点每 `interval_ms` 把状态写入 `object_store_uri`。
+
+## 生产配置
+
+上面的本地作业已经带着生产骨架——要调的是这些而不是新增：检查点间隔对重放窗口的容忍度、`state ttl_ms` 对 key 基数、`resources` 对放置公平性、`late_event_policy` 对业务语义。集群部署把提交机制换成 Hub API 调用：
 
 ```bash
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server  # the Hub
 ./target/release/arkflow --config examples/control_plane_node.yaml  # node-a; repeat with node-b
 ```
 
-每个节点配置设置 `health_check.hub_urls`(列表——HA 部署中列出全部 Hub 实例,节点即可故障转移到当选 leader)、`node_id`、`node_token` 与 `agent_lease_ttl_ms`;节点向 Hub 注册并上报心跳与观测状态。将要参与 `split` 放置的节点(见[哪些场景能扩展,以及如何扩展](#what-scales--and-how))还要设置 `health_check.data_port`(启用 shuffle 数据面监听)与 `health_check.data_host`(对等节点可路由的地址),节点会以此宣告其 `network_shuffle` 能力。
+节点配置里设置 `health_check.hub_urls`（列表——HA 部署把每个 Hub 实例都列上，节点才能向当选 leader 故障转移）、`node_id`、`node_token` 和 `agent_lease_ttl_ms`；节点向 Hub 注册并上报心跳与观测状态。要参与 `split` 放置的节点（见[什么能扩展](#什么能扩展以及怎么扩展)）还要设 `health_check.data_port`（开启 shuffle 数据面监听）和 `health_check.data_host`（对端可达的地址），节点以此宣告 `network_shuffle` 能力。
 
 ### 提交流程
 
-所有路由都使用 Bearer 认证(Hub 上的 `health_check.api_token`):
+所有路由都走 Bearer 认证（Hub 上的 `health_check.api_token`）：
 
 ```bash
 H=http://127.0.0.1:8080/api/v1
 A="Authorization: Bearer operator-secret"
 ```
 
-1. **先校验。** 校验会针对目标节点构建真实的执行计划,在任何东西创建之前拒绝不支持的算子或状态后端:
+1. **先校验。** 校验会针对目标节点构建真实计划，在任何东西被创建之前拒绝不支持的算子或状态后端：
 
    ```bash
    curl -s -H "$A" -X POST $H/jobs/validate \
      -d '{"spec": <JobSpec>, "node_ids": ["node-a", "node-b"]}'
    ```
 
-2. **以停止状态提交,检查,再运行。** 创建是一次期望状态写入,返回 `202 Accepted`:
+2. **以 stopped 提交、检查、再运行。** 创建是一次期望状态写入，返回 `202 Accepted`：
 
    ```bash
    curl -s -H "$A" -X POST $H/jobs \
@@ -139,19 +179,16 @@ A="Authorization: Bearer operator-secret"
      -d '{"state":"running"}'
    ```
 
-   `PUT desired-state` 内部执行世代比较并交换(generation CAS):过旧的世代会被拒绝,
-   而不是静默覆盖更新的意图。与流的 desired-state 路由不同,作业路由并未实现
-   `If-Match` / `Idempotency-Key` 请求头(见
-   [HTTP API v1](/zh-Hans/docs/reference/api))。
+   `PUT desired-state` 内部做代际 compare-and-swap：过期的代际会被拒绝而不是悄悄覆盖更新的意图。与流的期望状态路由不同，它不实现 `If-Match` / `Idempotency-Key` 头（见 [HTTP API v1](/zh-Hans/docs/reference/api)）。
 
-3. **检查点与保存点。** 两者都会向作业的 `object_store_uri` 写入带校验和的恢复工件;检查点要求每个计划中的任务都参与同一个有效切面:
+3. **检查点与 savepoint。** 两者都把带校验和的恢复产物写进作业的 `object_store_uri`；检查点要求每个计划内任务参与同一个有效切割：
 
    ```bash
    curl -s -H "$A" -X POST $H/jobs/sensor-window-job/checkpoints -d '{}'
    curl -s -H "$A" -X POST $H/jobs/sensor-window-job/savepoints  -d '{}'
    ```
 
-4. **升级与回滚。** 升级要求作业已停止且已收敛,并选择一个状态格式兼容的已完成保存点;回滚则恢复上一个版本:
+4. **升级与回滚。** 升级要求作业处于 stopped 且已收敛，并选择一个状态格式兼容的已完成 savepoint；回滚恢复上一个版本：
 
    ```bash
    curl -s -H "$A" -X POST $H/jobs/sensor-window-job/upgrades -d '{"spec": <v2>}'
@@ -160,60 +197,82 @@ A="Authorization: Bearer operator-secret"
      $H/jobs/sensor-window-job/upgrades/<upgrade_id>/rollback
    ```
 
-控制台的 Job 工作台以可视化方式驱动同一流程:在编排器中构建 DAG、校验、对比版本、发布,然后在 Runtime 页面观察水位线延迟、检查点耗时与恢复进度。
+控制台的作业工作台以可视化方式驱动同一流程：在编排器里画 DAG、校验、diff 版本、发布，然后在 Runtime 页观察水位线滞后、检查点时长与恢复进度。
 
 ### 失败与恢复
 
-Hub 使用作业代数(job generation)对任务尝试做隔离(fencing):失联节点上的任务会被重新放置到其他节点,而失联节点恢复后会收到停止命令,而不是跑出一个重复任务。重启时,作业依据其 `recovery` 策略(`latest_checkpoint`、`latest_savepoint` 或 `fail`)选定的恢复工件恢复状态、源位置与各分区水位线。当恢复工件的状态格式与作业版本不兼容时,恢复会被提前拒绝,因此一次错误的还原不会破坏状态。杀进程再重启的恢复路径由 `crates/arkflow-server/tests/` 中的双节点冒烟测试端到端覆盖。
+Hub 用作业代际围栏任务尝试：失去可达性的节点上的任务被重新放置到其他节点，节点回归后收到的是停止命令而不是重复运行。重启时，作业按 `recovery` 策略（`latest_checkpoint`、`latest_savepoint` 或 `fail`）选定的恢复产物恢复状态、源位点与每分区水位线。当产物的状态格式与作业版本不兼容时，恢复会被预先拒绝——坏恢复无法污染状态。杀进程重启的恢复由 `crates/arkflow-server/tests/` 里的双节点冒烟测试端到端验证。
 
 ### 暂停与恢复 {#pause-and-resume}
 
-停止作业再启动时会从最近一个已完成的恢复工件恢复,因此该工件之后处理的数据会按源位点重放。**暂停**是面向操作员的「冻结、稍后继续」操作:Hub 先在暂停世代上落一个恢复工件,然后停止作业;恢复(resume)时直接从该工件起跑,操作员无需指定检查点。
+停止再启动会从最后一个完成的恢复产物恢复，该产物之后处理的一切按源位点重放。**暂停**是面向运维的"冻结、稍后继续"：Hub 先在暂停代际捕获一份恢复产物，再停止作业，恢复时从该产物起步——运维不需要指名检查点。
 
 ```bash
-# 暂停:先落工件,再停机。返回 202 与作业记录;在所有目标节点观测到停机之前,
-# 作业保持 `reconciling`。
+# Pause: capture, then stop. Answers 202 with the Job record; the Job reports
+# `reconciling` until every target node observed the stop.
 curl -s -H "$A" -X POST $H/jobs/sensor-window-job/actions/pause
 
-# 恢复:提升世代,并从暂停工件恢复。
+# Resume: bump the generation and restore from the pause artifact.
 curl -s -H "$A" -X POST $H/jobs/sensor-window-job/actions/resume
 
-# desired-state 资源同样接受第三个取值。
+# The desired-state resource accepts the third value as well.
 curl -s -H "$A" -X PUT $H/jobs/sensor-window-job/desired-state \
   -d '{"state":"paused"}'
 ```
 
-只有期望态与观测态均为 `running` 且已收敛、没有进行中的升级编排、也没有在途暂停的作业才会被接受暂停。创建作业时仍只接受 `running` 与 `stopped`;`paused` 是生命周期取值,不是初始状态。
+只有期望与观测状态都是 `running`、已收敛、没有进行中的升级编排、也没有暂停在途的作业才接受暂停。作业创建仍只接受 `running` 和 `stopped`；`paused` 是生命周期值，不是初始状态。
 
-暂停的执行序列与边界:
+暂停序列及其边界：
 
 | 边界 | 行为 |
 | --- | --- |
-| 落工件 | 工件类型跟随 `spec.recovery`:`latest_checkpoint` 落检查点(暂停期间被保留期 pin 住,不会被回收),`latest_savepoint` 落保存点。`recovery: fail` 没有任何可选工件,暂停会被 `pause_requires_recovery_policy` 拒绝。 |
-| 顺序 | 只有工件完成之后才派发停机。规格中没有 `checkpoint` 配置的作业跳过落工件,直接停机;其恢复等价于冷启动。 |
-| 收敛 | `desired_state = paused` 只在 `pause_phase = paused` 且所有目标分配都被观测为 `stopped` 时才算收敛——收敛由相位定义,不做字符串相等。相位处于 `capturing` 或 `stopping` 时作业报告 `reconciling`。 |
-| 离线节点 | 停机命令到不了离线节点,暂停会保持 `reconciling`(意图是持久的),节点回归后继续派发。操作员也可以 `stop` 作业,把它落回 stopped 并清除暂停记账。 |
-| 失败 | 工件失败或五分钟的落工件超时(Hub 重启后允许有界的重派轮次)会中止暂停:作业回到 `desired_state = running`,恢复暂停前的恢复指针,并在 `last_error` 写入 `pause_savepoint_failed` 或 `pause_savepoint_timeout`。 |
-| 恢复 | `resume` 只在 `paused` 相位被接受:提升世代,恢复指针保持指向暂停工件,并走普通恢复启动;只有作业收敛到观测 `running` 后相位才被清除。 |
-| 重放窗口 | 暂停工件屏障之后、teardown 完成之前处理的事件会在 resume 时重放:事务型 sink 精确一次,非事务型 sink 至少一次。没有 checkpoint 配置的作业没有工件,resume 即冷启动。 |
-| 升级 | 暂停相位存在时拒绝升级(`job_paused`);升级编排活跃时拒绝暂停(`orchestration_in_progress`)。参见[原子作业升级 → 暂停:编排暂停与作业暂停](/zh-Hans/docs/operate/control-plane/job-upgrades#pause-orchestration-vs-job)。 |
+| 捕获 | 产物类别跟随 `spec.recovery`：`latest_checkpoint` 捕获检查点（暂停期间豁免保留策略清理），`latest_savepoint` 捕获 savepoint。`recovery: fail` 没有可选产物，暂停以 `pause_requires_recovery_policy` 被拒。 |
+| 顺序 | 捕获完成后才派发停止。未声明 `checkpoint` 配置的作业跳过捕获直接停止；其恢复就是普通冷启动。 |
+| 收敛 | `desired_state = paused` 只有在 `pause_phase = paused` 且每个目标分配都被观测为 `stopped` 时才收敛——收敛由阶段定义，不是字符串相等。阶段处于 `capturing` 或 `stopping` 时作业报告 `reconciling`。 |
+| 离线节点 | 停止无法送达离线节点，暂停保持 `reconciling`（意图是持久的），节点回归后继续派发。运维可以 `stop` 作业将其结算为 stopped 并清掉暂停簿记。 |
+| 失败 | 捕获失败或五分钟捕获超时（跨 Hub 重启有有限的重派发轮次）会中止暂停：作业回到 `desired_state = running`，恢复指针还原到暂停前，`last_error` 记 `pause_savepoint_failed` 或 `pause_savepoint_timeout`。 |
+| 恢复 | `resume` 只在 `paused` 阶段被接受。它抬升代际、把恢复指针留在暂停产物上、执行普通的恢复启动；暂停阶段在作业收敛到观测 `running` 后才清除。 |
+| 重放窗口 | 暂停产物屏障之后、拆除完成之前处理的事件在恢复时重放：事务输出精确一次，非事务输出至少一次。没有检查点配置的作业没有产物，恢复即冷启动。 |
+| 升级 | 暂停阶段存在时升级被拒（`job_paused`）；升级编排进行中时暂停被拒（`orchestration_in_progress`）。见[原子作业升级 → 暂停：编排 vs. 作业](/zh-Hans/docs/operate/control-plane/job-upgrades#pause-orchestration-vs-job)。 |
 
-暂停与恢复要求 Hub 配置了持久化存储:volatile Hub 返回 `503 pause_requires_durable_storage`。作业记录暴露增量字段 `pause_phase`、`pause_artifact_id`、`pause_prev_checkpoint_id`、`pause_retry_count`、`paused_at_ms` 与 `paused_by`;相位转移也会以 `job.pause_requested`、`job.paused`、`job.resume_requested`、`job.resumed`、`job.pause_failed` 出现在 `GET /events/stream` 上。作业处于暂停态时,`start` 与 `restart` 等价于 `resume`,`stop` 则把它落回 stopped。路由与错误码参考:[HTTP API → 作业暂停与恢复](/zh-Hans/docs/reference/api#job-pause-and-resume)。
+暂停与恢复要求 Hub 带持久化存储：易失性 Hub 会答 `503 pause_requires_durable_storage`。作业记录新增这些字段：`pause_phase`、`pause_artifact_id`、`pause_prev_checkpoint_id`、`pause_retry_count`、`paused_at_ms`、`paused_by`；阶段转换同时出现在 `GET /events/stream`，事件为 `job.pause_requested`、`job.paused`、`job.resume_requested`、`job.resumed`、`job.pause_failed`。作业暂停期间，`start` 与 `restart` 一律按 `resume` 处理，`stop` 将其结算为 stopped。路由与错误码参考：[HTTP API → 作业暂停与恢复](/zh-Hans/docs/reference/api#job-pause-and-resume)。
 
-## 哪些场景能扩展,以及如何扩展 {#what-scales--and-how}
+## 什么能扩展——以及怎么扩展
 
-任务放置有两种模式,由作业的 `placement` 字段选择:
+任务放置有两种模式，由作业的 `placement` 字段选择：
 
-- **`colocated`(默认)** —— 一次分配绝不把一条边拆到两个节点上;相邻算子位于同一节点,算子的中间数据从不出境。它对源分区并行(例如 20 分区的 Kafka 主题由两个节点各消费一半)、相互独立的子任务以及机群中的大量作业扩展良好。需要跨整条流 shuffle 的计算应改经外部系统——例如,按 key 重新分区写入一个中间 Kafka 主题,再在其上运行第二个作业。
-- **`split`(可选)** —— Hub 以确定性的计划顺序把物理任务轮询分配到目标节点,端点落在不同节点上的边成为 shuffle 数据面上的远程网络边:分区边按键组把记录路由到拥有该键组的子任务,使用与本地边相同的 FIFO/屏障/确认语义的有界 TCP 通道。旁路边(错误输出与迟到事件路由)必须保持同位共置,而且 Hub 只会把 `split` 放置派发给宣告了 `network_shuffle` 能力的节点(在每个参与节点上设置 `health_check.data_port` 与 `health_check.data_host`)——否则校验或派发会直接失败(fail closed)。从不设置这些字段的部署保持共置行为不变:没有数据面监听,没有能力宣告,放置结果完全一致。
+- **`colocated`（默认）**——分配永远不会把一条边拆到两个节点上；相邻算子待在同一个节点，算子的中间数据不出机器。这对源分区并行度（例如 20 分区的 Kafka topic 两个节点各消费一半）、独立子任务、以及每集群大量作业扩展良好。需要跨整条流 shuffle 的计算应该借道外部系统——例如按 key 重新分区写进中间 Kafka topic，再跑第二条作业消费它。
+- **`split`（可选）**——Hub 按确定性的计划顺序把物理任务轮转分布到目标节点，端点落在不同节点上的边成为 shuffle 数据面上的远程网络边：分区边按 key-group 把记录路由到拥有它的子任务，走有界 TCP 通道，语义与本地边完全一致（FIFO/屏障/确认）。旁路边（错误输出与迟到路由）必须保持同节点；Hub 只会向宣告了 `network_shuffle` 能力的节点派发 `split` 放置（每个参与节点都要设 `health_check.data_port` 与 `health_check.data_host`）——否则校验或派发失败关闭。从不设置这些字段的部署保持 colocated 行为不变：没有数据面监听、没有该能力、放置完全一致。
 
-无论哪种方式,运维模型都很轻:一个 Hub,N 个节点,数据面只存在于你选择启用的节点上。
+无论哪种模式，运维模型都保持轻量：一个 Hub、N 个节点、只在选择加入的节点上开数据面。
+
+## 三个作业事故与修复
+
+**一、窗口永不触发；状态一直涨直到驱逐告警。**
+水位线从未越过窗口终点。根因：某个源分区沉默了（或时间戳字段错了——比如毫秒被当成了秒），而链条水位线取活跃分区的最小值。修复：给沉默分区一个 `idle_timeout_ms`，并核实时间戳字段的单位。
+
+```diff
+         time:
+           mode: event_time
+           timestamp_field: ts
+           watermark:
+             strategy: bounded_out_of_orderness
+             out_of_orderness_ms: 2000
+-            idle_timeout_ms: 60000
++            idle_timeout_ms: 10000
+```
+
+**二、重启重放了几个小时的数据；输出端吃不下。**
+恢复产物比预期旧。根因：检查点一直在失败（`arkflow_job_checkpoint_failures_total` 持续增长），最新的有效产物是几小时前的——作业从那里重放。先修检查点的病因（`object_store_uri` 可写、任务正常参与），并把 `retention` 保持得足够高，保证始终有一份有效产物。
+
+**三、提交时报 `insufficient capacity`，节点看起来明明空闲。**
+声明的 `resources` 请求乘以任务数后装不进任何节点的有效余量——其他作业的声明分配已经占掉了核算额度。这个错误是放置门在按设计工作；降低请求、加节点，或删掉声明（不声明的作业行为照旧）。
 
 ## 检查清单
 
 - [ ] 配置通过 `--validate`。
-- [ ] `parallelism`/`max_parallelism` 与数据源的真实并行度匹配(对 Kafka 而言是分区数)。
-- [ ] 有状态算子声明了 `state` 后端;`checkpoint` 指向持久化的 `object_store_uri`。
-- [ ] 分布式作业在首次提交前已针对目标 `node_ids` 完成校验。
-- [ ] 暂停/恢复已演练:暂停工件类型与 `spec.recovery` 一致,且重放窗口(工件屏障 → teardown)对非事务型 sink 可接受。
-- [ ] 升级路径已演练:保存点 → 停止 → 升级 → 验证 →(回滚)。
+- [ ] `parallelism`/`max_parallelism` 与源的真实并行度匹配（Kafka 即分区数）。
+- [ ] 有状态算子声明了 `state` 后端；`checkpoint` 指向持久化的 `object_store_uri`。
+- [ ] 分布式作业在首次提交前针对目标 `node_ids` 校验过。
+- [ ] 演练过暂停/恢复：暂停产物类别与 `spec.recovery` 一致，且重放窗口（产物屏障 → 拆除）对非事务输出可接受。
+- [ ] 升级路径测过：savepoint → 停止 → 升级 → 验证 →（回滚）。

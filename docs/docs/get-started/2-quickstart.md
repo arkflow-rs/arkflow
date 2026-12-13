@@ -6,8 +6,18 @@ sidebar_position: 2
 
 # Quickstart
 
-This guide runs a tiny pipeline that generates synthetic JSON readings, filters
-them with SQL, and prints the result to the console.
+This guide runs a real pipeline end to end: data arrives as JSON, becomes
+Arrow columns, gets filtered with SQL, and lands on your console. By the end
+you will have validated a config through the engine kernel, fed it varied
+data, and watched each stage transform it.
+
+**When to start here:** you are evaluating ArkFlow, or adding a new pipeline
+and want the core loop in your head before wiring real sources. **When to
+skip ahead:** if you already know stream processing and only need the
+deployment side, go straight to [Install](./1-install.md) and
+[Durable pipeline](./3-durable-pipeline.md). This is not the page for
+production hardening — every claim here is revisited with the safety rails on
+in [production configuration](#production-configuration).
 
 <ScrollTutorial
   tryInPlayground
@@ -62,7 +72,8 @@ What this does:
 ```
 
 Validation compiles the stream through the real engine kernel — a typo in a
-component type or field fails here, before any data flows.
+component type (`kafak`) or a missing required field fails here, with the
+failing stream named, before any data flows. Success is silent.
 
 </TutorialStep>
 
@@ -79,44 +90,118 @@ no state, so a restart simply begins a new run.
 
 </ScrollTutorial>
 
-## Key parameters
+## The same data, four stages
 
-<ParamField name="generate.context" type="string" required>
+`generate` repeats one row — fine for mechanics, but filtering gets
+interesting when rows differ. Replace the source with the built-in HTTP
+input and POST four readings yourself:
 
-Payload text for each message — any string; JSON here so the SQL stage can
-parse it with `json_to_arrow`.
+```yaml validate=fragment wrap=input title=feed-it-yourself.yaml
+input:
+  type: http
+  address: "127.0.0.1:8080"
+  path: "/data"
+```
 
-</ParamField>
+Run the stream, then POST four readings (two warm, one cold, one warm):
 
-<ParamField name="generate.interval" type="duration" required>
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000000000, "sensor": "temp_1", "value": 21.5}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
+  http://127.0.0.1:8080/data
+```
 
-Interval between reads, e.g. `1ms`, `1s`, `1m`. The first read is immediate.
+The four stages, with the data at each:
 
-</ParamField>
+| Stage | Component | What the data looks like |
+| --- | --- | --- |
+| 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
+| 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 4. Deliver | `stdout` | One JSON line per surviving row |
 
-<ParamField name="generate.batch_size" type="integer" default="1">
+Stage 4 prints exactly this (captured from a real run):
 
-Number of messages returned per read; must be in `1..=1000000`.
+```text
+{"sensor":"temp_1","value":21.5}
+{"sensor":"temp_2","value":23.1}
+{"sensor":"temp_2","value":24.6}
+```
 
-</ParamField>
+Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
+run the four POSTs again — you have a streaming aggregation. Every component
+page under [Components](/docs/components) shows the same four-stage walkthrough
+with its own data.
 
-<ParamField name="pipeline.thread_num" type="integer" default="1">
+## Production configuration
 
-Processor worker threads. With more than one, the output worker still writes
-batches in input order — see
-[backpressure and ordered delivery](../build/backpressure.md).
+The tutorial stream holds no state and talks plaintext. A production-shaped
+version of the same pipeline adds a WAL (crash-safe ingestion), a dead-letter
+policy (poison records instead of a dead stream), and TLS on network hops.
+The complete annotated config lives in [Streams → Production
+configuration](/docs/build/streams#production-configuration); the one-minute
+version of the idea:
 
-</ParamField>
+```yaml validate=fragment wrap=stream title=the-three-rails.yaml
+durability:
+  enabled: true
+  path: "./data/wal"
+  sync: "group_commit"
+error_output:
+  type: stdout
+dlq:
+  max_payload_bytes: 65536
+```
 
-<ParamField name="sql.query" type="string" required>
+With `durability` set, a message is fsynced to the WAL before processing and
+the source acknowledges only after the output confirms — a crash replays
+instead of losing. Walk the full setup in
+[Durable pipeline](./3-durable-pipeline.md) (15 minutes, kill -9 included).
 
-SQL statement executed against the incoming batch. The batch is registered as
-the table `flow` unless `table_name` overrides it.
+## Three first-day failures (and their fixes)
 
-</ParamField>
+**1. `SQL ... Invalid column reference` right after adding the query.**
+The SQL processor received raw JSON bytes — the query runs on Arrow columns,
+which only exist after `json_to_arrow`. Stage 2 exists in this pipeline for
+exactly this reason.
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT * FROM flow WHERE value >= 10"
+```
+
+**2. `Expected request with Content-Type: application/json` and your POST
+vanishes.**
+The HTTP input enforces the media type before the handler runs; `curl -d`
+alone sends `application/x-www-form-urlencoded` and gets rejected at the
+door. The message never entered the stream — nothing is lost or half-sent,
+but nothing was processed either.
+
+```diff
+-curl -X POST -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
++curl -X POST -H 'Content-Type: application/json' \
++  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
+
+**3. You killed the engine mid-run, restarted, and the counter jumped.**
+Nothing is haunted — at-least-once is the contract. In-flight messages that
+had not been acknowledged replay after a restart, so downstream may see
+duplicates. Make sinks idempotent (keyed upserts), or use a transactional
+Kafka output for exactly-once — see [delivery semantics](/docs/build/delivery-semantics).
 
 ## Where to go next
 
-- [Concepts](../build/architecture.md) — understand streams, pipelines, and data flow.
-- [Configuration reference](../reference/configuration.md) — the full top-level YAML structure.
-- [Components](../reference/component-inventory.md) — pick a real input and output.
+- [Durable pipeline](./3-durable-pipeline.md) — the same pipeline, crash-proofed.
+- [Streams](/docs/build/streams) — the anatomy behind every step you just ran.
+- [Components](/docs/components) — all 53 registered inputs, processors, outputs.

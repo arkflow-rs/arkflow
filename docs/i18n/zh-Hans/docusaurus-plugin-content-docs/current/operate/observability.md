@@ -9,6 +9,10 @@ description: 在生产环境运行 ArkFlow 所需的指标、事件、日志与�
 ArkFlow 可通过三个通道观测:**Prometheus 指标**、结构化**事件日志**(附带实时 SSE 流)以及
 **tracing 日志**。三者都能在单节点上使用,配合控制平面还可以跨机群聚合。
 
+## 运维的阅读顺序
+
+按这个顺序搭建,多数事故能自行诊断:先抓 `/metrics`,把下文的[建议告警](#建议的告警)配上;再把 JSON 日志(`logging.format: json`)交给能 grep 的东西;然后把事件日志查询写进 runbook;OTel 追踪最后加,而且只在需要跨节点 span 时。每个通道都独立可用——谁也不是谁的前置。
+
 ## 指标
 
 引擎节点与 Hub 都在 `GET /metrics` 暴露 Prometheus 文本格式指标。可使用任何 Prometheus
@@ -210,6 +214,17 @@ OTel 对象、不发起 OTLP 请求。当 collector 同时接收引擎 trace 时
   拒绝连接——通常是 split 放置的规模超出了节点的 `ARKFLOW_DATA_PLANE_MAX_CONNECTIONS`。
   Hub 的准入闸门正常情况下会在派发前拒绝超限放置,因此这里的持续增长指向运行期压力(或过期的
   assignment);请复核[容量估算公式](/zh-Hans/docs/build/distributed-jobs#数据面容量估算sizing)。
+
+## 三个可观测性事故与修复
+
+**一、告警:"吞吐降到零"——管道其实没事。**
+计数器在**进程重启时清零**(流重新注册同理)。跨越重启的 `rate()` 窗口读起来像崩溃式下跌。用稳定窗口的 `increase()` 查询,把清零边界(日志里的重启事件)当窗口边缘,而不是当事故。
+
+**二、`/ready` 返回 503 但 `/live` 返回 200——节点是不是坏了?**
+它们回答不同的问题:`/live` 是"进程活着";`/ready` 是"引擎已完成流的启动"。进程活着而 `/ready` 503,是一次还没收敛(或失败)的启动——去读日志尾部,不是读 pod。对 `/ready` 告警;`/live` 只用于重启策略。
+
+**三、加了几个作业之后,Prometheus 存储爆了。**
+基数按设计有界(标签只有 Job/chain/Stream id 加 `node`——绝不含消息内容),但它仍随负载量伸缩:每进程 O(jobs × chains) 条序列。一万个单链作业是存储决策,不是引擎泄漏。在 Prometheus 里聚合(recording rules)或在采集端设上限,别急着怪引擎。
 
 ## 相关页面
 

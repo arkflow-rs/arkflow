@@ -5,21 +5,50 @@ description: ArkFlow documentation page.
 
 # JSON
 
-The JSON processor converts between JSON and Apache Arrow columnar formats. It registers two processor types: `json_to_arrow` decodes JSON bytes into an Arrow `RecordBatch`, and `arrow_to_json` serializes an Arrow batch back into JSON bytes.
+Two processors bridge JSON bytes and Apache Arrow columns: `json_to_arrow`
+decodes JSON payloads into a columnar batch (schema inferred per batch), and
+`arrow_to_json` serializes a batch back into JSON bytes. They are the glue
+between byte-oriented sources (HTTP, Kafka, files) and column-oriented
+processing (SQL, VRL, typed outputs).
+
+## When to use it (and when not to)
+
+Use `json_to_arrow` as the first processor after any source that delivers raw
+JSON bytes — it is the entry ticket to the SQL processor and every typed
+downstream. Use `arrow_to_json` as the last processor before a sink that
+expects JSON lines.
+
+Skip the pair when the source already delivers typed data: the `file` input
+(json/csv/parquet) decodes through DataFusion and yields Arrow columns
+directly — feeding it through `json_to_arrow` fails with `not found column`,
+because there is no binary payload column to decode. That accidental
+anti-pattern is common enough to name:
+
+```yaml validate=foreign reason="anti-pattern illustration — the file input already yields Arrow columns; json_to_arrow finds no binary payload column and fails"
+streams:
+  - input:
+      type: file
+      input_type:
+        type: json
+        path: ./data/events.json
+    pipeline:
+      processors:
+        - type: json_to_arrow   # ← fails: input is already columnar
+        - type: sql
+          query: "SELECT * FROM flow"
+    output:
+      type: stdout
+```
 
 ## Configuration
 
-The two types share the same configuration fields. `value_field` selects the binary column holding JSON data (defaults to the engine default binary value field); `fields_to_include` restricts which columns appear in the output.
+Both types share the same configuration fields.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `json_to_arrow` \| `arrow_to_json` |
-| value_field | string | no | — | Name of the binary field containing JSON data (used by `json_to_arrow`). |
-| fields_to_include | array&lt;string&gt; | no | — | Restrict the output to the listed column names. When omitted, all fields are included. |
-
-## Examples
-
-### JSON to Arrow
+| value_field | string | no | engine default binary value field | Name of the binary column holding JSON data (used by `json_to_arrow`) |
+| fields_to_include | array&lt;string&gt; | no | — | Restrict the output to the listed column names. When omitted, all fields are included |
 
 ```yaml validate=fragment wrap=processors
 - type: "json_to_arrow"
@@ -29,8 +58,6 @@ The two types share the same configuration fields. `value_field` selects the bin
     - "field2"
 ```
 
-### Arrow to JSON
-
 ```yaml validate=fragment wrap=processors
 - type: "arrow_to_json"
   fields_to_include:
@@ -38,21 +65,170 @@ The two types share the same configuration fields. `value_field` selects the bin
     - "field2"
 ```
 
-## Notes
+## Minimal runnable example
 
-### Data Type Mapping
+```bash
+cat > config.yaml <<'EOF'
+streams:
+  - input:
+      type: generate
+      context: '{ "sensor": "temp_1", "value": 10 }'
+      interval: 1s
+      batch_size: 2
+      count: 2
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: arrow_to_json
+    output:
+      type: stdout
+      append_newline: true
+EOF
+./target/release/arkflow --config config.yaml --validate
+./target/release/arkflow --config config.yaml
+```
 
-JSON to Arrow type conversions:
+```text title="stdout — real output"
+{"sensor":"temp_1","value":10}
+{"sensor":"temp_1","value":10}
+```
 
-| JSON Type | Arrow Type | Notes |
+The round trip is lossless for flat objects; what the middle stage did is the
+next section.
+
+## The same data, four stages
+
+One batch of four identical readings, tracked through the pair — the point
+of interest is stage 2, where JSON types become Arrow types:
+
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "count": 10, "score": 21.5, "tags": [1,2], "meta": {"a": 1}}' \
+  http://127.0.0.1:8080/data   # with an http source; or generate × 4
+```
+
+**Stage 1 — bytes arrive.** One JSON object per message; the batch carries
+four copies of the same payload.
+
+**Stage 2 — `json_to_arrow` infers the schema.** Types are inferred over the
+whole batch — every column from every message, nulls don't pin a type. The
+mapping, verified with `arrow_typeof` on the batch above:
+
+```text
+{"sensor_t":"Utf8","count_t":"Int64","score_t":"Float64","tags_t":"List(Int64)","meta_t":"Struct(\"a\": Int64)"}
+```
+
+| JSON | Arrow | Notes |
 |-----------|------------|--------|
-| null | Null | |
+| null | Null | Type-neutral: a null does not pin the column type |
 | boolean | Boolean | |
-| number (integer) | Int64 | For integer values |
-| number (unsigned) | UInt64 | For unsigned integer values |
-| number (float) | Float64 | For floating point values |
+| number (integer) | Int64 | Values beyond `i64::MAX` become Float64 |
+| number (float) | Float64 | |
 | string | Utf8 | |
-| array | Utf8 | Serialized as JSON string |
-| object | Utf8 | Serialized as JSON string |
+| array | `List(<element type>)` | Element type inferred from first non-null element; mixed int/float elements widen to `List(Float64)`; incompatible mixes coerce to Utf8 (JSON text) |
+| object | `Struct(<fields>)` | Fields inferred recursively |
 
-Type inference runs over the whole batch: a numeric column maps to `Int64` only when every message in the batch holds an integer for it; if any message holds a float, the column widens to `Float64` (values are never truncated). Fields that first appear in later messages still become columns, null-filled for earlier rows. Downstream SQL or output schemas that relied on the previously (wrongly) narrowed `Int64` type for a mixed column need to adapt to `Float64`.
+Ints and floats mixed **within one batch** widen the column to Float64 —
+values are never truncated. A field appearing in later messages still becomes
+a column, null-filled for earlier rows; every batch is independently inferred,
+so a single-row HTTP request infers exact types.
+
+**Stage 3 — SQL sees a table.** The batch is registered as `flow`; columns
+are queryable, including the nested `List`/`Struct` shapes via DataFusion's
+array functions.
+
+**Stage 4 — `arrow_to_json` writes.** The batch serializes back to one JSON
+object per row, fields in schema order, restricted by `fields_to_include`
+when set.
+
+## Production configuration
+
+The pair in a production-shaped stream — typed decode, keyed by the source,
+dead-letter policy on both decode and transform, TLS at both hops:
+
+```yaml validate=full
+streams:
+  - id: events-json-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [events.raw]
+      consumer_group: arkflow-events
+      codec:
+        type: json
+        on_error: dlq        # undecodable bytes → dead-letter rows
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
+          on_error: dlq
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: events.clean
+    error_output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: events.dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+Note the codec-level `on_error: dlq` on the input: bytes that fail JSON
+parsing never reach `json_to_arrow` — they are routed at the door with their
+raw bytes preserved in the envelope. The processor-level policy covers
+failures after decoding.
+
+## Three field incidents (and their fixes)
+
+**1. "My integer column came back Float64."**
+One message in the batch carried `21.5` where the rest carry integers —
+batch-wide inference widens to Float64 rather than truncating. If the schema
+must stay Int64, normalize before decoding:
+
+```diff
+     pipeline:
+       processors:
+         - type: json_to_arrow
++        - type: vrl
++          statement: ".value = to_int(.value); ."
+```
+
+(Or fix the producer — a column that mixes ints and floats is a schema bug
+upstream.)
+
+**2. `not found column` on a file-source stream.**
+The `file` input already yields Arrow columns; `json_to_arrow` looks for a
+binary payload column, finds none, and fails. Drop the processor — go
+straight to SQL. (Same for parquet/csv sources.)
+
+**3. A field that appears in some messages is NULL for others — or a query
+fails on the missing column.**
+Every batch is inferred independently, so a field that first appears in a
+later batch still becomes a column (null-filled for earlier rows) — but a
+query written before the field existed may hit a batch whose schema lacks it.
+Guard with `WHERE my_field IS NOT NULL` semantics, or select explicit columns
+instead of `SELECT *` so the projection decides.
+
+## Related
+
+- [SQL processor](/docs/components/processors/sql) — what the columns enable.
+- [JSON codec](/docs/components/codecs/json) — the same bridge at the input boundary.

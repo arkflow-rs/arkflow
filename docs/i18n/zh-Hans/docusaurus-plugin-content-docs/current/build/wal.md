@@ -6,9 +6,28 @@ description: ArkFlow 文档页面。
 
 # WAL 持久化与性能
 
-ArkFlow 的 WAL(预写日志,Write-Ahead Log)在输入边界持久化消息,使其在崩溃后幸存并可在重启时重放。本页说明如何为不同负载配置 WAL,重点是 2026-07-28 引入的三个优化维度:**段调优**、**并行 PUT** 与**压缩**。
+ArkFlow 的 WAL(预写日志,Write-Ahead Log)在输入边界持久化消息,使其在崩溃后幸存并可在重启时重放。本页覆盖不同负载下的配置面:**段调优**、**并行 PUT**、**压缩**与**保留策略**。
 
 关于至少一次(at-least-once)契约与重放语义的背景,参见[输入投递语义](./delivery-semantics.md)。
+
+## 什么时候需要 WAL(以及什么时候不需要)
+
+WAL 决定一个问题:*崩溃之后谁来重放?*有 WAL,答案是"WAL,从最后一条已确认的条目起"——与源能否重投无关。没有 WAL,答案是"源自身可重放性允许到哪算哪"。
+
+**不可妥协:** webhook/HTTP 接入、Modbus 轮询、文件尾读——这些源无法重投。WAL 是它们的在途消息与崩溃之间的唯一屏障。
+
+**照样有用:** Kafka 支撑的流——Kafka 能重投,但 WAL 把重读窗口从"自上次组提交以来"缩到"已写未确认",S3 后端还把它延伸到没有可信本地盘的节点。
+
+**可以跳过:** 无状态演示和基准循环,重放零成本。要点名的反模式是条件反射式地写 `sync: per_entry`——它让每条消息付一次刷盘,几乎没人需要:
+
+```yaml validate=fragment wrap=durability
+durability:
+  enabled: true
+  path: ./data/wal
+  sync: per_entry   # strongest guarantee, biggest cost — every message
+                    # fsyncs before processing. group_commit covers most
+                    # workloads; per_entry is for audit-grade ingestion.
+```
 
 ## 快速开始
 
@@ -39,6 +58,19 @@ streams:
 ```
 
 这对大多数负载都适用。要为更高吞吐、更低成本或更快恢复而调优,请继续阅读。
+
+## 同一条消息的四个阶段
+
+一次 webhook 投递走 WAL 路径的全过程:
+
+| 阶段 | 位置 | 数据的状态 |
+| --- | --- | --- |
+| 一、追加 | 输入边界 | 消息在流水线看到它**之前**追加进 WAL(本地 `redb` 或对象存储段) |
+| 二、处理 | 管道 | 批次正常变换;WAL 条目已暂存、尚未确认 |
+| 三、确认 | 输出确认 | 输出写入确认;此后 WAL 游标才越过该条目 |
+| 四、回收 | 后台 | 已确认条目(密封段、对象存储)在已提交地平线之后被回收 |
+
+这套机制买到的故障矩阵:一→二之间崩溃,从 WAL 重放;二→三之间崩溃,重放(条目从未确认——至少一次,可能有重复);三之后崩溃,什么都不重放(游标已越过)。对象存储后端上,阶段三**只在该条目所在段密封进存储之后**完成——已确认条目在存储上永远持久(详见下文)。
 
 ## 源确认以段密封为门控
 
@@ -170,7 +202,7 @@ durability:
 
 :::
 
-**实测压缩比**(基于 ArkFlow 自身的 WAL 段载荷,即带重复 schema 元数据的 Arrow IPC 帧):
+**实测压缩比**(基于 ArkFlow 自身的 WAL 段载荷,即带重复 schema 元数据的 Arrow IPC 帧——来自 S3 WAL 性能专项的实测,见 [S3 WAL 性能](/zh-Hans/docs/develop/s3-wal-performance);比率为该类载荷特有,不是普适声明):
 
 | 算法 | 压缩比(越小越好) |
 |-----------|---------------------------|
@@ -312,6 +344,25 @@ durability:
 - `retention.enabled: true`(三项上限均未设置——默认自动回收满足安全下界的已确认密封段)
 
 **保留行为升级提示:**旧配置无需改动即可加载,但省略 `retention` 块现在会**默认启用**已确认密封段的自动删除。如你的部署依赖旧版“永不自动删除”的行为(例如外部直接读取 WAL 前缀中的历史段),请在升级前显式配置 `retention.enabled: false`。启用自动回收时,请确认部署使用的 IAM 角色/凭据具备 WAL segment 前缀的 `s3:DeleteObject`(或等价删除)权限,且对象存储支持 `manifest.json` 的条件 PUT(`If-Match`)。
+
+## 三个 WAL 事故与修复
+
+**一、重启一周比一周慢。**
+保留策略被关闭时,密封段与 `manifest.json` 无限增长——重启要 LIST、GET 一堆永远不会用于恢复的历史段。保留策略现在默认开启;如果被显式关过,请重新打开(版本化桶的成本模型见下文)。
+
+```diff
+     retention:
+-      enabled: false
++      enabled: true
++      max_segments: 16
++      max_age: "24h"
+```
+
+**二、配置了 `parallel_put.workers: 4` 却毫无效果。**
+文档如实相告:该旋钮当前没有效果——段密封在锁下串行执行,已确认边界永远不会越过更早的未密封段。保持默认 `1`;用段调优和压缩来给 WAL 定尺寸(见上文警告框)。
+
+**三、开启持久化之后,接入延迟肉眼可见地涨了。**
+这就是确认门:对象存储后端上,一次确认最多等一个 `flush_interval`(加段 PUT)。`balanced` 预设下最坏约 1 秒的额外确认延迟。确认延迟比 PUT 成本要紧时,调低 `flush_interval`/`max_entries`——不要绕过这道门,"已确认"蕴含"已密封"靠的正是它。
 
 ## 示例配置
 

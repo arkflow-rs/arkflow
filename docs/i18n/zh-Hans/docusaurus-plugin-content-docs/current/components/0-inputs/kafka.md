@@ -11,6 +11,12 @@ hide_table_of_contents: true
 
 Kafka 输入(Input)使用消费者组(consumer group)从一个或多个 Apache Kafka 主题(Topic)消费消息(Message)。只有在下游输出确认写入之后,偏移量(offset)才会推进(`enable.auto.offset.store=false`),从而在崩溃时保证<HoverCard k="at-least-once">至少一次(at-least-once)投递</HoverCard>。
 
+## 什么时候用(以及什么时候别用)
+
+Kafka 是可重放生产接入的默认答案:持久日志、消费组水平扩展、事务配对可及精确一次。上游已经生产到 Kafka 时就用它——输入不需要 schema 知识,字节原样流进管道。
+
+没有 broker 可依时换别的:webhook 式的推送源属于 [HTTP 输入](/zh-Hans/docs/components/inputs/http),无法保持 broker 连接的边缘设备属于 MQTT。值得点名的反模式:把 Kafka 当请求/响应应答的队列——输入是流式消费者,不是 RPC 客户端,逐条记录的请求语义(超时、关联、reply topic)在这里没有着力点。
+
 <Topology
   title="pipeline position"
   nodes={[
@@ -23,6 +29,41 @@ Kafka 输入(Input)使用消费者组(consumer group)从一个或多个 Apache K
 
 <Workbench>
 <WorkbenchMain>
+## 最小可跑
+
+最小的订阅消费者——对着任何可达的 broker 跑:
+
+```yaml validate=fragment wrap=input
+input:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topics:
+    - "my_topic"
+  consumer_group: "my_consumer_group"
+  start_from_latest: false
+```
+
+```bash
+./target/release/arkflow --config kafka-demo.yaml --validate
+./target/release/arkflow --config kafka-demo.yaml
+```
+
+校验拦下未知字段与缺失的必填键;拒绝连接的 broker 会让启动失败并指名 broker。在另一个终端 produce 一条测试记录,看它流过管道。
+
+## 同一份数据的四个阶段
+
+一批订单事件穿过标准链(输入挂 `codec: json`,中间 SQL,输出 Kafka):
+
+| 阶段 | 位置 | 数据的状态 |
+| --- | --- | --- |
+| 一、读取 | 输入 | JSON 载荷字节组成一个批次;每行带**自己的** `__meta_partition` / `__meta_offset` / `__meta_key` / `__meta_timestamp` |
+| 二、解码 | `codec: json` | 载荷字节 → Arrow 列(`order_id`、`status`、`amount`) |
+| 三、变换 | `sql` | `SELECT order_id, amount FROM flow WHERE status = 'PAID'`——批次作用域、计划缓存 |
+| 四、写入+确认 | 输出 | 行写入 `orders.paid`;写入确认之后,该批次的连续 `(topic, partition)` 偏移段才提交 |
+
+阶段四的规则就是整个持久化故事:确认之前崩溃会重放整个批次段(至少一次);下文的事务配对彻底关掉这个重复窗口。
+
 ## 配置
 
 <ParamField name="type" type="string" required>
@@ -193,6 +234,27 @@ input:
 ```
 
 持续负载下,更大的批**不会**推高端到端延迟——排队等待占主导,更高的吞吐更快清空积压。真正变大的是单批处理步长(当前批处理完才开始下一次 `read()`),表现为单次分发处理时间变长,而不是到达→落库变慢。
+
+## 三个 Kafka 事故与修复
+
+**一、首次部署漏掉了 topic 里的一段数据。**
+`start_from_latest: true` 设的是 `auto.offset.reset=latest`——分区没有已提交位点时(首次运行就是这样!),消费者从**末尾**开始,已经躺在日志里的记录永远读不到。对有积压的 topic 做首次部署,请从头开始:
+
+```diff
+   input:
+     type: kafka
+     brokers: [broker1:9092]
+     topics: [orders]
+     consumer_group: arkflow-orders
+-    start_from_latest: true
++    start_from_latest: false
+```
+
+**二、每次崩溃之后下游都看到几条重复——没错,但财务有意见。**
+这就是至少一次的提交窗口:位点在确认时才写入,写入与确认之间崩溃就会重放批次。输出端能按 key 去重就到此为止。输出端也是 Kafka topic 时,用事务配对(L3)关掉窗口:本输入 `transactional_offsets: true`,输出 `exactly_once: true` 配上呼应的 `offset_commit_group`——组位点只在输出端的生产者事务内提交。见[精确一次](/zh-Hans/docs/build/exactly-once)。
+
+**三、"我把 `batch_max_rows` 调小来降延迟"——延迟纹丝不动。**
+攒批从不等待:第一条消息阻塞等,已缓冲的立刻排干。`batch_max_rows` 限制的是失败后的重放单元,不是延迟。真正的延迟旋钮在 broker 侧:`fetch_min_bytes`(默认 `1` = 立即应答)和 `fetch_wait_max_ms`。见下文[吞吐 vs 延迟](#吞吐-vs-延迟)。
 
 ## 说明
 

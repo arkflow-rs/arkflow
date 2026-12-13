@@ -6,34 +6,74 @@ sidebar_position: 1
 
 # 安装
 
-## 前置条件
+ArkFlow 以单个静态二进制发行。安装方式两种：用 Cargo 从源码构建（跨平台），或拉取已发布的容器镜像（amd64 与 arm64）。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
 
-- **Rust ≥ 1.97**(工具链,用于从源码构建)
+## 各自适用的场景
 
-无需安装 protobuf 编译器:Protobuf 编解码器的 `.proto` 文件由内置的纯 Rust `protox` 编译器在**运行时**编译,构建过程也不调用 `protoc`(仓库没有 `build.rs`)。
+**从源码构建**：想要最小的镜像、自定义特性集（见下文[构建 profile（特性门禁）](#构建-profile特性门禁)），或者参与引擎开发。唯一工具链要求是 Rust ≥ 1.97——不需要 protobuf 编译器，因为 Protobuf 编解码器的 `.proto` 文件在运行时由内置的纯 Rust `protox` 编译器编译（构建没有 `build.rs`，也不会外调 `protoc`）。
 
-## 从源码构建
+**用容器镜像**：部署在 Docker 或 Kubernetes 上。CI 把 release tag 发布为 `ghcr.io/arkflow-rs/arkflow:<version>`，amd64 与 arm64 双架构——arm64 是原生构建而非模拟层，Apple Silicon 和 ARM 服务器全速运行。
+
+第一次安装别想太多：一次普通的 `cargo build --release` 就给你全功能二进制。唯一要避免的习惯是生产环境用浮动标签 `:latest`——请固定 release tag（或 digest），重新部署时才不会悄悄换掉引擎。
+
+## 最小可跑
 
 ```bash
 git clone https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# 优化的 release 构建
-cargo build --release
-
-# (可选)运行测试套件
-cargo test
+cargo build --release          # 产物在 ./target/release/arkflow
 ```
 
-二进制位于 `./target/release/arkflow`。
+拿任意配置——哪怕一行的文件——先校验：
 
-## 构建特性裁剪(feature gating)
+```bash
+./target/release/arkflow --config config.yaml --validate
+```
 
-连接器家族由 cargo feature 门控。默认构建启用全部家族;最小构建只编译核心引擎与轻量组件集——适合自定义镜像与边缘部署。
+成功时静默（退出码 0）；配置有问题则打印原因并退出 1：
 
-| Feature | 组件 |
+```text
+Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
+```
+
+校验会把配置穿过真实引擎内核编译：YAML 语法、流 id 的语法与唯一性、未知组件类型、缺失必填字段、作业图引用、引擎级设置——全都在这里失败，并指名出错的流，此时还没有任何数据流动。
+
+## 用四阶段管道验收
+
+安装验收用的正是[快速上手](./2-quickstart.md)教的四阶段管道：`generate` → `json_to_arrow` → `sql` → `stdout`。装完跑一次；能打印过滤后的行，就说明工具链、二进制、配置加载器全部正常。
+
+```bash title="config.yaml"
+cat > config.yaml <<'EOF'
+logging:
+  level: info
+streams:
+  - input:
+      type: generate
+      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+      batch_size: 10
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT * FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+EOF
+./target/release/arkflow --config config.yaml
+```
+
+每个阶段在做什么，见[快速上手](./2-quickstart.md)。
+
+## 生产部署形态
+
+### 构建 profile（特性门禁）
+
+连接器家族由 cargo 特性门禁控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
+
+| 特性 | 组件 |
 | --- | --- |
-| `connectors-sql` | `sql` 输入/输出(DuckDB、Ballista、MySQL/PostgreSQL/SQLite 表提供器) |
+| `connectors-sql` | `sql` 输入/输出（DuckDB、Ballista、MySQL/PostgreSQL/SQLite 表提供者） |
 | `connectors-kafka` | `kafka` 输入/输出 |
 | `connectors-python` | `python` 处理器 |
 | `connectors-mongodb` | `mongodb` 输出 |
@@ -43,54 +83,72 @@ cargo test
 | `connectors-nats` | `nats` 输入/输出 |
 | `connectors-amqp09` | `amqp09`（RabbitMQ）输入/输出 |
 | `connectors-iceberg` | `iceberg`（Apache Iceberg）输出 |
-| `connectors-redis` | `redis` 输入/输出/temporary |
+| `connectors-redis` | `redis` 输入/输出/临时表 |
 | `connectors-websocket` | `websocket` 输入 |
 | `connectors-modbus` | `modbus` 输入 |
-| `ai-vector` | `embedding` / `llm` / `vector_search` / `milvus_search` / `pgvector_search` 处理器,`qdrant` / `milvus` / `pgvector` 输出 |
+| `ai-vector` | `embedding` / `llm` / `vector_search` / `milvus_search` / `pgvector_search` 处理器，`qdrant` / `milvus` / `pgvector` 输出 |
 | `processors-vrl` | `vrl` 处理器 |
-| `codecs-protobuf` | `protobuf` / `schema_registry` 编解码,`arrow_to_protobuf` / `protobuf_to_arrow` 处理器 |
+| `codecs-protobuf` | `protobuf` / `schema_registry` 编解码器，`arrow_to_protobuf` / `protobuf_to_arrow` 处理器 |
 
 ```bash
-# 默认构建:全部家族启用(与无 feature 层的构建行为完全一致)
+# 默认构建：全部家族启用（与不带特性层的构建行为一致）
 cargo build --release
 
-# 最小构建:仅核心引擎 + 轻量组件。
-# Cargo feature 只加不减,engine-minimal 必须配合 --no-default-features 才有裁剪效果。
+# 最小构建：只含核心引擎 + 轻量组件。
+# cargo 特性是叠加式的，engine-minimal 必须与 --no-default-features
+# 连用才会真正裁掉东西。
 cargo build --release --no-default-features --features engine-minimal
 
 # 最小构建加一个家族
 cargo build --release --no-default-features --features engine-minimal,connectors-kafka
 ```
 
-无论 feature 如何都始终编译:`file` / `generate` / `http` / `memory` / `multiple_inputs` 输入,`drop` / `http` / `influxdb` / `stdout` 输出,`lookup` / `batch` / `arrow_to_json` / `json_to_arrow` / `sql` 处理器,全部 buffer 类型,以及 `json` / `debezium_json` 编解码。在未启用某家族的构建中,配置引用其类型时校验会失败并指名缺失的 feature,例如 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。
+无论特性如何设置都始终编译在内的组件：`file` / `generate` / `http` / `memory` / `multiple_inputs` 输入，`drop` / `http` / `influxdb` / `stdout` 输出，`lookup` / `batch` / `arrow_to_json` / `json_to_arrow` / `sql` 处理器，所有缓冲，以及 `json` / `debezium_json` 编解码器。在裁掉某家族的构建里，引用其类型的配置会在校验时报错并指名缺失的特性，例如 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。
 
-## 运行
+### 容器镜像
 
 ```bash
-# 使用配置文件启动
-./target/release/arkflow --config config.yaml
-
-# 仅校验配置,不启动引擎
-./target/release/arkflow --config config.yaml --validate
+docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 与 arm64 manifest
 ```
 
-## 组件发现与 Schema
+Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。release 构建用 fat LTO，构建需要充足的磁盘和内存（CI 为此预留了额外内存和 swap）；调试引擎本身请用 debug 构建。
 
-ArkFlow 提供 CLI 命令,列出所有已注册组件并打印其配置 schema。它们为编辑器自动补全提供数据,在编写配置时也非常顺手。
+### 组件发现与 schema
+
+每个已注册组件及其完整配置 schema 都可离线查询——既支撑编辑器自动补全，也省去翻文档的往返：
 
 ```bash
-# 列出所有 input / output / processor / buffer / codec
+# 列出所有输入 / 输出 / 处理器 / 缓冲 / 编解码器
 ./target/release/arkflow components list
 ./target/release/arkflow components list --kind input
 
-# 查看某个组件的配置 schema(文本或 JSON)
+# 打印单个组件的配置 schema（文本或 JSON）
 ./target/release/arkflow components show input kafka
 ./target/release/arkflow components show processor sql --format json
 
-# 导出整个引擎配置的 JSON Schema
+# 输出整个引擎配置的完整 JSON Schema
 ./target/release/arkflow schema > arkflow.schema.json
 ```
 
-将编辑器的 YAML language server 指向生成的 schema,即可获得字段级补全与校验。
+把生成的 schema 指给你的编辑器 YAML language server，即可获得字段级补全与校验。
 
-继续阅读[快速入门](./2-quickstart.md)。
+## 安装期三个高频故障与修复
+
+**一、`cargo build` 期间报 `linker: No such file or directory`。**
+全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——直接拉已发布的镜像。
+
+**二、校验时报 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。**
+二进制是用 `--no-default-features --features engine-minimal` 构建的，而配置引用了被门禁的组件。重建时加上该家族（`--features engine-minimal,connectors-kafka`）或改用默认构建。错误信息会指名特性——没有暗门。
+
+**三、首次运行报 `port is already in use`。**
+之前残留的 `arkflow` 进程（或其他服务）占着 HTTP 健康端口或某个输入的监听地址。`lsof -i :8080` 找到占用者；要么停掉它，要么挪走该流的 `address`。绑定失败会在启动时同步暴露——进程直接退出而不是半死不活地运行——所以这个故障立刻可见，不会拖到流中途。
+
+```diff
+ # config.yaml —— 流的 HTTP 输入和别的服务撞了端口
+-    input:
+-      type: http
+-      address: "0.0.0.0:8080"
++    input:
++      type: http
++      address: "0.0.0.0:8081"
+```

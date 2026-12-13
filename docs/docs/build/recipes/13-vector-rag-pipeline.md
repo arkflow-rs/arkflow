@@ -16,7 +16,7 @@ passages and generating over them with an LLM.
 - An OpenAI-compatible embeddings endpoint (`api_base`, e.g. a local vLLM,
   Ollama, or OpenAI) and an API key via `${env:EMBEDDING_API_KEY}`.
 - One vector store, running and reachable:
-  - [Qdrant](http://localhost:6333) — REST on 6333,
+  - [Qdrant](https://qdrant.tech/) — REST on 6333,
   - or a PostgreSQL with [pgvector](https://github.com/pgvector/pgvector),
   - or Milvus.
 - The collection/table must exist with the same vector dimension as the

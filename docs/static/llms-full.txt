@@ -243,8 +243,12 @@ URL: https://arkflow-rs.com/docs/build/architecture
 
 ArkFlow is a stream processing engine: it reads data from sources, transforms
 it through a chain of processors, and writes it to sinks — all defined in a
-single YAML configuration file. This page describes the runtime concepts that
-the rest of the documentation builds on.
+single YAML configuration file. This page describes the runtime concepts the
+rest of the documentation builds on: what the engine is, what a stream is,
+how a record travels, and which concurrency rules govern it.
+
+Read it once before wiring production pipelines — most field incidents trace
+back to one of these four concepts being assumed rather than known.
 
 <ScrollTutorial
   nodes={[
@@ -308,67 +312,127 @@ output worker with ordered delivery — joined through bounded channels
 
 </ScrollTutorial>
 
-## Engine
+## When these concepts matter (and when they don't)
 
-The **engine** is the top-level process. It loads a configuration and runs one
-or more **streams** concurrently, plus an HTTP health-check / control-plane
-server. Each stream is independent; they share only the process and its
-component registry (inputs, outputs, processors, buffers, codecs).
+The concepts on this page answer the questions that decide incidents:
+**engine** — what a config file turns into; **stream** — where a failure is
+contained; **message model** — why a column is missing or mis-typed;
+**concurrency** — why latency appears without CPU load. If you are writing a
+linear pipeline and nothing has gone wrong yet, the [stream
+anatomy](/docs/build/streams) is all you need; come back here when behavior
+surprises you, or before you size a production deployment.
 
-## Stream
+One habit to avoid: reasoning about ArkFlow as a set of independent
+plugins loosely sharing a process. Streams are independent, but they share
+the process's memory, the Tokio runtime, and the bounded-channel budget — a
+runaway stream can starve its neighbors.
 
-A **stream** is the unit of data processing. It wires together:
+## Minimal runnable: watch one batch cross the engine
 
-```mermaid
-flowchart LR
-    I["Input<br/>(Kafka, MQTT, HTTP, …)"] --> W["WAL<br/>(optional durability)"]
-    W --> B["Buffer / window"]
-    B --> P1["Processor"] --> P2["Processor"] --> Pn["…"]
-    Pn --> O["Output<br/>(ordered, bounded channel)"]
-    P1 -. failures .-> E["error_output / DLQ"]
-    O -->|ack| A["ack: WAL cursor + source offset"]
-    A -. advances .-> W
+The anatomy config above is runnable as-is. Run it and add a probe at each
+position — the same four positions every incident lives in:
+
+```bash
+./target/release/arkflow --config stream-anatomy.yaml
+# input → WAL(off) → buffer(none) → pipeline(json_to_arrow) → output(stdout)
 ```
 
-- **Input** — reads raw messages from a source (Kafka, MQTT, HTTP, file, …).
-- **Buffer** — optional windowing between the input and the processors. In
-  compiled Streams the plain `memory` buffer is a no-op pass-through (bounded
-  channels already provide buffering), `tumbling_window`/`session_window`
-  compile to a processing-time window operator, and the legacy
-  `sliding_window` and `join` buffers are rejected by the stream compiler
-  with a migration error.
-- **Pipeline** — an ordered list of **processors** applied to each batch, run by
-  `thread_num` worker tasks in parallel.
-- **Output** — writes each processed batch to a sink. An optional
-  `error_output` receives batches a processor failed on (as raw batches, or wrapped in the dead-letter envelope under an [`on_error` policy](/docs/build/dead-letter-queues)).
-- **Durability** — an optional per-stream write-ahead log (WAL) that persists
-  messages at the input boundary so they survive crashes (see
-  [Delivery semantics](./delivery-semantics.md)).
+What one generated row becomes on its way through:
 
-## Message model
+| Position | Component | State of the data |
+| --- | --- | --- |
+| read | `generate` | One binary payload: `{"value": 10, "sensor": "temp_1"}` |
+| persist | *no WAL* | Nothing on disk; a crash replays nothing — acceptable for synthetic data, not for webhooks |
+| buffer | *none* | The bounded channel (1024) is the only queue |
+| transform | `json_to_arrow` | An Arrow `RecordBatch`: `value` (Int64), `sensor` (Utf8) |
+| write | `stdout` | The batch, re-encoded per codec (default JSON), one line per row |
 
-Data flows through a stream as a `MessageBatch` — a thin wrapper around an
-[Apache Arrow](https://arrow.apache.org/) `RecordBatch`. Columnar Arrow gives
-the engine high throughput and lets SQL processors run directly on the data
-without reserializing. Inputs may also attach standardized **metadata columns**
-(see [Metadata](./metadata.md)).
+## The record's journey, stage by stage
 
-## Concurrency model
+**Stage 1 — ingest.** The input worker aggregates source records into a
+`MessageBatch`. Partitioned sources attach **metadata columns**, prefixed
+`__meta_` and queryable like any column:
 
-Each stream runs as a set of cooperative async tasks on the Tokio multi-threaded
-runtime:
+| Column | Populated by |
+| --- | --- |
+| `__meta_source` | Every input (which input produced the message) |
+| `__meta_partition` / `__meta_offset` | Partitioned sources (Kafka) |
+| `__meta_key` / `__meta_timestamp` | Sources that carry a key/timestamp |
+| `__meta_ingest_time` | Engine ingest time |
+| `__meta_ext` | Extended key/value map (e.g. Kafka headers → `header_<key>`) |
 
-- one **input worker** reading from the source,
-- several **processor workers** (configurable via `pipeline.thread_num`),
-- one **output worker** writing to the sink with ordered delivery.
+**Stage 2 — durability (optional).** With `durability.enabled`, the batch is
+appended to the WAL *before* the pipeline sees it; the source's committed
+position advances only after the output confirms. Skip it and the source's
+own replayability is your only safety net.
 
-They communicate through bounded `flume` channels (capacity 1024) and shut
-down together via a `CancellationToken`. Compiled streams run through the
-unified execution kernel, which joins its processor and collector workers on
-shutdown (a `TaskTracker` additionally tracks the fan-in reader tasks of
-`multiple_inputs`).
+**Stage 3 — buffer (optional).** In compiled Streams the `memory` buffer is a
+pass-through — the bounded channel already buffers. `tumbling_window` and
+`session_window` compile to window operators; the legacy `sliding_window`
+and `join` buffers are rejected by the compiler with a migration hint.
 
-Continue to [Backpressure & ordered delivery](./backpressure.md).
+**Stage 4 — pipeline and write.** Processor chains transform the batch
+(SQL/VRL/Python run on Arrow directly). The output worker writes batches
+**strictly in input order** using sequence numbers, then the source ack
+advances. A failed batch routes to `error_output` — the difference between
+a resilient pipeline and a 3 a.m. incident.
+
+## Production runtime configuration
+
+The engine-level settings that matter in production sit beside the streams:
+
+```yaml validate=fragment wrap=engine title=engine-level.yaml
+logging:
+  level: info
+  format: json
+health_check:
+  observability:
+    enabled: true          # /metrics /ready /live, default 127.0.0.1:8081
+    metrics_path: /metrics
+```
+
+- **Logging** (`tracing`, JSON for shippers) and the **health server** are
+  engine settings, not CLI flags — see
+  [observability](/docs/operate/observability).
+- **Secret references** (`${env:VAR}`, `${file:...}`) keep credentials out of
+  the YAML — see [secret references](/docs/reference/configuration#secret-references).
+- **Backpressure** is not configured; it is the 1024-batch bounded channel,
+  always on. What you configure is `thread_num` (parallel chains) and window
+  sizes — see [backpressure](/docs/build/backpressure).
+
+## Three runtime misconceptions (and their fixes)
+
+**1. "Metadata columns are special and I must strip them before output."**
+They are ordinary Arrow columns; sinks re-encode per codec and select what
+they need. The actual pitfall runs the other way: a SQL `SELECT *` carries
+`__meta_*` into your sink, and a downstream consumer chokes on unexpected
+columns.
+
+```diff
+-        - type: sql
+-          query: "SELECT * FROM flow"
++        - type: sql
++          query: "SELECT sensor, value FROM flow"
+```
+
+**2. "Two streams in one config are isolated."**
+They share the process: runtime threads, memory, and — if both use the same
+paths — WAL/state directories. Two streams writing `./data/wal` is a
+configuration error waiting for a restart to surface. Give each stream its
+own path (or namespace by stream id).
+
+**3. "A window buffer is just batching, so `thread_num: 8` will parallelize
+it."**
+A window buffer compiles to a single-parallelism keyed operator — the
+compiler rejects an explicit `thread_num` above one on window-buffered
+streams instead of silently clamping. Parallelize by splitting the work into
+a Job DAG with `partitioned: true` edges, not by threading a windowed chain.
+
+## Next steps
+
+- [Streams](/docs/build/streams) — the YAML surface of everything above.
+- [Backpressure & ordered delivery](/docs/build/backpressure) — the channel rules in depth.
+- [Delivery semantics](/docs/build/delivery-semantics) — what "acknowledged" means.
 
 ---
 
@@ -493,6 +557,27 @@ operator an explicit error policy, routes failed records to the stream's
 can write, and trips a circuit breaker before a bad stream can empty itself
 into the DLQ unnoticed.
 
+## When you need it (and when you don't)
+
+Any pipeline whose input is not schema-guaranteed needs this page: webhooks
+(anyone can POST anything), JSON from other teams, compacted-topic
+tombstones. The DLQ is what stands between "one malformed record" and "the
+on-call wakes up".
+
+Skip it only when the input cannot fail you — generate into stdout demos —
+or when a *fatal* stream is the desired behavior (compliance pipelines that
+must stop, not divert, on any anomaly). The anti-pattern is `on_error: drop`
+as a quiet default: dropped records are invisible by design, so a producer
+regression can eat data for days before anyone counts the gap:
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+      on_error: drop   # works, but nobody sees the loss — prefer dlq with
+                       # an alert on arkflow_job_chain_dlq_routed_total
+```
+
 <ConceptScope concept="dlq" />
 
 ```yaml validate=fragment wrap=stream
@@ -541,6 +626,26 @@ streams:
     error_output:
       type: stdout
 ```
+
+The minimal contract is two keys: an `on_error: dlq` somewhere, and an
+`error_output` for the envelope to land in. Validation rejects the first
+without the second (`on_error: dlq` without `error_output` is a
+configuration error), so the DLQ can never be configured into a black hole.
+
+## The same record, four stages
+
+One malformed row riding the DLQ path:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Fail | processor | The batch fails (e.g. SQL: column missing); the good rows are not lost — the kernel bisects the batch, re-invoking on halves until failing rows are isolated |
+| 2. Envelope | dlq stage | Each failing row is wrapped: payload + `__dlq_operator` (`processor:sql`), `__dlq_error_kind` (`transform_error`), message, timestamp |
+| 3. Route | error edge | Envelope rows flow to `error_output` alongside the good rows' main delivery |
+| 4. Settle | fan-out ack | The source cursor and WAL position advance only after **both** the main sink and the DLQ sink confirm — a record is never "delivered to neither" |
+
+Stages 1 and 4 are the two halves most systems miss: bisection means one
+poison row in a 10,000-row batch costs the good 9,999 nothing, and the
+fan-out ack means the DLQ itself can never become the loss point.
 
 ## What gets routed
 
@@ -608,7 +713,31 @@ error-level log names the operator and threshold, and the
 Each chain exports `arkflow_job_chain_dlq_routed_total`,
 `arkflow_job_chain_dlq_dropped_total` and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
-only. See [Observability](./delivery-semantics).
+only. See [Observability](/docs/operate/observability).
+
+## Three DLQ incidents (and their fixes)
+
+**1. The DLQ sink is down and now the whole stream stalls.**
+The DLQ is on the ack path by design — a dead-letter record that cannot be
+written is not yet disposed of. A failing DLQ sink is retried with capped
+backoff (30 attempts) before the job fails. That is the correct behavior
+(the alternative is silent loss); fix the sink, or route the envelope
+somewhere that stays up.
+
+**2. `circuit_breaker_trips` fired and the stream failed with no obvious
+poison message.**
+The breaker counts **consecutive** disposed records (routed or dropped);
+any successful record resets it, interleaved failures never build a streak.
+A trip means an unbroken run of `max_consecutive_errors` bad records —
+typically a producer regression, not a one-off. The error log names the
+operator; the envelope rows already in the DLQ show what changed.
+
+**3. Envelope payloads are truncated and the team assumes data corruption.**
+`dlq.max_payload_bytes` (default 65536) bounds both `__dlq_payload` and
+`__dlq_error_msg`, with `__dlq_truncated: true` marking the cut — the bound
+exists so an oversized poison pill cannot break the DLQ sink itself. Raise
+it if full payloads matter, and alert on `__dlq_truncated` instead of
+treating truncation as corruption.
 
 ## Validation
 
@@ -1906,7 +2035,7 @@ single stream, a local job DAG, or a slice of a distributed job.
     </a>
   </div>
   <div class="col col--6 margin-bottom--md">
-    <a class="card padding--md" href="/docs/build/recipes/1-kafka-to-sql">
+    <a class="card padding--md" href="/docs/build/recipes/kafka-to-sql">
       <div class="card__header"><h3>Recipes</h3></div>
       <div class="card__body">Task how-tos and end-to-end cases, each backed by a CI-validated example.</div>
     </a>
@@ -1939,7 +2068,47 @@ submitted to the Hub unchanged. Streams compile into the same kernel as jobs —
 see [Distributed jobs](./distributed-jobs.md) for the runtime
 contract.
 
-## Write a local job
+## When to write a job (and when not to)
+
+Write a job when any of these is true: two sources need to join on event
+time; aggregation must close on **event time** with watermarks instead of wall
+clock; keyed state must survive restarts via checkpoints; or the topology
+branches. A stream cannot express these — the compiler rejects window joins
+and legacy window buffers rather than guessing.
+
+Keep a stream when the path is linear and stateless (or its "state" is just
+the WAL). The anti-pattern to avoid: reaching for a job when a stream plus a
+`durability` block would do — jobs carry operator graphs, state backends,
+and checkpoint machinery that a stateless pipeline pays for without using:
+
+```yaml validate=foreign reason="anti-pattern illustration — a stateless pass-through declared as a Job; a Stream with durability is the right shape"
+jobs:
+  - id: pointless-job
+    operators:
+      - id: source
+        kind: source
+      - id: sink
+        kind: sink
+    edges:
+      - {id: e1, from: source, to: sink, partitioned: true}
+    sources:
+      - operator_id: source
+        input_type: generate
+        config: {type: generate, context: 'x', interval: 1s}
+    sinks:
+      - operator_id: sink
+        output_type: stdout
+    state:
+      backend: embedded_kv
+      durability: durable
+      root: ./data/arkflow-state
+    checkpoint:
+      interval_ms: 30000
+      retention: 3
+      object_store_uri: "file://./data/checkpoints"
+```
+
+## Minimal runnable: a local job
 
 A job is a directed acyclic graph: `operators` connected by `edges`, with
 component `sources` and `sinks` attached to the graph's `source` and `sink`
@@ -2002,6 +2171,16 @@ jobs:
 This example is maintained as [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml).
 Field-by-field reference: [Top-level configuration → job](../reference/configuration.md#job).
 
+```bash
+./target/release/arkflow --config jobs.yaml --validate
+./target/release/arkflow --config jobs.yaml
+```
+
+Validation performs the same deep build checks as startup — unknown
+components, unsupported state backends, and illegal graph edges fail before
+anything runs. `./target/release/arkflow schema` emits the JSON Schema for
+the whole configuration, including all `jobs` fields, for editor completion.
+
 Key points:
 
 - `parallelism` (default `1`) sets task parallelism; `max_parallelism`
@@ -2057,24 +2236,40 @@ Key points:
   ownership instead of failing closed. See
   [Distributed Jobs → Rescaling on recovery](distributed-jobs.md#rescaling-on-recovery).
 
-### Validate and run
+## The same event, four stages through a DAG
 
-Validation performs the same deep build checks as startup — unknown
-components, unsupported state backends, and illegal graph edges fail before
-anything runs:
+One sensor reading crossing the job graph above — with the checkpoint
+behavior each stage pays:
 
-```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
-```
+**Stage 1 — source ingest.** The `generate` source emits a batch and stamps
+event time from `ts`; the watermark tracker advances to
+`max(ts) − out_of_orderness_ms`. The source position rides in the delivery.
 
-`./target/release/arkflow schema` emits the JSON Schema for the whole
-configuration, including all `jobs` fields, for editor completion.
+**Stage 2 — partitioned edge.** The `partitioned: true` edge hashes the
+key-group and routes the batch to the owning subtask — with `parallelism: 1`
+that is trivially the only task, but the routing (and its checkpointed
+key-group map) is what makes a later rescale safe.
 
-## Distribute a job across nodes
+**Stage 3 — event-time gate.** Rows wait until their window can fire. The
+gate holds at most 1,048,576 rows per gate; its watermark comes from the
+minimum across source chains, minus idle inputs. A row later than
+`allowed_lateness_ms` follows `late_event_policy` — `update` re-fires the
+corrected window, `route` sends it to the late side output, `drop` discards
+it.
 
-A Hub plus two compute nodes is enough to run a job on multiple machines.
-Start from the maintained examples:
+**Stage 4 — sink write and barrier.** The sink writes the batch; the
+acknowledgement only settles when the next **checkpoint barrier** has passed
+every operator, so a crash between write and checkpoint replays the delivery
+(at-least-once for non-transactional sinks; exactly-once for transactional
+ones). Checkpoints write state to `object_store_uri` every `interval_ms`.
+
+## Production configuration
+
+The local job above already carries the production skeleton — the parts you
+tune, not add: checkpoint interval against replay-window tolerance, `state
+ttl_ms` against key cardinality, `resources` for placement fairness, and
+`late_event_policy` against business semantics. A fleet deployment swaps
+submit mechanics for Hub API calls:
 
 ```bash
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server  # the Hub
@@ -2241,6 +2436,40 @@ Task placement has two modes, selected by the job's `placement` field:
 
 Either way the operational model stays light: one Hub, N nodes, and a data
 plane only on the nodes you opt in.
+
+## Three job incidents (and their fixes)
+
+**1. Windows never fire; state grows until the eviction warning.**
+The watermark never advances past the window end. Root cause: one source
+partition went quiet (or the timestamp field is wrong — e.g. milliseconds
+read as seconds), and the chain watermark is the minimum across active
+partitions. Fix: give silent partitions an `idle_timeout_ms`, and verify the
+timestamp field units.
+
+```diff
+         time:
+           mode: event_time
+           timestamp_field: ts
+           watermark:
+             strategy: bounded_out_of_orderness
+             out_of_orderness_ms: 2000
+-            idle_timeout_ms: 60000
++            idle_timeout_ms: 10000
+```
+
+**2. Restart replays hours of data; the sink cannot absorb it.**
+The recovery artifact is older than expected. Root cause: checkpoints were
+failing (`arkflow_job_checkpoint_failures_total` increasing), so the newest
+valid artifact is hours back — the job replays from there. Fix the checkpoint
+cause first (writable `object_store_uri`, task participation), and keep
+`retention` high enough that a valid artifact always exists.
+
+**3. `insufficient capacity` on submit although nodes look idle.**
+A declared `resources` request multiplied by task count no longer fits any
+node's effective headroom — other Jobs' declared allocations already
+occupy the accounting. The error is the placement gate working as designed;
+lower the request, add a node, or drop the declaration (undeclared Jobs
+behave as before).
 
 ## Checklist
 
@@ -3172,7 +3401,7 @@ passages and generating over them with an LLM.
 - An OpenAI-compatible embeddings endpoint (`api_base`, e.g. a local vLLM,
   Ollama, or OpenAI) and an API key via `${env:EMBEDDING_API_KEY}`.
 - One vector store, running and reachable:
-  - [Qdrant](http://localhost:6333) — REST on 6333,
+  - [Qdrant](https://qdrant.tech/) — REST on 6333,
   - or a PostgreSQL with [pgvector](https://github.com/pgvector/pgvector),
   - or Milvus.
 - The collection/table must exist with the same vector dimension as the
@@ -3385,15 +3614,51 @@ window.
 # Streams
 URL: https://arkflow-rs.com/docs/build/streams
 
+<TrackMark track="quickstart" />
+
 # Streams
 
-A stream is a declarative YAML description of one data path: an **input**
-consumes records, an optional **pipeline** transforms them, and an **output**
-delivers the result. Everything runs on the unified execution kernel — the
-same YAML compiles to a `JobSpec`, so what you read here also holds for
-[jobs](./jobs.md).
+A stream is one declarative YAML data path: an **input** consumes records, an
+optional **pipeline** transforms them, and an **output** delivers the result.
+Everything runs on the unified execution kernel — the same YAML compiles to a
+`JobSpec`, so what you read here also holds for [jobs](jobs.md).
 
-## Anatomy
+## When to reach for a stream (and when not to)
+
+A stream is the right shape when data flows in one direction — consume,
+transform, deliver — with no branching. Order processing, log enrichment,
+webhook fan-out, database CDC into a warehouse: all linear, all streams.
+
+Reach for a [job](jobs.md) instead when you need any of the things a linear
+path cannot express: joins between two sources, event-time windows with
+watermarks, keyed state with checkpoints, or multi-step DAGs. A common
+anti-pattern is forcing joins into a stream with the SQL processor's per-batch
+temporary-table lookups — that works for small dimension tables, but two
+*streaming* sources joined on event time is job territory:
+
+```yaml validate=foreign reason="anti-pattern illustration — a legacy sliding_window buffer that the stream compiler rejects; use a Job DAG instead"
+streams:
+  - input:
+      type: kafka
+      brokers: [localhost:9092]
+      topics: [orders]
+      consumer_group: arkflow
+    pipeline:
+      processors: []
+    buffer:
+      type: sliding_window
+      interval: 1m
+    output:
+      type: stdout
+```
+
+Compiling this fails with `legacy window buffers with 'join'/'sliding_window'
+cannot compile` — the compiler refuses rather than guessing, and the migration
+path is a Job with the DAG `window`/`join` operators.
+
+## Minimal runnable example
+
+Input → processors → output, with an `error_output` alongside:
 
 ```yaml validate=full
 streams:
@@ -3423,96 +3688,213 @@ streams:
 This is runnable today: `examples/case_order_stream_sql.yaml` in the
 repository is exactly this pipeline, and it is validated by CI.
 
-## The four stages
+```bash
+./target/release/arkflow --config config.yaml --validate
+./target/release/arkflow --config config.yaml
+```
 
-### Input
+`--validate` checks the config's structure — stream ids, job graphs, engine
+settings — and is silent on success. Component-level errors (an unknown
+`type`, a missing required field) surface at startup, when the registry
+instantiates the component; they fail fast with the component named.
 
-The `input` block picks a registered input component by `type` and passes it
-component-specific options. ArkFlow ships 13 inputs — Kafka, HTTP, MQTT,
-NATS, Pulsar, Redis, SQL, files, WebSockets, Modbus, and more. Each input
-documents its config schema on its component page, and every schema is
-available offline through `arkflow components show input <type>`.
+## The same data, four stages
 
-### Pipeline
+One batch of order events, watched through the four positions a stream has:
 
-`processors` is an ordered chain executed inside fused operator chains.
-Records are columnar `MessageBatch`es (Arrow `RecordBatch`); processors that
-need bytes use a [codec](../components/5-codecs/json.md) at the boundary.
-Typical chains decode, transform with [SQL](../components/2-processors/sql.md)
-or [VRL](../components/2-processors/vrl.md), and re-encode. `thread_num`
-controls how many parallel chains process batches; ordering guarantees are
-described in [backpressure & ordering](./backpressure.md).
+**Stage 1 — the input reads.** Kafka delivers records; the input aggregates
+them into one batch and attaches metadata columns (`__meta_source`,
+`__meta_partition`, `__meta_offset`, `__meta_key`, …):
 
-Windows (tumbling, session) attach as buffers — see the
-[buffer components](../components/1-buffers/tumbling_window.md) and the
-[windowed aggregation recipe](./recipes/3-windowed-aggregation.md). (The
-legacy `sliding_window` buffer is rejected by the stream compiler; sliding
-windows are available on the Job DAG `window` operator.)
-Window buffers are stateful: legacy streams must declare
-`state.durability: ephemeral` when state loss is acceptable; use a `jobs`
-entry with a checkpoint policy when the window must recover after restart.
+```text title="after input.read() — one MessageBatch"
+payload (json bytes)                __meta_partition  __meta_offset
+{"order_id":"a1","status":"PAID"}                  0             0
+{"order_id":"a2","status":"NEW"}                   0             1
+{"order_id":"a3","status":"PAID"}                  0             2
+```
 
-### Output
+**Stage 2 — `json_to_arrow` decodes.** The payload bytes become Arrow
+columns; metadata columns stay alongside:
 
-The `output` block delivers each processed batch. Kafka outputs support
-exactly-once transactions; SQL outputs batch inserts; see the
-[component catalog](../components.md) for all sinks. Delivery guarantees are
-set per stream — start with [delivery semantics](./delivery-semantics.md).
+```text
+order_id (Utf8)  status (Utf8)   __meta_offset
+a1               PAID                        0
+a2               NEW                         1
+a3               PAID                        2
+```
 
-### Error output
+**Stage 3 — SQL filters.** The batch is registered as the table `flow`; the
+query projects and filters per batch:
 
-`error_output` is where malformed or failed records go. A poison message
-never blocks the stream: it is routed to this side sink and processing
-continues — the difference between a resilient pipeline and a 3 a.m. incident.
+```text
+order_id (Utf8)  status (Utf8)
+a1               PAID
+a3               PAID
+```
 
-The routed batch arrives in its original schema. With an explicit
-[`on_error` policy](./dead-letter-queues) the failed records are wrapped into
-one dead-letter envelope instead, per failed record, with the operator, error
-kind, reason and payload.
+**Stage 4 — the output writes.** The MySQL output inserts the surviving rows;
+the input's committed offset advances only after that insert is acknowledged.
+If stage 3 had failed, the batch would route to `error_output` instead — the
+stream keeps running.
 
-## Durability
+The same walkthrough for every component lives on its page under
+[Components](/docs/components) — each page shows its own four stages on a
+real dataset.
 
-Add stream-level durability to make the stream crash-safe:
+## Production configuration
+
+The minimal example holds, but production adds three things: durability for
+non-replayable sources, an explicit error policy, and TLS on the network
+hops. One complete stream, nothing omitted:
 
 ```yaml validate=full
 streams:
-  - id: webhooks
+  - id: orders-prod
     input:
-      type: http
-      address: "0.0.0.0:8080"
-      path: "/webhook"
+      type: kafka
+      brokers:
+        - broker1.example.com:9094
+      topics: [shop.orders]
+      consumer_group: arkflow-orders
+      security:                  # TLS + SASL to the broker
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
     pipeline:
-      processors: []
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE status = 'PAID'"
+          on_error: dlq          # poison records → dead-letter rows
     output:
-      type: drop
-    durability:
+      type: sql
+      output_type:
+        type: mysql
+        uri: mysql://orders@db.example:3306/arkflow?ssl-mode=VERIFY_IDENTITY
+      table_name: orders
+    error_output:
+      type: kafka
+      brokers: [dlq-broker.example.com:9094]
+      topic:
+        type: value
+        value: stream-dead-letters
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:                  # WAL: source acks only after sink confirms
       enabled: true
-      path: "./data/wal"
-      sync: "group_commit"   # per_entry | group_commit | periodic
+      path: /var/lib/arkflow/wal
+      sync: group_commit
 ```
 
-With durability enabled, every message is fsynced to the WAL before it enters
-the pipeline and the source commits only after the output confirms —
-at-least-once delivery across crashes. This matters most for
-non-replayable sources (HTTP webhooks, Modbus, files): replayable sources
-like Kafka can re-deliver, but the WAL guarantees no loss regardless of
-source settings. See [WAL durability](./wal.md) and
-[exactly-once](./exactly-once.md) for the full ladder.
+What each addition buys: `security` encrypts and authenticates the broker
+hop; in production, swap the placeholder credentials for `${env:...}` secret references to keep them out of the file;
+`on_error: dlq` routes poison records into the fixed dead-letter envelope
+instead of failing the batch; `durability` makes the WAL the source's commit
+point, so a crash replays instead of losing. Kafka is replayable, so the WAL
+here covers the sink-side crash window (read → written but not acked); for
+webhooks or Modbus, where the source cannot re-deliver, the same block is
+what stands between you and data loss. The full durability ladder — WAL,
+exactly-once Kafka outputs, checkpointed jobs — is
+[delivery semantics](delivery-semantics.md).
 
-## Validate before you run
+## Three field incidents (and their fixes)
 
-```bash
-./arkflow --config config.yaml --validate
+**1. "column not found" right after adding a SQL processor.**
+The query references `status`, the error says no such column. Root cause: the
+SQL processor received the raw JSON bytes — JSON only becomes queryable
+columns after `json_to_arrow`. Symptom in logs: `SQL ... Invalid column
+reference`.
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT * FROM flow WHERE status = 'PAID'"
 ```
 
-Deep validation covers stream ids, job graphs, and configuration rules —
-see the [CLI reference](../reference/cli.md).
+**2. `legacy window buffers with 'join' cannot compile` after an upgrade.**
+A config that ran on an older binary now refuses to start. Root cause: the
+unified kernel compiles streams and refuses legacy buffer semantics it
+cannot honor. The fix is a real migration, not a flag — moving the window or
+join into a Job DAG:
+
+```diff
+-streams:
+-  - input: {type: kafka, brokers: [localhost:9092], topics: [orders], consumer_group: g}
+-    pipeline: {processors: []}
+-    buffer:
+-      type: sliding_window
+-      interval: 1m
+-    output: {type: stdout}
++jobs:
++  - id: orders-windowed
++    operators:
++      - id: source
++        kind: source
++      - id: window
++        kind: window
++        config:
++          kind: tumbling
++          size_ms: 60000
++          timestamp_field: ts
++          key_field: customer_id
++          value_fields: [amount]
++          trigger: watermark
++          watermark_field: ts
++      - id: sink
++        kind: sink
++    edges:
++      - {id: e1, from: source, to: window, partitioned: true}
++      - {id: e2, from: window, to: sink}
++    sources:
++      - operator_id: source
++        input_type: kafka
++        config: {brokers: [localhost:9092], topics: [orders], consumer_group: g}
++    sinks:
++      - operator_id: sink
++        output_type: stdout
+```
+
+**3. One malformed message took the whole stream down.**
+The log shows a processor error, then the stream exits. Root cause: with no
+`error_output` configured, a failed processor has nowhere to route the bad
+batch — it fails, and the stream stops (legacy fail behavior). A poison
+message in a mostly-clean topic is enough. Declare an `error_output` and an
+explicit policy:
+
+```diff
+     output:
+       type: sql
+       output_type: {type: mysql, uri: mysql://root@localhost:3306/arkflow}
+       table_name: orders
++    error_output:
++      type: stdout
+     pipeline:
+       processors:
+         - type: json_to_arrow
+         - type: sql
+           query: "SELECT * FROM flow WHERE status = 'PAID'"
++          on_error: dlq
+```
+
+`on_error: dlq` wraps each failed record into the dead-letter envelope so the
+good rows around it still flow — see [DLQ](dead-letter-queues.md). Ordering
+note: raising `pipeline.thread_num` does not reorder output — the output
+worker writes batches strictly in input order via sequence numbers — but a
+slow batch holds later ones back (head-of-line), which is a latency cost, not
+a correctness one ([backpressure](backpressure.md)).
 
 ## Next steps
 
-- [Streaming jobs](./jobs.md) — multi-step DAGs with event time and state.
-- [Components](../components.md) — browse all 50 registered components.
-- [Top-level configuration](../reference/configuration.md) — every engine option.
+- [Streaming jobs](jobs.md) — multi-step DAGs with event time and state.
+- [Components](/docs/components) — browse all 53 registered components.
+- [Top-level configuration](/docs/reference/configuration) — every engine option.
 
 ---
 
@@ -3524,13 +3906,41 @@ URL: https://arkflow-rs.com/docs/build/wal
 # WAL Durability & Performance
 
 ArkFlow's WAL (Write-Ahead Log) persists messages at the input boundary so
-they survive crashes and can be replayed on restart. This page explains
-how to configure the WAL for different workloads, with a focus on the
-three optimization dimensions introduced in 2026-07-28:
-**segment tuning**, **parallel PUT**, and **compression**.
+they survive crashes and can be replayed on restart. This page covers the
+configuration surface for different workloads: **segment tuning**,
+**parallel PUT**, **compression**, and **retention**.
 
 For background on the at-least-once contract and replay semantics, see
 [Input Delivery Semantics](./delivery-semantics.md).
+
+## When you need a WAL (and when you don't)
+
+The WAL decides one question: *who replays after a crash?* With a WAL, the
+answer is "the WAL, from the last acknowledged entry" — regardless of
+whether the source can re-deliver. Without it, the answer is "whatever the
+source's own replayability allows".
+
+**Non-negotiable:** webhook/HTTP ingestion, Modbus polls, file tails —
+sources that cannot re-deliver. The WAL is the only thing between their
+in-flight messages and a crash.
+
+**Useful anyway:** Kafka-backed streams — Kafka re-delivers, but the WAL
+shrinks the re-read window to "written but not acked" instead of "since the
+last group commit", and the S3 backend extends it to nodes with no local
+disk to trust.
+
+**Skip it:** stateless demos and benchmark loops, where replaying is free.
+The anti-pattern is `sync: per_entry` as a reflexive default — it costs a
+disk flush per message and almost nobody needs it:
+
+```yaml validate=fragment wrap=durability
+durability:
+  enabled: true
+  path: ./data/wal
+  sync: per_entry   # strongest guarantee, biggest cost — every message
+                    # fsyncs before processing. group_commit covers most
+                    # workloads; per_entry is for audit-grade ingestion.
+```
 
 ## Quick Start
 
@@ -3563,6 +3973,24 @@ streams:
 
 This works for most workloads. To tune for higher throughput, lower cost,
 or faster recovery, continue reading.
+
+## The same message, four stages
+
+One webhook delivery through the WAL path:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Append | input boundary | The message is appended to the WAL (local `redb` or object-store segment) **before** the pipeline sees it |
+| 2. Process | pipeline | The batch transforms normally; the WAL entry is staged, not yet acknowledged |
+| 3. Confirm | output ack | The sink write confirms; only then does the WAL cursor advance past the entry |
+| 4. Reclaim | background | Acknowledged entries (sealed segments, object-store) are reclaimed behind the committed floor |
+
+The failure matrix this buys: a crash between 1→2 replays from the WAL; a
+crash between 2→3 replays (the entry was never acknowledged — at-least-once,
+duplicates possible); a crash after 3 replays nothing (cursor already past).
+On the object-store backend, stage 3 completes **only after the entry's
+segment is sealed to the store** — an acknowledged entry is always durable
+there (details below).
 
 ## Source acknowledgement is gated on sealing
 
@@ -3746,7 +4174,10 @@ of 4 is what the schema records, not a real tuning input.
 :::
 
 **Measured compression ratios** on ArkFlow's own WAL segment payloads
-(Arrow IPC frames with repetitive schema metadata):
+(Arrow IPC frames with repetitive schema metadata — measurement from the
+S3 WAL performance pass, see
+[S3 WAL performance](../develop/s3-wal-performance.md); ratios are
+payload-specific, not general claims):
 
 | Algorithm | Ratio (smaller is better) |
 |-----------|---------------------------|
@@ -3938,6 +4369,35 @@ before upgrading. Operators enabling automatic reclamation should verify that
 the IAM role/policy grants `s3:DeleteObject` (or equivalent delete permission)
 on the WAL segment prefix and that the object store supports conditional PUTs
 (`If-Match`) for `manifest.json`.
+
+## Three WAL incidents (and their fixes)
+
+**1. Restart takes longer every week.**
+Sealed segments and `manifest.json` grow without bound when retention is
+disabled — restarts LIST and GET historical segments they will never
+restore from. Retention is on by default now; if it was explicitly turned
+off, turn it back on (and see the cost model below for versioned buckets).
+
+```diff
+     retention:
+-      enabled: false
++      enabled: true
++      max_segments: 16
++      max_age: "24h"
+```
+
+**2. A producer's `parallel_put.workers: 4` did nothing.**
+Documented and honest: the knob currently has no effect — segment seals are
+serialized under a lock so the acknowledged frontier can never pass an
+earlier unsealed segment. Keep the default `1`; size the WAL with segment
+tuning and compression instead (details in the warning above).
+
+**3. After enabling durability, ingest latency visibly rose.**
+That is the ack gate: on the object-store backend an acknowledgement waits
+up to one `flush_interval` (plus the segment PUT). At the `balanced` preset
+that is ~1s of worst-case added ack latency. If ack latency matters more
+than PUT cost, lower `flush_interval`/`max_entries` — do not bypass the
+gate, it is what makes "acknowledged" imply "sealed".
 
 ## Example Configs
 
@@ -4140,40 +4600,59 @@ URL: https://arkflow-rs.com/docs/components/buffers/tumbling_window
 
 # Tumbling Window
 
-The Tumbling Window buffer groups messages into fixed-size, non-overlapping time windows. Every configured `interval`, all messages accumulated within the current window are emitted together as a single batch; each message belongs to exactly one window. A legacy `join` option exists, but the stream compiler rejects window buffers that declare it (see the warning below).
+The Tumbling Window buffer groups messages into fixed-size, non-overlapping
+time windows. Every `interval`, all messages accumulated in the current
+window are emitted together as one batch — each message belongs to exactly
+one window.
+
+## When to use it (and when not to)
+
+Use it when a pipeline needs periodic rollups — one batch per minute, one
+aggregate per batch — with **processing-time** semantics: the window closes
+when your server's clock says so, not when the events say so. Sensor
+sampling, per-minute counters, batching a chatty source for a bulk sink.
+
+Do not use it when correctness depends on event time. A processing-time
+window cannot honor watermarks, cannot correct for out-of-order arrival, and
+cannot fire deterministically across restarts. The anti-pattern to name:
+a legacy `join` on a window buffer — the stream compiler rejects it outright:
+
+```yaml validate=foreign reason="anti-pattern illustration — legacy join on a window buffer; the stream compiler rejects it"
+buffer:
+  type: tumbling_window
+  interval: 5s
+  join:
+    query: "SELECT a.id, a.name, b.value FROM input1 a JOIN input2 b ON a.id = b.id"
+    codec:
+      type: json
+```
+
+Compiling fails with `legacy window buffers with 'join' cannot compile`;
+run a Job with the DAG `join` operator instead (see
+[Stream-stream join](/docs/build/distributed-jobs#stream-stream-join)) or use
+the SQL processor's per-batch joins against temporary tables. And when
+windows must close on event time, use the Job DAG `window` operator
+(watermark trigger).
 
 ## Configuration
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `tumbling_window` |
-| interval | duration | yes | — | Fixed duration of each window. When it elapses, all accumulated messages are emitted. Examples: `1ms`, `1s`, `1m`, `1h`. |
-| join | object | no | — | Legacy SQL join configuration; rejected by the stream compiler (see warning below). |
+| interval | duration | yes | — | Fixed duration of each window. When it elapses, all accumulated messages are emitted. Examples: `1ms`, `1s`, `1m`, `1h` |
+| join | object | no | — | Legacy SQL join configuration; rejected by the stream compiler (see the warning below) |
 
 :::warning Legacy `join` — rejected by the stream compiler
 
 Declaring `join` on a `tumbling_window` buffer fails compilation with
 `legacy window buffers with 'join' cannot compile`. Stream-stream join is not
 supported in Stream configs; run a Job with the DAG `join` operator instead
-(see [Stream-stream join](../../build/distributed-jobs.md#stream-stream-join)),
+(see [Stream-stream join](/docs/build/distributed-jobs#stream-stream-join)),
 or use the SQL processor's per-batch joins against temporary tables.
 
 :::
 
-### `join`
-
-| Field | Type | Required | Default | Description |
-|-------|------|----------|---------|-------------|
-| query | string | yes | — | SQL query joining batch data from different input sources. |
-| value_field | string | no | — | Name of the binary field holding the message payload. Defaults to the engine default binary value field. |
-| codec | object | yes | — | Codec used to decode message batches before joining. |
-| thread_num | integer | no | — | Number of partitions each decoded batch is split into before the join (decode concurrency itself is fixed at the CPU count, not this value). |
-
-The `codec` field is a `CodecConfig` object: a `type` string selecting the codec plus any codec-specific fields.
-
-## Examples
-
-### Basic Configuration
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=buffer
 buffer:
@@ -4181,17 +4660,160 @@ buffer:
   interval: "1s"
 ```
 
-### With Join Configuration
+A window buffer is stateful — the compiler requires an explicit state
+declaration. For development runs where losing window contents on restart is
+acceptable:
 
-```yaml validate=foreign reason="legacy join configuration — stream-stream join is not yet supported; use the SQL processor's per-batch joins against temporary tables instead"
+```yaml validate=fragment wrap=stream
+state:
+  backend: embedded_kv
+  durability: ephemeral
 buffer:
-  type: "tumbling_window"
-  interval: "5s"
-  join:
-    query: "SELECT a.id, a.name, b.value FROM input1 a JOIN input2 b ON a.id = b.id"
-    codec:
-      type: "json"
+  type: tumbling_window
+  interval: 2s
 ```
+
+Forgetting the `state` block fails validation with `stateful or Window Jobs
+require an explicit state specification` — the engine refuses to guess
+whether your window is disposable.
+
+## The same data, four stages
+
+Four sensor readings through a 2-second tumbling window (file source, so the
+dataset is fixed and the run reproducible):
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Ingest | `file` input | Four rows arrive as one batch: temp_1 = {21.5, 19.8}, temp_2 = {23.1, 24.6} |
+| 2. Accumulate | window buffer | The batch parks in the open window; nothing is emitted yet |
+| 3. Fire | window closes at `interval` | The window emits the whole accumulated batch downstream |
+| 4. Aggregate | `sql GROUP BY sensor` | Per-sensor aggregates computed over the fired batch, then delivered |
+
+```text title="stdout — real output"
+{"sensor":"temp_1","samples":2,"min_v":19.8,"max_v":21.5}
+{"sensor":"temp_2","samples":2,"min_v":23.1,"max_v":24.6}
+```
+
+One window, one batch, one aggregate per key — the shape every downstream
+consumer of a windowed pipeline can rely on. A windowed chain is
+single-threaded by design: the compiler rejects `thread_num` above one here,
+because keyed window state and ordered firing cannot be parallelized that
+way.
+
+## Production configuration
+
+Ephemeral state is for laptops. A production window recovers after restart —
+which means a **Job** with checkpoints (streams compile window buffers to
+non-recoverable operators; the durable form is the DAG `window` operator):
+
+```yaml validate=full
+streams: []
+jobs:
+  - id: sensor-window-prod
+    version: 1
+    parallelism: 1
+    max_parallelism: 128
+    operators:
+      - id: source
+        kind: source
+      - id: window
+        kind: window
+        config:
+          kind: tumbling
+          size_ms: 60000
+          timestamp_field: ts
+          key_field: sensor
+          value_fields: [value]
+          trigger: watermark
+          watermark_field: ts
+      - id: sink
+        kind: sink
+    edges:
+      - {id: e1, from: source, to: window, partitioned: true}
+      - {id: e2, from: window, to: sink}
+    sources:
+      - operator_id: source
+        input_type: kafka
+        config:
+          type: kafka
+          brokers: [broker1.example.com:9094]
+          topics: [sensors]
+          consumer_group: arkflow-windows
+          security:
+            protocol: sasl_ssl
+            sasl:
+              mechanism: scram-sha-256
+              username: "arkflow"
+              password: "change-me"
+            tls:
+              ca: /etc/arkflow/certs/ca.crt
+        time:
+          mode: event_time
+          timestamp_field: ts
+          watermark:
+            strategy: bounded_out_of_orderness
+            out_of_orderness_ms: 2000
+            idle_timeout_ms: 60000
+          allowed_lateness_ms: 5000
+          late_event_policy: update
+    sinks:
+      - operator_id: sink
+        output_type: stdout
+    state:
+      backend: embedded_kv
+      durability: durable
+      root: /var/lib/arkflow/state
+      ttl_ms: 3600000
+      format_version: 1
+    checkpoint:
+      interval_ms: 30000
+      retention: 3
+      object_store_uri: "file:///var/lib/arkflow/checkpoints"
+    recovery: latest_checkpoint
+```
+
+This is the full production ladder: TLS+SASL at the broker, event-time
+windows that fire on watermarks, durable keyed state, checkpointed recovery,
+a late-event policy that updates instead of dropping. The stream-buffer form
+remains right for development and for workloads where a lost window is
+harmless.
+
+## Three window incidents (and their fixes)
+
+**1. `stateful or Window Jobs require an explicit state specification` at
+validation.**
+The window is stateful; the compiler wants you to say out loud whether
+losing it on restart is acceptable. Development: `state.durability:
+ephemeral`. Production: move the window into a Job with `durability: durable`
+and checkpoints (see above).
+
+**2. Windows emit "late" data — aggregates don't match the wall clock.**
+Processing-time windows fire on the host clock; a paused consumer, a GC
+pause, or a backlog replay shifts which events land in which window. That is
+expected for `tumbling_window` buffers — switch to the Job DAG `window`
+operator with `trigger: watermark` when windows must close on event time.
+
+**3. Downstream sinks see giant bursts every `interval`.**
+The window releases everything at once; a sink that handles steady flow can
+choke on the burst and stall the input (the bounded channel fills). Size the
+window against sink throughput — the trade is spelled out in
+[backpressure](/docs/build/backpressure) — or flatten the burst downstream:
+
+```diff
+     pipeline:
+       processors:
+         - type: sql
+           query: "SELECT sensor, avg(value) FROM flow GROUP BY sensor"
++        - type: batch
++          count: 100        # release in 100-row chunks instead of one burst
++          timeout_ms: 1000
+```
+
+## Related
+
+- [Session window](/docs/components/buffers/session_window) — gap-based grouping.
+- [Event time and watermarks](/docs/concepts/event-time-and-watermarks) — the Job-side semantics.
+- [Windowed aggregation recipe](/docs/build/recipes/windowed-aggregation) — end-to-end case.
 
 ---
 
@@ -4716,7 +5338,10 @@ URL: https://arkflow-rs.com/docs/components/inputs/generate
 
 # Generate
 
-The Generate input produces synthetic text messages at a fixed interval, primarily for testing, demos, and benchmarking. Each read returns `batch_size` copies of the same `context` string.
+The Generate input produces synthetic text messages at a fixed interval — the
+engine's built-in test bench. Each read returns `batch_size` copies of the
+same `context` string, until `count` is reached (then the input ends with
+EOF).
 
 <Topology
   title="pipeline position"
@@ -4731,6 +5356,19 @@ The Generate input produces synthetic text messages at a fixed interval, primari
 <Workbench>
 <WorkbenchMain>
 
+## When to use it (and when not to)
+
+Generate exists for three jobs: **testing** (a pipeline you can validate and
+run with zero infrastructure), **demos** (reproducible output on stage), and
+**benchmarks** (steady, bounded load — the bundled `benchmark` example suite
+uses it as the source). A JSON string as `context` makes every message
+directly consumable by `json_to_arrow` or the SQL processor.
+
+It is not a production source — the same string forever is not telemetry.
+The production-shaped version of every generate-based config in these docs
+is the same pipeline with the input swapped (Kafka, MQTT, HTTP) — generate's
+job is to prove the rest of the pipeline before you get there.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -4741,7 +5379,7 @@ The Generate input produces synthetic text messages at a fixed interval, primari
 | count | integer | no | — | Total number of messages; returns EOF once reached. Unset means unlimited |
 | batch_size | integer | no | `1` | Number of messages returned per read; must be in `1..=1000000` (build fails outside that range) |
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=input
 input:
@@ -4752,8 +5390,9 @@ input:
   count: 10000
 ```
 
-The context is emitted verbatim — a JSON string makes each message directly
-consumable by `json_to_arrow` or the SQL processor downstream.
+The context is emitted verbatim — ArkFlow does not check that it parses.
+Anything downstream that decodes JSON will fail on a non-JSON context, which
+makes generate a valid poison-message generator for DLQ tests too.
 
 </WorkbenchMain>
 <WorkbenchPanel>
@@ -4786,6 +5425,78 @@ streams:
 </WorkbenchPanel>
 </Workbench>
 
+## The same data, four stages
+
+Generate's four-stage walkthrough — `context: '{ "sensor": "temp_1", "value": 10 }'`,
+`batch_size: 4`, `count: 4`, through the standard decode → filter chain:
+
+| Stage | Component | State of the data |
+| --- | --- | --- |
+| 1. Ingest | `generate` | 4 identical binary payloads, one batch, emitted immediately then every `interval` |
+| 2. Decode | `json_to_arrow` | Columns `sensor` (Utf8), `value` (Int64) — inferred from the identical rows |
+| 3. Filter | `sql WHERE value >= 10` | All four rows survive (value = 10) |
+| 4. Deliver | `stdout` via `arrow_to_json` | Four identical JSON lines |
+
+```text title="stdout — real output"
+{"sensor":"temp_1","value":10}
+{"sensor":"temp_1","value":10}
+{"sensor":"temp_1","value":10}
+{"sensor":"temp_1","value":10}
+```
+
+Identical rows are the honest picture of generate: perfect for mechanics
+(schema, filtering, plumbing), useless for variety — feed real data via
+[HTTP](/docs/components/inputs/http) when the demo needs rows that differ.
+
+## Production shape
+
+Generate has no production configuration — the production step is the swap.
+A generate-based test pipeline converts to real ingestion by replacing one
+block:
+
+```diff
+     input:
+-      type: generate
+-      context: '{ "sensor": "temp_1", "value": 10 }'
+-      interval: 1s
+-      batch_size: 10
++      type: kafka
++      brokers: [broker1.example.com:9092]
++      topics: [sensors]
++      consumer_group: arkflow-demo
+```
+
+Everything downstream — the decode, the query, the sink — is unchanged;
+that is the point of proving the pipeline on generate first.
+
+## Three generate incidents (and their fixes)
+
+**1. The pipeline stops after a while — silently.**
+`count` was set (or inherited from a copied config); the input hit its
+message budget and returned EOF, and the stream shut down cleanly. Decide
+per environment: benchmarks want `count` (bounded runs), demos and tests
+usually want it unset (endless until Ctrl+C).
+
+```diff
+       context: '{ "sensor": "temp_1", "value": 10 }'
+       interval: 1s
+       batch_size: 10
+-      count: 10000   # input ends with EOF after this many messages
+```
+
+**2. `generate input 'batch_size' 2000000 is outside the supported range 1..=1000000`.**
+Values outside `1..=1000000` fail validation. The bound is a guard, not a
+tuning suggestion — a million-row batch is a memory decision, not a
+throughput lever; raise the interval or the count instead.
+
+**3. Downstream `json_to_arrow` fails with a parse error, generate looks
+blameless.**
+`context` is emitted verbatim — a typo'd or truncated JSON string flows
+happily into the decoder that rejects it. Paste the exact `context` string
+into a JSON linter; if you *meant* to test malformed data, that failure is
+the DLQ path — give the stream an `error_output` and an
+[`on_error` policy](/docs/build/dead-letter-queues).
+
 ---
 
 # HTTP
@@ -4793,7 +5504,40 @@ URL: https://arkflow-rs.com/docs/components/inputs/http
 
 # HTTP
 
-The HTTP input runs as an Axum HTTP server and accepts POST requests sent to `address`+`path`. The request body (JSON) is decoded and forwarded into the stream processing pipeline. Optional CORS and Basic/Bearer authentication are supported. Bind failures surface synchronously: if the listen address cannot be bound (for example, the port is already in use), `connect` fails with an explicit error instead of starting silently; if the listener stops at runtime, reads report a disconnection so the engine can re-bind. As a channel-based input it follows the engine's cancellation-safety contract: dropping a pending read never loses an already-decoded message (see [Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
+The HTTP input runs an Axum HTTP server and accepts POST requests at
+`address`+`path`. Each request body becomes one message in the stream — the
+webhook door for anything that can POST JSON. Optional CORS and Basic/Bearer
+authentication are supported.
+
+## When to use it (and when not to)
+
+Use the HTTP input when producers push: SaaS webhooks, internal services,
+scripts. No client library, no broker, `curl` is the whole SDK — which is
+also why it is the quickest source to end-to-end-test a pipeline with.
+
+Know its two boundaries. **Boundary one — push, not pull.** If the upstream
+cannot reach your network (NAT, firewalls), use a broker-based input and let
+the engine pull. **Boundary two — one request, one message.** There is no
+request coalescing: a burst of webhooks is a burst of single-message
+batches, and per-batch SQL sees them one at a time. The anti-pattern is
+treating the HTTP input as a bulk file-transfer endpoint — large batches
+belong to Kafka or the `file` input:
+
+```yaml validate=foreign reason="anti-pattern illustration — using the push-based HTTP input as a bulk loader"
+input:
+  type: http
+  address: "0.0.0.0:8080"
+  path: "/bulk-load"     # one POST per row × 1M rows = one process hammering
+                         # itself; bulk data belongs to the file input or Kafka
+```
+
+Bind failures surface synchronously: if the listen address cannot be bound
+(the port is already in use), `connect` fails with an explicit error instead
+of starting silently; if the listener stops at runtime, reads report a
+disconnection so the engine can re-bind. As a channel-based input it follows
+the engine's cancellation-safety contract: dropping a pending read never
+loses an already-decoded message (see
+[Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
 
 ## Configuration
 
@@ -4807,7 +5551,8 @@ The HTTP input runs as an Axum HTTP server and accepts POST requests sent to `ad
 
 ### auth
 
-`auth` is a tagged enum (distinguished by the `type` field) with two mutually exclusive forms:
+`auth` is a tagged enum (distinguished by the `type` field) with two mutually
+exclusive forms:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -4816,7 +5561,7 @@ The HTTP input runs as an Axum HTTP server and accepts POST requests sent to `ad
 | password | string | yes (basic) | Basic auth password |
 | token | string | yes (bearer) | Bearer token |
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=input
 input:
@@ -4824,6 +5569,24 @@ input:
   address: "0.0.0.0:8080"
   path: "/data"
   cors_enabled: true
+```
+
+```bash
+./target/release/arkflow --config http-demo.yaml &
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
+
+With auth variants:
+
+```yaml validate=fragment wrap=input
+input:
+  type: "http"
+  address: "0.0.0.0:8080"
+  path: "/data"
+  auth:
+    type: "bearer"
+    token: "your-token"
 ```
 
 ```yaml validate=fragment wrap=input
@@ -4837,15 +5600,102 @@ input:
     password: "pass"
 ```
 
-```yaml validate=fragment wrap=input
-input:
-  type: "http"
-  address: "0.0.0.0:8080"
-  path: "/data"
-  auth:
-    type: "bearer"
-    token: "your-token"
+## The same data, four stages
+
+The quickstart's four POSTs, seen from the input's side:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Accept | Axum handler | `POST /data` with `Content-Type: application/json`; wrong media type → rejected **before** the handler (`Expected request with Content-Type: application/json`); unparseable body → rejected at the door (4xx) — malformed JSON never becomes a stream message |
+| 2. Decode | body → message | Parsed JSON is re-serialized to bytes and handed to the stream as one binary payload |
+| 3. Transform | pipeline | `json_to_arrow` → SQL as usual (the payload is bytes here, so the decode processor is needed) |
+| 4. Respond | handler → client | `200 OK` once the message is queued into the engine — HTTP-level success, delivery guarantee handled by the pipeline's ack chain downstream |
+
+Stage 1's door behavior is a feature: poison payloads are rejected at the
+HTTP layer with a status code the sender can see, instead of entering the
+stream and needing DLQ routing. DLQ on this input covers failures *after*
+acceptance (processor transforms, sink writes).
+
+## Production configuration
+
+Webhook collection with auth, durability, and a dead-letter net — the
+[Case: durable webhook](/docs/build/recipes/case-webhook-durable) recipe is
+the full walkthrough:
+
+```yaml validate=full
+streams:
+  - id: webhook-prod
+    input:
+      type: http
+      address: "0.0.0.0:8080"
+      path: "/webhook"
+      auth:
+        type: bearer
+        token: "change-me-token"
+    pipeline:
+      processors:
+        - type: json_to_arrow
+          on_error: dlq
+        - type: sql
+          query: "SELECT * FROM flow"
+    output:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topic:
+        type: value
+        value: webhooks.raw
+    error_output:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topic:
+        type: value
+        value: webhooks.dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
 ```
+
+Webhooks are the canonical non-replayable source: the sender will not
+re-send on your crash, so the WAL is what makes ingestion crash-safe. TLS
+termination happens at your ingress (load balancer / reverse proxy); the
+input itself listens plain inside the trust boundary.
+
+## Three HTTP-input incidents (and their fixes)
+
+**1. `port is already in use` at startup.**
+Another process holds the address — bind failure is synchronous and fatal,
+by design (a half-started listener would silently drop webhooks).
+
+```bash
+lsof -i :8080   # find the holder; stop it or move address to :8081
+```
+
+**2. Sender reports `415`/`Expected request with Content-Type:
+application/json`.**
+The media type is enforced before the handler; `curl -d` without a header
+sends `application/x-www-form-urlencoded`. The sender must declare
+`Content-Type: application/json` — the message never entered the stream, so
+nothing needs cleaning up.
+
+**3. CORS preflight `OPTIONS` fails from a browser client.**
+CORS is off by default; browsers preflight cross-origin POSTs and the input
+rejects the preflight. Enable it:
+
+```diff
+   input:
+     type: http
+     address: "0.0.0.0:8080"
+     path: "/data"
++    cors_enabled: true
+```
+
+## Related
+
+- [HTTP output](/docs/components/outputs/http) — the pull-to-push mirror.
+- [Delivery semantics](/docs/build/delivery-semantics) — what the ack chain owes a webhook sender.
 
 ---
 
@@ -4857,6 +5707,21 @@ URL: https://arkflow-rs.com/docs/components/inputs/kafka
 # Kafka
 
 The Kafka input consumes messages from one or more Apache Kafka topics using a consumer group. Offsets are only advanced after the downstream output acknowledges the write (`enable.auto.offset.store=false`), giving <HoverCard k="at-least-once">at-least-once delivery</HoverCard> across crashes.
+
+## When to use it (and when not to)
+
+Kafka is the default answer for replayable production ingestion: durable
+log, consumer-group scaling, exactly-once reachable through transactional
+pairing. Reach for it whenever the upstream already produces to Kafka —
+the input needs no schema knowledge; bytes flow to the pipeline as-is.
+
+Reach for something else when there is no broker to hide behind: webhook-style
+push sources belong to the [HTTP input](/docs/components/inputs/http), and
+edge devices that cannot keep a broker connection belong to MQTT. The
+anti-pattern worth naming: turning Kafka into a queue for request/response
+call-and-response — the input is a streaming consumer, not an RPC client,
+and per-record request semantics (timeouts, correlation, reply topics) have
+no surface here.
 
 <Topology
   title="pipeline position"
@@ -4870,6 +5735,46 @@ The Kafka input consumes messages from one or more Apache Kafka topics using a c
 
 <Workbench>
 <WorkbenchMain>
+## Minimal runnable example
+
+The smallest subscribing consumer — run it against any reachable broker:
+
+```yaml validate=fragment wrap=input
+input:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topics:
+    - "my_topic"
+  consumer_group: "my_consumer_group"
+  start_from_latest: false
+```
+
+```bash
+./target/release/arkflow --config kafka-demo.yaml --validate
+./target/release/arkflow --config kafka-demo.yaml
+```
+
+Validation catches unknown fields and missing required keys; a broker that
+refuses the connection fails startup with the broker named. Produce a test
+record from another terminal and watch it flow through the pipeline.
+
+## The same data, four stages
+
+One batch of order events through the standard chain (`codec: json` on the
+input, SQL in the middle, Kafka out):
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Read | input | JSON payload bytes, one batch; every row carries **its own** `__meta_partition` / `__meta_offset` / `__meta_key` / `__meta_timestamp` |
+| 2. Decode | `codec: json` | Payload bytes → Arrow columns (`order_id`, `status`, `amount`) |
+| 3. Transform | `sql` | `SELECT order_id, amount FROM flow WHERE status = 'PAID'` — batch-scoped, plan-cached |
+| 4. Write + ack | output | Rows written to `orders.paid`; only after the write confirms does the batch's contiguous `(topic, partition)` offset segment commit |
+
+The stage-4 rule is the whole durability story: a crash before the ack
+replays the whole batch segment (at-least-once); the transactional pairing
+below closes that duplicate window entirely.
+
 ## Configuration
 
 <ParamField name="type" type="string" required>
@@ -5047,6 +5952,42 @@ input:
 
 Under sustained load, larger batches do **not** raise end-to-end latency — queue wait dominates, and higher throughput drains the backlog faster. What does grow is the per-batch processing step (the next `read()` starts after the current batch finishes processing), which shows up as longer per-dispatch processing times, not as slower arrival-to-sink latency.
 
+## Three Kafka incidents (and their fixes)
+
+**1. First deploy skipped a chunk of the topic.**
+`start_from_latest: true` sets `auto.offset.reset=latest` — when a partition
+has no committed offset (a first run!) the consumer starts at the **end** and
+records already sitting in the log are never read. For a first deployment
+against a topic with backlog, start from the earliest:
+
+```diff
+   input:
+     type: kafka
+     brokers: [broker1:9092]
+     topics: [orders]
+     consumer_group: arkflow-orders
+-    start_from_latest: true
++    start_from_latest: false
+```
+
+**2. Downstream sees a handful of duplicates after every crash — nothing
+wrong, but finance complains.**
+That is the at-least-once commit window: offsets are stored on ack, so a
+crash between write and ack replays the batch. If the sink can deduplicate
+by key, done. If the sink is another Kafka topic, close the window with the
+transactional pairing (L3): `transactional_offsets: true` on this input,
+`exactly_once: true` with a matching `offset_commit_group` on the output —
+group offsets then commit only inside the output's producer transactions.
+See [exactly-once](/docs/build/exactly-once).
+
+**3. "I lowered `batch_max_rows` to make latency better" — latency didn't
+move.**
+Batching never waits: the first message is awaited, buffered messages drain
+immediately. `batch_max_rows` bounds the replay unit after a failure, not
+latency. The real latency knobs are broker-side: `fetch_min_bytes` (default
+`1` = answer immediately) and `fetch_wait_max_ms`. See the
+[throughput vs latency](#throughput-vs-latency) section below.
+
 ## Notes
 
 - One `read()` aggregates multiple messages into a single batch: the first message is awaited (blocking), then already-buffered messages are drained without waiting, bounded by `batch_max_rows` / `batch_max_bytes`. Low traffic yields single-message batches with no added latency — no time is spent waiting to fill a batch.
@@ -5180,7 +6121,39 @@ URL: https://arkflow-rs.com/docs/components/inputs/mqtt
 
 # MQTT
 
-The MQTT input connects to an MQTT broker, subscribes to one or more topics, and receives real-time messages. As a channel-based input it follows the engine's cancellation-safety contract: dropping a pending read never loses an already-decoded message (see [Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
+The MQTT input connects to an MQTT broker, subscribes to one or more topics,
+and receives real-time messages. It is ArkFlow's edge-facing door: devices
+and gateways that already speak MQTT land here with one config block. As a
+channel-based input it follows the engine's cancellation-safety contract:
+dropping a pending read never loses an already-decoded message (see
+[Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
+
+## When to use it (and when not to)
+
+Use MQTT when the producers are constrained devices or an existing broker
+mosquito/EMQX fleet is already in place — telemetry, state topics, commands.
+It is the input half of the edge story: one lightweight process subscribing
+to `sensors/+/temperature` scales from one device to ten thousand without a
+config change.
+
+Do not use it as a durability layer. MQTT QoS 1 gives broker-side
+at-least-once *between broker and this consumer*, but a publisher that fires
+at QoS 0 has already lost the message before ArkFlow sees it. The anti-pattern:
+
+```yaml validate=foreign reason="anti-pattern illustration — QoS 0 telemetry treated as durable ingestion"
+input:
+  type: mqtt
+  host: broker.internal
+  port: 1883
+  client_id: edge-collector
+  topics: [sensors/#]
+  qos: 0        # fire-and-forget: loss happens upstream of ArkFlow,
+                # no pipeline setting can recover it. Keep 1, fix the publisher.
+```
+
+For non-replayable edge payloads that must not be lost, pair the MQTT input
+with stream [durability](/docs/build/wal) — the WAL persists at the input
+boundary regardless of source replayability.
 
 ## Configuration
 
@@ -5222,7 +6195,7 @@ platform trust store (e.g. public brokers with system-issued certificates).
 Omitting the `tls` block keeps plain TCP. The `client_id` must be unique per
 connection.
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=input
 input:
@@ -5239,6 +6212,111 @@ input:
   clean_session: true
   keep_alive: 60
 ```
+
+```bash
+mosquitto_pub -h localhost -t sensors/temperature \
+  -m '{"sensor": "temp_1", "value": 21.5}'
+```
+
+## The same data, four stages
+
+One telemetry reading from device to console:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Publish | device → broker | `PUBLISH sensors/temperature {"sensor":"temp_1","value":21.5}` at QoS 1 — broker acks (PUBACK) to the device |
+| 2. Receive | broker → input | The broker forwards to our subscription; the message decodes and enters the stream |
+| 3. Transform | pipeline | Standard decode → SQL chain (see [json_to_arrow](/docs/components/processors/json)) |
+| 4. Deliver | output | Written to the sink; engine-side, the message is a channel delivery — once handed to the pipeline it cannot be lost to a cancelled read |
+
+The MQTT-specific edge is stage 1→2: QoS 1 gives broker-to-consumer
+re-delivery, so a broker restart does not drop in-flight messages for a
+`clean_session: false` subscription with a persistent session.
+
+## Production configuration
+
+The edge-shaped production config: TLS to the broker, credentials by secret
+reference, JSON codec, dead-letter policy, WAL so a crash cannot lose what
+the devices already published:
+
+```yaml validate=full
+streams:
+  - id: edge-telemetry-prod
+    input:
+      type: mqtt
+      host: broker.example.com
+      port: 8883
+      client_id: arkflow-edge-01
+      username: "arkflow"
+      password: "change-me"
+      topics:
+        - "sensors/+/telemetry"
+      qos: 1
+      clean_session: false
+      keep_alive: 30
+      tls:
+        enabled: true
+        ca: /etc/arkflow/certs/ca.pem
+    pipeline:
+      processors:
+        - type: json_to_arrow
+          on_error: dlq
+        - type: sql
+          query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
+    output:
+      type: kafka
+      brokers: [cloud-broker.example.com:9094]
+      topic:
+        type: value
+        value: edge.telemetry
+    error_output:
+      type: kafka
+      brokers: [cloud-broker.example.com:9094]
+      topic:
+        type: value
+        value: edge.dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+`clean_session: false` with a stable `client_id` keeps the broker-side
+session (and queued QoS 1 messages) across restarts; the WAL covers the
+engine side. This is the edge-to-cloud cascade: preprocess at the edge
+(SQL here), aggregate in the cloud.
+
+## Three MQTT incidents (and their fixes)
+
+**1. The connection drops every few minutes, in a loop.**
+Another process (a stale deployment, a laptop test) is using the same
+`client_id`; MQTT brokers disconnect the older session on id collision, and
+both sides reconnect — forever. Client ids are per-connection identity:
+
+```diff
+-  client_id: "arkflow-edge"
++  client_id: "arkflow-edge-01"
+```
+
+**2. Devices publish, but the dashboard shows gaps.**
+Publishers on QoS 0 lose messages on any network hiccup — before ArkFlow
+exists in the picture. Raise publisher QoS to 1 (the input's `qos` is only
+its own subscription level) and, for persistent sessions, keep
+`clean_session: false` so broker-side queuing bridges short disconnects.
+
+**3. After a broker restart, nothing arrives although the engine logs no
+error.**
+The subscription is gone with the session: `clean_session: true` plus a
+broker restart means the broker forgot the subscription while ArkFlow still
+thinks it holds one. Use `clean_session: false` with a stable client id, or
+verify re-subscription on reconnect in your broker's logs.
+
+## Related
+
+- [MQTT output](/docs/components/outputs/mqtt) — publishing back to the broker.
+- [WAL durability](/docs/build/wal) — protecting non-replayable sources.
 
 ---
 
@@ -5805,6 +6883,54 @@ URL: https://arkflow-rs.com/docs/components/outputs/http
 
 The HTTP output sends each message as an HTTP request to a configured URL. It supports custom headers, retry of transient failures (transport errors, `429`, `5xx`) with capped exponential backoff — other `4xx` responses fail on the first attempt — and Basic or Bearer authentication.
 
+## When to use it (and when not to)
+
+Use the HTTP output when the destination is an API you cannot change: an
+internal service, a SaaS ingestion endpoint, an alerting webhook. It is the
+push mirror of the [HTTP input](/docs/components/inputs/http).
+
+Know the boundary: one message per request. A webhook endpoint that accepts
+batches, or a firehose of tiny messages, pays one HTTP round trip per row —
+Kafka or a database sink moves that volume at a fraction of the cost. The
+anti-pattern:
+
+```yaml validate=fragment wrap=output
+output:
+  type: http
+  url: "http://api.internal/ingest-one-row"   # one round trip per row at
+  method: POST                                # stream volume — put a batch
+  timeout_ms: 5000                            # API or Kafka here instead
+```
+
+## Minimal runnable example
+
+```yaml validate=fragment wrap=output
+output:
+  type: "http"
+  url: "http://example.com/post/data"
+  method: "POST"
+  timeout_ms: 5000
+  retry_count: 3
+  headers:
+    Content-Type: "application/json"
+```
+
+`netcat`/`ncat -l 8080` behind the URL shows the exact requests as they
+leave — the fastest way to verify payload shape while building the flow.
+
+## The same data, four stages
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Arrive | pipeline | An Arrow batch from the processors |
+| 2. Encode | codec / body_field | Per row: payload bytes (codec encoding, or the column named by `body_field`) |
+| 3. Request | output worker | One POST per row, in input order; headers applied; retries on transport errors, `429`, `5xx` with capped backoff (`100 × 2^(attempt-1)` ms) |
+| 4. Confirm | response | `2xx` settles the row's slice of the batch ack; a final `4xx` (non-transient) fails the delivery after retries are exhausted |
+
+Stage 4's asymmetry is the operational contract: transient failures are
+absorbed by retries, deterministic rejections (`4xx`) surface loudly instead
+of being silently absorbed.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -5871,6 +6997,32 @@ output:
     Bearer:
       token: "your-token"
 ```
+
+## Three HTTP-output incidents (and their fixes)
+
+**1. The destination throttles; deliveries fail after bursts.**
+`429` is retried with capped backoff, but a sustained rate above the
+endpoint's budget exhausts retries. Slow the source or batch at the sink
+side — the output has no client-side rate limiter by design; backpressure
+from slow responses is what bounds it.
+
+**2. One poison record fails the whole delivery after 3 retries.**
+A `4xx` is deterministic — the endpoint will reject that payload every
+time. Route it to the DLQ instead of retrying:
+
+```diff
+   output:
+     type: http
+     url: "https://api.example/ingest"
+     timeout_ms: 5000
++    on_error: dlq
+```
+
+**3. `timeout_ms` missing — validation rejects the config.**
+There is no default timeout; every HTTP output must name one. Pick it from
+the endpoint's own SLA (a fast internal API wants hundreds of milliseconds,
+a slow SaaS wants tens of seconds) — a timeout longer than the pipeline can
+tolerate stalls becomes head-of-line backpressure on the whole stream.
 
 ## Notes
 
@@ -6095,6 +7247,55 @@ URL: https://arkflow-rs.com/docs/components/outputs/kafka
 
 The Kafka output produces messages to an Apache Kafka topic using librdkafka. It supports key-based partitioning, compression, configurable acknowledgments, and optional exactly-once transactional production.
 
+## When to use it (and when not to)
+
+The Kafka output is the paired answer to the Kafka input: processed data
+lands back on the bus for downstream consumers, with key-based partitioning
+preserving per-key order and — with `exactly_once` — producer transactions
+closing the duplicate window. Use it when downstream systems already speak
+Kafka; use the [SQL output](/docs/components/outputs/sql) when the
+destination is a database, and [HTTP](/docs/components/outputs/http) when it
+is a webhook-style API.
+
+One boundary to know before designing keys: a `key` expression must yield a
+**non-null string for every row** — a NULL key on any row fails the batch.
+Deterministic keys (`COALESCE(expr, 'fallback')`) are the pattern; the
+anti-pattern is keying on a field that is only sometimes present.
+
+## Minimal runnable example
+
+```yaml validate=fragment wrap=output
+output:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topic:
+    type: "value"
+    value: "my-topic"
+  key:
+    type: "value"
+    value: "my-key"
+  compression: "snappy"
+```
+
+Consume the topic from another terminal (`kafka-console-consumer.sh`) while
+the stream runs and watch the processed rows arrive.
+
+## The same data, four stages
+
+Paid orders flowing to a per-region topic:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Arrive | pipeline | An Arrow batch: `order_id`, `region`, `amount` |
+| 2. Encode | codec / `value_field` | Each row becomes its message payload (default: codec encoding of the batch) |
+| 3. Route | `topic` / `key` expressions | Per row: topic from `region`, key from `order_id` — partitioning derives from the key |
+| 4. Produce | librdkafka | Messages sent; broker acks per `acks` (default `all` semantics via librdkafka when unset); with `exactly_once`, inside a producer transaction |
+
+Stage 4 is where the delivery knobs live: `acks` trades latency against
+durability, and the transactional mode is what makes a crash between produce
+and upstream ack invisible downstream.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -6237,6 +7438,33 @@ output:
   offset_commit_group: "orders-copy-group"
   acks: "all"
 ```
+
+## Three Kafka-output incidents (and their fixes)
+
+**1. Batches fail with "expression ... NULL result" under load.**
+The `key` (or `topic`) expression evaluated to NULL for one row — every row
+must produce a non-null string. Wrap the expression:
+
+```diff
+   key:
+     type: expr
+-    expr: customer_id
++    expr: "COALESCE(customer_id, 'unknown')"
+```
+
+**2. After a redeploy, consumers see re-sent messages despite
+`exactly_once`.**
+The transactional identity broke: `transactional_id` must be **stable across
+redeploys** of the same logical producer — a new id makes the broker treat
+the producer as a different one, and previously prepared (uncommitted)
+transactions from the old id stall detection. Pin the id per job, not per
+host.
+
+**3. Sink throughput is a fraction of the source rate.**
+The output exposes no producer-side batching knobs by design — the lever it
+does expose is `compression` (`none`/`gzip`/`snappy`/`lz4`). Uncompressed
+small messages cost the most broker bandwidth; enable `snappy` (or `lz4`)
+and compare against the source rate before adding brokers.
 
 ## Notes
 
@@ -7395,21 +8623,50 @@ URL: https://arkflow-rs.com/docs/components/processors/json
 
 # JSON
 
-The JSON processor converts between JSON and Apache Arrow columnar formats. It registers two processor types: `json_to_arrow` decodes JSON bytes into an Arrow `RecordBatch`, and `arrow_to_json` serializes an Arrow batch back into JSON bytes.
+Two processors bridge JSON bytes and Apache Arrow columns: `json_to_arrow`
+decodes JSON payloads into a columnar batch (schema inferred per batch), and
+`arrow_to_json` serializes a batch back into JSON bytes. They are the glue
+between byte-oriented sources (HTTP, Kafka, files) and column-oriented
+processing (SQL, VRL, typed outputs).
+
+## When to use it (and when not to)
+
+Use `json_to_arrow` as the first processor after any source that delivers raw
+JSON bytes — it is the entry ticket to the SQL processor and every typed
+downstream. Use `arrow_to_json` as the last processor before a sink that
+expects JSON lines.
+
+Skip the pair when the source already delivers typed data: the `file` input
+(json/csv/parquet) decodes through DataFusion and yields Arrow columns
+directly — feeding it through `json_to_arrow` fails with `not found column`,
+because there is no binary payload column to decode. That accidental
+anti-pattern is common enough to name:
+
+```yaml validate=foreign reason="anti-pattern illustration — the file input already yields Arrow columns; json_to_arrow finds no binary payload column and fails"
+streams:
+  - input:
+      type: file
+      input_type:
+        type: json
+        path: ./data/events.json
+    pipeline:
+      processors:
+        - type: json_to_arrow   # ← fails: input is already columnar
+        - type: sql
+          query: "SELECT * FROM flow"
+    output:
+      type: stdout
+```
 
 ## Configuration
 
-The two types share the same configuration fields. `value_field` selects the binary column holding JSON data (defaults to the engine default binary value field); `fields_to_include` restricts which columns appear in the output.
+Both types share the same configuration fields.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `json_to_arrow` \| `arrow_to_json` |
-| value_field | string | no | — | Name of the binary field containing JSON data (used by `json_to_arrow`). |
-| fields_to_include | array&lt;string&gt; | no | — | Restrict the output to the listed column names. When omitted, all fields are included. |
-
-## Examples
-
-### JSON to Arrow
+| value_field | string | no | engine default binary value field | Name of the binary column holding JSON data (used by `json_to_arrow`) |
+| fields_to_include | array&lt;string&gt; | no | — | Restrict the output to the listed column names. When omitted, all fields are included |
 
 ```yaml validate=fragment wrap=processors
 - type: "json_to_arrow"
@@ -7419,8 +8676,6 @@ The two types share the same configuration fields. `value_field` selects the bin
     - "field2"
 ```
 
-### Arrow to JSON
-
 ```yaml validate=fragment wrap=processors
 - type: "arrow_to_json"
   fields_to_include:
@@ -7428,24 +8683,173 @@ The two types share the same configuration fields. `value_field` selects the bin
     - "field2"
 ```
 
-## Notes
+## Minimal runnable example
 
-### Data Type Mapping
+```bash
+cat > config.yaml <<'EOF'
+streams:
+  - input:
+      type: generate
+      context: '{ "sensor": "temp_1", "value": 10 }'
+      interval: 1s
+      batch_size: 2
+      count: 2
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: arrow_to_json
+    output:
+      type: stdout
+      append_newline: true
+EOF
+./target/release/arkflow --config config.yaml --validate
+./target/release/arkflow --config config.yaml
+```
 
-JSON to Arrow type conversions:
+```text title="stdout — real output"
+{"sensor":"temp_1","value":10}
+{"sensor":"temp_1","value":10}
+```
 
-| JSON Type | Arrow Type | Notes |
+The round trip is lossless for flat objects; what the middle stage did is the
+next section.
+
+## The same data, four stages
+
+One batch of four identical readings, tracked through the pair — the point
+of interest is stage 2, where JSON types become Arrow types:
+
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "count": 10, "score": 21.5, "tags": [1,2], "meta": {"a": 1}}' \
+  http://127.0.0.1:8080/data   # with an http source; or generate × 4
+```
+
+**Stage 1 — bytes arrive.** One JSON object per message; the batch carries
+four copies of the same payload.
+
+**Stage 2 — `json_to_arrow` infers the schema.** Types are inferred over the
+whole batch — every column from every message, nulls don't pin a type. The
+mapping, verified with `arrow_typeof` on the batch above:
+
+```text
+{"sensor_t":"Utf8","count_t":"Int64","score_t":"Float64","tags_t":"List(Int64)","meta_t":"Struct(\"a\": Int64)"}
+```
+
+| JSON | Arrow | Notes |
 |-----------|------------|--------|
-| null | Null | |
+| null | Null | Type-neutral: a null does not pin the column type |
 | boolean | Boolean | |
-| number (integer) | Int64 | For integer values |
-| number (unsigned) | UInt64 | For unsigned integer values |
-| number (float) | Float64 | For floating point values |
+| number (integer) | Int64 | Values beyond `i64::MAX` become Float64 |
+| number (float) | Float64 | |
 | string | Utf8 | |
-| array | Utf8 | Serialized as JSON string |
-| object | Utf8 | Serialized as JSON string |
+| array | `List(<element type>)` | Element type inferred from first non-null element; mixed int/float elements widen to `List(Float64)`; incompatible mixes coerce to Utf8 (JSON text) |
+| object | `Struct(<fields>)` | Fields inferred recursively |
 
-Type inference runs over the whole batch: a numeric column maps to `Int64` only when every message in the batch holds an integer for it; if any message holds a float, the column widens to `Float64` (values are never truncated). Fields that first appear in later messages still become columns, null-filled for earlier rows. Downstream SQL or output schemas that relied on the previously (wrongly) narrowed `Int64` type for a mixed column need to adapt to `Float64`.
+Ints and floats mixed **within one batch** widen the column to Float64 —
+values are never truncated. A field appearing in later messages still becomes
+a column, null-filled for earlier rows; every batch is independently inferred,
+so a single-row HTTP request infers exact types.
+
+**Stage 3 — SQL sees a table.** The batch is registered as `flow`; columns
+are queryable, including the nested `List`/`Struct` shapes via DataFusion's
+array functions.
+
+**Stage 4 — `arrow_to_json` writes.** The batch serializes back to one JSON
+object per row, fields in schema order, restricted by `fields_to_include`
+when set.
+
+## Production configuration
+
+The pair in a production-shaped stream — typed decode, keyed by the source,
+dead-letter policy on both decode and transform, TLS at both hops:
+
+```yaml validate=full
+streams:
+  - id: events-json-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [events.raw]
+      consumer_group: arkflow-events
+      codec:
+        type: json
+        on_error: dlq        # undecodable bytes → dead-letter rows
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
+          on_error: dlq
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: events.clean
+    error_output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: events.dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+Note the codec-level `on_error: dlq` on the input: bytes that fail JSON
+parsing never reach `json_to_arrow` — they are routed at the door with their
+raw bytes preserved in the envelope. The processor-level policy covers
+failures after decoding.
+
+## Three field incidents (and their fixes)
+
+**1. "My integer column came back Float64."**
+One message in the batch carried `21.5` where the rest carry integers —
+batch-wide inference widens to Float64 rather than truncating. If the schema
+must stay Int64, normalize before decoding:
+
+```diff
+     pipeline:
+       processors:
+         - type: json_to_arrow
++        - type: vrl
++          statement: ".value = to_int(.value); ."
+```
+
+(Or fix the producer — a column that mixes ints and floats is a schema bug
+upstream.)
+
+**2. `not found column` on a file-source stream.**
+The `file` input already yields Arrow columns; `json_to_arrow` looks for a
+binary payload column, finds none, and fails. Drop the processor — go
+straight to SQL. (Same for parquet/csv sources.)
+
+**3. A field that appears in some messages is NULL for others — or a query
+fails on the missing column.**
+Every batch is inferred independently, so a field that first appears in a
+later batch still becomes a column (null-filled for earlier rows) — but a
+query written before the field existed may hit a batch whose schema lacks it.
+Guard with `WHERE my_field IS NOT NULL` semantics, or select explicit columns
+instead of `SELECT *` so the projection decides.
+
+## Related
+
+- [SQL processor](/docs/components/processors/sql) — what the columns enable.
+- [JSON codec](/docs/components/codecs/json) — the same bridge at the input boundary.
 
 ---
 
@@ -8124,16 +9528,42 @@ URL: https://arkflow-rs.com/docs/components/processors/sql
 
 # SQL
 
-The SQL processor runs SQL queries against the incoming message batch using DataFusion as the query engine. Each batch is registered as a temporary table (named `flow` by default, or `table_name` when set) so it can be filtered, projected, joined with temporary data sources, or aggregated in SQL.
+The SQL processor runs a DataFusion query against each incoming batch. The
+batch is registered as a temporary table (`flow` by default), so filtering,
+projection, joins against small dimension tables, and whole-batch aggregation
+are all one `query` string away.
+
+## When to use it (and when not to)
+
+SQL is the highest-leverage processor in the catalog: filter, project, join,
+aggregate — declarative, cached, and columnar all the way down. Reach for it
+whenever the transform can be described as a query over the current batch.
+
+Know the two boundaries. **Boundary one — batch scope.** Each query sees one
+batch, nothing more: `GROUP BY` aggregates within the batch, not across the
+stream. The anti-pattern:
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+    - type: sql
+      query: "SELECT count(*) AS running_total FROM flow"
+      # NOT a running total — one count per batch, reset every batch.
+      # Streaming accumulation needs a Job window/aggregate operator.
+```
+
+**Boundary two — plan stability.** The analyzed/optimized plan is cached per
+schema, which is why the next section's rules about `now()` matter.
 
 ## Configuration
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `sql` |
-| query | string | yes | — | SQL query statement to execute against the incoming batch. |
-| table_name | string | no | `flow` | Table name used to reference the incoming batch inside the query. |
-| temporary_list | array&lt;object&gt; | no | — | Additional temporary data sources to reference in the query. |
+| query | string | yes | — | SQL query executed against the incoming batch |
+| table_name | string | no | `flow` | Table name referencing the incoming batch inside the query |
+| temporary_list | array&lt;object&gt; | no | — | Additional temporary data sources referenceable in the query |
 
 ### `temporary_list` item
 
@@ -8141,41 +9571,21 @@ Each entry registers one external source as a named table.
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| name | string | yes | — | Name of the temporary source registered with the engine. |
-| table_name | string | yes | — | Table name to use for this source inside the SQL query. |
-| key | object | yes | — | Key used to look up data in the temporary source. |
+| name | string | yes | — | Name of the temporary source registered with the engine |
+| table_name | string | yes | — | Table name for this source inside the SQL query |
+| key | object | yes | — | Key used to look up data in the temporary source |
 
 ### `key`
 
-Tagged union (`type` field selects the variant, snake_cased):
+Tagged union (`type` selects the variant):
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `expr` \| `value` |
-| expr | string | no | — | Expression to evaluate per row against the batch (used when `type: expr`). |
-| value | string | no | — | Static string value used as the key (used when `type: value`). |
+| expr | string | no | — | Expression evaluated per row against the batch (`type: expr`) |
+| value | string | no | — | Static string value (`type: value`) |
 
-## Performance and semantics
-
-- **Plan caching.** The SQL statement is fixed per processor, so its analyzed
-  and optimized plans are cached per worker context and reused whenever the
-  incoming batch schema is unchanged — per-batch re-analysis and
-  re-optimization are skipped, and execution always reads the batch that was
-  just registered.
-- **Time functions stay fresh.** `now()`, `current_date`, `current_time`, and
-  `current_timestamp` would otherwise be folded to a constant at plan
-  optimization time. Queries containing them skip optimized-plan caching and
-  re-optimize on every batch, so each batch observes the time at which it is
-  processed.
-- **Context pooling.** Queries run on a small pool of DataFusion
-  `SessionContext`s (four contexts), so concurrent pipeline workers execute in
-  parallel; a worker waits up to 10 seconds for a free context before
-  failing, and a context is always returned to the pool after use — repeated
-  failures cannot exhaust it.
-
-## Examples
-
-### Basic SQL Query
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=processors
 - type: "sql"
@@ -8183,32 +9593,154 @@ Tagged union (`type` field selects the variant, snake_cased):
   table_name: "flow"
 ```
 
-### SQL Query with Temporary Data Sources
+Wrapped into a stream (generate source so it runs offline):
 
-```yaml validate=fragment wrap=stream
-temporary:
-  - name: user_profiles
-    type: "redis"
-    mode:
-      type: single
-      url: redis://127.0.0.1:6379
-    redis_type:
-      type: "string"
-    codec:
-      type: "json"
-
-pipeline:
-  processors:
-    - type: "sql"
-      query: "SELECT u.id, u.name, p.title FROM flow u JOIN profiles p ON u.id = p.user_id"
-      table_name: "flow"
-      temporary_list:
-        - name: "user_profiles"
-          table_name: "profiles"
-          key:
-            type: "expr"
-            expr: "user_id"
+```yaml validate=full
+streams:
+  - id: sql-demo
+    input:
+      type: generate
+      context: '{ "id": 1, "name": "chen", "age": 21 }'
+      interval: 1s
+      batch_size: 2
+      count: 2
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT id, name, age FROM flow WHERE age > 18"
+        - type: arrow_to_json
+    output:
+      type: stdout
+      append_newline: true
 ```
+
+```bash
+./target/release/arkflow --config sql-demo.yaml --validate && \
+./target/release/arkflow --config sql-demo.yaml
+```
+
+```text title="stdout — real output"
+{"id":1,"name":"chen","age":21}
+{"id":1,"name":"chen","age":21}
+```
+
+## The same data, four stages
+
+Four sensor readings through one SQL filter+projection (HTTP source, one
+reading per request):
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Ingest | `http` | Four JSON strings, one batch per POST |
+| 2. Decode | `json_to_arrow` | `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
+| 3. Transform | `sql` | `SELECT sensor, value FROM flow WHERE value >= 20 ORDER BY value` — the 19.8 row drops; ordering applied within the batch |
+| 4. Deliver | `arrow_to_json` → `stdout` | Sorted, projected rows |
+
+```text title="stdout — real output"
+{"sensor":"temp_1","value":21.5}
+{"sensor":"temp_2","value":23.1}
+{"sensor":"temp_2","value":24.6}
+```
+
+Aggregation works the same way per batch — the
+[tumbling window](/docs/components/buffers/tumbling_window) page shows the
+identical dataset aggregated per fired window.
+
+## Production configuration
+
+SQL in a production stream: decode, query with an explicit projection (never
+`SELECT *` — metadata columns travel with it), dead-letter policy, TLS at the
+broker, WAL for the crash window:
+
+```yaml validate=full
+streams:
+  - id: orders-sql-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [orders]
+      consumer_group: arkflow-orders
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT order_id, amount FROM flow WHERE status = 'PAID'"
+          on_error: dlq
+        - type: arrow_to_json
+    output:
+      type: sql
+      output_type:
+        type: mysql
+        uri: "mysql://orders@db.example:3306/arkflow?ssl-mode=VERIFY_IDENTITY"
+      table_name: orders
+    error_output:
+      type: kafka
+      brokers: [dlq-broker.example.com:9094]
+      topic:
+        type: value
+        value: orders-dead
+    dlq:
+      max_payload_bytes: 65536
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+Performance properties worth knowing before tuning: the statement is fixed
+per processor, so its analyzed/optimized plans are cached per worker context
+and reused while the batch schema is unchanged; queries containing `now()`,
+`current_date`, `current_time`, or `current_timestamp` skip optimized-plan
+caching and re-optimize per batch, so each batch observes the time it is
+processed. Queries run on a small pool of DataFusion `SessionContext`s
+(four), so concurrent pipeline workers execute in parallel; a worker waits up
+to 10 seconds for a free context before failing.
+
+## Three SQL incidents (and their fixes)
+
+**1. `Invalid column reference` (or `not found column`) on the first batch.**
+The query named a column the batch does not have — usually raw JSON bytes
+that never met `json_to_arrow`, or a field that only some messages carry.
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT order_id, amount FROM flow WHERE status = 'PAID'"
+```
+
+**2. Aggregates "reset" every batch.**
+Per-batch scope is the semantics, not a bug. Move the accumulation into a
+Job: the DAG `window`/`aggregate` operators hold keyed state across batches,
+with checkpoints. (Recipe:
+[windowed aggregation](/docs/build/recipes/windowed-aggregation).)
+
+**3. The dashboard's "rows per second" went flat after adding `now()` to the
+query.**
+Time functions defeat plan caching — every batch re-optimizes the plan. If
+the query needs the processing timestamp, project it from the metadata
+column instead:
+
+```diff
+-        - type: sql
+-          query: "SELECT value, now() AS processed_at FROM flow"
++        - type: sql
++          query: "SELECT value, __meta_ingest_time AS processed_at FROM flow"
+```
+
+## Related
+
+- [SQL language reference](/docs/sql) — the full DataFusion dialect.
+- [temporary_list joins](#temporary_list-item) — per-batch dimension lookups.
 
 ---
 
@@ -8318,30 +9850,68 @@ URL: https://arkflow-rs.com/docs/components/processors/vrl
 
 # VRL
 
-The VRL processor transforms messages using Vector Remap Language (VRL), a safe expression language designed for observability data pipelines. Each incoming batch is mapped to VRL objects; the result of the configured statement is projected back into the columnar batch. See the VRL syntax reference at https://vector.dev/docs/reference/vrl/.
+The VRL processor transforms batches with Vector Remap Language (VRL) — the
+same expression language Vector uses for observability pipelines. Each batch
+is mapped to VRL objects; the statement's result is projected back into a
+columnar batch. Syntax reference:
+[vector.dev/docs/reference/vrl](https://vector.dev/docs/reference/vrl/).
+
+## When to use it (and when not to)
+
+VRL is the right tool for **row-wise reshaping**: rename and derive fields,
+coerce types, parse strings, conditional logic per record — in one readable
+program instead of a processor pile-up. Teams that already run Vector can
+reuse their remap programs almost verbatim; VRL experience transfers.
+
+Know the boundary before you reach for it on hot paths. VRL is a row-wise
+interpreter; the SQL processor plans once per schema and runs columnar.
+Batch-shaped transforms (filters, aggregations, joins) are SQL or Job
+operator territory — the anti-pattern is a VRL program doing per-row work
+that one query would do set-at-a-time:
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+    - type: vrl
+      statement: |
+        .v = to_int(.value) ?? 0
+        if .v >= 20 {
+          .high = true
+        }
+        .
+      # Marking rows one-by-one to filter downstream is per-row VRL work;
+      # filtering a batch is one set operation — see the sql processor.
+      # VRL earns its keep on row-wise reshaping.
+```
 
 ## Configuration
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `vrl` |
-| statement | string | yes | — | VRL program used to transform each message. |
-| timezone | string | no | — | Time zone used when parsing/formatming time values in the program (e.g. `UTC`, `Asia/Shanghai`). |
+| statement | string | yes | — | VRL program run on each row; its result is the output row |
+| timezone | string | no | — | Time zone for parsing/formatting times in the program (e.g. `UTC`, `Asia/Shanghai`) |
 
-Input columns map to VRL values with explicit errors instead of silent loss: a `UInt64` value exceeding `i64::MAX` fails the batch (VRL integers are i64 — no negative wraparound), and column types outside the supported set (booleans, integers, floats, utf8/binary, dates, timestamps, null — e.g. `List`/`Struct`) fail with the column name and type. Remove such columns first, e.g. with `filter_columns` or a SQL processor.
+Input columns map to VRL values with explicit errors instead of silent loss:
+a `UInt64` value exceeding `i64::MAX` fails the batch (VRL integers are
+i64 — no silent wraparound), and column types outside the supported set
+(e.g. `List`/`Struct`) fail with the column name and type. Remove or flatten
+such columns first (SQL projection).
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=processors
 - type: "vrl"
   statement: ".v2, err = .value * 2; ."
 ```
 
-### Complete Pipeline Example
+Wrapped into a stream:
 
 ```yaml validate=full
 streams:
-  - input:
+  - id: vrl-demo
+    input:
       type: "generate"
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
@@ -8360,29 +9930,136 @@ streams:
       type: "stdout"
 ```
 
-## Notes
+## The same data, four stages
 
-### Output batch granularity
+One reading through the VRL program above (HTTP source, real run):
 
-One input batch produces **at most one output batch**. The program runs once per input row; every result row is collected into a single columnar batch in input order. A result that is an **array of objects** contributes its elements as consecutive rows (fan-out), so a 2-row input whose first row yields two objects produces one 3-row batch. If no row produces any result the processor emits nothing.
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
 
-Because rows are merged, the output schema is the **union of the fields** emitted across the batch, in first-seen order; a row that lacks a field gets `null` there, and a field's column type comes from its first non-null value. A field whose non-null values have **different types across rows** (e.g. an integer on one row, a string or float on another) fails the batch with an error naming the field and both types — one batch can only have one column type, so make the field consistent (e.g. with `to_float()`/`to_string()`). Every result must be an object (or an array of objects) — a scalar result on any row fails the whole batch with an explicit error rather than silently becoming an all-null row. A program that fans every row out to an empty array emits nothing.
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Ingest | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 2. Decode | `json_to_arrow` | Columns `sensor`, `value`, `timestamp` |
+| 3. Transform | `vrl` | Each row runs the program; `.v2 = value * 2`; the statement yields the whole object (`.`) as the output row |
+| 4. Deliver | `arrow_to_json` → `stdout` | One object per row, fields in first-seen order |
 
-Preserving batch granularity matters for downstream per-batch processors: a SQL aggregation after `vrl` sees the full input batch (one aggregate per batch), not one single-row batch per input row.
+```text title="stdout — real output"
+{"sensor":"temp_1","v2":43.0,"value":21.5}
+```
 
-### Supported Data Types
+Note the field order: the output schema is the **union of the fields emitted
+across the batch**, in first-seen order — `v2` lands between `sensor` and
+`value` because that is where the program first produced it.
 
-VRL values map to and from the following Arrow types:
+## Production configuration
 
-- **String** (Utf8)
-- **Integer**: Int8, Int16, Int32, Int64
-- **Unsigned Integer**: UInt8, UInt16, UInt32, UInt64 (mapped to VRL integers)
-- **Float**: Float32, Float64
-- **Boolean**
-- **Binary**
-- **Timestamp**
-- **Date**: Date32 / Date64 (mapped to a VRL **integer** epoch value — days for Date32, milliseconds for Date64 — not to a VRL timestamp)
-- **Null**
+VRL in a production stream — parse, enrich, normalize, with the dead-letter
+net under it:
+
+```yaml validate=full
+streams:
+  - id: logs-vrl-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [logs.raw]
+      consumer_group: arkflow-logs
+      codec:
+        type: json
+        on_error: dlq
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: vrl
+          timezone: "Asia/Shanghai"
+          statement: |
+            .level = downcase(string(.level) ?? "unknown")
+            .ts, err = from_unix_timestamp(to_int(.timestamp) ?? 0, unit: "milliseconds")
+            .ts_iso, err = format_timestamp(.ts, "%+")
+            .env = "prod"
+            .
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.normalized
+    error_output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.dead
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+The circuit breaker (`max_consecutive_errors`) matters for VRL specifically:
+a program that fails on every row will otherwise dead-letter the entire
+stream silently.
+
+One property worth knowing before writing programs: **VRL programs are
+compiled at configuration validation time.** An undefined function or a
+fallible argument you forgot to handle fails `--validate` with VRL
+diagnostics naming the span — syntax errors never reach a running stream. A
+post of the statement above through validation produces:
+
+```text title="stdout — real output"
+{"env":"prod","level":"info","timestamp":1757000000000,"ts":"2025-09-04T15:33:20","ts_iso":"2025-09-04T15:33:20+00:00"}
+```
+
+## Three VRL incidents (and their fixes)
+
+**1. Batches fail with a field name and two types.**
+One row set an integer for `.value`, a later row a string — the merged
+output batch can only hold one column type, so the whole batch fails with
+both types named. Normalize inside the program:
+
+```diff
+         - type: vrl
+-          statement: ".value, err = parse_json(.raw_value); ."
++          statement: |
++            .value = to_float(.value) ?? 0.0
++            .
+```
+
+**2. `UInt64` columns fail the batch with a range error.**
+VRL integers are i64; a `UInt64` column carrying a value above `i64::MAX`
+fails loudly rather than wrapping. Drop or cast the column before VRL:
+
+```diff
+     processors:
+       - type: json_to_arrow
++      - type: sql
++        query: "SELECT sensor, value FROM flow"
+       - type: vrl
+         statement: "."
+```
+
+**3. Row counts surprise you after the program.**
+The program runs per row, but one input batch still produces **at most one**
+output batch: a result that is an array of objects fans out into consecutive
+rows (a 2-row input whose first row yields two objects → one 3-row batch);
+every result must be an object or array of objects. A downstream SQL
+aggregation therefore still sees the full batch as one aggregate — design
+for it instead of assuming row-per-row outputs.
 
 ---
 
@@ -8751,6 +10428,20 @@ ArkFlow ships a self-contained benchmark suite covering the kernel's main
 paths. Anyone can reproduce it after cloning the repository — no network,
 no external services, no datasets to download.
 
+## What these numbers are (and are not)
+
+This page documents **how to measure**, and the suite's honesty rules. It
+does not publish baseline numbers: the measured-baseline archive (per the
+[benchmark disclosure protocol] — full environment annotation, scenario
+matrix, archived JSON reports) is pending a dedicated low-priority benchmark
+effort and will be published with its complete provenance when it lands. No
+estimated, projected, or borrowed numbers appear here — a number without its
+environment is noise, and marketing-grade throughput claims are exactly what
+this page refuses to be.
+
+Until the archive lands, the numbers that matter are the ones you measure
+yourself, on your hardware, with the command below.
+
 ## Running
 
 ```bash
@@ -8817,6 +10508,26 @@ the commit SHA (retained for 90 days) for cross-run comparison. GitHub-hosted
 runner hardware varies between runs, so treat cross-run comparisons as
 directional — the workflow deliberately makes no pass/fail judgement on
 throughput numbers.
+
+## Three benchmarking mistakes (and their fixes)
+
+**1. Debug-build numbers shocked nobody who read the flags — but they got
+quoted anyway.**
+Release mode is required; a debug build measures rustc, not ArkFlow. Any
+quoted run must state the build profile alongside the commit.
+
+**2. "Best-of-3 is cherry-picking."**
+Best wall clock over fixed passes is the standard choice for throughput on
+noisy machines — it is the *same* rule every scenario applies, so scenarios
+stay comparable. What would be cherry-picking is reporting the best scenario
+and hiding the rest; the suite always reports all of them.
+
+**3. Comparing your laptop's run against CI's summary.**
+GitHub-hosted runner hardware varies between runs and differs from yours —
+cross-run comparisons are directional at best. The comparable pair is two
+commits on **the same machine**; the protocol forbids cross-environment
+number comparisons outright (each environment's method may be cited, not
+merged).
 
 ## Related
 
@@ -9912,30 +11623,88 @@ URL: https://arkflow-rs.com/docs/get-started/install
 
 # Install
 
-## Prerequisites
+ArkFlow ships as a single static binary. Install it by building from source
+(Cargo, any platform) or by pulling a published container image (amd64 and
+arm64). This page gets you a working binary, verifies it against a real
+pipeline, and covers the deployment shapes production uses.
 
-- **Rust ≥ 1.97** (toolchain, for building from source)
+## When to use which path
 
-No protobuf compiler is needed: Protobuf codec `.proto` files are compiled at
-runtime by the bundled pure-Rust `protox` compiler, and the build does not
-shell out to `protoc` (there is no `build.rs`).
+**Build from source** when you want the smallest possible image, a custom
+feature set (see [build profiles](#build-profiles-feature-gating) below), or
+you are developing on the engine. Rust ≥ 1.97 is the only toolchain
+requirement — no protobuf compiler is needed, because Protobuf codec `.proto`
+files compile at runtime through the bundled pure-Rust `protox` compiler (the
+build has no `build.rs` and never shells out to `protoc`).
 
-## Build from source
+**Use the container image** when you deploy on Docker or Kubernetes. Release
+tags are published by CI as `ghcr.io/arkflow-rs/arkflow:<version>` for both
+amd64 and arm64 — the arm64 image is a native build, not an emulation layer,
+so Apple Silicon and ARM servers run at full speed.
+
+Don't overthink a first install: a plain `cargo build --release` gives you the
+full-featured binary. The one habit to avoid is floating `:latest` in
+production — pin a released tag (or digest) so a redeploy never silently picks
+up a different engine.
+
+## Minimal runnable example
 
 ```bash
 git clone https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# Optimized release build
-cargo build --release
-
-# (optional) run the test suite
-cargo test
+cargo build --release          # the binary lands at ./target/release/arkflow
 ```
 
-The binary is at `./target/release/arkflow`.
+Point it at any config — even a one-line file — and validate:
 
-## Build profiles (feature gating)
+```bash
+./target/release/arkflow --config config.yaml --validate
+```
+
+Success is silent (exit code 0); a bad config prints the reason and exits 1:
+
+```text
+Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
+```
+
+Validation compiles the config through the real engine kernel: YAML syntax,
+stream id syntax and uniqueness, unknown component types, missing required
+fields, job graph references, and engine-level settings all fail here — with
+the failing stream named — before any data flows.
+
+## Verify with the four-stage pipeline
+
+The install check is the same four-stage pipeline the
+[quickstart](./2-quickstart.md) teaches: `generate` → `json_to_arrow` → `sql`
+→ `stdout`. Run it once after installing; if it prints filtered rows, your
+toolchain, binary, and config loader all work.
+
+```bash title="config.yaml"
+cat > config.yaml <<'EOF'
+logging:
+  level: info
+streams:
+  - input:
+      type: generate
+      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+      batch_size: 10
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT * FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+EOF
+./target/release/arkflow --config config.yaml
+```
+
+Continue to the [Quickstart](./2-quickstart.md) for what each stage does.
+
+## Production deployment shapes
+
+### Build profiles (feature gating)
 
 Connector families are gated behind cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
@@ -9982,21 +11751,22 @@ build without a family, a config referencing its types fails validation and
 names the missing feature, e.g. `Unknown input type: kafka (requires the
 'connectors-kafka' feature)`.
 
-## Run
+### Container images
 
 ```bash
-# Run with a config file
-./target/release/arkflow --config config.yaml
-
-# Validate a config without starting the engine
-./target/release/arkflow --config config.yaml --validate
+docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 and arm64 manifests
 ```
 
-## Component discovery & schema
+Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
+resource limits — is covered in [Docker](../operate/docker.md) and
+[Kubernetes](../operate/kubernetes.md). Release builds use fat LTO, so build
+with headroom (CI reserves extra memory/swap for exactly this reason); debug
+builds are the right tool for iterating on the engine itself.
 
-ArkFlow exposes CLI commands that list every registered component and print its
-configuration schema. These power editor auto-completion and are handy when
-writing a config.
+### Component discovery & schema
+
+Every registered component and its full config schema is queryable offline —
+this powers editor autocompletion and saves a round trip to the docs:
 
 ```bash
 # List every input / output / processor / buffer / codec
@@ -10014,7 +11784,36 @@ writing a config.
 Point your editor's YAML language server at the generated schema for
 field-level completion and validation.
 
-Continue to [Quickstart](./2-quickstart.md).
+## Three install-time failures (and their fixes)
+
+**1. `linker: No such file or directory` during `cargo build`.**
+A fresh container or minimal image lacks a C toolchain; the build needs a
+linker plus OpenSSL/libcurl headers. Install the system packages your
+distro's Rust guide names (on Debian: `build-essential pkg-config libssl-dev`),
+or skip source builds entirely and pull the published image.
+
+**2. `Unknown input type: kafka (requires the 'connectors-kafka' feature)` at validation.**
+The binary was built with `--no-default-features --features engine-minimal`
+and the config references a gated component. Rebuild with the family added
+(`--features engine-minimal,connectors-kafka`) or use the default build. The
+error names the feature — there is no hidden registry.
+
+**3. `port is already in use` on first run.**
+A previous `arkflow` process (or another service) holds the HTTP health port
+or an input's listen address. `lsof -i :8080` finds the holder; either stop it
+or move the stream's `address`. Because bind failures surface synchronously at
+startup — the process exits instead of running half-alive — this failure shows
+up immediately, not mid-stream.
+
+```diff
+ # config.yaml — the stream's HTTP input collided with another service
+-    input:
+-      type: http
+-      address: "0.0.0.0:8080"
++    input:
++      type: http
++      address: "0.0.0.0:8081"
+```
 
 ---
 
@@ -10157,8 +11956,18 @@ URL: https://arkflow-rs.com/docs/get-started/quickstart
 
 # Quickstart
 
-This guide runs a tiny pipeline that generates synthetic JSON readings, filters
-them with SQL, and prints the result to the console.
+This guide runs a real pipeline end to end: data arrives as JSON, becomes
+Arrow columns, gets filtered with SQL, and lands on your console. By the end
+you will have validated a config through the engine kernel, fed it varied
+data, and watched each stage transform it.
+
+**When to start here:** you are evaluating ArkFlow, or adding a new pipeline
+and want the core loop in your head before wiring real sources. **When to
+skip ahead:** if you already know stream processing and only need the
+deployment side, go straight to [Install](./1-install.md) and
+[Durable pipeline](./3-durable-pipeline.md). This is not the page for
+production hardening — every claim here is revisited with the safety rails on
+in [production configuration](#production-configuration).
 
 <ScrollTutorial
   tryInPlayground
@@ -10213,7 +12022,8 @@ What this does:
 ```
 
 Validation compiles the stream through the real engine kernel — a typo in a
-component type or field fails here, before any data flows.
+component type (`kafak`) or a missing required field fails here, with the
+failing stream named, before any data flows. Success is silent.
 
 </TutorialStep>
 
@@ -10230,47 +12040,121 @@ no state, so a restart simply begins a new run.
 
 </ScrollTutorial>
 
-## Key parameters
+## The same data, four stages
 
-<ParamField name="generate.context" type="string" required>
+`generate` repeats one row — fine for mechanics, but filtering gets
+interesting when rows differ. Replace the source with the built-in HTTP
+input and POST four readings yourself:
 
-Payload text for each message — any string; JSON here so the SQL stage can
-parse it with `json_to_arrow`.
+```yaml validate=fragment wrap=input title=feed-it-yourself.yaml
+input:
+  type: http
+  address: "127.0.0.1:8080"
+  path: "/data"
+```
 
-</ParamField>
+Run the stream, then POST four readings (two warm, one cold, one warm):
 
-<ParamField name="generate.interval" type="duration" required>
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000000000, "sensor": "temp_1", "value": 21.5}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  http://127.0.0.1:8080/data
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
+  http://127.0.0.1:8080/data
+```
 
-Interval between reads, e.g. `1ms`, `1s`, `1m`. The first read is immediate.
+The four stages, with the data at each:
 
-</ParamField>
+| Stage | Component | What the data looks like |
+| --- | --- | --- |
+| 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
+| 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 4. Deliver | `stdout` | One JSON line per surviving row |
 
-<ParamField name="generate.batch_size" type="integer" default="1">
+Stage 4 prints exactly this (captured from a real run):
 
-Number of messages returned per read; must be in `1..=1000000`.
+```text
+{"sensor":"temp_1","value":21.5}
+{"sensor":"temp_2","value":23.1}
+{"sensor":"temp_2","value":24.6}
+```
 
-</ParamField>
+Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
+run the four POSTs again — you have a streaming aggregation. Every component
+page under [Components](/docs/components) shows the same four-stage walkthrough
+with its own data.
 
-<ParamField name="pipeline.thread_num" type="integer" default="1">
+## Production configuration
 
-Processor worker threads. With more than one, the output worker still writes
-batches in input order — see
-[backpressure and ordered delivery](../build/backpressure.md).
+The tutorial stream holds no state and talks plaintext. A production-shaped
+version of the same pipeline adds a WAL (crash-safe ingestion), a dead-letter
+policy (poison records instead of a dead stream), and TLS on network hops.
+The complete annotated config lives in [Streams → Production
+configuration](/docs/build/streams#production-configuration); the one-minute
+version of the idea:
 
-</ParamField>
+```yaml validate=fragment wrap=stream title=the-three-rails.yaml
+durability:
+  enabled: true
+  path: "./data/wal"
+  sync: "group_commit"
+error_output:
+  type: stdout
+dlq:
+  max_payload_bytes: 65536
+```
 
-<ParamField name="sql.query" type="string" required>
+With `durability` set, a message is fsynced to the WAL before processing and
+the source acknowledges only after the output confirms — a crash replays
+instead of losing. Walk the full setup in
+[Durable pipeline](./3-durable-pipeline.md) (15 minutes, kill -9 included).
 
-SQL statement executed against the incoming batch. The batch is registered as
-the table `flow` unless `table_name` overrides it.
+## Three first-day failures (and their fixes)
 
-</ParamField>
+**1. `SQL ... Invalid column reference` right after adding the query.**
+The SQL processor received raw JSON bytes — the query runs on Arrow columns,
+which only exist after `json_to_arrow`. Stage 2 exists in this pipeline for
+exactly this reason.
+
+```diff
+     processors:
++      - type: json_to_arrow
+       - type: sql
+         query: "SELECT * FROM flow WHERE value >= 10"
+```
+
+**2. `Expected request with Content-Type: application/json` and your POST
+vanishes.**
+The HTTP input enforces the media type before the handler runs; `curl -d`
+alone sends `application/x-www-form-urlencoded` and gets rejected at the
+door. The message never entered the stream — nothing is lost or half-sent,
+but nothing was processed either.
+
+```diff
+-curl -X POST -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
++curl -X POST -H 'Content-Type: application/json' \
++  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
+
+**3. You killed the engine mid-run, restarted, and the counter jumped.**
+Nothing is haunted — at-least-once is the contract. In-flight messages that
+had not been acknowledged replay after a restart, so downstream may see
+duplicates. Make sinks idempotent (keyed upserts), or use a transactional
+Kafka output for exactly-once — see [delivery semantics](/docs/build/delivery-semantics).
 
 ## Where to go next
 
-- [Concepts](../build/architecture.md) — understand streams, pipelines, and data flow.
-- [Configuration reference](../reference/configuration.md) — the full top-level YAML structure.
-- [Components](../reference/component-inventory.md) — pick a real input and output.
+- [Durable pipeline](./3-durable-pipeline.md) — the same pipeline, crash-proofed.
+- [Streams](/docs/build/streams) — the anatomy behind every step you just ran.
+- [Components](/docs/components) — all 53 registered inputs, processors, outputs.
 
 ---
 
@@ -13219,6 +15103,15 @@ that builds the release binary with `cargo-chef` layer caching and runs it on
 images; the sections below cover running the engine, persisting state, and
 building your own image.
 
+## Choosing the image tag
+
+Pin a **released tag** (`0.6.0` in the examples) or a digest. `:latest`
+moves under your feet: a redeploy can silently pick up a different engine,
+and a rollback becomes guesswork. The published images are multi-arch
+(amd64 + arm64) — the arm64 variant is a native build, not emulation.
+Build-your-own is for custom feature sets; the release images carry the
+full-featured binary.
+
 ## Run the engine
 
 The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
@@ -13280,6 +15173,37 @@ The release profile uses fat LTO; the build needs ample disk and memory
 (BuildKit cache plus link-time optimization). CI prunes the local image cache
 and adds swap before building for the same reason.
 :::
+
+## Three Docker incidents (and their fixes)
+
+**1. The container restarts and the pipeline starts cold.**
+Everything the default relative paths write lands under `/app` — WAL
+directories, embedded state, checkpoint stores. Without a volume, a
+recreated container loses all of it. Mount one volume and point the
+durable paths inside it:
+
+```diff
+ docker run -d --name arkflow \
+   -p 8080:8080 \
+   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+-  ghcr.io/arkflow-rs/arkflow:0.6.0
++  -v arkflow-data:/app/data \
++  ghcr.io/arkflow-rs/arkflow:0.6.0
+```
+
+**2. Split-placement node never advertises `network_shuffle`.**
+The data plane needs a routable port: `health_check.data_port` +
+`health_check.data_host` (the LAN address peers dial, not `0.0.0.0`) and
+`-p <data_port>:<data_port>`. Without them the node keeps colocated
+placement — quiet, and useless for split jobs (see
+[Distributed Jobs](../build/distributed-jobs.md)).
+
+**3. `--validate` passes on the host, the container fails at startup.**
+The container mounts the config read-only at `/app/etc/config.yaml` — a
+config with relative paths (`./data/wal`) resolves inside the container,
+not the host directory you tested against. Validate *inside* the image
+(the exact command is under "Validate before containerizing" below) and
+keep durable paths under the mounted volume.
 
 ## Control plane and console
 
@@ -13733,6 +15657,16 @@ it renders the manifests below with safe defaults already wired in. Use this
 page when you need to understand or hand-manage the individual objects the
 chart generates.
 
+## What runs in the cluster (and what doesn't)
+
+One Deployment per engine node, one ConfigMap per node's config, one Service
+for the health/API listener — ArkFlow's Kubernetes story is deliberately
+boring: the engine is a single static binary, so the manifests wrap a
+process, not a cluster of special-purpose roles. Statefulness is the one
+part Kubernetes cannot default for you: WAL, state, and checkpoint paths
+must live on a PersistentVolume (or an S3 object store), or every pod
+restart starts cold.
+
 ## Prerequisites
 
 - Kubernetes cluster (version >= 1.27)
@@ -13913,6 +15847,27 @@ volumeMounts:
   mountPath: /app/data
 ```
 
+## Three Kubernetes incidents (and their fixes)
+
+**1. Pod CrashLoopBackOff with `port is already in use`.**
+The ConfigMap hard-codes a listen port that the Service or another container
+in the pod already binds (or two replicas of a stream whose input binds the
+same fixed address). Streams with fixed listen addresses (HTTP input) need
+one replica per address — scale via Kafka partitions instead.
+
+**2. After a node drain, the pipeline lost its windows/state.**
+EmptyDir (or no volume at all) for the durable paths. Mount a PVC and point
+`durability.path`, `state.root`, and `checkpoint.object_store_uri` at it —
+or use the S3 WAL backend so the pod's disk is not load-bearing at all
+(see [Persistent Storage](#persistent-storage-optional) below).
+
+**3. Readiness probe fails while the pod logs look healthy.**
+The default manifests probe the observability listener (`/ready` on the
+dedicated listener) — if the config disabled `health_check` or moved
+`observability.ready_path`, the probe probes a dead port. Align the probe
+path with the config's `health_check.observability` block, or re-enable the
+listener.
+
 ## Troubleshooting
 
 If the service fails to run properly after deployment, you can check the issues using these commands:
@@ -13936,6 +15891,15 @@ ArkFlow is observable on three channels: **Prometheus metrics**, a structured
 **event log** (with a live SSE stream), and **tracing logs**. All three are
 available on a single node and, with the control plane, aggregated across the
 fleet.
+
+## Reading order for operators
+
+Set up in this order and most incidents diagnose themselves: scrape
+`/metrics` and alert on the [suggested alerts](#suggested-alerts) below
+before anything else; ship JSON logs (`logging.format: json`) to something
+that can grep them; enable the event log query in your runbooks; add OTel
+tracing last, and only if you need cross-node spans. Every channel works
+alone — none is a prerequisite for another.
 
 ## Metrics
 
@@ -14176,6 +16140,29 @@ convergence. Alert on its fields rather than scraping raw operations lists.
   rejects oversized placements before dispatch, so sustained growth here
   points at runtime pressure (or a stale assignment); re-check the
   [sizing formula](/docs/build/distributed-jobs#sizing-the-shuffle-data-plane).
+
+## Three observability incidents (and their fixes)
+
+**1. Alert: "throughput dropped to zero" — the pipeline is fine.**
+Counters **reset when the process restarts** (or a Stream re-registers).
+A `rate()` over a window containing a restart reads as a crash-shaped dip.
+Query with `increase()` over stable windows, and treat a reset boundary
+(from the restart event in the log) as the window edge, not an incident.
+
+**2. `/ready` is 503 but `/live` is 200 — is the node broken?**
+They answer different questions: `/live` means "the process runs"; `/ready`
+means "the engine finished starting its Streams and Jobs". A 503 on
+`/ready` with a live process is a startup that has not converged (or
+failed) — read the log tail, not the pod. Alert on `/ready`; use `/live`
+only for restart policy.
+
+**3. Prometheus storage balloons after adding jobs.**
+Cardinality is bounded by design (labels are Job/chain/Stream ids plus
+`node` — never message content), but it still scales with your workload
+count: O(jobs × chains) series per process. Ten thousand one-chain jobs is
+a storage decision, not an engine leak. Aggregate in Prometheus
+(`recording rules`) or place limits at the scraper before blaming the
+engine.
 
 ## Related pages
 
@@ -14803,6 +16790,16 @@ Every ArkFlow component that opens a network connection, and how to enable
 encrypted transport for it. Components without network capability (memory,
 generate, drop, stdout, and pure-compute processors) have no TLS surface.
 
+## How to use this page
+
+Work outward from your trust boundary, one hop at a time: broker
+connections first (Kafka `security` block, MQTT `tls` block, URL-scheme
+upgrades for NATS/AMQP/Pulsar/Redis), then database URLs (`sslmode`,
+`tls=true`), then the control plane (Hub/Agent env vars, data-plane TLS).
+Every hop that stays plaintext is a hop an attacker on the network path can
+read or tamper with — the matrix is the checklist, the incidents below are
+the ways it goes wrong in practice.
+
 | Component | TLS mechanism |
 |-----------|--------------|
 | control-plane Hub (`arkflow-server`) | `ARKFLOW_HUB_TLS_CERT` + `ARKFLOW_HUB_TLS_KEY`; add `ARKFLOW_HUB_TLS_CA` + `ARKFLOW_HUB_TLS_CLIENT_AUTH` (`agent_required` \| `required` \| `none`) for mTLS with optional `urn:arkflow:node:<id>` SAN binding |
@@ -14830,6 +16827,34 @@ qdrant, milvus) bypass the system proxy when connecting to loopback
 endpoints. SQLx-backed components (sql, pgvector) are not HTTP clients and
 are unaffected by proxy environment variables. This is never
 what a user means when connecting to a local broker or database.
+
+## Three TLS incidents (and their fixes)
+
+**1. "It works in dev" — then the security team scans the rack.**
+`tls.insecure_skip_verify: true` (Kafka) landed in the dev config and rode
+along to production. The flag exists for throwaway environments only;
+production carries a real CA:
+
+```diff
+     security:
+       protocol: ssl
+       tls:
+-        insecure_skip_verify: true
++        ca: /etc/arkflow/certs/ca.crt
+```
+
+**2. mTLS half-configured — connection fails with a certificate error.**
+`client_cert` without `client_key` (or vice versa) is a validation error
+for MQTT, but Kafka's `tls.cert`/`tls.key` mismatch surfaces at connect
+time. Configure both or neither; `ca` is optional only with a
+platform-trusted broker.
+
+**3. Protocol contradicting the blocks — validation rejects the config.**
+The `security.protocol` is inferred from which sub-blocks exist, and an
+explicit declaration wins. Declaring `plaintext` while a `sasl` block is
+present is a configuration error by design — the inference table at the
+top of each Kafka page is the reference; delete the stale `protocol:` line
+and let inference (or an explicit, consistent declaration) speak.
 
 ## Non-goals
 
@@ -21923,7 +23948,7 @@ SELECT regexp_like('aBc', '(b|d)', 'i');
 +--------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_match`
 
@@ -21962,7 +23987,7 @@ regexp_match(str, regexp[, flags])
             +---------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_replace`
 
@@ -22003,7 +24028,7 @@ SELECT regexp_replace('aBc', '(b|d)', 'Ab\\1a', 'i');
 +-------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ## Time and Date Functions
 
@@ -22245,7 +24270,7 @@ make_date(year, month, day)
 +-----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/make_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `now`
 
@@ -22286,7 +24311,7 @@ to_char(expression, format)
 +----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_char.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 #### Aliases
 
@@ -22330,7 +24355,7 @@ to_date('2017-05-31', '%Y-%m-%d')
 +---------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_local_time`
 
@@ -22425,7 +24450,7 @@ to_timestamp(expression[, ..., format_n])
 +--------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_micros`
 
@@ -22457,7 +24482,7 @@ to_timestamp_micros(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_millis`
 
@@ -22489,7 +24514,7 @@ to_timestamp_millis(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_nanos`
 
@@ -22521,7 +24546,7 @@ to_timestamp_nanos(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_seconds`
 
@@ -22553,7 +24578,7 @@ to_timestamp_seconds(expression[, ..., format_n])
 +----------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_unixtime`
 

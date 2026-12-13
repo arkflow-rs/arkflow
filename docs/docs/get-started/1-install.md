@@ -6,30 +6,88 @@ sidebar_position: 1
 
 # Install
 
-## Prerequisites
+ArkFlow ships as a single static binary. Install it by building from source
+(Cargo, any platform) or by pulling a published container image (amd64 and
+arm64). This page gets you a working binary, verifies it against a real
+pipeline, and covers the deployment shapes production uses.
 
-- **Rust ≥ 1.97** (toolchain, for building from source)
+## When to use which path
 
-No protobuf compiler is needed: Protobuf codec `.proto` files are compiled at
-runtime by the bundled pure-Rust `protox` compiler, and the build does not
-shell out to `protoc` (there is no `build.rs`).
+**Build from source** when you want the smallest possible image, a custom
+feature set (see [build profiles](#build-profiles-feature-gating) below), or
+you are developing on the engine. Rust ≥ 1.97 is the only toolchain
+requirement — no protobuf compiler is needed, because Protobuf codec `.proto`
+files compile at runtime through the bundled pure-Rust `protox` compiler (the
+build has no `build.rs` and never shells out to `protoc`).
 
-## Build from source
+**Use the container image** when you deploy on Docker or Kubernetes. Release
+tags are published by CI as `ghcr.io/arkflow-rs/arkflow:<version>` for both
+amd64 and arm64 — the arm64 image is a native build, not an emulation layer,
+so Apple Silicon and ARM servers run at full speed.
+
+Don't overthink a first install: a plain `cargo build --release` gives you the
+full-featured binary. The one habit to avoid is floating `:latest` in
+production — pin a released tag (or digest) so a redeploy never silently picks
+up a different engine.
+
+## Minimal runnable example
 
 ```bash
 git clone https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# Optimized release build
-cargo build --release
-
-# (optional) run the test suite
-cargo test
+cargo build --release          # the binary lands at ./target/release/arkflow
 ```
 
-The binary is at `./target/release/arkflow`.
+Point it at any config — even a one-line file — and validate:
 
-## Build profiles (feature gating)
+```bash
+./target/release/arkflow --config config.yaml --validate
+```
+
+Success is silent (exit code 0); a bad config prints the reason and exits 1:
+
+```text
+Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
+```
+
+Validation compiles the config through the real engine kernel: YAML syntax,
+stream id syntax and uniqueness, unknown component types, missing required
+fields, job graph references, and engine-level settings all fail here — with
+the failing stream named — before any data flows.
+
+## Verify with the four-stage pipeline
+
+The install check is the same four-stage pipeline the
+[quickstart](./2-quickstart.md) teaches: `generate` → `json_to_arrow` → `sql`
+→ `stdout`. Run it once after installing; if it prints filtered rows, your
+toolchain, binary, and config loader all work.
+
+```bash title="config.yaml"
+cat > config.yaml <<'EOF'
+logging:
+  level: info
+streams:
+  - input:
+      type: generate
+      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+      batch_size: 10
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT * FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+EOF
+./target/release/arkflow --config config.yaml
+```
+
+Continue to the [Quickstart](./2-quickstart.md) for what each stage does.
+
+## Production deployment shapes
+
+### Build profiles (feature gating)
 
 Connector families are gated behind cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
@@ -76,21 +134,22 @@ build without a family, a config referencing its types fails validation and
 names the missing feature, e.g. `Unknown input type: kafka (requires the
 'connectors-kafka' feature)`.
 
-## Run
+### Container images
 
 ```bash
-# Run with a config file
-./target/release/arkflow --config config.yaml
-
-# Validate a config without starting the engine
-./target/release/arkflow --config config.yaml --validate
+docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 and arm64 manifests
 ```
 
-## Component discovery & schema
+Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
+resource limits — is covered in [Docker](../operate/docker.md) and
+[Kubernetes](../operate/kubernetes.md). Release builds use fat LTO, so build
+with headroom (CI reserves extra memory/swap for exactly this reason); debug
+builds are the right tool for iterating on the engine itself.
 
-ArkFlow exposes CLI commands that list every registered component and print its
-configuration schema. These power editor auto-completion and are handy when
-writing a config.
+### Component discovery & schema
+
+Every registered component and its full config schema is queryable offline —
+this powers editor autocompletion and saves a round trip to the docs:
 
 ```bash
 # List every input / output / processor / buffer / codec
@@ -108,4 +167,33 @@ writing a config.
 Point your editor's YAML language server at the generated schema for
 field-level completion and validation.
 
-Continue to [Quickstart](./2-quickstart.md).
+## Three install-time failures (and their fixes)
+
+**1. `linker: No such file or directory` during `cargo build`.**
+A fresh container or minimal image lacks a C toolchain; the build needs a
+linker plus OpenSSL/libcurl headers. Install the system packages your
+distro's Rust guide names (on Debian: `build-essential pkg-config libssl-dev`),
+or skip source builds entirely and pull the published image.
+
+**2. `Unknown input type: kafka (requires the 'connectors-kafka' feature)` at validation.**
+The binary was built with `--no-default-features --features engine-minimal`
+and the config references a gated component. Rebuild with the family added
+(`--features engine-minimal,connectors-kafka`) or use the default build. The
+error names the feature — there is no hidden registry.
+
+**3. `port is already in use` on first run.**
+A previous `arkflow` process (or another service) holds the HTTP health port
+or an input's listen address. `lsof -i :8080` finds the holder; either stop it
+or move the stream's `address`. Because bind failures surface synchronously at
+startup — the process exits instead of running half-alive — this failure shows
+up immediately, not mid-stream.
+
+```diff
+ # config.yaml — the stream's HTTP input collided with another service
+-    input:
+-      type: http
+-      address: "0.0.0.0:8080"
++    input:
++      type: http
++      address: "0.0.0.0:8081"
+```

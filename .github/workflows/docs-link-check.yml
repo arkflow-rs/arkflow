@@ -4,6 +4,13 @@ name: Documentation external-link check
 # or refreshes a tracking issue when dead links are found. See
 # openspec/specs/documentation-quality-gates (external links are checked
 # periodically, report-only).
+#
+# The job builds the docs site first and hands the build output to lychee
+# as `--root-dir`: root-relative routes (/docs/..., /zh-Hans/docs/...) are
+# URL paths, not filesystem paths, and only resolve against the built
+# site. That makes the weekly check cover BOTH internal routes and
+# external URLs. Internal link syntax (file-relative .md links, anchors)
+# stays gated on every PR by `pnpm docs:check` and the docusaurus build.
 
 on:
   schedule:
@@ -19,12 +26,37 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: docs/pnpm-lock.yaml
+      - name: Build the docs site (lychee resolves /routes against it)
+        working-directory: docs
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
       - name: Run lychee
         id: lychee
         uses: lycheeverse/lychee-action@v2
         with:
-          # Checked-in config: docs/lychee.toml (retries, timeouts, exclusions)
-          args: --config ./docs/lychee.toml './docs/docs/**/*.md' './docs/docs/**/*.mdx' './docs/i18n/**/*.md' './docs/i18n/**/*.mdx' './docs/versioned_docs/**/*.md' './docs/versioned_docs/**/*.mdx' './README.md' './README_zh.md' './docs/DOCUMENTATION.md'
+          # Checked-in config: docs/lychee.toml (retries, timeouts, exclusions).
+          # --root-dir points at the build output so root-relative routes
+          # resolve as real pages. The globs cover the maintained en tree,
+          # the zh-Hans current tree, both READMEs, and DOCUMENTATION.md;
+          # versioned snapshots stay excluded via lychee.toml exclude_path.
+          args: >-
+            --config ./docs/lychee.toml
+            --root-dir ./docs/build
+            './docs/docs/**/*.md'
+            './docs/docs/**/*.mdx'
+            './docs/i18n/zh-Hans/docusaurus-plugin-content-docs/current/**/*.md'
+            './README.md'
+            './README_zh.md'
+            './docs/DOCUMENTATION.md'
           # Report-only: the action never fails this workflow; the lychee
           # exit code is read from the step output below.
           fail: false
