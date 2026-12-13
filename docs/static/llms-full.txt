@@ -2035,7 +2035,7 @@ single stream, a local job DAG, or a slice of a distributed job.
     </a>
   </div>
   <div class="col col--6 margin-bottom--md">
-    <a class="card padding--md" href="/docs/build/recipes/1-kafka-to-sql">
+    <a class="card padding--md" href="/docs/build/recipes/kafka-to-sql">
       <div class="card__header"><h3>Recipes</h3></div>
       <div class="card__body">Task how-tos and end-to-end cases, each backed by a CI-validated example.</div>
     </a>
@@ -3401,7 +3401,7 @@ passages and generating over them with an LLM.
 - An OpenAI-compatible embeddings endpoint (`api_base`, e.g. a local vLLM,
   Ollama, or OpenAI) and an API key via `${env:EMBEDDING_API_KEY}`.
 - One vector store, running and reachable:
-  - [Qdrant](http://localhost:6333) — REST on 6333,
+  - [Qdrant](https://qdrant.tech/) — REST on 6333,
   - or a PostgreSQL with [pgvector](https://github.com/pgvector/pgvector),
   - or Milvus.
 - The collection/table must exist with the same vector dimension as the
@@ -3760,8 +3760,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -3793,7 +3793,7 @@ streams:
 ```
 
 What each addition buys: `security` encrypts and authenticates the broker
-hop; `${env:...}` secret references keep credentials out of the file;
+hop; in production, swap the placeholder credentials for `${env:...}` secret references to keep them out of the file;
 `on_error: dlq` routes poison records into the fixed dead-letter envelope
 instead of failing the batch; `durability` makes the WAL the source's commit
 point, so a crash replays instead of losing. Kafka is replayable, so the WAL
@@ -4743,8 +4743,8 @@ jobs:
             protocol: sasl_ssl
             sasl:
               mechanism: scram-sha-256
-              username: "${env:KAFKA_USER}"
-              password: "${env:KAFKA_PASSWORD}"
+              username: "arkflow"
+              password: "change-me"
             tls:
               ca: /etc/arkflow/certs/ca.crt
         time:
@@ -5631,7 +5631,7 @@ streams:
       path: "/webhook"
       auth:
         type: bearer
-        token: "${env:WEBHOOK_TOKEN}"
+        token: "change-me-token"
     pipeline:
       processors:
         - type: json_to_arrow
@@ -6247,8 +6247,8 @@ streams:
       host: broker.example.com
       port: 8883
       client_id: arkflow-edge-01
-      username: "${env:MQTT_USER}"
-      password: "${env:MQTT_PASSWORD}"
+      username: "arkflow"
+      password: "change-me"
       topics:
         - "sensors/+/telemetry"
       qos: 1
@@ -8779,8 +8779,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -9665,8 +9665,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -9875,7 +9875,8 @@ pipeline:
     - type: json_to_arrow
     - type: vrl
       statement: |
-        if .value >= 20 {
+        .v = to_int(.value) ?? 0
+        if .v >= 20 {
           .high = true
         }
         .
@@ -9973,8 +9974,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -12105,6 +12106,8 @@ durability:
   enabled: true
   path: "./data/wal"
   sync: "group_commit"
+error_output:
+  type: stdout
 dlq:
   max_payload_bytes: 65536
 ```
@@ -23945,7 +23948,7 @@ SELECT regexp_like('aBc', '(b|d)', 'i');
 +--------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_match`
 
@@ -23984,7 +23987,7 @@ regexp_match(str, regexp[, flags])
             +---------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_replace`
 
@@ -24025,7 +24028,7 @@ SELECT regexp_replace('aBc', '(b|d)', 'Ab\\1a', 'i');
 +-------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ## Time and Date Functions
 
@@ -24267,7 +24270,7 @@ make_date(year, month, day)
 +-----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/make_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `now`
 
@@ -24308,7 +24311,7 @@ to_char(expression, format)
 +----------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_char.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 #### Aliases
 
@@ -24352,7 +24355,7 @@ to_date('2017-05-31', '%Y-%m-%d')
 +---------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_date.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_local_time`
 
@@ -24447,7 +24450,7 @@ to_timestamp(expression[, ..., format_n])
 +--------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_micros`
 
@@ -24479,7 +24482,7 @@ to_timestamp_micros(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_millis`
 
@@ -24511,7 +24514,7 @@ to_timestamp_millis(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_nanos`
 
@@ -24543,7 +24546,7 @@ to_timestamp_nanos(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_seconds`
 
@@ -24575,7 +24578,7 @@ to_timestamp_seconds(expression[, ..., format_n])
 +----------------------------------------------------------------------------------------------------------------+
 ```
 
-Additional examples can be found [here](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_unixtime`
 
