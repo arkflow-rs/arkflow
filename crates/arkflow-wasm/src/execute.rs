@@ -714,6 +714,32 @@ fn row_error_marker(row: &MessageBatch) -> Result<Option<(String, Vec<u8>)>, Err
     Ok(Some((reason, payload)))
 }
 
+/// The source codec's split policy (contract §source-codec): non-`fail`
+/// policies run the engine's isolating decoder, whose marker rows are
+/// split off before the graph — `dlq` dead-letters with
+/// `code: parse_error`, `drop` skips silently. Both source paths (user
+/// JSONL and component own-source) apply the identical split, same
+/// semantics as the native source loop.
+fn codec_split_policy(plan: &RunPlan) -> (Option<arkflow_core::codec::CodecOnError>, bool, String) {
+    let policy = plan
+        .source_codec
+        .as_ref()
+        .and_then(|config| config.on_error);
+    let isolating = matches!(
+        policy,
+        Some(arkflow_core::codec::CodecOnError::Drop)
+            | Some(arkflow_core::codec::CodecOnError::Dlq)
+    );
+    let label = format!(
+        "codec:{}",
+        plan.source_codec
+            .as_ref()
+            .map(|config| config.name.as_deref().unwrap_or(config.codec_type.as_str()))
+            .unwrap_or("unknown")
+    );
+    (policy, isolating, label)
+}
+
 /// Split one delivered batch into one-row batches so a single bad row can
 /// be dead-lettered without losing its neighbours.
 fn split_rows(batch: &MessageBatch) -> Result<Vec<MessageBatch>, Error> {
@@ -919,6 +945,10 @@ fn run_component_source(
     let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
     let mut delivered_rows: u64 = 0;
     let mut input_truncated = false;
+    // The input component applies the source codec internally (its
+    // isolating decoder emits marker rows beside the survivors), so the
+    // marker split happens here — the same policy the JSONL path applies.
+    let (codec_policy, codec_isolating, codec_label) = codec_split_policy(plan);
 
     loop {
         if let Err((code, message)) = resource_guard(deadline_ms) {
@@ -936,6 +966,27 @@ fn run_component_source(
                     .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
                 for row in rows {
                     delivered_rows += 1;
+                    // Codec marker rows dead-letter (dlq policy) or drop
+                    // (drop policy) without touching the main flow.
+                    if codec_isolating {
+                        if let Some(marker) = row_error_marker(&row)
+                            .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?
+                        {
+                            if codec_policy == Some(arkflow_core::codec::CodecOnError::Dlq) {
+                                let (reason, payload) = marker;
+                                dlq.record(
+                                    DlqStage::Codec,
+                                    &codec_label,
+                                    &Error::Process(reason),
+                                    delivered_rows,
+                                    None,
+                                    Some(&payload),
+                                )
+                                .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
+                            }
+                            continue;
+                        }
+                    }
                     if let Err(response) =
                         process_row(row, delivered_rows, plan, &mut capture, &mut dlq)
                     {
@@ -1015,22 +1066,7 @@ fn run_jsonl_source(
     // decoder: bad messages come back as marker rows (ROW_PAYLOAD /
     // ROW_ERROR columns) beside the survivors. The executor splits them
     // off before the graph, exactly like the native source loop.
-    let codec_policy = plan
-        .source_codec
-        .as_ref()
-        .and_then(|config| config.on_error);
-    let codec_isolating = matches!(
-        codec_policy,
-        Some(arkflow_core::codec::CodecOnError::Drop)
-            | Some(arkflow_core::codec::CodecOnError::Dlq)
-    );
-    let codec_label = format!(
-        "codec:{}",
-        plan.source_codec
-            .as_ref()
-            .map(|config| config.name.as_deref().unwrap_or(config.codec_type.as_str()))
-            .unwrap_or("unknown")
-    );
+    let (codec_policy, codec_isolating, codec_label) = codec_split_policy(plan);
 
     let mut capture = CaptureSink::new(plan.sink_captures);
     let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);

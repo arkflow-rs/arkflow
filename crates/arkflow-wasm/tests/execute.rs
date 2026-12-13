@@ -132,6 +132,33 @@ fn codec_dlq_policy_routes_bad_rows_and_keeps_good_rows() {
 }
 
 #[test]
+fn own_source_codec_dlq_splits_marker_rows() {
+    // The Playground's own-source shape (empty input_jsonl): the memory
+    // component applies the source codec internally, its isolating
+    // decoder emits marker rows, and the executor dead-letters them via
+    // the codec stage instead of leaking them into the output
+    // (l2-execute-contract.md §source-codec, v1.1).
+    let config = "streams:\n  - id: coded\n    input:\n      type: memory\n      messages:\n        - '{\"v\": 1}'\n        - 'definitely-not-json'\n      codec:\n        type: json\n        on_error: dlq\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n    error_output:\n      type: drop\n";
+    let response = run(config, "");
+    assert_eq!(response["status"], "ok", "{response}");
+    assert_eq!(response["outputs"]["coded"]["rows"], 1, "{response}");
+    let sample = response["outputs"]["coded"]["sample"].as_array().unwrap();
+    assert_eq!(sample[0]["v"], 1);
+    assert!(
+        !response["outputs"].to_string().contains("__arkflow_row_"),
+        "marker rows must not leak into the output: {response}"
+    );
+    let dlq = response["dlq"].as_array().expect("dlq present");
+    assert_eq!(dlq.len(), 1, "{response}");
+    assert_eq!(dlq[0]["code"], "parse_error");
+    assert!(
+        dlq[0]["stage"].as_str().unwrap().starts_with("codec:"),
+        "stage names the codec: {dlq:?}"
+    );
+    assert_eq!(dlq[0]["row_ref"], 2);
+}
+
+#[test]
 fn json_to_arrow_without_codec_still_parses_rows() {
     // The hello preset without a codec: raw JSON text rows enter the
     // json_to_arrow processor; its arrow output is captured as JSON objects.
