@@ -1,4 +1,5 @@
 ---
+title: Durable pipeline
 sidebar_position: 3
 description: Walk through WAL-backed durable ingestion — survive a crash without losing messages.
 ---

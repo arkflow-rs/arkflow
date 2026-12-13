@@ -17,6 +17,10 @@ import {useDocsSidebar} from '@docusaurus/plugin-content-docs/client';
 import {useLocation} from '@docusaurus/router';
 import {translate} from '@docusaurus/Translate';
 import clsx from 'clsx';
+import Link from '@docusaurus/Link';
+import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import {Search} from 'lucide-react';
+import {openPalette} from './CommandPalette';
 
 import {SPACES, spaceBySidebarId} from './spaces';
 
@@ -70,6 +74,7 @@ function isVersionedDocsPath(pathname: string): boolean {
 
 export default function SpaceBar(): ReactNode {
   const sidebar = useDocsSidebar();
+  const zh = useDocusaurusContext().i18n.currentLocale === 'zh-Hans';
   const {pathname} = useLocation();
   const active = spaceBySidebarId(sidebar?.name);
 
@@ -78,25 +83,29 @@ export default function SpaceBar(): ReactNode {
   }
 
   return (
-    <nav className="af-spacebar" aria-label="Documentation spaces">
+    <nav className="af-spacebar" aria-label={zh ? '文档分区' : 'Documentation spaces'}>
       <div className="af-spacebar__tabs">
         {SPACES.map((space) => {
           const isActive = active?.id === space.id;
           return (
-            <a
+            <Link
               key={space.id}
-              href={space.href}
+              to={space.href}
               data-testid={`af-space-${space.id}`}
               className={clsx('af-spacebar__tab', isActive && 'af-spacebar__tab--active')}
               aria-current={isActive ? 'page' : undefined}>
-              {space.label}
-            </a>
+              {space.label()}
+            </Link>
           );
         })}
       </div>
       {active && (
         <span className="af-spacebar__hint">{spaceDescription(active.id)}</span>
       )}
+      <button type="button" className="af-spacebar__search" onClick={openPalette}
+        aria-haspopup="dialog" aria-label={zh ? '搜索文档' : 'Search documentation'}>
+        <Search size={19} aria-hidden="true" />
+      </button>
     </nav>
   );
 }

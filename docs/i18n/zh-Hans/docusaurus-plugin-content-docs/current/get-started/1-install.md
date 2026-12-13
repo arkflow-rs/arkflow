@@ -41,7 +41,7 @@ Invalid configuration: streams[0]: Configuration error: Unknown input type: kafa
 
 ## 用四阶段管道验收
 
-安装验收用的正是[快速上手](./2-quickstart.md)教的四阶段管道：`generate` → `json_to_arrow` → `sql` → `stdout`。装完跑一次；能打印过滤后的行，就说明工具链、二进制、配置加载器全部正常。
+与[快速上手](./2-quickstart.md)中预先写好的样本不同，这里每秒生成一批数据：`generate` → `json_to_arrow` → `sql` → `stdout`。装完跑一次；能打印过滤后的行，就说明工具链、二进制、配置加载器全部正常。
 
 ```bash title="config.yaml"
 cat > config.yaml <<'EOF'
@@ -67,7 +67,7 @@ EOF
 ./target/release/arkflow --config config.yaml
 ```
 
-每个阶段在做什么，见[快速上手](./2-quickstart.md)。
+按 `Ctrl+C` 停止。想对比被过滤的记录和解析失败的记录，见[快速上手](./2-quickstart.md)。
 
 ## 生产部署形态
 
