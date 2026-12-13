@@ -110,7 +110,7 @@ sh('wasm-bindgen', ['--target', 'web', '--out-dir', outDir, rawWasm]);
 
 const moduleWasm = join(outDir, 'arkflow_wasm_bg.wasm');
 console.log('==> wasm-opt -Oz');
-sh('wasm-opt', ['-Oz', '--all-features', moduleWasm, '-o', moduleWasm]);
+sh('bash', [join(crateDir, 'scripts', 'optimize-wasm.sh'), moduleWasm]);
 
 const rawBytes = statSync(moduleWasm).size;
 const {gzipSync} = await import('node:zlib');

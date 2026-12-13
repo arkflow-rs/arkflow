@@ -65,10 +65,7 @@ wasm-bindgen --target nodejs --out-dir "$OUT_DIR/pkg-node" "$RAW"
 OPTIMIZED="$OUT_DIR/pkg/arkflow_wasm_bg.wasm"
 
 echo "==> wasm-opt -Oz"
-# --all-features is required: the Rust toolchain emits post-MVP wasm
-# (and `strip = true` drops the target_features section, so wasm-opt
-# cannot detect them itself) — see docs/research/arkflow-wasm-spike.md §2.4.
-wasm-opt -Oz --all-features "$OPTIMIZED" -o "$OPTIMIZED"
+bash "$CRATE_DIR/scripts/optimize-wasm.sh" "$OPTIMIZED"
 
 echo "==> gzip size budget (<= ${SIZE_BUDGET_BYTES} bytes)"
 gzip -9 -kf "$OPTIMIZED"
@@ -84,6 +81,9 @@ if [ "$GZ_SIZE" -gt "$SIZE_BUDGET_BYTES" ]; then
 fi
 
 if [ "$SKIP_SMOKE" = false ]; then
+  # The Node glue loads its own, unoptimized module. Compile the actual
+  # optimized bundler artifact too, without requiring its JS imports.
+  node -e 'new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]))' "$OPTIMIZED"
   echo "==> Node smoke (real WASM contract)"
   node "$CRATE_DIR/ci/smoke.mjs" "$OUT_DIR/pkg-node"
 fi

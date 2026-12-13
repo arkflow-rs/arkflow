@@ -312,9 +312,7 @@ impl InputBuilder for MultipleInputsBuilder {
         codec: Option<Arc<dyn Codec>>,
         resource: &Resource,
     ) -> Result<Arc<dyn Input>, Error> {
-        let config = MultipleInputsConfig {
-            inputs: child_inputs(config)?,
-        };
+        let config: MultipleInputsConfig = parse_config(config, "MultipleInputs input")?;
         // Note: codec is not used here as individual inputs have their own codecs
         let _ = codec;
         Ok(Arc::new(MultipleInputs::new(name, config, resource)?))
