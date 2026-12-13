@@ -396,23 +396,26 @@ pub(super) async fn configuration_diff(
     State(cp): State<ControlPlane>,
     Query(query): Query<DiffQuery>,
 ) -> Response {
+    // Purpose-built 404 messages: the raw store error text (`No such file
+    // or directory (os error 2)`) is an internal detail — the consumer
+    // learns that the version does not exist, nothing more.
     let from = match cp.version_store().load(&query.from) {
         Ok(value) => value,
-        Err(error) => {
+        Err(_) => {
             return problem(
                 StatusCode::NOT_FOUND,
                 "configuration_version_not_found",
-                error.to_string(),
+                format!("Configuration version '{}' does not exist", query.from),
             )
         }
     };
     let to = match cp.version_store().load(&query.to) {
         Ok(value) => value,
-        Err(error) => {
+        Err(_) => {
             return problem(
                 StatusCode::NOT_FOUND,
                 "configuration_version_not_found",
-                error.to_string(),
+                format!("Configuration version '{}' does not exist", query.to),
             )
         }
     };
@@ -470,6 +473,28 @@ pub(super) async fn rollback_configuration(
     State(cp): State<ControlPlane>,
     Path(id): Path<String>,
 ) -> Response {
+    // Existence pre-check: rolling back a version that never existed is a
+    // 404 with a purpose-built message — the previous behavior mapped the
+    // internal load error (`Configuration error: IO error: No such file or
+    // directory`) straight into a 422 body. Only a genuinely failed
+    // execution falls through to the 422 path below.
+    let exists = match cp.versions() {
+        Ok(versions) => versions.iter().any(|version| version.id == id),
+        Err(_) => {
+            return problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "configuration_versions_failed",
+                "Configuration version history is unavailable".into(),
+            )
+        }
+    };
+    if !exists {
+        return problem(
+            StatusCode::NOT_FOUND,
+            "configuration_version_not_found",
+            format!("Configuration version '{id}' does not exist"),
+        );
+    }
     match cp.rollback_configuration(&id).await {
         Ok(value) => (StatusCode::ACCEPTED, Json(value)).into_response(),
         Err(error) => problem(
