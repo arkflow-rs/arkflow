@@ -15,7 +15,7 @@
 
 ### D1：macOS runner 替代矩阵（方案 A，推荐）
 
-- **A（推荐）**：darwin aarch64 与 darwin x86_64 共用 GitHub Actions 现役 Apple Silicon runner `macos-15`（2026-12 实施时官方现役清单核对：macos-26/macos-15 arm64 在役；`macos-13` 已于 2025-12-04 退役、`macos-14` 已于 2026-11-02 退役——原 design 草稿误写 `macos-14` 为现役，实施时核验纠偏）。aarch64-apple-darwin 原生构建；x86_64-apple-darwin 用同一 runner **交叉编译**（Xcode 工具链 universal SDK，rust target 切换）——规避两条退役 runner。支持矩阵显式化：darwin arm64（原生构建实测）+ darwin x86_64（交叉编译，冒烟验证）。runner 版本号集中到 workflow env（`MACOS_RUNNER`），演进再次发生时仅改一行。`macos-latest` 刻意不用：`-latest` 会在官方迁移窗口内静默换 OS，发版矩阵要的是显式固定。
+- **A（推荐）**：darwin aarch64 与 darwin x86_64 共用 GitHub Actions 现役 Apple Silicon runner `macos-15`（2026-12 实施时官方现役清单核对：macos-26/macos-15 arm64 在役；`macos-13` 已于 2025-12-04 退役、`macos-14` 已于 2026-11-02 退役——原 design 草稿误写 `macos-14` 为现役，实施时核验纠偏）。aarch64-apple-darwin 原生构建；x86_64-apple-darwin 用同一 runner **交叉编译**（Xcode 工具链 universal SDK，rust target 切换）——规避两条退役 runner。支持矩阵显式化：darwin arm64（原生构建实测）+ darwin x86_64（交叉编译，冒烟验证）。runner 版本号落在矩阵两行（`env` 上下文不被 matrix 接受，dispatch 解析即 422 实证），演进再次发生时仅改两行。`macos-latest` 刻意不用：`-latest` 会在官方迁移窗口内静默换 OS，发版矩阵要的是显式固定。
 - B：等 GitHub 提供旧架构 runner。发版永卡。
 
 ### D2：PyPI/crates.io 诚实门禁——先收敛文档，发布冲刺并行（方案 A，推荐）

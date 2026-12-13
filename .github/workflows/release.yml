@@ -17,13 +17,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # The macOS runner is centralized here so runner retirement (macos-13 went
-  # 2025-12-04, macos-14 2026-11-02 — both the reason the release pipeline
-  # stopped producing assets) costs a one-line change. Pin an explicit
-  # version, never `macos-latest`: the -latest label migrates to the newest
-  # stable macOS inside GitHub's gradual-migration window, which would
-  # silently change the release build environment.
-  MACOS_RUNNER: macos-15
   # Same rationale as rust.yml: sasl2-sys vendors Cyrus SASL 2.1.28, whose
   # K&R prototypes are invalid under the C23 default of recent GCC on the
   # runner image; pin the C dialect for the build-script-compiled sources.
@@ -76,16 +69,21 @@ jobs:
           # runner tier becomes unavailable.
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          # Both darwin targets build on the active Apple Silicon runner
-          # ($MACOS_RUNNER): arm64 natively, x86_64 cross-compiled (the Xcode
-          # toolchain ships the universal SDK, so only the Rust target
-          # differs). macos-13 retired 2025-12-04 and macos-14 retired
-          # 2026-11-02 — replacing them is what resurrects release assets.
-          # Support matrix: darwin arm64 native; darwin x86_64
-          # cross-compiled, smoke-verified (design D1, polish-release-hotpath).
-          - os: ${{ env.MACOS_RUNNER }}
+          # Both darwin targets build on the active Apple Silicon runner:
+          # arm64 natively, x86_64 cross-compiled (the Xcode toolchain ships
+          # the universal SDK, so only the Rust target differs). macos-13
+          # retired 2025-12-04 and macos-14 retired 2026-11-02 — replacing
+          # them is what resurrects release assets. Pin an explicit version,
+          # never `macos-latest` (the -latest label migrates to the newest
+          # stable macOS inside GitHub's gradual-migration window, silently
+          # changing the release build environment); `env` context is not
+          # accepted inside the matrix, so the version lives on these two
+          # rows — runner retirement again costs a two-line change. Support
+          # matrix: darwin arm64 native; darwin x86_64 cross-compiled,
+          # smoke-verified (design D1, polish-release-hotpath).
+          - os: macos-15
             target: aarch64-apple-darwin
-          - os: ${{ env.MACOS_RUNNER }}
+          - os: macos-15
             target: x86_64-apple-darwin
     steps:
       - name: Checkout repository
