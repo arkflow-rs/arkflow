@@ -90,20 +90,23 @@ impl Input for GenerateInput {
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
-        let now = Instant::now();
+        // Cadence bookkeeping is native-only: std::time::Instant panics on
+        // wasm32-unknown-unknown (no clock syscall on that target), and a
+        // playground run delivers batches immediately anyway — interval
+        // pacing is a live-stream concern, and every L2 scenario fits in one
+        // synchronous pass.
+        #[cfg(not(target_family = "wasm"))]
         let due = {
-            let next = self.next_due.lock().await;
-            next.unwrap_or(now)
+            let now = Instant::now();
+            let due = {
+                let next = self.next_due.lock().await;
+                next.unwrap_or(now)
+            };
+            if due > now {
+                tokio::time::sleep(due - now).await;
+            }
+            due
         };
-        if due > now {
-            // The wasm sandbox has no tokio timer driver: a playground run
-            // delivers batches immediately (interval cadence is a live-stream
-            // concern, and every L2 scenario fits in one synchronous pass).
-            #[cfg(not(target_family = "wasm"))]
-            tokio::time::sleep(due - now).await;
-            #[cfg(target_family = "wasm")]
-            let _ = due - now;
-        }
 
         let mut batch_size = self.batch_size;
         if let Some(count) = self.config.count {
@@ -143,7 +146,10 @@ impl Input for GenerateInput {
         self.count.fetch_add(batch_size as i64, Ordering::SeqCst);
         // Advance the cadence only after a delivery; a read cancelled during
         // the sleep or the decode leaves the same deadline in place.
-        *self.next_due.lock().await = Some(due + self.config.interval);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            *self.next_due.lock().await = Some(due + self.config.interval);
+        }
 
         message_batch.set_input_name(self.input_name.clone());
         Ok((Arc::new(message_batch), Arc::new(NoopAck)))

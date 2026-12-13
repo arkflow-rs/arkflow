@@ -172,6 +172,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "humantime",
+ "js-sys",
  "lazy_static",
  "num_cpus",
  "opentelemetry",

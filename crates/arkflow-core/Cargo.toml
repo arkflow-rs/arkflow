@@ -75,6 +75,9 @@ tokio = { version = "1", default-features = false, features = [
 # the wasm_js feature AND the `--cfg getrandom_backend="wasm_js"` rustflag
 # (scoped to the wasm target in .cargo/config.toml).
 getrandom = { version = "0.3", features = ["wasm_js"] }
+# Host clock for the wasm build: std's clock panics on wasm32-unknown-unknown
+# (no clock syscall on that target); `unix_now_ms` reads js_sys::Date there.
+js-sys = "0.3"
 # The native table also owns the whole rustls stack (rustls/tokio-rustls/
 # rustls-pemfile/x509-parser) and opentelemetry-otlp: rustls' default
 # provider is aws_lc_rs -> aws-lc-sys (vendored C; even ring's C core has no
