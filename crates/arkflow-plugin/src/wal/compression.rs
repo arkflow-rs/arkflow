@@ -26,6 +26,8 @@ use arkflow_core::Error;
 ///
 /// `kind` is a string identifier: `"none"`, `"zstd"`, or `"lz4"`.
 pub fn compress(kind: &str, level: i32, data: &[u8]) -> Result<Vec<u8>, Error> {
+    #[cfg(target_family = "wasm")]
+    let _ = level;
     match kind {
         "none" => Ok(data.to_vec()),
         #[cfg(not(target_family = "wasm"))]

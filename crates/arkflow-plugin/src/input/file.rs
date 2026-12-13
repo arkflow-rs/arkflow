@@ -23,6 +23,7 @@ use arkflow_core::{
 use async_trait::async_trait;
 #[cfg(feature = "connectors-sql")]
 use ballista::prelude::SessionContextExt;
+#[cfg(not(target_family = "wasm"))]
 use datafusion::datasource::object_store::ObjectStoreUrl;
 use datafusion::execution::options::{ArrowReadOptions, JsonReadOptions};
 use datafusion::execution::SendableRecordBatchStream;
@@ -50,6 +51,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+#[cfg(not(target_family = "wasm"))]
 use url::Url;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,16 +273,16 @@ impl FileInput {
     }
 
     /// Create an object store
-    fn object_store(&self, ctx: &SessionContext, object_store: &Store) -> Result<(), Error> {
+    fn object_store(&self, _ctx: &SessionContext, object_store: &Store) -> Result<(), Error> {
         match object_store {
             #[cfg(not(target_family = "wasm"))]
-            Store::S3(config) => self.aws_s3_object_store(ctx, config),
+            Store::S3(config) => self.aws_s3_object_store(_ctx, config),
             #[cfg(not(target_family = "wasm"))]
-            Store::Gs(config) => self.google_cloud_storage(ctx, config),
+            Store::Gs(config) => self.google_cloud_storage(_ctx, config),
             #[cfg(not(target_family = "wasm"))]
-            Store::Az(config) => self.microsoft_azure_store(ctx, config),
+            Store::Az(config) => self.microsoft_azure_store(_ctx, config),
             #[cfg(not(target_family = "wasm"))]
-            Store::Http(config) => self.http_store(ctx, config),
+            Store::Http(config) => self.http_store(_ctx, config),
             #[cfg(target_family = "wasm")]
             _ => Err(Error::Config(
                 "cloud object stores (s3/gs/az/http) are not available in the wasm sandbox; \

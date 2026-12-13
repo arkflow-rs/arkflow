@@ -21,6 +21,7 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_family = "wasm"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Envelope column: the Job/stream identifier (`Utf8`).

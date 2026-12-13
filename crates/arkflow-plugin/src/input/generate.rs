@@ -41,6 +41,8 @@ struct GenerateInput {
     /// the kernel's 100 ms idle tick drops `read()` futures, and rebuilding a
     /// relative sleep on every call meant an interval above that tick never
     /// elapsed. It is advanced only after a read actually delivers.
+    /// (Native-only: the wasm sandbox delivers immediately and has no clock.)
+    #[cfg(not(target_family = "wasm"))]
     next_due: tokio::sync::Mutex<Option<Instant>>,
     codec: Option<Arc<dyn Codec>>,
 }
@@ -77,6 +79,7 @@ impl GenerateInput {
             config,
             count: AtomicI64::new(0),
             batch_size,
+            #[cfg(not(target_family = "wasm"))]
             next_due: tokio::sync::Mutex::new(None),
             codec,
         })
@@ -102,7 +105,10 @@ impl Input for GenerateInput {
                 let next = self.next_due.lock().await;
                 next.unwrap_or(now)
             };
-            if due > now {
+            // Sleep only inside a tokio context (the native engine): the
+            // sandbox executors poll reads outside any runtime and deliver
+            // immediately.
+            if due > now && tokio::runtime::Handle::try_current().is_ok() {
                 tokio::time::sleep(due - now).await;
             }
             due
