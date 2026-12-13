@@ -1,0 +1,121 @@
+# Release-window publishing (A1 prep, polish-release-hotpath D2): real
+# PyPI/crates.io publication, gated behind MANUAL dispatch so nothing
+# publishes until the maintainer opens the release window.
+#
+# Prerequisites before running with dry_run=false:
+#   - PyPI: configure trusted publishing for THIS repo + workflow
+#     (`release-publish.yml`, environment `release`), owner arkflow-rs,
+#     project arkflow — then OIDC works with no stored token.
+#   - crates.io: set the CARGO_REGISTRY_TOKEN repository secret.
+#   - Tag must exist and match the workspace version (verify-tag discipline).
+# `cargo publish` is idempotent-hostile by design: re-publishing an existing
+# version fails loudly, which is the safety property we want.
+name: Release publish (PyPI + crates.io)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (default true): package and validate, publish nothing"
+        type: boolean
+        default: true
+      publish_crates:
+        description: "Publish crates.io crates (requires dry_run=false to take effect)"
+        type: boolean
+        default: true
+      publish_pypi:
+        description: "Publish PyPI wheel (requires dry_run=false to take effect)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CFLAGS: "-std=gnu17"
+
+jobs:
+  crates-io:
+    if: ${{ inputs.publish_crates }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies (protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
+
+      - name: Set PROTOC Environment Variable
+        run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
+
+      # Dependency order: a crates.io publish of a workspace crate requires
+      # its internal dependencies to already exist there. Publishing is a
+      # per-window sequence — core first, then the dependents.
+      - name: Publish crates (dependency order)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          DRY_FLAG=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+            echo "DRY RUN: packaging only, nothing will be uploaded"
+          else
+            if [ -z "${CARGO_REGISTRY_TOKEN}" ]; then
+              echo "::error::CARGO_REGISTRY_TOKEN secret is not set — cannot publish"
+              exit 1
+            fi
+          fi
+          for crate in arkflow-core arkflow-plugin arkflow arkflow-server; do
+            echo "=== publish ${crate} (dry_run=${{ inputs.dry_run }}) ==="
+            cargo publish -p "${crate}" ${DRY_FLAG}
+          done
+
+  pypi:
+    if: ${{ inputs.publish_pypi }}
+    runs-on: ubuntu-24.04
+    permissions:
+      # OIDC trusted publishing (no stored token for PyPI).
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel (manylinux)
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/arkflow-py
+          args: --release --out dist --interpreter python3.12
+          manylinux: auto
+
+      - name: Inspect wheel
+        run: |
+          ls -l crates/arkflow-py/dist/
+          python3 -m pip install twine
+          python3 -m twine check crates/arkflow-py/dist/*
+
+      - name: Publish to PyPI (dry run)
+        if: ${{ inputs.dry_run }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: crates/arkflow-py/dist
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+          verbose: true
+
+      - name: Publish to PyPI (trusted publishing)
+        if: ${{ !inputs.dry_run }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: crates/arkflow-py/dist
