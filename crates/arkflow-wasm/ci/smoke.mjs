@@ -61,6 +61,27 @@ const DLQ_FIXTURE = `streams:
       type: drop
 `;
 
+// L2 execute fixture: the SOURCE CODEC's dlq policy on the component
+// own-source path (the Playground's runPipeline(yaml, '') shape) — bad
+// payloads dead-letter via the codec stage and never reach the output.
+const CODEC_DLQ_FIXTURE = `streams:
+  - id: codec-dlq
+    input:
+      type: memory
+      messages:
+        - '{"sensor": "temp_1", "value": 21.5}'
+        - 'definitely-not-json'
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+    error_output:
+      type: drop
+`;
+
 const BROKEN = 'streams:\n\t- id: broken\n';
 
 const UNKNOWN = `streams:

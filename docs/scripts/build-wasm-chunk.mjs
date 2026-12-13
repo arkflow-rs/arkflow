@@ -48,12 +48,26 @@ import {fileURLToPath} from 'node:url';
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const docsRoot = join(repoRoot, 'docs');
 const crateDir = join(repoRoot, 'crates/arkflow-wasm');
-const rawWasm = join(crateDir, 'target/wasm32-unknown-unknown/wasm-release/arkflow_wasm.wasm');
 const outDir = join(docsRoot, 'static/wasm');
 const manifestPath = join(docsRoot, 'src/data/wasm-manifest.generated.ts');
 const presetsPath = join(docsRoot, 'src/data/playground-presets.json');
 
-const SIZE_BUDGET_BYTES = 2 * 1024 * 1024; // same budget gate as wasm.yml
+// The two chunks (l2-execute-contract.md §6): the base chunk ships the
+// phase-1 execute surface (≤2.0 MB gz budget, the same gate as wasm.yml);
+// the heavy chunk carries the full 17-component surface (DataFusion SQL /
+// Protobuf / windows / fan-in) and is loaded by the Playground only on
+// demand — its size is recorded honestly, not budgeted. Both raw modules
+// come from the same crate, so bindgen names every output
+// `arkflow_wasm*`; the heavy outputs are renamed apart from the base ones
+// (with the glue's embedded module URL rewritten to match).
+const CHUNKS = [
+  // bindgen derives its output names from the INPUT file name: the base
+  // snapshot is kept under the crate's own name (arkflow_wasm.wasm →
+  // arkflow_wasm.js + arkflow_wasm_bg.wasm) and the heavy one under
+  // arkflow_wasm_heavy.wasm → arkflow_wasm_heavy.js + arkflow_wasm_heavy_bg.wasm.
+  {variant: 'base', raw: join(crateDir, 'target/arkflow-wasm/arkflow_wasm.wasm'), budgetBytes: 2 * 1024 * 1024},
+  {variant: 'heavy', raw: join(crateDir, 'target/arkflow-wasm/arkflow_wasm_heavy.wasm'), budgetBytes: null},
+];
 
 function tool(name) {
   try {
@@ -100,59 +114,81 @@ if (!hasBindgen || !hasOpt) {
   process.exit(0);
 }
 
-// The docs chunk derives from the same raw build build-wasm.sh produces.
-// If the raw wasm is missing, run the crate's own build (skipping the
-// smoke run — wasm.yml owns that gate; identical steps).
-if (!existsSync(rawWasm)) {
-  console.log('==> raw wasm32 build missing; running crates/arkflow-wasm/scripts/build-wasm.sh --skip-smoke');
+// The docs chunks derive from the same raw builds build-wasm.sh produces
+// (it snapshots each chunk's raw module next to its gzip record). If a raw
+// module is missing, run the crate's own build (skipping the smoke run —
+// wasm.yml owns that gate; identical steps).
+if (CHUNKS.some((chunk) => !existsSync(chunk.raw))) {
+  console.log('==> raw wasm32 builds missing; running crates/arkflow-wasm/scripts/build-wasm.sh --skip-smoke');
   sh('bash', [join('crates', 'arkflow-wasm', 'scripts', 'build-wasm.sh'), '--skip-smoke'], repoRoot);
 }
 
 mkdirSync(outDir, {recursive: true});
-
-console.log('==> wasm-bindgen glue (web target for the docs site)');
-sh('wasm-bindgen', ['--target', 'web', '--out-dir', outDir, rawWasm]);
-
-const moduleWasm = join(outDir, 'arkflow_wasm_bg.wasm');
-console.log('==> wasm-opt -Oz');
-sh('wasm-opt', ['-Oz', '--all-features', moduleWasm, '-o', moduleWasm]);
-
-const rawBytes = statSync(moduleWasm).size;
 const {gzipSync} = await import('node:zlib');
-const gzipBytes = gzipSync(readFileSync(moduleWasm), {level: 9}).length;
-console.log(`==> wasm chunk: raw ${rawBytes} bytes, gzip ${gzipBytes} bytes`);
-if (gzipBytes > SIZE_BUDGET_BYTES) {
-  console.error(
-    `error: docs wasm chunk exceeds the gzip budget (${gzipBytes} > ${SIZE_BUDGET_BYTES}); ` +
-      'the same gate guards wasm.yml — shrink the crate, not the docs.',
+const manifestChunks = {};
+
+for (const chunk of CHUNKS) {
+  const rawWasm = chunk.raw;
+  if (!existsSync(rawWasm)) {
+    console.error(`error: raw wasm module missing for the ${chunk.variant} chunk (${rawWasm}).`);
+    process.exit(1);
+  }
+  console.log(`==> wasm-bindgen glue (web target, ${chunk.variant} chunk)`);
+  sh('wasm-bindgen', ['--target', 'web', '--out-dir', outDir, rawWasm]);
+
+  const finalWasm = join(
+    outDir,
+    chunk.variant === 'base' ? 'arkflow_wasm_bg.wasm' : 'arkflow_wasm_heavy_bg.wasm',
   );
-  process.exit(1);
+
+  console.log(`==> wasm-opt -Oz (${chunk.variant})`);
+  sh('wasm-opt', ['-Oz', '--all-features', finalWasm, '-o', finalWasm]);
+
+  const rawBytes = statSync(finalWasm).size;
+  const gzipBytes = gzipSync(readFileSync(finalWasm), {level: 9}).length;
+  console.log(
+    `==> ${chunk.variant} wasm chunk: raw ${rawBytes} bytes, gzip ${gzipBytes} bytes`,
+  );
+  if (chunk.budgetBytes != null && gzipBytes > chunk.budgetBytes) {
+    console.error(
+      `error: docs ${chunk.variant} wasm chunk exceeds the gzip budget (${gzipBytes} > ${chunk.budgetBytes}); ` +
+        'the same gate guards wasm.yml — shrink the crate, not the docs.',
+    );
+    process.exit(1);
+  }
+  manifestChunks[chunk.variant] = {gzipBytes, rawBytes};
 }
 
-// Remove the web glue's own gzip record etc: keep the static dir to exactly
-// the two runtime files.
-for (const extra of ['arkflow_wasm.d.ts', 'arkflow_wasm_bg.wasm.d.ts']) {
+// Remove the web glue's own type stubs: keep the static dir to exactly the
+// runtime files (two glues + two modules).
+for (const extra of ['arkflow_wasm.d.ts', 'arkflow_wasm_bg.wasm.d.ts', 'arkflow_wasm_heavy.d.ts', 'arkflow_wasm_heavy_bg.wasm.d.ts']) {
   rmSync(join(outDir, extra), {force: true});
 }
 
 const banner = `// GENERATED by docs/scripts/build-wasm-chunk.mjs — do not edit.
-// Reflects the wasm chunk under static/wasm/ built from the arkflow-wasm
-// L1 crate (PR #1456 contract). The Playground uses the sizes for its
-// honest in-browser chip; never claim capabilities from this file.\n`;
-const manifest = {available: true, gzipBytes, rawBytes};
+// Reflects the wasm chunks under static/wasm/ built from the arkflow-wasm
+// crate (base + heavy, l2-execute-contract.md §6). The Playground uses the
+// sizes for its honest in-browser chip; never claim capabilities from this
+// file.\n`;
+const manifest = {available: true, ...manifestChunks};
 writeFileSync(
   manifestPath,
   `${banner}export default ${JSON.stringify(manifest, null, 2)} as const;\n`,
 );
 
-// Validate the Playground sample presets through the real engine (L1
-// contract) before the site can ship them. A preset that fails validation
-// fails the docs build — samples are engine-true or they do not exist.
+// Validate the Playground sample presets through the real engine before the
+// site can ship them. A preset that fails validation fails the docs build —
+// samples are engine-true or they do not exist. Heavy-surface presets
+// (windows/sql/protobuf) validate through the heavy chunk.
 console.log('==> validating Playground presets against the real wasm engine');
 const scratch = mkdtempSync(join(tmpdir(), 'arkflow-wasm-node-'));
-copyFileSync(moduleWasm, join(scratch, 'arkflow_wasm_bg.wasm'));
-sh('wasm-bindgen', ['--target', 'nodejs', '--out-dir', scratch, rawWasm]);
+// Heavy first, base last: bindgen writes the same output names every time,
+// so the last (base) iteration leaves the canonical names in place while
+// the heavy copies keep their renamed ones.
+for (const chunk of CHUNKS) {
+  sh('wasm-bindgen', ['--target', 'nodejs', '--out-dir', scratch, chunk.raw]);
+}
 sh('node', [join(docsRoot, 'scripts', 'validate-playground-presets.mjs'), scratch, presetsPath]);
 rmSync(scratch, {recursive: true, force: true});
 
-console.log('==> OK — docs wasm chunk + manifest + preset validation complete.');
+console.log('==> OK — docs wasm chunks + manifest + preset validation complete.');

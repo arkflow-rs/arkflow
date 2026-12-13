@@ -36,6 +36,7 @@ import {loadWasmEngine} from './wasmClient';
 import type {
   WasmCapabilities,
   WasmDag,
+  WasmDagNode,
   WasmDlqEntry,
   WasmEngine,
   WasmRunResponse,
@@ -393,8 +394,8 @@ export default function PlaygroundInner({
 
   const [status, setStatus] = useState<RunStatus>('idle');
   const [engine, setEngine] = useState<WasmEngine | null>(null);
-  const [engineError, setEngineError] = useState<string | null>(null);
-  const [errors, setErrors] = useState<DiagItem[]>([]);
+  const [heavyEngine, setHeavyEngine] = useState<WasmEngine | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);  const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
   const [caps, setCaps] = useState<WasmCapabilities | null>(null);
   const [runResponse, setRunResponse] = useState<WasmRunResponse | null>(null);
@@ -541,12 +542,60 @@ export default function PlaygroundInner({
         return;
       }
       setDag(dagResponse.dag ?? null);
+
+      // Heavy-chunk routing (l2-execute-contract.md §6): a config that
+      // references any component outside the base execute surface needs the
+      // heavy chunk (DataFusion SQL, Protobuf, event-time windows, fan-in).
+      // The whole flow re-runs through the heavy engine so every result
+      // surface — validation, DAG, output — comes from the engine that
+      // actually executed the config. The load is lazy and cached; a
+      // failure renders the honest error card, never a fake result.
+      const baseOps = new Set(active.capabilities().execute_caps?.operators ?? []);
+      // Source codecs (debezium_json/protobuf/...) never appear as DAG
+      // nodes; they ride the source node's meta (see dag_from_spec).
+      const referenced = new Set(
+        (dagResponse.dag?.nodes ?? []).flatMap((node: WasmDagNode) =>
+          [node.component, (node.meta?.codec as string | undefined) ?? null].filter(Boolean),
+        ),
+      );
+      const needsHeavy = [...referenced].some((component) => !baseOps.has(component));
+      let executor = active;
+      if (needsHeavy) {
+        const heavy = heavyEngine ?? (await loadWasmEngine(baseUrl, 'heavy'));
+        if (!mountedRef.current) {
+          return;
+        }
+        setHeavyEngine(heavy);
+        setCaps(heavy.capabilities());
+        const heavyValidation = heavy.parseAndValidate(yamlText);
+        if (!mountedRef.current) {
+          return;
+        }
+        applyDiags(
+          heavyValidation.errors
+            .filter((e) => e.line != null)
+            .map((e) => ({line: e.line as number, message: e.message})),
+        );
+        if (!heavyValidation.ok) {
+          setStatus('failed');
+          return;
+        }
+        const heavyDag = heavy.exportDag(yamlText);
+        if (!mountedRef.current) {
+          return;
+        }
+        if (heavyDag.ok) {
+          setDag(heavyDag.dag ?? null);
+        }
+        executor = heavy;
+      }
+
       // L2: when the engine chunk declares execute, replay the pipeline for
       // real. An empty input_jsonl means the config's own generate/memory
       // source provides the data (every shipped preset is self-contained).
       // An L1 or degraded build has no runPipeline — the Output/DLQ tabs
       // keep their honest capability cards.
-      setRunResponse(active.runPipeline ? active.runPipeline(yamlText, '') : null);
+      setRunResponse(executor.runPipeline ? executor.runPipeline(yamlText, '') : null);
       setStatus('succeeded');
       setResultTab('dag');
     } catch (error) {
@@ -556,7 +605,7 @@ export default function PlaygroundInner({
       setEngineError(error instanceof Error ? error.message : String(error));
       setStatus('failed');
     }
-  }, [engine, baseUrl, currentDoc, applyDiags]);
+  }, [engine, heavyEngine, baseUrl, currentDoc, applyDiags]);
 
   const reset = useCallback(() => {
     const doc = presets?.[activePreset]?.yaml ?? initialConfig;
@@ -607,7 +656,7 @@ export default function PlaygroundInner({
 
   const busy = status === 'running';
   const gz = wasmManifest.available
-    ? `${(wasmManifest.gzipBytes / 1024 / 1024).toFixed(2)} MB gz`
+    ? `${(wasmManifest.base.gzipBytes / 1024 / 1024).toFixed(2)} MB gz + heavy ${(wasmManifest.heavy.gzipBytes / 1024 / 1024).toFixed(1)} MB on demand`
     : null;
 
   const runLabel =

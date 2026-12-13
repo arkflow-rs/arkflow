@@ -357,6 +357,27 @@ fn dag_from_spec(spec: &JobSpec) -> Dag {
                 .map(str::to_owned)
                 .unwrap_or_else(|| component.clone());
             let mut meta = serde_json::json!({ "stateful": operator.stateful });
+            // The source's codec type rides the source node's meta: the
+            // Playground's heavy-chunk routing keys on referenced component
+            // names, and a source codec (debezium_json/protobuf/…) never
+            // appears as a DAG node of its own.
+            if operator.kind == OperatorKind::Source {
+                if let Some(codec_type) = spec
+                    .sources
+                    .iter()
+                    .find(|source| source.operator_id == operator.id)
+                    .and_then(|source| source.codec.as_ref())
+                    .map(|codec| {
+                        codec
+                            .name
+                            .as_deref()
+                            .unwrap_or(codec.codec_type.as_str())
+                            .to_string()
+                    })
+                {
+                    meta["codec"] = serde_json::json!(codec_type);
+                }
+            }
             if let Some(key_field) = &operator.key_field {
                 meta["key_field"] = serde_json::json!(key_field);
             }

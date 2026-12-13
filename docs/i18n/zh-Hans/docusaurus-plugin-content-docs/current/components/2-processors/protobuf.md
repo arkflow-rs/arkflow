@@ -9,12 +9,14 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
 
 ## 配置
 
-两种类型共享 `proto_inputs`、`proto_includes` 与 `message_type`。其余字段仅适用于其中一个转换方向,如下所述。
+两种类型共享 schema 入口(`schema_text` / `descriptor_base64` / `proto_inputs`)、`proto_includes` 与 `message_type`。其余字段仅适用于其中一个转换方向,如下所述。
 
 | Field | Type | Required | Default | 描述 |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `arrow_to_protobuf` \| `protobuf_to_arrow` |
-| proto_inputs | array&lt;string&gt; | yes | — | 描述消息类型的 `.proto` 文件(或描述符集二进制文件)的路径。 |
+| schema_text | string | 三选一 | — | 内联 `.proto` 源文本,纯内存编译(不访问文件系统——如浏览器 Playground)。优先级最高。 |
+| descriptor_base64 | string | 三选一 | — | base64 编码的序列化 `FileDescriptorSet`。 |
+| proto_inputs | array&lt;string&gt; | 三选一 | — | 描述消息类型的 `.proto` 文件(或描述符集二进制文件)的路径。 |
 | proto_includes | array&lt;string&gt; | no | — | 解析 Protobuf 导入时搜索的目录。 |
 | message_type | string | yes | — | 完全限定的 Protobuf 消息类型名(如 `example.MyMessage`)。 |
 | value_field | string | no | — | 承载 Protobuf 数据的二进制字段的名称。仅适用于 `protobuf_to_arrow`;默认为引擎默认的二进制值字段。 |

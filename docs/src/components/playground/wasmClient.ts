@@ -156,7 +156,22 @@ interface WasmGlue {
   run_pipeline?(content: string, inputJsonl: string): string;
 }
 
-let loadPromise: Promise<WasmEngine> | null = null;
+/**
+ * Which wasm chunk to load (l2-execute-contract.md §6). The base chunk
+ * ships the phase-1 execute surface; the heavy chunk registers and drives
+ * the full browser-executable component set (DataFusion SQL, Protobuf,
+ * event-time windows, multi-source fan-in) and is loaded on demand only —
+ * a config whose components exceed the base `execute_caps.operators` needs
+ * it. Both expose the identical function surface and honest capabilities.
+ */
+export type WasmChunkVariant = 'base' | 'heavy';
+
+const CHUNK_GLUE: Record<WasmChunkVariant, string> = {
+  base: 'wasm/arkflow_wasm.js',
+  heavy: 'wasm/arkflow_wasm_heavy.js',
+};
+
+const loadPromises = new Map<WasmChunkVariant, Promise<WasmEngine>>();
 
 function parseJson(raw: string): unknown {
   try {
@@ -167,23 +182,25 @@ function parseJson(raw: string): unknown {
 }
 
 /**
- * Load (and memoize) the engine. Throws when the chunk is missing, fails
- * to compile, or does not honor the capabilities contract — callers MUST
- * render the honest degradation card on throw, never fake output.
+ * Load (and memoize) an engine chunk. Throws when the chunk is missing,
+ * fails to compile, or does not honor the capabilities contract — callers
+ * MUST render the honest degradation card on throw, never fake output.
  */
-export function loadWasmEngine(baseUrl: string): Promise<WasmEngine> {
-  if (loadPromise) {
-    return loadPromise;
+export function loadWasmEngine(baseUrl: string, variant: WasmChunkVariant = 'base'): Promise<WasmEngine> {
+  const memoized = loadPromises.get(variant);
+  if (memoized) {
+    return memoized;
   }
-  loadPromise = (async (): Promise<WasmEngine> => {
-    const glueUrl = `${baseUrl}wasm/arkflow_wasm.js`;
+  const promise = (async (): Promise<WasmEngine> => {
+    const glueUrl = `${baseUrl}${CHUNK_GLUE[variant]}`;
     // webpackIgnore keeps the glue out of the bundle graph: the browser
     // fetches the static file on first Run only.
     const mod = (await import(/* webpackIgnore: true */ glueUrl)) as unknown as WasmGlue;
     if (typeof mod.default !== 'function') {
       throw new Error('wasm glue has no init export');
     }
-    await mod.default(`${baseUrl}wasm/arkflow_wasm_bg.wasm`);
+    const wasmUrl = variant === 'heavy' ? `${baseUrl}wasm/arkflow_wasm_heavy_bg.wasm` : `${baseUrl}wasm/arkflow_wasm_bg.wasm`;
+    await mod.default(wasmUrl);
 
     const caps = parseJson(mod.capabilities()) as WasmCapabilities;
     // Trust only an engine that truthfully declares itself. An execute
@@ -194,6 +211,14 @@ export function loadWasmEngine(baseUrl: string): Promise<WasmEngine> {
     }
     if (caps.execute === true && !caps.execute_caps) {
       throw new Error('engine declares execute:true without execute_caps (l2-execute-contract drift)');
+    }
+    if (
+      variant === 'heavy' &&
+      !caps.execute_caps?.operators?.some((op) => op === 'sql')
+    ) {
+      throw new Error(
+        'the heavy chunk does not declare the phase-2 execute surface (l2-execute-contract §6 drift)',
+      );
     }
     return {
       parseAndValidate: (yaml) => parseJson(mod.parse_and_validate(yaml)) as WasmValidationResponse,
@@ -209,13 +234,14 @@ export function loadWasmEngine(baseUrl: string): Promise<WasmEngine> {
   })();
   // Do not cache rejections: a transient network failure should be
   // retryable with the next Run click.
-  loadPromise.catch(() => {
-    loadPromise = null;
+  promise.catch(() => {
+    loadPromises.delete(variant);
   });
-  return loadPromise;
+  loadPromises.set(variant, promise);
+  return promise;
 }
 
-/** Test hook: forget the memoized engine (used by error-state stories). */
+/** Test hook: forget the memoized engines (used by error-state stories). */
 export function forgetWasmEngine(): void {
-  loadPromise = null;
+  loadPromises.clear();
 }

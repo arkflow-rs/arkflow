@@ -29,6 +29,10 @@
 #   target/arkflow-wasm/pkg-node-heavy/ nodejs-target glue (heavy smoke run)
 #   target/arkflow-wasm/arkflow_wasm_bg.wasm.gz        gzip -9 of the optimized base module
 #   target/arkflow-wasm/arkflow_wasm_heavy_bg.wasm.gz gzip -9 of the optimized heavy module
+#   target/arkflow-wasm/arkflow_wasm.wasm       raw (pre-bindgen) base module snapshot
+#   target/arkflow-wasm/arkflow_wasm_heavy.wasm raw (pre-bindgen) heavy module snapshot
+#   (the raw snapshots feed docs/scripts/build-wasm-chunk.mjs, which re-runs
+#   bindgen itself for the web-target docs glue)
 #
 # Requirements: rustup target wasm32-unknown-unknown, wasm-bindgen-cli,
 # wasm-opt (binaryen), node. Install locally via
@@ -94,6 +98,13 @@ build_one() {
   echo "    raw:   ${RAW_SIZE} bytes"
   echo "    gzip:  ${GZ_SIZE} bytes"
   cp "$GZ" "$OUT_DIR/$gz"
+  # Snapshot the raw (pre-bindgen) module per chunk for the docs-site chunk
+  # pipeline, which re-runs bindgen itself (web target + preset validation).
+  if [ "$smoke_flag" = "" ]; then
+    cp "$RAW" "$OUT_DIR/arkflow_wasm.wasm"
+  else
+    cp "$RAW" "$OUT_DIR/arkflow_wasm_heavy.wasm"
+  fi
 
   if [ "$smoke_flag" = "" ]; then
     if [ "$GZ_SIZE" -gt "$BASE_BUDGET_BYTES" ]; then
@@ -107,7 +118,7 @@ build_one() {
 
   if [ "$SKIP_SMOKE" = false ]; then
     echo "==> Node smoke (${smoke_flag:+heavy + base contract states}${smoke_flag:-base contract states} on the real WASM module)"
-    node "$CRATE_DIR/ci/smoke.mjs" "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}" $smoke_flag
+    node "$CRATE_DIR/ci/smoke.mjs" "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}" ${smoke_flag:+--$smoke_flag}
   fi
 }
 

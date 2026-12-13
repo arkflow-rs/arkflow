@@ -13,7 +13,9 @@ Protobuf 编解码器(Codec)使用启动时从 `.proto` 文件编译出的描述
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | 固定值 `"protobuf"` |
 | message_type | string | yes | — | 完全限定的 Protobuf 消息类型名(包含包名),如 `com.example.User` |
-| proto_inputs | array&lt;string&gt; | yes | — | `.proto` 源文件路径列表 |
+| schema_text | string | 三选一 | — | 内联 `.proto` 源文本,纯内存编译(不访问文件系统——如浏览器 Playground 或无共享卷的镜像)。优先级最高。 |
+| descriptor_base64 | string | 三选一 | — | base64 编码的序列化 `FileDescriptorSet`(prost 二进制)。 |
+| proto_inputs | array&lt;string&gt; | 三选一 | — | `.proto` 源文件路径列表(native 宿主)。 |
 | proto_includes | array&lt;string&gt; | no | — | 解析 `.proto` 文件时使用的 include 搜索路径 |
 
 解码错误策略是 `codec` 上的引擎级 `on_error` 键——见[死信队列](/zh-Hans/docs/build/dead-letter-queues)。
@@ -42,6 +44,15 @@ codec:
   message_type: message.Message
   proto_inputs:
     - ./examples/message.proto
+```
+
+内联 schema(无本地文件):
+
+```yaml validate=fragment wrap=codec
+codec:
+  type: protobuf
+  message_type: message.Message
+  schema_text: 'syntax = "proto3"; package message; message Message { int64 id = 1; string name = 2; }'
 ```
 
 ## 说明

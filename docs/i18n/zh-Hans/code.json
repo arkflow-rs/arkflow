@@ -367,6 +367,30 @@
   "af.playground.preset.hello.desc": {
     "message": "generate → stdout：每秒一条 JSON 读数"
   },
+  "af.playground.preset.sqlFilter.label": {
+    "message": "SQL 过滤（Quickstart）"
+  },
+  "af.playground.preset.sqlFilter.desc": {
+    "message": "generate → json_to_arrow → sql WHERE：官网 Quickstart 浏览器真跑"
+  },
+  "af.playground.preset.protobuf.label": {
+    "message": "Protobuf 往返"
+  },
+  "af.playground.preset.protobuf.desc": {
+    "message": "内联 .proto schema：arrow → 线格式字节 → arrow → JSON"
+  },
+  "af.playground.preset.debezium.label": {
+    "message": "Debezium CDC"
+  },
+  "af.playground.preset.debezium.desc": {
+    "message": "envelope JSON 解码为列式变更行"
+  },
+  "af.playground.preset.multiInput.label": {
+    "message": "多源扇入"
+  },
+  "af.playground.preset.multiInput.desc": {
+    "message": "generate + memory 经 multiple_inputs 交错合流"
+  },
   "af.playground.preset.hello.label": {
     "message": "Hello 管道"
   },
