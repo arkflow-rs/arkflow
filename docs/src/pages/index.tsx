@@ -19,11 +19,11 @@ import Layout from '@theme/Layout';
 import Home from '../components/home/Home';
 
 /**
- * Landing page (direction D, modern minimal). One implementation serves
+ * Landing page. One implementation serves
  * both locales: English copy is the default message, zh-Hans lives in
  * docs/i18n/zh-Hans/code.json under the same message ids. The theme
  * navbar and footer are hidden here (Layout noFooter + html[data-af-home])
- * because the page carries its own sticky nav and footer.
+ * because the page carries its own nav and footer.
  */
 export default function HomePage(): ReactNode {
   return (
@@ -31,13 +31,13 @@ export default function HomePage(): ReactNode {
       noFooter
       title={translate({
         id: 'home.meta.title',
-        message: 'Stream processing, built on Arrow.',
+        message: 'Stream processing. One config to start.',
         description: 'Homepage browser tab title',
       })}
       description={translate({
         id: 'home.meta.description',
         message:
-          'ArkFlow is a Rust stream processing engine built on Apache Arrow and DataFusion. 53 components, opt-in exactly-once, an optional Hub control plane, and an embedded Python SDK.',
+          'ArkFlow is an open-source stream processing engine built on Rust and Apache Arrow. Connect sources with YAML and transform events with SQL. No cluster required.',
         description: 'Homepage meta description',
       })}>
       <Home />

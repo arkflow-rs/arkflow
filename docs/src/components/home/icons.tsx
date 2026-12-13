@@ -149,7 +149,13 @@ const SIDEBAR_PATHS: Array<ReactNode> = [
   />,
 ];
 
-export function IconSidebarItem({index, className}: {index: number; className?: string}): ReactNode {
+export function IconSidebarItem({
+  index,
+  className,
+}: {
+  index: number;
+  className?: string;
+}): ReactNode {
   return (
     <svg {...base} strokeWidth={1.5} className={className}>
       {SIDEBAR_PATHS[index]}
@@ -197,9 +203,18 @@ export function IconMetrics({className}: IconProps): ReactNode {
 
 // Official ArkFlow logo mark. Geometry and the four-stage blue palette plus
 // the Rust orange dot are the official paths from images/logo.svg, verbatim.
-export function LogoMark({className}: IconProps): ReactNode {
+export function LogoMark({className, compact = false}: IconProps & {compact?: boolean}): ReactNode {
   return (
-    <svg viewBox="0 0 150 150" aria-hidden className={className}>
+    <svg viewBox={compact ? '33 41 91 68' : '0 0 150 150'} aria-hidden className={className}>
+      <LogoMarkPaths />
+    </svg>
+  );
+}
+
+/** Reuse the mark inside the diagram’s own SVG coordinate system. */
+export function LogoMarkPaths(): ReactNode {
+  return (
+    <>
       <path
         d="m91.5,112.5q0,-40 -15,-60"
         fill="none"
@@ -235,6 +250,6 @@ export function LogoMark({className}: IconProps): ReactNode {
         transform="rotate(-90 91.5 62.5)"
       />
       <circle cx="44" cy="75" r={7} fill="#ff7f00" transform="rotate(-90 44 75)" />
-    </svg>
+    </>
   );
 }
