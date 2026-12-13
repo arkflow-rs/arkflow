@@ -105,14 +105,10 @@ jobs:
           python3 -m pip install twine
           python3 -m twine check crates/arkflow-py/dist/*
 
-      - name: Publish to PyPI (dry run)
-        if: ${{ inputs.dry_run }}
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          packages-dir: crates/arkflow-py/dist
-          repository-url: https://test.pypi.org/legacy/
-          skip-existing: true
-          verbose: true
+      # Dry run stops here: build + metadata check, no upload against any
+      # index (a test.pypi upload would itself require pre-configured
+      # trusted publishing — the dry run must not depend on any registry
+      # state).
 
       - name: Publish to PyPI (trusted publishing)
         if: ${{ !inputs.dry_run }}
