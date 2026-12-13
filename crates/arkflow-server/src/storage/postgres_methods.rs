@@ -1084,7 +1084,22 @@ impl StorageBackend for PostgresBackend {
             if terminal {
                 match failure_class {
                     Some("temporary_execution") | Some("transport") | Some("node_unavailable") => {
-                        let retry_at = now_ms() + 1_000;
+                        // Exponential re-dispatch backoff (polish-console-fixes):
+                        // double per prior retry, capped at 60s — the fixed 1s
+                        // cadence burned attempts and flooded the audit trail.
+                        let prior_retries: i64 = transaction
+                            .query_row(
+                                "SELECT retry_count FROM cp_intents WHERE intent_id = ?1",
+                                binds![intent_id],
+                                |row| row.get(0),
+                            ).await
+                            .optional()?
+                            .unwrap_or(0);
+                        let retry_at = now_ms()
+                            + 1_000u64.saturating_mul(
+                                1u64 << prior_retries.clamp(0, 6) as u32,
+                            )
+                            .min(60_000);
                         let intent_updated = transaction.execute(
                             "UPDATE cp_intents SET state = 'retrying', convergence_state = 'degraded', retry_count = retry_count + 1, next_retry_at_ms = ?1, last_failure_class = ?2, updated_at_ms = ?1 WHERE intent_id = ?3 AND state IN ('accepted', 'converging', 'retrying')",
                             binds![retry_at, failure_class, intent_id],
@@ -1378,7 +1393,7 @@ impl StorageBackend for PostgresBackend {
             // concurrent-shape rows could alias.
             let event_id = transaction
                 .query_row(
-                    "INSERT INTO cp_audit_events (actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING event_id",
+                    "INSERT INTO cp_audit_events (actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms, sample_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING event_id",
                     binds![
                         record.actor,
                         record.action,
@@ -1391,6 +1406,7 @@ impl StorageBackend for PostgresBackend {
                         record.failure_code,
                         record.message,
                         record.occurred_at_ms,
+                        record.sample_count,
                     ],
                     |row| row.get::<i64>(0),
                 )
@@ -1416,9 +1432,9 @@ impl StorageBackend for PostgresBackend {
             let mut connection = self.lease().await?;
             let rows = connection.query_all(
                 &q(
-                    "SELECT event_id, actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms FROM cp_audit_events WHERE (?1 IS NULL OR resource_id = ?1) AND (?2 IS NULL OR actor = ?2) AND (?3 IS NULL OR action = ?3) AND (?4 IS NULL OR occurred_at_ms >= ?4) AND (?5 IS NULL OR occurred_at_ms <= ?5) ORDER BY event_id DESC LIMIT 1024",
+                    "SELECT event_id, actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms, sample_count FROM cp_audit_events WHERE (?1 IS NULL OR resource_id = ?1) AND (?2 IS NULL OR actor = ?2) AND (?3 IS NULL OR action = ?3) AND (?6 IS NULL OR outcome = ?6) AND (?4 IS NULL OR occurred_at_ms >= ?4) AND (?5 IS NULL OR occurred_at_ms <= ?5) ORDER BY event_id DESC LIMIT 1024",
                 ),
-                binds![filter.resource_id.as_deref(), filter.actor.as_deref(), filter.action.as_deref(), filter.from_ms, filter.to_ms],
+                binds![filter.resource_id.as_deref(), filter.actor.as_deref(), filter.action.as_deref(), filter.from_ms, filter.to_ms, filter.outcome.as_deref()],
                 |row| {
                 Ok(AuditRecord {
                     event_id: row.get(0)?,
@@ -1433,9 +1449,51 @@ impl StorageBackend for PostgresBackend {
                     failure_code: row.get(9)?,
                     message: row.get(10)?,
                     occurred_at_ms: row.get(11)?,
+                    sample_count: row.get::<i64>(12)?.max(1) as u64,
                 })
             }).await?;
             Ok(rows)
+        }
+    }
+
+    async fn summarize_audit(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<AuditSummaryRow>, StorageError> {
+        {
+            let mut connection = self.lease().await?;
+            let rows = connection.query_all(
+                &q(
+                    "SELECT action, outcome, failure_code, SUM(sample_count) FROM cp_audit_events WHERE (?1 IS NULL OR occurred_at_ms >= ?1) AND (?2 IS NULL OR occurred_at_ms <= ?2) GROUP BY action, outcome, failure_code ORDER BY SUM(sample_count) DESC, action ASC LIMIT 1024",
+                ),
+                binds![from_ms, to_ms],
+                |row| {
+                    Ok(AuditSummaryRow {
+                        action: row.get(0)?,
+                        outcome: row.get(1)?,
+                        failure_code: row.get(2)?,
+                        count: row.get::<i64>(3)?.max(0) as u64,
+                    })
+                },
+            ).await?;
+            Ok(rows)
+        }
+    }
+
+    async fn update_audit_sample(
+        &self,
+        event_id: i64,
+        message: Option<String>,
+        occurred_at_ms: u64,
+    ) -> Result<(), StorageError> {
+        {
+            let mut connection = self.lease().await?;
+            connection.execute(
+                &q("UPDATE cp_audit_events SET message = ?1, occurred_at_ms = ?2, sample_count = sample_count + 1 WHERE event_id = ?3"),
+                binds![message, occurred_at_ms, event_id],
+            ).await?;
+            Ok(())
         }
     }
 

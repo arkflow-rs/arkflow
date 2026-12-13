@@ -8804,3 +8804,108 @@ async fn config_diff_short_alias_matches_configuration_diff() {
         "message leaks the internal error chain: {message}"
     );
 }
+
+/// C2 contract (polish-console-fixes): the local plane reports the
+/// Hub-aligned node-state vocabulary — a healthy single node reads `online`
+/// with `online_nodes` 1/1 on `/system`, `online` on `/nodes`, and `online`
+/// on `/status`. The legacy `running`/`stopped` spellings must not reappear.
+#[tokio::test]
+async fn local_plane_reports_hub_aligned_online_state() {
+    let engine = Engine::new(EngineConfig {
+        streams: vec![],
+        jobs: Vec::new(),
+        job_failure_policy: Default::default(),
+        logging: LoggingConfig::default(),
+        node: NodeConfig::default(),
+    });
+    // The contract locks the HEALTHY single node: mark the control plane
+    // running the way the live engine does at startup.
+    engine.control_plane().health().set_running(true);
+    let app = router(engine.control_plane(), &ServerConfig::default());
+
+    let (status, system) = get_json(&app, "/api/v1/system", "unused").await;
+    assert_eq!(status, StatusCode::OK, "{system}");
+    assert_eq!(system["state"], "online");
+    assert_eq!(system["node_count"], 1);
+    assert_eq!(system["online_nodes"], 1);
+
+    let (status, nodes) = get_json(&app, "/api/v1/nodes", "unused").await;
+    assert_eq!(status, StatusCode::OK, "{nodes}");
+    assert_eq!(nodes["items"][0]["state"], "online");
+
+    let (status, status_body) = get_json(&app, "/api/v1/status", "unused").await;
+    assert_eq!(status, StatusCode::OK, "{status_body}");
+    assert_eq!(status_body["state"], "online");
+    let text = serde_json::to_string(&status_body).unwrap();
+    assert!(
+        !text.contains("\"running\"") && !text.contains("\"stopped\""),
+        "legacy local-plane state spellings must be gone: {text}"
+    );
+}
+
+/// D2 contract (polish-console-fixes): `GET /configuration/versions/{id}/content`
+/// returns the version's full configuration with credential fields redacted
+/// through the same safe-display rules as the active-config view, normalized
+/// to pretty JSON for the console-side unified diff. Unknown versions are 404.
+#[tokio::test]
+async fn configuration_version_content_serves_redacted_normalized_content() {
+    let engine = Engine::new(EngineConfig {
+        streams: vec![],
+        jobs: Vec::new(),
+        job_failure_policy: Default::default(),
+        logging: LoggingConfig::default(),
+        node: NodeConfig {
+            control_api: ControlApiConfig {
+                api_token: Some("super-secret-token".into()),
+                ..Default::default()
+            },
+            ..NodeConfig::default()
+        },
+    });
+    let app = router(engine.control_plane(), &ServerConfig::default());
+    let candidate = serde_json::json!({"format": "json", "content": "{\"streams\":[]}"});
+    let (status, applied) = post_json(
+        &app,
+        "/api/v1/configuration/apply",
+        "super-secret-token",
+        candidate,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{applied}");
+    let version = applied["version"]["id"].as_str().unwrap().to_owned();
+
+    let (status, content) = get_json(
+        &app,
+        &format!("/api/v1/configuration/versions/{version}/content"),
+        "super-secret-token",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{content}");
+    assert_eq!(content["id"], version.as_str());
+    assert_eq!(content["format"], "json");
+    let text = content["content"].as_str().unwrap();
+    assert!(
+        !text.contains("super-secret-token"),
+        "credential must be redacted: {text}"
+    );
+    assert!(
+        text.contains("******"),
+        "secret key masked in place: {text}"
+    );
+    // Normalized pretty JSON parses cleanly, so the console can diff it.
+    serde_json::from_str::<serde_json::Value>(text).expect("normalized JSON content");
+
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/configuration/versions/does-not-exist/content",
+        "super-secret-token",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let path = format!(".arkflow/config-history/{version}.json");
+    assert!(
+        std::fs::remove_file(&path).is_ok(),
+        "test must clean up its own version file {path}"
+    );
+}

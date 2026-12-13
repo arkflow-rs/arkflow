@@ -91,6 +91,7 @@ impl Hub {
                 correlation_id: Some(format!("job-pause:{job_id}")),
                 outcome: outcome.to_owned(),
                 failure_code: failure_code.map(str::to_owned),
+                sample_count: 1,
                 message: Some(message),
                 occurred_at_ms: now_ms(),
             },

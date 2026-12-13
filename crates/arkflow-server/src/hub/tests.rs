@@ -4737,6 +4737,7 @@ async fn audit_history_prunes_old_records_but_keeps_recent() {
             correlation_id: None,
             outcome: "accepted".into(),
             failure_code: None,
+            sample_count: 1,
             message: None,
             occurred_at_ms: occurred_at_ms as u64,
         })

@@ -198,6 +198,12 @@ pub struct SystemResource {
     pub version: String,
     pub state: String,
     pub node_count: usize,
+    /// Nodes currently in the `online` state. BREAKING (polish-console-fixes,
+    /// D1): the local plane now reports the Hub-aligned node state vocabulary
+    /// (`online`/`offline`), so legacy consumers hardcoding `running` must
+    /// migrate; the console accepts both for one release cycle.
+    #[serde(default)]
+    pub online_nodes: usize,
     pub stream_count: usize,
     pub active_operations: usize,
     pub capabilities: Vec<String>,

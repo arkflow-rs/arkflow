@@ -218,8 +218,20 @@ pub struct AuditFilter {
     pub resource_id: Option<String>,
     pub actor: Option<String>,
     pub action: Option<String>,
+    /// Exact outcome match (`succeeded`/`failed`/...; see `polish-console-fixes`).
+    pub outcome: Option<String>,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
+}
+
+/// One `GROUP BY action, outcome, failure_code` aggregate served by
+/// `GET /audit/summary` (audit storm mitigation; see `polish-console-fixes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuditSummaryRow {
+    pub action: String,
+    pub outcome: String,
+    pub failure_code: Option<String>,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -236,6 +248,16 @@ pub struct AuditRecord {
     pub failure_code: Option<String>,
     pub message: Option<String>,
     pub occurred_at_ms: u64,
+    /// How many real events this row stands for. The write-side sampler
+    /// (see `polish-console-fixes`) collapses consecutive same-(action,
+    /// failure_code) failed writes into one aggregate row; that row counts
+    /// every collapsed failure. Plain rows are 1.
+    #[serde(default = "default_sample_count")]
+    pub sample_count: u64,
+}
+
+fn default_sample_count() -> u64 {
+    1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1272,6 +1294,19 @@ storage_ops! {
     ("list_audit_filtered", ListAuditFiltered, list_audit_filtered) plain Vec<AuditRecord> {
         filter: AuditFilter as v,
     },
+    /// `GROUP BY action, outcome, failure_code` aggregate (audit summary
+    /// endpoint; see `polish-console-fixes`).
+    ("summarize_audit", SummarizeAudit, summarize_audit) plain Vec<AuditSummaryRow> {
+        from_ms: Option<i64> as v,
+        to_ms: Option<i64> as v,
+    },
+    /// Refresh the sampled consecutive-failure aggregate row (write-side
+    /// audit sampling; see `polish-console-fixes`).
+    ("update_audit_sample", UpdateAuditSample, update_audit_sample) fenced () {
+        event_id: i64 as v,
+        message: Option<String> as v,
+        occurred_at_ms: u64 as v,
+    },
     ("create_rollout", CreateRollout, create_rollout) fenced () {
         rollout: RolloutRecord as v,
         targets: Vec<RolloutTargetRecord> as v,
@@ -1656,6 +1691,21 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         filter: AuditFilter,
     ) -> Result<Vec<AuditRecord>, StorageError>;
+    /// `GROUP BY action, outcome, failure_code` counts inside the time window.
+    async fn summarize_audit(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<AuditSummaryRow>, StorageError>;
+    /// Refresh the sampled audit row that aggregates consecutive same-key
+    /// failures: bump the visible count annotation and move the timestamp to
+    /// the latest failure (write-side sampling; see `polish-console-fixes`).
+    async fn update_audit_sample(
+        &self,
+        event_id: i64,
+        message: Option<String>,
+        occurred_at_ms: u64,
+    ) -> Result<(), StorageError>;
     async fn create_rollout(
         &self,
         rollout: RolloutRecord,
@@ -2516,6 +2566,35 @@ impl StorageBackend for ControlPlaneStore {
         match self {
             Self::Sqlite(backend) => StorageBackend::list_audit_filtered(backend, filter).await,
             Self::Postgres(backend) => StorageBackend::list_audit_filtered(backend, filter).await,
+        }
+    }
+    async fn summarize_audit(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<AuditSummaryRow>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => StorageBackend::summarize_audit(backend, from_ms, to_ms).await,
+            Self::Postgres(backend) => {
+                StorageBackend::summarize_audit(backend, from_ms, to_ms).await
+            }
+        }
+    }
+    async fn update_audit_sample(
+        &self,
+        event_id: i64,
+        message: Option<String>,
+        occurred_at_ms: u64,
+    ) -> Result<(), StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::update_audit_sample(backend, event_id, message, occurred_at_ms)
+                    .await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::update_audit_sample(backend, event_id, message, occurred_at_ms)
+                    .await
+            }
         }
     }
     async fn create_rollout(

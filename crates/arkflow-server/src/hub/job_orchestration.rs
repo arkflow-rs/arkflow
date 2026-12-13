@@ -173,6 +173,7 @@ impl Hub {
                 correlation_id,
                 outcome: "accepted".into(),
                 failure_code: None,
+                sample_count: 1,
                 message: Some(format!(
                     "atomic upgrade to version {} (from {})",
                     record.to_version, record.from_version
@@ -959,6 +960,7 @@ impl Hub {
                 correlation_id,
                 outcome: outcome.into(),
                 failure_code: None,
+                sample_count: 1,
                 message: Some(format!(
                     "{} (upgrade {}, phase {})",
                     action, record.upgrade_id, record.phase

@@ -436,6 +436,15 @@ struct AuditQuery {
     resource_id: Option<String>,
     actor: Option<String>,
     action: Option<String>,
+    outcome: Option<String>,
+    from_ms: Option<i64>,
+    to_ms: Option<i64>,
+}
+
+/// `GET /audit/summary` time-window parameters (no paging: the GROUP BY
+/// result is bounded server-side).
+#[derive(Debug, Deserialize)]
+struct AuditSummaryQuery {
     from_ms: Option<i64>,
     to_ms: Option<i64>,
 }
@@ -1385,6 +1394,7 @@ async fn require_operator_action(
                 .into(),
             ),
             message: None,
+            sample_count: 1,
             occurred_at_ms: hub::now_ms_for_metrics(),
         },
     )

@@ -1,6 +1,7 @@
 //! Event list/stream (SSE) and audit handlers for the local plane and the Hub.
 use super::{
-    hub_problem, page_items, problem, require_operator_action, AuditQuery, EventQuery, PageQuery,
+    hub_problem, page_items, problem, require_operator_action, AuditQuery, AuditSummaryQuery,
+    EventQuery, PageQuery,
 };
 use crate::api_contract::OperatorAction;
 use crate::hub;
@@ -234,6 +235,7 @@ pub(super) async fn hub_audit(
         resource_id: query.resource_id,
         actor: query.actor,
         action: query.action,
+        outcome: query.outcome,
         from_ms: query.from_ms,
         to_ms: query.to_ms,
     };
@@ -247,6 +249,36 @@ pub(super) async fn hub_audit(
             },
         ))
         .into_response(),
+        Err(error) => hub_problem(error),
+    }
+}
+
+/// `GET /audit/summary`: `GROUP BY action, outcome, failure_code` counts over
+/// an optional time window — the query-side half of the audit-storm fix (see
+/// `polish-console-fixes`).
+pub(super) async fn hub_audit_summary(
+    State(hub): State<hub::Hub>,
+    Query(query): Query<AuditSummaryQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) =
+        require_operator_action(&hub, &headers, OperatorAction::ReadAudit, "audit", None).await
+    {
+        return response;
+    }
+    if query
+        .from_ms
+        .zip(query.to_ms)
+        .is_some_and(|(from, to)| from > to)
+    {
+        return problem(
+            StatusCode::BAD_REQUEST,
+            "invalid_audit_query",
+            "from_ms must not be greater than to_ms".into(),
+        );
+    }
+    match hub.audit_summary(query.from_ms, query.to_ms).await {
+        Ok(rows) => Json(rows).into_response(),
         Err(error) => hub_problem(error),
     }
 }

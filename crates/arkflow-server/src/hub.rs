@@ -9,6 +9,7 @@ use crate::storage::{
     RolloutRecord, StorageActor, StorageError,
 };
 use arkflow_core::control::{ControlEvent, OperationRecord, StreamStatus};
+use observability::AuditSampleState;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -229,6 +230,10 @@ pub struct Hub {
     /// command first transitions to terminal state, preserved across retries
     /// until the audit event is written.
     terminal_audit_credentials: Arc<RwLock<TerminalAuditCredentialMap>>,
+    /// Write-side audit sampler (see `polish-console-fixes`): collapses
+    /// consecutive same-(action, failure_code) failed writes into one
+    /// counting row instead of one row per failure.
+    audit_sampler: Arc<tokio::sync::Mutex<AuditSampleState>>,
     /// The node order each Job's placement was actually dispatched in, so a
     /// retained placement re-dispatches with the identical task→node mapping
     /// (split round-robin and multi-component co-location are order
@@ -417,6 +422,7 @@ impl Hub {
             settled_commands: Arc::new(RwLock::new(BTreeSet::new())),
             audited_commands: Arc::new(RwLock::new(BTreeSet::new())),
             terminal_audit_credentials: Arc::new(RwLock::new(BTreeMap::new())),
+            audit_sampler: Arc::new(tokio::sync::Mutex::new(AuditSampleState::default())),
             placement_order: Arc::new(RwLock::new(BTreeMap::new())),
             plan_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             start_dispatch_fingerprints: Arc::new(RwLock::new(BTreeMap::new())),

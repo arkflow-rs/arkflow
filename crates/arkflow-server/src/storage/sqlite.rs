@@ -1213,7 +1213,22 @@ impl SqliteBackend {
             if terminal {
                 match failure_class {
                     Some("temporary_execution") | Some("transport") | Some("node_unavailable") => {
-                        let retry_at = now_ms() + 1_000;
+                        // Exponential re-dispatch backoff (polish-console-fixes):
+                        // a persistently failing stream used to re-dispatch on a
+                        // fixed 1s cadence, burning attempts and flooding the
+                        // audit trail. Double per prior retry, capped at 60s.
+                        let prior_retries: i64 = transaction
+                            .query_row(
+                                "SELECT retry_count FROM cp_intents WHERE intent_id = ?1",
+                                [&intent_id],
+                                |row| row.get(0),
+                            )
+                            .unwrap_or(0);
+                        let retry_at = now_ms()
+                            + 1_000u64.saturating_mul(
+                                1u64 << prior_retries.clamp(0, 6) as u32,
+                            )
+                            .min(60_000);
                         let intent_updated = transaction.execute(
                             "UPDATE cp_intents SET state = 'retrying', convergence_state = 'degraded', retry_count = retry_count + 1, next_retry_at_ms = ?1, last_failure_class = ?2, updated_at_ms = ?1 WHERE intent_id = ?3 AND state IN ('accepted', 'converging', 'retrying')",
                             rusqlite::params![retry_at, failure_class, intent_id],
@@ -1462,7 +1477,7 @@ impl SqliteBackend {
     pub fn record_audit(&self, record: AuditRecord) -> Result<i64, StorageError> {
         self.immediate_transaction(|transaction| {
             transaction.execute(
-                "INSERT INTO cp_audit_events (actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                "INSERT INTO cp_audit_events (actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms, sample_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 rusqlite::params![
                     record.actor,
                     record.action,
@@ -1475,6 +1490,7 @@ impl SqliteBackend {
                     record.failure_code,
                     record.message,
                     record.occurred_at_ms,
+                    record.sample_count,
                 ],
             )?;
             Ok(transaction.last_insert_rowid())
@@ -1494,7 +1510,7 @@ impl SqliteBackend {
     ) -> Result<Vec<AuditRecord>, StorageError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT event_id, actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms FROM cp_audit_events WHERE (?1 IS NULL OR resource_id = ?1) AND (?2 IS NULL OR actor = ?2) AND (?3 IS NULL OR action = ?3) AND (?4 IS NULL OR occurred_at_ms >= ?4) AND (?5 IS NULL OR occurred_at_ms <= ?5) ORDER BY event_id DESC LIMIT 1024",
+                "SELECT event_id, actor, action, resource_type, resource_id, node_id, stream_id, correlation_id, outcome, failure_code, message, occurred_at_ms, sample_count FROM cp_audit_events WHERE (?1 IS NULL OR resource_id = ?1) AND (?2 IS NULL OR actor = ?2) AND (?3 IS NULL OR action = ?3) AND (?6 IS NULL OR outcome = ?6) AND (?4 IS NULL OR occurred_at_ms >= ?4) AND (?5 IS NULL OR occurred_at_ms <= ?5) ORDER BY event_id DESC LIMIT 1024",
             )?;
             let rows = statement.query_map(rusqlite::params![
                 filter.resource_id.as_deref(),
@@ -1502,6 +1518,7 @@ impl SqliteBackend {
                 filter.action.as_deref(),
                 filter.from_ms,
                 filter.to_ms,
+                filter.outcome.as_deref(),
             ], |row| {
                 Ok(AuditRecord {
                     event_id: row.get(0)?,
@@ -1516,9 +1533,53 @@ impl SqliteBackend {
                     failure_code: row.get(9)?,
                     message: row.get(10)?,
                     occurred_at_ms: row.get(11)?,
+                    sample_count: row.get::<_, i64>(12)?.max(1) as u64,
                 })
             })?;
             rows.collect()
+        })
+    }
+
+    /// `GROUP BY action, outcome, failure_code` over the window (bounded the
+    /// same way as the list window so an unbounded range cannot scan forever).
+    /// Counted events, not rows: sampled aggregate rows contribute their
+    /// `sample_count`, so a collapsed 196-failure run still counts as 196.
+    pub fn summarize_audit(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<AuditSummaryRow>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT action, outcome, failure_code, SUM(sample_count) FROM cp_audit_events WHERE (?1 IS NULL OR occurred_at_ms >= ?1) AND (?2 IS NULL OR occurred_at_ms <= ?2) GROUP BY action, outcome, failure_code ORDER BY SUM(sample_count) DESC, action ASC LIMIT 1024",
+            )?;
+            let rows = statement.query_map(rusqlite::params![from_ms, to_ms], |row| {
+                Ok(AuditSummaryRow {
+                    action: row.get(0)?,
+                    outcome: row.get(1)?,
+                    failure_code: row.get(2)?,
+                    count: row.get::<_, i64>(3)?.max(0) as u64,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    /// Move the sampled aggregate row forward: bump the structured count,
+    /// replace the message (which carries the「同类 N 条」annotation) and
+    /// stamp the latest failure time. The row keeps its event_id/position.
+    pub fn update_audit_sample(
+        &self,
+        event_id: i64,
+        message: Option<String>,
+        occurred_at_ms: u64,
+    ) -> Result<(), StorageError> {
+        self.with_connection(|connection| {
+            connection.execute(
+                "UPDATE cp_audit_events SET message = ?1, occurred_at_ms = ?2, sample_count = sample_count + 1 WHERE event_id = ?3",
+                rusqlite::params![message, occurred_at_ms as i64, event_id],
+            )?;
+            Ok(())
         })
     }
 
@@ -3090,7 +3151,8 @@ impl SqliteBackend {
                 outcome TEXT NOT NULL,
                 failure_code TEXT,
                 message TEXT,
-                occurred_at_ms INTEGER NOT NULL
+                occurred_at_ms INTEGER NOT NULL,
+                sample_count INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS cp_rollouts (
@@ -3223,6 +3285,18 @@ impl SqliteBackend {
             .any(|name| name == "idempotency_key");
         if !has_idempotency_key {
             connection.execute("ALTER TABLE cp_intents ADD COLUMN idempotency_key TEXT", [])?;
+        }
+        let has_audit_sample_count: bool = connection
+            .prepare("PRAGMA table_info(cp_audit_events)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?
+            .iter()
+            .any(|name| name == "sample_count");
+        if !has_audit_sample_count {
+            connection.execute(
+                "ALTER TABLE cp_audit_events ADD COLUMN sample_count INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
         }
         let has_payload_json: bool = connection
             .prepare("PRAGMA table_info(cp_intents)")?
@@ -4223,6 +4297,21 @@ impl StorageBackend for SqliteBackend {
         filter: AuditFilter,
     ) -> Result<Vec<AuditRecord>, StorageError> {
         self.list_audit_filtered(filter)
+    }
+    async fn summarize_audit(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<AuditSummaryRow>, StorageError> {
+        self.summarize_audit(from_ms, to_ms)
+    }
+    async fn update_audit_sample(
+        &self,
+        event_id: i64,
+        message: Option<String>,
+        occurred_at_ms: u64,
+    ) -> Result<(), StorageError> {
+        self.update_audit_sample(event_id, message, occurred_at_ms)
     }
     async fn create_rollout(
         &self,

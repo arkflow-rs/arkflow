@@ -453,6 +453,7 @@ const PG_DDL: &str = r#"
                 updated_at_ms BIGINT NOT NULL
             );
             ALTER TABLE cp_nodes ADD COLUMN IF NOT EXISTS labels_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE cp_audit_events ADD COLUMN IF NOT EXISTS sample_count BIGINT NOT NULL DEFAULT 1;
 
             CREATE TABLE IF NOT EXISTS cp_jobs (
                 job_id TEXT COLLATE "C" PRIMARY KEY,
@@ -704,7 +705,8 @@ const PG_DDL: &str = r#"
                 outcome TEXT NOT NULL,
                 failure_code TEXT,
                 message TEXT,
-                occurred_at_ms BIGINT NOT NULL
+                occurred_at_ms BIGINT NOT NULL,
+                sample_count BIGINT NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS cp_rollouts (
@@ -1288,6 +1290,7 @@ mod tests {
                 correlation_id: None,
                 outcome: "accepted".into(),
                 failure_code: None,
+                sample_count: 1,
                 message: None,
                 occurred_at_ms: 42,
             })

@@ -6,10 +6,35 @@ use super::nodes::bounded_text;
 use super::operations::is_durable_job_start;
 use super::wire::{HubEvent, HubNodeMetrics, HubOperationState};
 use super::{now_ms, Hub, MAX_EVENTS};
+use crate::storage::{StorageActor, StorageError};
 use arkflow_core::control::{ControlEvent, StreamStatus};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use tokio::sync::broadcast;
+
+/// Write-side audit sampler state: the (action, failure_code) key of the
+/// current consecutive failed run, the aggregate row backing it, and how many
+/// failures that row stands for. `key: None` means the last write was not a
+/// sampled failure.
+#[derive(Default)]
+pub(crate) struct AuditSampleState {
+    key: Option<(String, String)>,
+    event_id: i64,
+    count: u64,
+}
+
+/// Annotate the aggregate row's message with the「同类 N 条」count once more
+/// than one consecutive failure collapsed into it (spec-mandated wording).
+fn sampled_audit_message(message: Option<String>, count: u64) -> Option<String> {
+    if count <= 1 {
+        return message;
+    }
+    let annotation = format!("同类 {count} 条");
+    Some(match message {
+        Some(base) => format!("{base} · {annotation}"),
+        None => annotation,
+    })
+}
 
 impl Hub {
     /// Prometheus accounting for command dispatch. Counters reset on Hub
@@ -279,6 +304,20 @@ impl Hub {
             .map_err(HubError::from)
     }
 
+    /// `GET /audit/summary` backing view: per-(action, outcome, failure_code)
+    /// counts inside the window.
+    pub async fn audit_summary(
+        &self,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+    ) -> Result<Vec<crate::storage::AuditSummaryRow>, HubError> {
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        storage
+            .summarize_audit(from_ms, to_ms)
+            .await
+            .map_err(HubError::from)
+    }
+
     pub async fn record_audit_event(
         &self,
         record: crate::storage::AuditRecord,
@@ -290,27 +329,74 @@ impl Hub {
     /// closed-label metric and structured warning log (never credentials).
     /// A volatile Hub (`storage == None`) returns `StorageUnavailable` without
     /// incrementing the failure counter.
+    ///
+    /// Consecutive same-(action, failure_code) FAILED writes are sampled into
+    /// one aggregate row (see `polish-console-fixes`): the row's message gains
+    /// a「同类 N 条」count annotation and its timestamp tracks the latest
+    /// failure, so a persistently failing re-dispatch loop cannot flood the
+    /// audit trail with identical rows. Any other outcome (or a different
+    /// failure key) ends the consecutive run.
     pub(crate) async fn record_audit_event_for(
         &self,
         category: &str,
         record: crate::storage::AuditRecord,
     ) -> Result<i64, HubError> {
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
-        let action = record.action.clone();
-        let resource_type = record.resource_type.clone();
-        let outcome = record.outcome.clone();
-        storage.record_audit(record).await.map_err(|error| {
-            self.command_metrics.record_audit_write_failure(category);
-            tracing::warn!(
-                category,
-                action = %action,
-                resource_type = %resource_type,
-                outcome = %outcome,
-                %error,
-                "control-plane audit write failed"
-            );
-            HubError::from(error)
-        })
+        if record.outcome == "failed" {
+            if let Some(failure_code) = record.failure_code.clone() {
+                let key = (record.action.clone(), failure_code);
+                let mut sample = self.audit_sampler.lock().await;
+                if sample.key.as_ref() == Some(&key) {
+                    sample.count += 1;
+                    let (event_id, count) = (sample.event_id, sample.count);
+                    let message = sampled_audit_message(record.message.clone(), count);
+                    storage
+                        .update_audit_sample(event_id, message, record.occurred_at_ms)
+                        .await
+                        .map_err(|error| self.audit_write_failure(category, &record, error))?;
+                    return Ok(event_id);
+                }
+                let event_id = self.persist_audit(category, storage, &record).await?;
+                *sample = AuditSampleState {
+                    key: Some(key),
+                    event_id,
+                    count: 1,
+                };
+                return Ok(event_id);
+            }
+        }
+        *self.audit_sampler.lock().await = AuditSampleState::default();
+        self.persist_audit(category, storage, &record).await
+    }
+
+    async fn persist_audit(
+        &self,
+        category: &str,
+        storage: &StorageActor,
+        record: &crate::storage::AuditRecord,
+    ) -> Result<i64, HubError> {
+        storage
+            .record_audit(record.clone())
+            .await
+            .map_err(|error| self.audit_write_failure(category, record, error))
+    }
+
+    fn audit_write_failure(
+        &self,
+        category: &str,
+        record: &crate::storage::AuditRecord,
+        error: StorageError,
+    ) -> HubError {
+        self.command_metrics.record_audit_write_failure(category);
+        tracing::warn!(
+            category,
+            action = %record.action,
+            resource_type = %record.resource_type,
+            outcome = %record.outcome,
+            %error,
+            "control-plane audit write failed"
+        );
+        HubError::from(error)
     }
 
     /// Best-effort audit persistence for paths whose primary response must not
@@ -370,6 +456,7 @@ impl Hub {
             correlation_id: correlation_id.map(str::to_owned),
             outcome: outcome.to_owned(),
             failure_code: failure_code.map(str::to_owned),
+            sample_count: 1,
             message: Some(message),
             occurred_at_ms: now_ms(),
         };

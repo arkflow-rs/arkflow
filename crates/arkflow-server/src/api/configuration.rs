@@ -5,7 +5,9 @@ use crate::api_contract::OperatorAction;
 use crate::hub;
 use crate::hub::AgentOperation;
 use crate::storage;
-use arkflow_core::configuration::{parse_and_validate, redacted_config, ConfigCandidate};
+use arkflow_core::configuration::{
+    parse_and_validate, redacted_candidate, redacted_config, ConfigCandidate,
+};
 use arkflow_core::control_plane::ControlPlane;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -345,6 +347,9 @@ pub(super) fn single_node_rollout_response(
     rollout: &storage::RolloutRecord,
     node_id: &str,
 ) -> serde_json::Value {
+    // Derived batch contract mirrors `rollout_view` (api/rollouts.rs).
+    let total_batches = rollout.total_targets.div_ceil(rollout.batch_size.max(1));
+    let completed_batches = rollout.current_batch.min(total_batches);
     serde_json::json!({
         "rollout_id": rollout.rollout_id,
         "config_version_id": rollout.config_version_id,
@@ -353,6 +358,8 @@ pub(super) fn single_node_rollout_response(
         "batch_size": rollout.batch_size,
         "current_batch": rollout.current_batch,
         "total_targets": rollout.total_targets,
+        "total_batches": total_batches,
+        "completed_batches": completed_batches,
         "actor": rollout.actor,
         "correlation_id": rollout.correlation_id,
         "created_at_ms": rollout.created_at_ms,
@@ -450,6 +457,39 @@ pub(super) async fn configuration_versions(State(cp): State<ControlPlane>) -> Re
         Err(error) => problem(
             StatusCode::INTERNAL_SERVER_ERROR,
             "configuration_versions_failed",
+            error.to_string(),
+        ),
+    }
+}
+
+/// `GET /configuration/versions/{id}/content` (polish-console-fixes D2):
+/// the version's full configuration content, redacted through the same
+/// safe-display rules as the active-config view. The console pulls this for
+/// the publish detail and the pre-publish unified diff.
+pub(super) async fn configuration_version_content(
+    State(cp): State<ControlPlane>,
+    Path(id): Path<String>,
+) -> Response {
+    let candidate = match cp.version_store().load(&id) {
+        Ok(value) => value,
+        Err(error) => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "configuration_version_not_found",
+                error.to_string(),
+            )
+        }
+    };
+    match redacted_candidate(&candidate) {
+        Ok(value) => Json(serde_json::json!({
+            "id": id,
+            "format": "json",
+            "content": serde_json::to_string_pretty(&value).unwrap_or_default(),
+        }))
+        .into_response(),
+        Err(error) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "configuration_content_unavailable",
             error.to_string(),
         ),
     }
