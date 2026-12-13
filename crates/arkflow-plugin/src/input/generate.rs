@@ -41,9 +41,19 @@ struct GenerateInput {
     /// the kernel's 100 ms idle tick drops `read()` futures, and rebuilding a
     /// relative sleep on every call meant an interval above that tick never
     /// elapsed. It is advanced only after a read actually delivers.
-    /// (Native-only: the wasm sandbox delivers immediately and has no clock.)
+    /// (Native-only: the wasm sandbox delivers immediately anyway.)
     #[cfg(not(target_family = "wasm"))]
     next_due: tokio::sync::Mutex<Option<Instant>>,
+    /// Interval pacing is active only when the component was BUILT inside a
+    /// tokio runtime — the live kernel's chain tasks, which run the real
+    /// tokio timer wheel. The browser sandbox now drives reads inside a
+    /// current-thread runtime too (for DataFusion's execution runtime) but
+    /// builds its components outside any runtime and has no timer driver, so
+    /// pacing keys off the build context instead of the read context. The
+    /// wasm build never paces regardless: std::time::Instant panics on
+    /// wasm32-unknown-unknown.
+    #[cfg(not(target_family = "wasm"))]
+    paced: bool,
     codec: Option<Arc<dyn Codec>>,
 }
 impl GenerateInput {
@@ -81,6 +91,8 @@ impl GenerateInput {
             batch_size,
             #[cfg(not(target_family = "wasm"))]
             next_due: tokio::sync::Mutex::new(None),
+            #[cfg(not(target_family = "wasm"))]
+            paced: tokio::runtime::Handle::try_current().is_ok(),
             codec,
         })
     }
@@ -105,10 +117,10 @@ impl Input for GenerateInput {
                 let next = self.next_due.lock().await;
                 next.unwrap_or(now)
             };
-            // Sleep only inside a tokio context (the native engine): the
-            // sandbox executors poll reads outside any runtime and deliver
-            // immediately.
-            if due > now && tokio::runtime::Handle::try_current().is_ok() {
+            // Sleep only when the live kernel built this input inside its
+            // timer-driven runtime (see the `paced` field): the replay
+            // sandbox builds outside any runtime and delivers immediately.
+            if due > now && self.paced {
                 tokio::time::sleep(due - now).await;
             }
             due

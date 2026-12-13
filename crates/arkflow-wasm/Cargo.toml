@@ -48,14 +48,39 @@ serde_json = "1.0"
 # exercises the same exported functions the browser loads.
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
-# The execute sandbox polls await-free component futures with the plain
-# executor: no tokio runtime exists in the sandbox.
-futures = "0.3"
+# The sandbox drives every component future on a current-thread runtime
+# (below): DataFusion's execution runtime (datafusion-common-runtime
+# JoinSet) requires a tokio context. No time/io driver is enabled — no
+# sandbox future parks on either, and wasm32 has no clock syscalls to back
+# them.
+tokio = { version = "1", default-features = false, features = ["rt"] }
 
 # Host clock for the wasm target: std's clock panics on
 # wasm32-unknown-unknown, so the executor reads js_sys::Date there.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
+
+# chrono's wasmbind feature routes `Utc::now()` through `js_sys::Date` on
+# wasm-family targets instead of the (panicking) `SystemTime` syscall path.
+# Feature unification flips the single chrono build of this nested workspace:
+# DataFusion's `SessionContext::new` reads the wall clock once per context,
+# and the sql processor constructs four pooled contexts at build time —
+# without wasmbind every browser SQL run traps. The target gate keeps native
+# builds byte-identical (the host never compiles this dependency row).
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["wasmbind"] }
+
+[features]
+default = []
+# Phase 2 (heavy execute chunk): registers and executes the full
+# browser-executable surface — the phase-1 subset plus batch / sql /
+# protobuf_to_arrow / arrow_to_protobuf processors, debezium_json / protobuf
+# codecs, memory / tumbling_window / session_window buffers and the
+# multiple_inputs input (l2-execute-contract.md §6). The base build (no
+# features) keeps validating every whitelisted component through stubs but
+# executes only the phase-1 subset. `codecs-protobuf` pulls the pure-Rust
+# protox/prost-reflect stack into the wasm build.
+phase2 = ["arkflow-plugin/codecs-protobuf"]
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

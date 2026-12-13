@@ -31,7 +31,10 @@ use tokio::sync::{Mutex, RwLock};
 struct BatchProcessorConfig {
     /// Batch size, counted in message rows
     count: usize,
-    /// Batch timeout (ms)
+    /// Batch timeout (ms). Native-only trigger: the wasm sandbox flushes by
+    /// count and at EOS (see [`BatchProcessor::last_batch_time`]), so the
+    /// field is deliberately unread there.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     timeout_ms: u64,
 }
 
@@ -119,6 +122,14 @@ impl Ack for HeldAcksAck {
 pub struct BatchProcessor {
     config: BatchProcessorConfig,
     held: Arc<RwLock<Vec<HeldDelivery>>>,
+    /// Idle-timeout trigger bookkeeping. Native-only: `std::time::Instant`
+    /// panics on wasm32-unknown-unknown (no clock syscall on that target —
+    /// the same divergence the generate input gates). The wasm sandbox
+    /// replays batches by count and drains the remainder at EOS; a
+    /// wall-clock idle trigger has no deterministic meaning in a
+    /// synchronous replay, so `timeout_ms` stays config-validated but does
+    /// not fire there.
+    #[cfg(not(target_family = "wasm"))]
     last_batch_time: Arc<Mutex<std::time::Instant>>,
 }
 
@@ -150,6 +161,7 @@ impl BatchProcessor {
             // here (capacity overflow) or pinned gigabytes before the first
             // row ever arrived. Vec growth amortizes.
             held: Arc::new(RwLock::new(Vec::new())),
+            #[cfg(not(target_family = "wasm"))]
             last_batch_time: Arc::new(Mutex::new(std::time::Instant::now())),
         })
     }
@@ -165,9 +177,19 @@ impl BatchProcessor {
         if Self::held_rows(&held) >= self.config.count {
             return true;
         }
-        let last_batch_time = self.last_batch_time.lock().await;
-        // 如果超过超时时间且批处理不为空，则刷新
-        !held.is_empty() && last_batch_time.elapsed().as_millis() >= self.config.timeout_ms as u128
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let last_batch_time = self.last_batch_time.lock().await;
+            // 如果超过超时时间且批处理不为空，则刷新
+            !held.is_empty()
+                && last_batch_time.elapsed().as_millis() >= self.config.timeout_ms as u128
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            // The idle-timeout trigger is native-only (see the field): the
+            // wasm sandbox flushes by count and at EOS.
+            false
+        }
     }
 
     /// Merge every buffered delivery into one output. The merge is
@@ -203,6 +225,7 @@ impl BatchProcessor {
         };
         let merged = Arc::new(MessageBatch::new_arrow(merged));
 
+        #[cfg(not(target_family = "wasm"))]
         {
             let mut last_batch_time = self.last_batch_time.lock().await;
             *last_batch_time = std::time::Instant::now();
@@ -251,6 +274,7 @@ impl BatchProcessor {
         // The idle timer measures since the LATEST input, not since
         // construction or the prior flush — otherwise a steady stream that
         // never reaches the count threshold gets flushed mid-flow.
+        #[cfg(not(target_family = "wasm"))]
         {
             let mut last_batch_time = self.last_batch_time.lock().await;
             *last_batch_time = std::time::Instant::now();

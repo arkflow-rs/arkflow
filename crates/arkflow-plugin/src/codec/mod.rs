@@ -18,7 +18,10 @@ pub mod debezium;
 pub mod json;
 #[cfg(feature = "codecs-protobuf")]
 pub mod protobuf;
-#[cfg(feature = "codecs-protobuf")]
+// The Confluent Schema Registry codec is an HTTP client (reqwest); its wasm32
+// fetch backend yields !Send futures that cannot satisfy the async-trait Send
+// bound, and the sandbox has no network — native-only, like the http input.
+#[cfg(all(feature = "codecs-protobuf", not(target_family = "wasm")))]
 pub mod schema_registry;
 
 fn register_components() -> Result<(), Error> {
@@ -28,7 +31,7 @@ fn register_components() -> Result<(), Error> {
     let mut steps: Vec<fn() -> Result<(), Error>> = vec![json::init, debezium::init];
     #[cfg(feature = "codecs-protobuf")]
     steps.push(protobuf::init);
-    #[cfg(feature = "codecs-protobuf")]
+    #[cfg(all(feature = "codecs-protobuf", not(target_family = "wasm")))]
     steps.push(schema_registry::init);
     crate::init_steps(&COMPLETED, &steps)
 }

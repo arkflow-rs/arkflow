@@ -41,11 +41,17 @@ use std::sync::Arc;
 /// Protobuf format conversion processor configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProtobufProcessorConfig {
-    /// Protobuf message type descriptor file path
+    /// Protobuf message type descriptor file path (empty when the schema
+    /// arrives inline via `schema_text`/`descriptor_base64`)
+    #[serde(default)]
     proto_inputs: Vec<String>,
     proto_includes: Option<Vec<String>>,
     /// Protobuf message type name
     message_type: String,
+    /// Inline `.proto` schema source: replaces file paths
+    schema_text: Option<String>,
+    /// Base64-encoded serialized `FileDescriptorSet`: replaces file paths
+    descriptor_base64: Option<String>,
     mode: ToType,
     fields_to_include: Option<HashSet<String>>,
 }
@@ -57,6 +63,14 @@ impl ProtobufConfig for ProtobufProcessorConfig {
 
     fn proto_includes(&self) -> &Option<Vec<String>> {
         &self.proto_includes
+    }
+
+    fn schema_text(&self) -> Option<&str> {
+        self.schema_text.as_deref()
+    }
+
+    fn descriptor_base64(&self) -> Option<&str> {
+        self.descriptor_base64.as_deref()
     }
 }
 
@@ -167,10 +181,15 @@ struct ProtobufToArrowProcessorConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CommonProtobufProcessorConfig {
+    #[serde(default)]
     proto_inputs: Vec<String>,
     proto_includes: Option<Vec<String>>,
     /// Protobuf message type name
     message_type: String,
+    /// Inline `.proto` schema source: replaces file paths
+    schema_text: Option<String>,
+    /// Base64-encoded serialized `FileDescriptorSet`: replaces file paths
+    descriptor_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,6 +205,8 @@ impl From<ArrowToProtobufProcessorConfig> for ProtobufProcessorConfig {
             proto_inputs: config.c.proto_inputs,
             proto_includes: config.c.proto_includes,
             message_type: config.c.message_type,
+            schema_text: config.c.schema_text,
+            descriptor_base64: config.c.descriptor_base64,
             mode: ToType::ArrowToProtobuf,
             fields_to_include: config.fields_to_include,
         }
@@ -198,6 +219,8 @@ impl From<ProtobufToArrowProcessorConfig> for ProtobufProcessorConfig {
             proto_inputs: config.c.proto_inputs,
             proto_includes: config.c.proto_includes,
             message_type: config.c.message_type,
+            schema_text: config.c.schema_text,
+            descriptor_base64: config.c.descriptor_base64,
             mode: ToType::ProtobufToArrow(ArrowConfig {
                 value_field: config.value_field,
             }),
@@ -243,7 +266,7 @@ impl ProcessorBuilder for ArrowToProtobufProcessorBuilder {
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+pub fn init() -> Result<(), Error> {
     register_processor_builder(
         "arrow_to_protobuf",
         Arc::new(ArrowToProtobufProcessorBuilder),
@@ -260,11 +283,13 @@ pub(crate) fn init() -> Result<(), Error> {
             "additionalProperties": false,
             "properties": {
                 "message_type": {"type": "string", "description": "Fully-qualified Protobuf message type name."},
-                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files."},
+                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."},
                 "proto_includes": {"type": "array", "items": {"type": "string"}, "description": "Include paths for proto resolution."},
+                "schema_text": {"type": "string", "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."},
+                "descriptor_base64": {"type": "string", "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."},
                 "fields_to_include": {"type": "array", "items": {"type": "string"}, "description": "Optional allow-list of field names to include when serializing to Protobuf."}
             },
-            "required": ["message_type", "proto_inputs"]
+            "required": ["message_type"]
         }),
     ))?;
     register_processor_metadata(ComponentMetadata::with_schema(
@@ -275,11 +300,13 @@ pub(crate) fn init() -> Result<(), Error> {
             "additionalProperties": false,
             "properties": {
                 "message_type": {"type": "string", "description": "Fully-qualified Protobuf message type name."},
-                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files."},
+                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."},
                 "proto_includes": {"type": "array", "items": {"type": "string"}, "description": "Include paths for proto resolution."},
+                "schema_text": {"type": "string", "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."},
+                "descriptor_base64": {"type": "string", "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."},
                 "value_field": {"type": "string", "description": "Name of the binary column holding the Protobuf wire-format bytes (defaults to '__value')."}
             },
-            "required": ["message_type", "proto_inputs"]
+            "required": ["message_type"]
         }),
     ))?;
     Ok(())
@@ -342,6 +369,8 @@ message TestMessage {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             value_field: Some(DEFAULT_BINARY_VALUE_FIELD.to_string()),
         };
@@ -391,6 +420,8 @@ message TestMessage {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             fields_to_include: None,
         };
@@ -452,6 +483,8 @@ message TestMessage {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             value_field: None,
         };
@@ -494,6 +527,8 @@ message TestMessage {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             value_field: None,
         })
@@ -571,6 +606,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.FullMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             fields_to_include: None,
         };
@@ -634,6 +671,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.FullMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             fields_to_include: None,
         };
@@ -663,6 +702,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             value_field: None,
         };
@@ -705,6 +746,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             fields_to_include: None,
         };
@@ -759,6 +802,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.TestMessage".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             fields_to_include: Some(include),
         };
@@ -815,6 +860,8 @@ message Sub {
                 proto_inputs: vec![proto_dir.to_string_lossy().to_string()],
                 proto_includes: None,
                 message_type: "test.WithNested".to_string(),
+                schema_text: None,
+                descriptor_base64: None,
             },
             value_field: None,
         };

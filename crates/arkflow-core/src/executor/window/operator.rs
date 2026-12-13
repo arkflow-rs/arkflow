@@ -296,6 +296,26 @@ impl ColumnarWindowOperator {
         )
     }
 
+    /// Build the operator for an out-of-kernel event-time replay driver (the
+    /// browser sandbox): the graph-builder construction minus the journal and
+    /// the Job late-event routing (the replay has no checkpoint surface and
+    /// no late-event branch), so the replayed operator behaves exactly like
+    /// a watermark-triggered Job window with the default Drop policy.
+    pub fn for_replay(
+        config: WindowOperatorConfig,
+        backend: Arc<dyn StateBackend>,
+        namespace: impl Into<String>,
+    ) -> Self {
+        Self::build(
+            config,
+            backend,
+            namespace,
+            LateEventPolicy::Drop,
+            false,
+            None,
+        )
+    }
+
     fn build(
         config: WindowOperatorConfig,
         backend: Arc<dyn StateBackend>,

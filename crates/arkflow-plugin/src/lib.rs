@@ -12,6 +12,9 @@
  *    limitations under the License.
  */
 
+// The benchmark suite is a native CLI concern (std::time::Instant and the
+// schema-registry codec both panic/absent on wasm32-unknown-unknown).
+#[cfg(not(target_family = "wasm"))]
 pub mod benchmark;
 pub mod buffer;
 pub mod codec;

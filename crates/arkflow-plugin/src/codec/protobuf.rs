@@ -39,12 +39,20 @@ use std::sync::Arc;
 /// Protobuf codec configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProtobufCodecConfig {
-    /// Protobuf message type descriptor file paths
+    /// Protobuf message type descriptor file paths. Omitted when the schema
+    /// arrives inline (`schema_text`/`descriptor_base64`).
+    #[serde(default)]
     proto_inputs: Vec<String>,
     /// Include paths for proto files
     proto_includes: Option<Vec<String>>,
     /// Protobuf message type name
     message_type: String,
+    /// Inline `.proto` schema source (replaces file paths; browser sandbox
+    /// and hosts without a shared filesystem)
+    schema_text: Option<String>,
+    /// Serialized `FileDescriptorSet`, base64 of the prost binary encoding
+    /// (replaces file paths)
+    descriptor_base64: Option<String>,
 }
 
 impl ProtobufConfig for ProtobufCodecConfig {
@@ -54,6 +62,14 @@ impl ProtobufConfig for ProtobufCodecConfig {
 
     fn proto_includes(&self) -> &Option<Vec<String>> {
         &self.proto_includes
+    }
+
+    fn schema_text(&self) -> Option<&str> {
+        self.schema_text.as_deref()
+    }
+
+    fn descriptor_base64(&self) -> Option<&str> {
+        self.descriptor_base64.as_deref()
     }
 }
 
@@ -133,7 +149,7 @@ impl CodecBuilder for ProtobufCodecBuilder {
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+pub fn init() -> Result<(), Error> {
     codec::register_codec_builder("protobuf", Arc::new(ProtobufCodecBuilder))?;
     register_codec_metadata(ComponentMetadata::with_schema(
         "protobuf",
@@ -143,10 +159,12 @@ pub(crate) fn init() -> Result<(), Error> {
             "additionalProperties": false,
             "properties": {
                 "message_type": {"type": "string", "description": "Fully-qualified Protobuf message type name."},
-                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files."},
+                "proto_inputs": {"type": "array", "items": {"type": "string"}, "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."},
                 "proto_includes": {"type": "array", "items": {"type": "string"}, "description": "Include paths for proto resolution."},
+                "schema_text": {"type": "string", "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."},
+                "descriptor_base64": {"type": "string", "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."},
             },
-            "required": ["message_type", "proto_inputs"]
+            "required": ["message_type"]
         }),
     ))?;
     Ok(())
@@ -224,10 +242,14 @@ mod tests {
             proto_inputs: vec!["test.proto".to_string()],
             proto_includes: Some(vec!["/include".to_string()]),
             message_type: "TestMessage".to_string(),
+            schema_text: None,
+            descriptor_base64: None,
         };
 
         assert_eq!(config.proto_inputs(), &vec!["test.proto".to_string()]);
         assert_eq!(config.proto_includes(), &Some(vec!["/include".to_string()]));
+        assert!(config.schema_text().is_none());
+        assert!(config.descriptor_base64().is_none());
     }
 
     #[tokio::test]

@@ -171,8 +171,9 @@ fn json_to_arrow_without_codec_still_parses_rows() {
 }
 
 #[test]
+#[cfg(not(feature = "phase2"))]
 fn unsupported_operators_are_rejected_with_human_messages() {
-    // Window buffers are outside phase 1.
+    // Window buffers are the heavy chunk's surface; the base build rejects.
     let window = "streams:\n  - id: win\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
     let response = run(window, "");
     assert_eq!(response["status"], "error", "{response}");
@@ -181,7 +182,7 @@ fn unsupported_operators_are_rejected_with_human_messages() {
         response["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("linear"),
+            .contains("heavy execute chunk"),
         "{response}"
     );
 
@@ -287,4 +288,229 @@ fn memory_input_reports_rows_for_a_dropping_sink() {
     assert_eq!(response["outputs"]["dropped"]["rows"], 2, "{response}");
     assert!(response["outputs"]["dropped"]["sample"].is_null());
     assert_eq!(response["outputs"]["dropped"]["truncated"], false);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 (heavy execute chunk) — gated on the `phase2` feature: the base
+// build has no sql/protobuf/window/multi-input surface to exercise.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "phase2")]
+mod phase2 {
+    use super::*;
+
+    /// The docs Quickstart's default config: generate → json_to_arrow → sql
+    /// (WHERE) → stdout. This is the 100%-in-browser headline scenario.
+    const QUICKSTART_SQL: &str = "logging:\n  level: info\nstreams:\n  - id: quickstart\n    input:\n      type: generate\n      context: '{ \"timestamp\": 1625000000000, \"value\": 10, \"sensor\": \"temp_1\" }'\n      interval: 1s\n      batch_size: 10\n    pipeline:\n      thread_num: 4\n      processors:\n        - type: json_to_arrow\n        - type: sql\n          query: \"SELECT * FROM flow WHERE value >= 10\"\n    output:\n      type: stdout\n    error_output:\n      type: stdout\n";
+
+    #[test]
+    fn quickstart_sql_pipeline_runs_end_to_end() {
+        let response = run(QUICKSTART_SQL, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        // The official quickstart config is an UNBOUNDED live stream: the
+        // sandbox replays it to the hard row cap (whole batch_size=10
+        // deliveries through one sql execution each).
+        assert_eq!(response["outputs"]["quickstart"]["rows"], 100_000, "{response}");
+        assert_eq!(response["input_truncated"], true, "{response}");
+        let sample = response["outputs"]["quickstart"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 1_000, "capture truncates at capture_rows");
+        assert_eq!(sample[0]["sensor"], "temp_1");
+        assert_eq!(sample[0]["value"], 10.0);
+        assert!(response["error"].is_null(), "{response}");
+    }
+
+    #[test]
+    fn quickstart_sql_pipeline_with_a_row_count_runs_bounded() {
+        // The same pipeline with a bounded source: exactly count rows.
+        let config = "streams:\n  - id: quickstart\n    input:\n      type: generate\n      context: '{ \"timestamp\": 1625000000000, \"value\": 10, \"sensor\": \"temp_1\" }'\n      interval: 1s\n      batch_size: 10\n      count: 25\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: sql\n          query: \"SELECT * FROM flow WHERE value >= 10\"\n    output:\n      type: stdout\n    error_output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        assert_eq!(response["outputs"]["quickstart"]["rows"], 25, "{response}");
+        let sample = response["outputs"]["quickstart"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 25);
+        assert_eq!(sample[0]["sensor"], "temp_1");
+    }
+
+    #[test]
+    fn sql_filters_and_projects_user_rows() {
+        // User JSONL through a json codec into a filtering/projection SQL.
+        let config = "streams:\n  - id: sqlq\n    input:\n      type: memory\n      messages:\n        - '{\"sensor\": \"a\", \"value\": 21.5}'\n        - '{\"sensor\": \"b\", \"value\": 9.0}'\n        - '{\"sensor\": \"c\", \"value\": 30.0}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: sql\n          query: \"SELECT sensor, value * 2 AS doubled FROM flow WHERE value >= 10 ORDER BY sensor\"\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        assert_eq!(response["outputs"]["sqlq"]["rows"], 2, "{response}");
+        let sample = response["outputs"]["sqlq"]["sample"].as_array().unwrap();
+        assert_eq!(sample[0]["sensor"], "a");
+        assert_eq!(sample[0]["doubled"], 43.0);
+        assert_eq!(sample[1]["sensor"], "c");
+    }
+
+    #[test]
+    fn sql_aggregates_a_batch() {
+        // One batch_size=4 generate batch aggregated by SQL: count/sum land
+        // as one row.
+        let config = "streams:\n  - id: agg\n    input:\n      type: generate\n      context: '{ \"value\": 3 }'\n      interval: 1s\n      batch_size: 4\n      count: 4\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: sql\n          query: \"SELECT count(*) AS n, sum(value) AS total FROM flow\"\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["agg"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 1, "{response}");
+        assert_eq!(sample[0]["n"], 4.0);
+        assert_eq!(sample[0]["total"], 12.0);
+    }
+
+    /// 10 rows at ts = 1000..=10000 ms through a 5 s tumbling window: three
+    /// aligned event-time windows fire ([0,5s): 4 rows, [5s,10s): 5 rows,
+    /// [10s,15s): 1 row at EOS drain) — no wall clock involved.
+    const TUMBLING: &str = "streams:\n  - id: win\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000, \"sensor\": \"s1\", \"value\": 1}'\n        - '{\"ts\": 2000, \"sensor\": \"s1\", \"value\": 2}'\n        - '{\"ts\": 3000, \"sensor\": \"s1\", \"value\": 3}'\n        - '{\"ts\": 4000, \"sensor\": \"s1\", \"value\": 4}'\n        - '{\"ts\": 5000, \"sensor\": \"s1\", \"value\": 5}'\n        - '{\"ts\": 6000, \"sensor\": \"s1\", \"value\": 6}'\n        - '{\"ts\": 7000, \"sensor\": \"s1\", \"value\": 7}'\n        - '{\"ts\": 8000, \"sensor\": \"s1\", \"value\": 8}'\n        - '{\"ts\": 9000, \"sensor\": \"s1\", \"value\": 9}'\n        - '{\"ts\": 10000, \"sensor\": \"s1\", \"value\": 10}'\n      codec:\n        type: json\n    buffer:\n      type: tumbling_window\n      interval: 5s\n      time_field: ts\n      aggregate_fields:\n        - value\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+
+    #[test]
+    fn tumbling_window_fires_aligned_event_time_batches() {
+        let response = run(TUMBLING, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["win"]["sample"].as_array().expect("window aggregates");
+        assert_eq!(sample.len(), 3, "three aligned windows fired: {sample:?}");
+        assert_eq!(sample[0]["window_start"], 0.0);
+        assert_eq!(sample[0]["count"], 4.0, "{sample:?}");
+        assert_eq!(sample[1]["window_start"], 5000.0);
+        assert_eq!(sample[1]["count"], 5.0);
+        assert_eq!(sample[2]["window_start"], 10000.0);
+        assert_eq!(sample[2]["count"], 1.0, "EOS drain emits the open window");
+        // The window aggregates the configured value column.
+        assert_eq!(sample[0]["sum"], 10.0, "1+2+3+4");
+        assert_eq!(sample[1]["sum"], 35.0, "5+6+7+8+9");
+    }
+
+    #[test]
+    fn durable_window_state_never_reaches_the_sandbox() {
+        // Durable window state needs a checkpoint specification the stream
+        // compiler cannot express — the config fails compile (CONFIG_ERROR)
+        // before the sandbox ever sees it; the sandbox additionally rejects
+        // any durable spec defensively in build_window_stage.
+        let config = "streams:\n  - id: win\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000}'\n      codec:\n        type: json\n    buffer:\n      type: tumbling_window\n      interval: 5s\n      time_field: ts\n    state:\n      backend: embedded_kv\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "error", "{response}");
+        assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("checkpoint"),
+            "{response}"
+        );
+    }
+
+    /// Session window: two rows inside the 3 s gap form one session; a row
+    /// beyond the gap fires it (event-time watermark) and opens the next.
+    #[test]
+    fn session_window_fires_when_the_gap_passes() {
+        let config = "streams:\n  - id: sess\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000, \"sensor\": \"s1\", \"value\": 1}'\n        - '{\"ts\": 2000, \"sensor\": \"s1\", \"value\": 2}'\n        - '{\"ts\": 9000, \"sensor\": \"s1\", \"value\": 3}'\n      codec:\n        type: json\n    buffer:\n      type: session_window\n      gap: 3s\n      time_field: ts\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["sess"]["sample"].as_array().expect("session aggregates");
+        assert_eq!(sample.len(), 2, "first session fires at the gap, second at EOS: {sample:?}");
+        assert_eq!(sample[0]["window_start"], 1000.0);
+        assert_eq!(sample[0]["count"], 2.0);
+        // The session's dynamic end is the last activity + gap.
+        assert_eq!(sample[0]["window_end"], 5000.0);
+        assert_eq!(sample[1]["count"], 1.0);
+    }
+
+    #[test]
+    fn batch_processor_flushes_by_count_and_drains_at_eos() {
+        // count=3: rows 1-3 flush together; rows 4-5 hold until EOS finish.
+        let config = "streams:\n  - id: batched\n    input:\n      type: memory\n      messages:\n        - '{\"v\": 1}'\n        - '{\"v\": 2}'\n        - '{\"v\": 3}'\n        - '{\"v\": 4}'\n        - '{\"v\": 5}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: batch\n          count: 3\n          timeout_ms: 60000\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        assert_eq!(response["outputs"]["batched"]["rows"], 5, "{response}");
+        let sample = response["outputs"]["batched"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 5);
+        assert_eq!(sample[0]["v"], 1);
+        assert_eq!(sample[4]["v"], 5);
+    }
+
+    #[test]
+    fn multiple_inputs_interleaves_generate_and_memory_children() {
+        // generate(count=2) + memory(2 messages): the fan-in delivers 4
+        // rows total, each tagged with its child's input name.
+        let config = "streams:\n  - id: multi\n    input:\n      type: multiple_inputs\n      inputs:\n        - type: generate\n          context: '{ \"src\": \"gen\", \"v\": 1 }'\n          interval: 1s\n          count: 2\n        - type: memory\n          messages:\n            - '{\"src\": \"mem\", \"v\": 10}'\n            - '{\"src\": \"mem\", \"v\": 20}'\n    pipeline:\n      processors:\n        - type: json_to_arrow\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        assert_eq!(response["outputs"]["multi"]["rows"], 4, "{response}");
+        let sample = response["outputs"]["multi"]["sample"].as_array().unwrap();
+        let gen = sample.iter().filter(|row| row["src"] == "gen").count();
+        let mem = sample.iter().filter(|row| row["src"] == "mem").count();
+        assert_eq!(gen, 2, "{sample:?}");
+        assert_eq!(mem, 2);
+    }
+
+    /// protobuf_to_arrow with an INLINE schema: no local file paths — the
+    /// browser sandbox's only possible schema entry point.
+    #[test]
+    fn protobuf_processors_round_trip_with_inline_schema() {
+        let schema = "syntax = \"proto3\";\npackage demo;\nmessage Sensor { int64 ts = 1; string sensor = 2; double value = 3; }";
+        let config = format!(
+            "streams:\n  - id: pb\n    input:\n      type: memory\n      messages:\n        - '{{\"ts\": 1625000000000, \"sensor\": \"temp_1\", \"value\": 21.5}}'\n        - '{{\"ts\": 1625000001000, \"sensor\": \"temp_2\", \"value\": 19.8}}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: arrow_to_protobuf\n          schema_text: '{}'\n          message_type: demo.Sensor\n        - type: protobuf_to_arrow\n          schema_text: '{}'\n          message_type: demo.Sensor\n        - type: arrow_to_json\n    output:\n      type: stdout\n",
+            schema, schema
+        );
+        let response = run(&config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["pb"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 2);
+        // The rows went arrow → protobuf wire bytes → arrow → JSON: the
+        // original fields survive the binary round trip.
+        assert_eq!(sample[0]["sensor"], "temp_1");
+        assert_eq!(sample[0]["value"], 21.5);
+        assert_eq!(sample[1]["ts"], 1625000001000.0);
+    }
+
+    /// The protobuf CODEC decodes text-safe wire bytes from the input rows.
+    #[test]
+    fn protobuf_codec_decodes_wire_bytes_from_the_source() {
+        // Sensor { int64 ts = 1; string sensor = 2; } with ts=1, sensor="ab":
+        // field 1 varint 1 -> 0x08 0x01; field 2 "ab" -> 0x12 0x02 0x61 0x62.
+        // Every byte is < 0x80, so the wire bytes survive the YAML
+        // double-quote escapes and ride the memory input as real bytes.
+        let config = "streams:\n  - id: pbc\n    input:\n      type: memory\n      messages:\n        - \"\\u0008\\u0001\\u0012\\u0002ab\"\n      codec:\n        type: protobuf\n        schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; }'\n        message_type: demo.Sensor\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["pbc"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 1);
+        assert_eq!(sample[0]["ts"], 1.0);
+        assert_eq!(sample[0]["sensor"], "ab");
+    }
+
+    #[test]
+    fn debezium_codec_flattens_envelopes() {
+        let config = "streams:\n  - id: cdc\n    input:\n      type: memory\n      messages:\n        - '{\"before\": null, \"after\": {\"id\": 1, \"name\": \"ada\"}, \"op\": \"c\", \"ts_ms\": 1700000000000, \"source\": {\"db\": \"shop\", \"table\": \"users\"}}'\n      codec:\n        type: debezium_json\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["cdc"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 1);
+        // The `after` fields become top-level columns beside the envelope
+        // metadata.
+        assert_eq!(sample[0]["id"], 1);
+        assert_eq!(sample[0]["name"], "ada");
+        assert_eq!(sample[0]["op"], "c");
+    }
+
+    #[test]
+    fn unsupported_heavy_shapes_still_reject_with_structure() {
+        // A processor outside the whitelist even in the heavy build.
+        let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: vrl\n    output:\n      type: stdout\n", "");
+        assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
+
+        // A fan-in child the sandbox cannot drive: deep validation builds
+        // the multiple_inputs component, whose unknown child type fails
+        // construction before the preflight ever sees the shape.
+        let config = "streams:\n  - id: s\n    input:\n      type: multiple_inputs\n      inputs:\n        - type: kafka\n          brokers: ['localhost:9092']\n          topics: ['t']\n          consumer_group: g\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
+        let response = run(config, "");
+        assert_eq!(response["status"], "error", "{response}");
+        assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("kafka"),
+            "{response}"
+        );
+    }
 }

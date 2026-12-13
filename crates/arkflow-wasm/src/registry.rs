@@ -107,8 +107,38 @@ pub const PLAYGROUND_COMPONENTS: &[PlaygroundComponent] = &[
         deprecated: false,
     },
     PlaygroundComponent {
+        kind: ComponentKind::Codec,
+        name: "json",
+        deprecated: false,
+    },
+    PlaygroundComponent {
         kind: ComponentKind::Processor,
         name: "batch",
+        deprecated: false,
+    },
+    PlaygroundComponent {
+        kind: ComponentKind::Processor,
+        name: "sql",
+        deprecated: false,
+    },
+    PlaygroundComponent {
+        kind: ComponentKind::Processor,
+        name: "protobuf_to_arrow",
+        deprecated: false,
+    },
+    PlaygroundComponent {
+        kind: ComponentKind::Processor,
+        name: "arrow_to_protobuf",
+        deprecated: false,
+    },
+    PlaygroundComponent {
+        kind: ComponentKind::Codec,
+        name: "debezium_json",
+        deprecated: false,
+    },
+    PlaygroundComponent {
+        kind: ComponentKind::Codec,
+        name: "protobuf",
         deprecated: false,
     },
     PlaygroundComponent {
@@ -127,8 +157,8 @@ pub const PLAYGROUND_COMPONENTS: &[PlaygroundComponent] = &[
         deprecated: false,
     },
     PlaygroundComponent {
-        kind: ComponentKind::Codec,
-        name: "json",
+        kind: ComponentKind::Input,
+        name: "multiple_inputs",
         deprecated: false,
     },
     // Deprecated: the stream compiler already rejects this buffer with a
@@ -161,6 +191,12 @@ pub fn advertised_components() -> Vec<serde_json::Value> {
 /// runs, so browser validation constructs real components and the execute
 /// sandbox drives them. Every name here must stay in `PLAYGROUND_COMPONENTS`
 /// (the whitelist still governs what the UI may reference).
+///
+/// The base build (default features) executes the phase-1 subset only; the
+/// phase-2 `heavy` feature unlocks the full browser-executable surface
+/// (l2-execute-contract.md §6). Whitelist entries outside this list remain
+/// construction stubs — they validate but the sandbox does not drive them.
+#[cfg(not(feature = "phase2"))]
 const REAL_L2_COMPONENTS: &[&str] = &[
     "generate",
     "memory",
@@ -171,9 +207,32 @@ const REAL_L2_COMPONENTS: &[&str] = &[
     "json",
 ];
 
+#[cfg(feature = "phase2")]
+const REAL_L2_COMPONENTS: &[&str] = &[
+    "generate",
+    "memory",
+    "stdout",
+    "drop",
+    "json_to_arrow",
+    "arrow_to_json",
+    "json",
+    // Phase 2: the full browser-executable component surface.
+    "batch",
+    "sql",
+    "protobuf_to_arrow",
+    "arrow_to_protobuf",
+    "debezium_json",
+    "protobuf",
+    "memory",
+    "tumbling_window",
+    "session_window",
+    "multiple_inputs",
+];
+
 /// Register the real plugin builders for the L2 subset: the wasm-safe base
 /// modules' own `init()` steps (builder + metadata), exactly what the
-/// native binary runs at startup for these components.
+/// native binary runs at startup for these components. Phase-2 additions
+/// compile only behind the `phase2` feature (see [`REAL_L2_COMPONENTS`]).
 fn register_real_l2_components() {
     let _ = arkflow_plugin::input::generate::init();
     let _ = arkflow_plugin::input::memory::init();
@@ -181,6 +240,19 @@ fn register_real_l2_components() {
     let _ = arkflow_plugin::output::drop::init();
     let _ = arkflow_plugin::processor::json::init();
     let _ = arkflow_plugin::codec::json::init();
+
+    #[cfg(feature = "phase2")]
+    {
+        let _ = arkflow_plugin::processor::batch::init();
+        let _ = arkflow_plugin::processor::sql::init();
+        let _ = arkflow_plugin::processor::protobuf::init();
+        let _ = arkflow_plugin::codec::debezium::init();
+        let _ = arkflow_plugin::codec::protobuf::init();
+        let _ = arkflow_plugin::buffer::memory::init();
+        let _ = arkflow_plugin::buffer::tumbling_window::init();
+        let _ = arkflow_plugin::buffer::session_window::init();
+        let _ = arkflow_plugin::input::multiple_inputs::init();
+    }
 }
 
 /// Register the whole whitelist into the engine's runtime-injected builder

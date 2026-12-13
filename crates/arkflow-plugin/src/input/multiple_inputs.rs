@@ -310,7 +310,7 @@ impl InputBuilder for MultipleInputsBuilder {
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+pub fn init() -> Result<(), Error> {
     arkflow_core::input::register_input_builder(
         "multiple_inputs",
         Arc::new(MultipleInputsBuilder),

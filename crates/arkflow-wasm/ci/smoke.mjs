@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Real-WASM runtime smoke for arkflow-wasm (L1 contract).
+// Real-WASM runtime smoke for arkflow-wasm (L1 contract + L2 execute).
 //
 // Loads the wasm-bindgen nodejs glue produced by scripts/build-wasm.sh and
 // exercises the contract states the CI wasm job guards — the same states
@@ -8,17 +8,20 @@
 //   1-5. L1: valid YAML / line-column errors / unknown + deprecated
 //        components / DAG export shape
 //   6. capabilities: execute:true + execute_caps (l2-execute-contract.md)
-//   7-10. L2: real row execution, dead-letter routing, input_jsonl data,
-//        INPUT_LIMIT + UNSUPPORTED_OPERATOR structured errors.
-//   11. own-source codec dead-letter split (contract §source-codec).
+//   7-10. L2 base: real row execution, dead-letter routing, input_jsonl
+//        data, INPUT_LIMIT + UNSUPPORTED_OPERATOR structured errors.
+//   11-16. L2 phase 2 (--heavy): Quickstart SQL, event-time windows,
+//        multiple_inputs fan-in, protobuf inline-schema round trip, the
+//        protobuf codec, debezium_json, batch — the heavy chunk surface.
 //
-// Usage: node ci/smoke.mjs target/arkflow-wasm/pkg-node
+// Usage: node ci/smoke.mjs <pkg-node-dir> [--heavy]
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const [, , glueDir] = process.argv;
+const [, , glueDir, flag] = process.argv;
+const HEAVY = flag === '--heavy';
 if (!glueDir) {
-  console.error('usage: node ci/smoke.mjs <path-to-pkg-node-glue-dir>');
+  console.error('usage: node ci/smoke.mjs <path-to-pkg-node-glue-dir> [--heavy]');
   process.exit(2);
 }
 
@@ -56,29 +59,6 @@ const DLQ_FIXTURE = `streams:
       type: stdout
     error_output:
       type: drop
-`;
-
-// L2 execute fixture: the SOURCE CODEC's dlq policy on the component
-// own-source path (the Playground's runPipeline(yaml, '') shape) — bad
-// payloads dead-letter via the codec stage and never reach the output.
-const CODEC_DLQ_FIXTURE = `streams:
-  - id: codec-dlq
-    input:
-      type: memory
-      messages:
-        - '{"sensor": "temp_1", "value": 21.5}'
-        - 'definitely-not-json'
-      codec:
-        type: json
-        on_error: dlq
-    pipeline:
-      processors: []
-    output:
-      type: stdout
-    error_output:
-      type: drop
-    dlq:
-      max_payload_bytes: 65536
 `;
 
 const BROKEN = 'streams:\n\t- id: broken\n';
@@ -185,13 +165,15 @@ check(
 
 // 6. Capabilities declare the L2 surface: execute:true REQUIRES
 // execute_caps (l2-execute-contract.md §1 — the frontend treats the pair
-// as a drift signal).
+// as a drift signal). operators: 8 names on the base build, 17 on heavy.
 const caps = parseJson(capabilities());
 const limits = caps.execute_caps?.limits ?? {};
+const expectedOperators = HEAVY ? 17 : 8;
 check(
   'capabilities (execute:true + execute_caps)',
   caps.execute === true && caps.validate === true && caps.dag === true &&
     caps.execute_caps != null &&
+    caps.execute_caps.operators.length === expectedOperators &&
     limits.max_input_rows === 10000 &&
     limits.max_input_rows_hard === 100000 &&
     limits.max_payload_bytes === 8 * 1024 * 1024 &&
@@ -286,14 +268,290 @@ const WINDOW_FIXTURE = `streams:
       type: stdout
 `;
 const windowShapeRun = parseJson(run_pipeline(WINDOW_FIXTURE, ''));
-check(
-  'run_pipeline rejects out-of-phase-1 shapes (UNSUPPORTED_OPERATOR)',
-  windowShapeRun.status === 'error' &&
-    windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
-    windowShapeRun.outputs == null,
-  JSON.stringify(windowShapeRun).slice(0, 300),
-);
+if (HEAVY) {
+  // The heavy chunk EXECUTES the window fixture; the base build rejects it.
+  check(
+    'heavy build executes window buffers (not UNSUPPORTED_OPERATOR)',
+    windowShapeRun.status === 'ok',
+    JSON.stringify(windowShapeRun).slice(0, 300),
+  );
+} else {
+  check(
+    'run_pipeline rejects out-of-phase-1 shapes (UNSUPPORTED_OPERATOR)',
+    windowShapeRun.status === 'error' &&
+      windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
+      windowShapeRun.outputs == null,
+    JSON.stringify(windowShapeRun).slice(0, 300),
+  );
+}
 void windowRun;
+
+// 11-16. Phase 2 heavy-chunk states (l2-execute-contract.md §6).
+if (HEAVY) {
+  // 11. The official Quickstart default config: generate → json_to_arrow →
+  //     sql WHERE → stdout (+ error_output stdout).
+  const QUICKSTART = `logging:
+  level: info
+streams:
+  - id: quickstart
+    input:
+      type: generate
+      context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
+      interval: 1s
+      batch_size: 10
+      count: 25
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT * FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+`;
+  const sqlRun = parseJson(run_pipeline(QUICKSTART, ''));
+  check(
+    'quickstart sql pipeline executes in the browser sandbox',
+    sqlRun.status === 'ok' &&
+      sqlRun.outputs?.quickstart?.rows === 25 &&
+      sqlRun.outputs?.quickstart?.sample?.[0]?.sensor === 'temp_1' &&
+      sqlRun.error == null,
+    JSON.stringify(sqlRun).slice(0, 300),
+  );
+
+  // 12. Event-time tumbling window: three aligned aggregates fire without
+  //     any wall clock.
+  const TUMBLING = `streams:
+  - id: win
+    input:
+      type: memory
+      messages:
+        - '{"ts": 1000, "sensor": "s1", "value": 1}'
+        - '{"ts": 2000, "sensor": "s1", "value": 2}'
+        - '{"ts": 3000, "sensor": "s1", "value": 3}'
+        - '{"ts": 4000, "sensor": "s1", "value": 4}'
+        - '{"ts": 5000, "sensor": "s1", "value": 5}'
+        - '{"ts": 6000, "sensor": "s1", "value": 6}'
+        - '{"ts": 7000, "sensor": "s1", "value": 7}'
+        - '{"ts": 8000, "sensor": "s1", "value": 8}'
+        - '{"ts": 9000, "sensor": "s1", "value": 9}'
+        - '{"ts": 10000, "sensor": "s1", "value": 10}'
+      codec:
+        type: json
+    buffer:
+      type: tumbling_window
+      interval: 5s
+      time_field: ts
+      aggregate_fields:
+        - value
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+`;
+  const tumblingRun = parseJson(run_pipeline(TUMBLING, ''));
+  const tumblingSample = tumblingRun.outputs?.win?.sample ?? [];
+  check(
+    'tumbling window fires aligned event-time aggregates',
+    tumblingRun.status === 'ok' &&
+      tumblingSample.length === 3 &&
+      tumblingSample[0]?.window_start === 0 &&
+      tumblingSample[0]?.count === 4 &&
+      tumblingSample[0]?.sum === 10 &&
+      tumblingSample[1]?.window_start === 5000 &&
+      tumblingSample[1]?.count === 5 &&
+      tumblingSample[2]?.window_start === 10000 &&
+      tumblingSample[2]?.count === 1,
+    JSON.stringify(tumblingRun).slice(0, 400),
+  );
+
+  // 13. Session window: the gap closes the first session deterministically.
+  const SESSION = `streams:
+  - id: sess
+    input:
+      type: memory
+      messages:
+        - '{"ts": 1000, "sensor": "s1", "value": 1}'
+        - '{"ts": 2000, "sensor": "s1", "value": 2}'
+        - '{"ts": 9000, "sensor": "s1", "value": 3}'
+      codec:
+        type: json
+    buffer:
+      type: session_window
+      gap: 3s
+      time_field: ts
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+`;
+  const sessionRun = parseJson(run_pipeline(SESSION, ''));
+  const sessionSample = sessionRun.outputs?.sess?.sample ?? [];
+  check(
+    'session window closes on the event-time gap',
+    sessionRun.status === 'ok' &&
+      sessionSample.length === 2 &&
+      sessionSample[0]?.window_start === 1000 &&
+      sessionSample[0]?.window_end === 5000 &&
+      sessionSample[0]?.count === 2 &&
+      sessionSample[1]?.count === 1,
+    JSON.stringify(sessionRun).slice(0, 400),
+  );
+
+  // 14. multiple_inputs fan-in of generate + memory children.
+  const MULTI = `streams:
+  - id: multi
+    input:
+      type: multiple_inputs
+      inputs:
+        - type: generate
+          context: '{ "src": "gen", "v": 1 }'
+          interval: 1s
+          count: 2
+        - type: memory
+          messages:
+            - '{"src": "mem", "v": 10}'
+            - '{"src": "mem", "v": 20}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+    output:
+      type: stdout
+`;
+  const multiRun = parseJson(run_pipeline(MULTI, ''));
+  const multiSample = multiRun.outputs?.multi?.sample ?? [];
+  check(
+    'multiple_inputs fans in generate and memory children',
+    multiRun.status === 'ok' &&
+      multiRun.outputs?.multi?.rows === 4 &&
+      multiSample.filter((row) => row.src === 'gen').length === 2 &&
+      multiSample.filter((row) => row.src === 'mem').length === 2,
+    JSON.stringify(multiRun).slice(0, 400),
+  );
+
+  // 15. protobuf processors round trip with an INLINE schema (no file
+  //     paths — the browser's only possible schema entry point).
+  const SCHEMA =
+    'syntax = "proto3"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }';
+  const PB = `streams:
+  - id: pb
+    input:
+      type: memory
+      messages:
+        - '{"ts": 1625000000000, "sensor": "temp_1", "value": 21.5}'
+        - '{"ts": 1625000001000, "sensor": "temp_2", "value": 19.8}'
+      codec:
+        type: json
+    pipeline:
+      processors:
+        - type: arrow_to_protobuf
+          schema_text: '${SCHEMA}'
+          message_type: demo.Sensor
+        - type: protobuf_to_arrow
+          schema_text: '${SCHEMA}'
+          message_type: demo.Sensor
+        - type: arrow_to_json
+    output:
+      type: stdout
+`;
+  const pbRun = parseJson(run_pipeline(PB, ''));
+  check(
+    'protobuf processors round trip with inline schema',
+    pbRun.status === 'ok' &&
+      pbRun.outputs?.pb?.rows === 2 &&
+      pbRun.outputs?.pb?.sample?.[0]?.sensor === 'temp_1' &&
+      pbRun.outputs?.pb?.sample?.[0]?.value === 21.5,
+    JSON.stringify(pbRun).slice(0, 400),
+  );
+
+  // 16. The protobuf CODEC decodes real wire bytes; debezium_json flattens
+  //     CDC envelopes; batch flushes by count and drains at EOS.
+  const PBC = `streams:
+  - id: pbc
+    input:
+      type: memory
+      messages:
+        - "\\u0008\\u0001\\u0012\\u0002ab"
+      codec:
+        type: protobuf
+        schema_text: 'syntax = "proto3"; package demo; message Sensor { int64 ts = 1; string sensor = 2; }'
+        message_type: demo.Sensor
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+`;
+  const pbcRun = parseJson(run_pipeline(PBC, ''));
+  check(
+    'protobuf codec decodes wire bytes',
+    pbcRun.status === 'ok' &&
+      pbcRun.outputs?.pbc?.sample?.[0]?.ts === 1 &&
+      pbcRun.outputs?.pbc?.sample?.[0]?.sensor === 'ab',
+    JSON.stringify(pbcRun).slice(0, 400),
+  );
+
+  const CDC = `streams:
+  - id: cdc
+    input:
+      type: memory
+      messages:
+        - '{"before": null, "after": {"id": 1, "name": "ada"}, "op": "c", "ts_ms": 1700000000000, "source": {"db": "shop", "table": "users"}}'
+      codec:
+        type: debezium_json
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+`;
+  const cdcRun = parseJson(run_pipeline(CDC, ''));
+  check(
+    'debezium_json codec flattens envelopes',
+    cdcRun.status === 'ok' &&
+      cdcRun.outputs?.cdc?.sample?.[0]?.id === 1 &&
+      cdcRun.outputs?.cdc?.sample?.[0]?.op === 'c',
+    JSON.stringify(cdcRun).slice(0, 400),
+  );
+
+  const BATCH = `streams:
+  - id: batched
+    input:
+      type: memory
+      messages:
+        - '{"v": 1}'
+        - '{"v": 2}'
+        - '{"v": 3}'
+        - '{"v": 4}'
+        - '{"v": 5}'
+      codec:
+        type: json
+    pipeline:
+      processors:
+        - type: batch
+          count: 3
+          timeout_ms: 60000
+    output:
+      type: stdout
+`;
+  const batchRun = parseJson(run_pipeline(BATCH, ''));
+  const batchSample = batchRun.outputs?.batched?.sample ?? [];
+  check(
+    'batch processor flushes by count and drains at EOS',
+    batchRun.status === 'ok' &&
+      batchRun.outputs?.batched?.rows === 5 &&
+      batchSample.length === 5 &&
+      batchSample[0]?.v === 1 &&
+      batchSample[4]?.v === 5,
+    JSON.stringify(batchRun).slice(0, 400),
+  );
+}
 
 console.log(failures === 0 ? 'SMOKE OK' : `SMOKE FAILED (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

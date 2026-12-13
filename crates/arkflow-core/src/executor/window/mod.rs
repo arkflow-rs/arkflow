@@ -17,6 +17,32 @@ mod tests;
 pub(crate) use firing::{WindowKind, WindowOperatorConfig, WindowTrigger};
 pub(crate) use operator::ColumnarWindowOperator;
 
+use crate::Error;
+
+/// Build the columnar window operator for an out-of-kernel event-time replay
+/// driver (the browser sandbox executes a stream's window buffer as a
+/// watermark-triggered window). Parsing and validation are the graph
+/// builder's own (`WindowOperatorConfig` deserialize + `validate`), and the
+/// returned processor is the same [`ColumnarWindowOperator`] the kernel runs
+/// for Job DAG windows — driven through `process` (accumulate),
+/// `on_watermark` (fire windows past their end) and `finish` (drain at EOS).
+///
+/// The caller supplies the state backend; a sandbox uses
+/// [`crate::state::InMemoryStateBackend`] since the replay has no durable
+/// state surface.
+pub fn replay_window_operator(
+    config: serde_json::Value,
+    backend: std::sync::Arc<dyn crate::state::StateBackend>,
+    namespace: impl Into<String>,
+) -> Result<std::sync::Arc<dyn crate::processor::Processor>, Error> {
+    let config: WindowOperatorConfig = serde_json::from_value(config)
+        .map_err(|error| Error::Config(format!("window operator config invalid: {error}")))?;
+    config.validate()?;
+    Ok(std::sync::Arc::new(ColumnarWindowOperator::for_replay(
+        config, backend, namespace,
+    )))
+}
+
 // Names below exist for the extracted `tests` module (and the test modules
 // nested inside it), reached through `use super::*` /
 // `use crate::executor::window::*`; they are compiled out of the non-test
@@ -43,8 +69,6 @@ use crate::job::LateEventPolicy;
 use crate::processor::Processor;
 #[cfg(test)]
 use crate::state::StateBackend;
-#[cfg(test)]
-use crate::Error;
 #[cfg(test)]
 use crate::MessageBatchRef;
 #[cfg(test)]

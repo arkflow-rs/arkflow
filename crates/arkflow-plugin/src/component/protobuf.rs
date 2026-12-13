@@ -49,6 +49,18 @@ use std::{fs, io};
 pub trait ProtobufConfig {
     fn proto_inputs(&self) -> &Vec<String>;
     fn proto_includes(&self) -> &Option<Vec<String>>;
+    /// Inline `.proto` schema source: replaces local file paths when set.
+    /// The browser sandbox (and any host without a shared filesystem) feeds
+    /// the schema text directly instead of a `proto_inputs` path.
+    fn schema_text(&self) -> Option<&str> {
+        None
+    }
+    /// Serialized `FileDescriptorSet` (base64 of the prost binary encoding):
+    /// replaces local file paths when set — a pre-compiled descriptor entry
+    /// for hosts that cannot resolve `.proto` files at runtime.
+    fn descriptor_base64(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// List the `.proto` inputs: directories are expanded to their files,
@@ -69,8 +81,104 @@ pub fn list_files_in_dir<P: AsRef<Path>>(dir: P) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Parse and generate a FileDescriptorSet from .proto files
+/// Virtual file name the inline `schema_text` compiles under. Imports inside
+/// the inline schema resolve through the same in-memory resolver chain, so
+/// the name only needs to be stable and collision-free.
+const INLINE_SCHEMA_FILE: &str = "arkflow_inline_schema.proto";
+
+/// Resolve a component's schema entry to a `FileDescriptorSet`, in the
+/// documented precedence: inline `schema_text` → `descriptor_base64` →
+/// `proto_inputs` file paths (the historical flow).
 pub fn parse_proto_file<T: ProtobufConfig>(config: &T) -> Result<FileDescriptorSet, Error> {
+    if let Some(schema_text) = config.schema_text() {
+        if schema_text.trim().is_empty() {
+            return Err(Error::Config(
+                "schema_text is set but empty: provide the inline .proto source".to_string(),
+            ));
+        }
+        let set = compile_proto_source_text(schema_text)?;
+        if set.file.is_empty() {
+            return Err(Error::Config(
+                "Compiling the inline proto schema does not yield any descriptors".to_string(),
+            ));
+        }
+        return Ok(set);
+    }
+
+    if let Some(descriptor) = config.descriptor_base64() {
+        let set = decode_descriptor_set(descriptor)?;
+        if set.file.is_empty() {
+            return Err(Error::Config(
+                "The decoded descriptor set contains no file entries".to_string(),
+            ));
+        }
+        return Ok(set);
+    }
+
+    parse_proto_files(config)
+}
+
+/// Compile the inline `.proto` source text fully in memory: no temp dir, no
+/// filesystem. Well-known `google/protobuf/*` imports resolve from protox's
+/// built-in descriptor pool.
+fn compile_proto_source_text(schema_text: &str) -> Result<FileDescriptorSet, Error> {
+    use protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver};
+    use protox::Compiler;
+
+    struct InlineSchemaResolver {
+        source: String,
+    }
+
+    impl FileResolver for InlineSchemaResolver {
+        fn resolve_path(&self, path: &Path) -> Option<String> {
+            if path == Path::new(INLINE_SCHEMA_FILE) {
+                Some(INLINE_SCHEMA_FILE.to_string())
+            } else {
+                None
+            }
+        }
+
+        fn open_file(&self, name: &str) -> Result<File, protox::Error> {
+            if name == INLINE_SCHEMA_FILE {
+                File::from_source(name, &self.source)
+            } else {
+                Err(protox::Error::file_not_found(name))
+            }
+        }
+    }
+
+    let mut resolver = ChainFileResolver::new();
+    resolver.add(InlineSchemaResolver {
+        source: schema_text.to_string(),
+    });
+    resolver.add(GoogleFileResolver::new());
+
+    let set = Compiler::with_file_resolver(resolver)
+        .include_source_info(true)
+        .include_imports(true)
+        .open_file(INLINE_SCHEMA_FILE)
+        .map_err(|e| Error::Config(format!("Failed to compile the inline proto schema: {e}")))?
+        .file_descriptor_set();
+    Ok(set)
+}
+
+/// Decode a base64-encoded, prost-serialized `FileDescriptorSet` into the
+/// descriptor entry the component config carries.
+fn decode_descriptor_set(encoded: &str) -> Result<FileDescriptorSet, Error> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|e| Error::Config(format!("descriptor_base64 is not valid base64: {e}")))?;
+    FileDescriptorSet::decode(bytes.as_slice()).map_err(|e| {
+        Error::Config(format!(
+            "descriptor_base64 is not a valid FileDescriptorSet: {e}"
+        ))
+    })
+}
+
+/// The historical file-path flow: expand `proto_inputs`, default the include
+/// paths, and compile with protox.
+fn parse_proto_files<T: ProtobufConfig>(config: &T) -> Result<FileDescriptorSet, Error> {
     let mut proto_inputs: Vec<String> = vec![];
     for x in config.proto_inputs() {
         let files_in_dir_result = list_files_in_dir(x)
@@ -863,6 +971,8 @@ message Sample {
     struct TestConfig {
         inputs: Vec<String>,
         includes: Option<Vec<String>>,
+        schema_text: Option<String>,
+        descriptor_base64: Option<String>,
     }
     impl ProtobufConfig for TestConfig {
         fn proto_inputs(&self) -> &Vec<String> {
@@ -871,12 +981,79 @@ message Sample {
         fn proto_includes(&self) -> &Option<Vec<String>> {
             &self.includes
         }
+        fn schema_text(&self) -> Option<&str> {
+            self.schema_text.as_deref()
+        }
+        fn descriptor_base64(&self) -> Option<&str> {
+            self.descriptor_base64.as_deref()
+        }
     }
 
     fn write_schema(dir: &tempfile::TempDir) -> String {
         let path = dir.path().join("sample.proto");
         std::fs::write(&path, SCHEMA).unwrap();
         path.to_str().unwrap().to_string()
+    }
+
+    /// The inline-schema flow resolves the same descriptors as the file
+    /// flow, without touching the filesystem: `schema_text` compiles fully
+    /// in memory (the browser sandbox's only option) and
+    /// `descriptor_base64` re-decodes a serialized set.
+    #[test]
+    fn inline_schema_entries_replace_file_paths() {
+        use base64::Engine as _;
+        use prost_reflect::prost::Message as _;
+
+        let inline = parse_proto_file(&TestConfig {
+            inputs: vec![],
+            includes: None,
+            schema_text: Some(SCHEMA.to_string()),
+            descriptor_base64: None,
+        })
+        .expect("inline schema compiles in memory");
+        assert!(!inline.file.is_empty());
+        assert!(inline
+            .file
+            .iter()
+            .any(|file| file.package == Some("arkflow.test".to_string())));
+
+        // The descriptor entry round-trips the same set.
+        let from_files = parse_proto_file(&TestConfig {
+            inputs: vec![],
+            includes: None,
+            schema_text: Some(SCHEMA.to_string()),
+            descriptor_base64: None,
+        })
+        .unwrap();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(from_files.encode_to_vec());
+        let decoded = parse_proto_file(&TestConfig {
+            inputs: vec![],
+            includes: None,
+            schema_text: None,
+            descriptor_base64: Some(encoded),
+        })
+        .expect("descriptor entry decodes");
+        assert_eq!(decoded.file.len(), from_files.file.len());
+
+        // Precedence: an empty schema_text is a config error, not a silent
+        // fallthrough to (missing) file paths.
+        let err = parse_proto_file(&TestConfig {
+            inputs: vec![],
+            includes: None,
+            schema_text: Some("   ".to_string()),
+            descriptor_base64: None,
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("schema_text"), "{err}");
+
+        let err = parse_proto_file(&TestConfig {
+            inputs: vec![],
+            includes: None,
+            schema_text: None,
+            descriptor_base64: Some("not-base64!".to_string()),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("base64"), "{err}");
     }
 
     #[test]
@@ -905,6 +1082,8 @@ message Sample {
         let set = parse_proto_file(&TestConfig {
             inputs: vec![path.clone()],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap();
         assert!(!set.file.is_empty());
@@ -913,6 +1092,8 @@ message Sample {
         let err = parse_proto_file(&TestConfig {
             inputs: vec![],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap_err();
         assert!(err.to_string().contains("No proto files found"), "{err}");
@@ -921,6 +1102,8 @@ message Sample {
         let err = parse_proto_file(&TestConfig {
             inputs: vec![empty_dir.path().to_str().unwrap().to_string()],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap_err();
         assert!(err.to_string().contains("No proto files found"), "{err}");
@@ -928,6 +1111,8 @@ message Sample {
         let err = parse_proto_file(&TestConfig {
             inputs: vec!["/nonexistent/arkflow".into()],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap_err();
         assert!(err.to_string().contains("No proto files found"), "{err}");
@@ -939,6 +1124,8 @@ message Sample {
         let err = parse_proto_file(&TestConfig {
             inputs: vec![bad.to_str().unwrap().to_string()],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap_err();
         assert!(
@@ -1104,6 +1291,8 @@ message Wrapper {
         let set = parse_proto_file(&TestConfig {
             inputs: vec![main],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap();
         // The descriptor set carries the imported file alongside the input.
@@ -1151,6 +1340,8 @@ message Wrapper {
         let set = parse_proto_file(&TestConfig {
             inputs: vec![main],
             includes: Some(vec![root, inc]),
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap();
         let pool = pool_of(set);
@@ -1174,6 +1365,8 @@ message Wrapper {
         let err = parse_proto_file(&TestConfig {
             inputs: vec![main],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap_err();
         let msg = err.to_string();
@@ -1234,6 +1427,8 @@ message B {
         let set = parse_proto_file(&TestConfig {
             inputs: vec![a, b],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap();
         assert_eq!(set.file.len(), 2);
@@ -1271,6 +1466,8 @@ message Two {
         let set = parse_proto_file(&TestConfig {
             inputs: vec![dir.path().to_str().unwrap().to_string()],
             includes: None,
+            schema_text: None,
+            descriptor_base64: None,
         })
         .unwrap();
         assert_eq!(set.file.len(), 2, "only .proto files compile");

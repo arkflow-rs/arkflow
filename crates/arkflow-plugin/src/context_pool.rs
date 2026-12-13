@@ -102,31 +102,46 @@ impl SessionContextPool {
     /// Wait for a free slot until the acquisition deadline. An exhausted
     /// pool is a leak or a sizing bug — surface it as an explicit failure
     /// instead of busy-waiting forever.
+    ///
+    /// The deadline bookkeeping is native-only: `tokio::time::Instant`
+    /// wraps the platform clock, which has no syscalls on
+    /// wasm32-unknown-unknown and panics (same divergence as the generate
+    /// input's cadence gate). The wasm sandbox runs one chain on one thread,
+    /// so acquisitions are strictly sequential — the pop below never
+    /// starves, and an exhausted pool still fails closed with the same
+    /// error instead of parking.
     async fn wait_for_slot(&self) -> Result<usize, Error> {
-        let deadline = tokio::time::Instant::now() + ACQUIRE_TIMEOUT;
-        loop {
-            if let Some(index) = self.pop_available() {
-                return Ok(index);
-            }
-            // Register for the next release BEFORE re-checking, so a push
-            // that lands in between cannot leave this waiter asleep.
-            let released = self.released.notified();
-            tokio::pin!(released);
-            released.as_mut().enable();
-            if let Some(index) = self.pop_available() {
-                return Ok(index);
-            }
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remaining.is_zero() {
-                return Err(self.exhausted_error());
-            }
-            if tokio::time::timeout(remaining, released).await.is_err() {
-                // The deadline and a release can race: take a slot that
-                // arrived alongside the timeout before declaring failure.
+        #[cfg(target_family = "wasm")]
+        {
+            self.pop_available().ok_or_else(|| self.exhausted_error())
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let deadline = tokio::time::Instant::now() + ACQUIRE_TIMEOUT;
+            loop {
                 if let Some(index) = self.pop_available() {
                     return Ok(index);
                 }
-                return Err(self.exhausted_error());
+                // Register for the next release BEFORE re-checking, so a push
+                // that lands in between cannot leave this waiter asleep.
+                let released = self.released.notified();
+                tokio::pin!(released);
+                released.as_mut().enable();
+                if let Some(index) = self.pop_available() {
+                    return Ok(index);
+                }
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(self.exhausted_error());
+                }
+                if tokio::time::timeout(remaining, released).await.is_err() {
+                    // The deadline and a release can race: take a slot that
+                    // arrived alongside the timeout before declaring failure.
+                    if let Some(index) = self.pop_available() {
+                        return Ok(index);
+                    }
+                    return Err(self.exhausted_error());
+                }
             }
         }
     }

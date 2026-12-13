@@ -1328,10 +1328,20 @@ fn decode_value(value: &[u8]) -> Result<StoredStateValue, Error> {
 }
 
 pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
+    // std::time::SystemTime panics on wasm32-unknown-unknown (no clock
+    // syscall on that target); the wasm build reads the host clock through
+    // js_sys::Date — the same divergence dlq::unix_now_ms handles.
+    #[cfg(target_family = "wasm")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0)
+    }
 }
 
 fn checksum_entries(entries: &[StateEntry]) -> u64 {
