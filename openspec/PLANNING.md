@@ -619,6 +619,7 @@ linear-sql 676K rows/s、groupby-sql 832K、filter-project 849K、codec-json 往
 8. **arkflow-server 独立二进制短板**：无 tracing/OTel 初始化（引擎二进制有，Hub 二进制没有）；仅环境变量配置、无配置文件支持（`bin/arkflow-server.rs`）。
 9. **OpenAPI 文档生成**：仅 `api_contract.rs:4` 意向注释，未实现。
 10. 小项：本地 standalone 面无 `/audit` 路由（审计仅 Hub 面）；Agent query-param 传 token 旧通道处弃用兼容期（`agent_endpoints.rs:85`）。
+11. **`file_tail` 流式文件采集组件**（`polish-release-hotpath` 规划记录，留后续小版本，不阻塞）：既有 `file` 输入定性为一次性批读取器（NoopAck、无 offset 持久化、无轮转处理、重连/重启全量重读——组件文档与 input-durability 已明示该边界），需要 tail/watch/断点续读语义的场景应使用独立新组件 `file_tail`（持久化 offset + 日志轮转），既有 `file` 组件不做混合语义改造。
 
 ### 11.3 Console 缺口（后端 API 已有、前端未消费或空壳）
 

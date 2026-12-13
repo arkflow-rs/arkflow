@@ -38,6 +38,10 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据;�
 | `arkflow_job_chain_batches_in_total` / `_batches_out_total` | counter | `job`, `chain` | 每条链路接收/发出的批次数。 |
 | `arkflow_job_chain_rows_total` | counter | `job`, `chain` | 流经链路的行数。 |
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | 处理错误。 |
+| `arkflow_job_chain_dlq_routed_total` / `_dlq_dropped_total` | counter | `job`, `chain` | 路由到 `error_output` / 被 `on_error: drop` 丢弃的记录数。 |
+| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ sink 写入重试耗尽:作业失败(致命),对 `NoopAck` 源(如一次性 `file` 输入)该批数据真实丢失。 |
+| `arkflow_job_chain_circuit_breaker_trips_total` | counter | `job`, `chain` | 连续错误熔断触发次数。 |
+| `arkflow_sql_pool_in_use` | gauge | — | 进程内当前租借中的池化 SQL 会话上下文数(无 SQL 处理器时为 0;无条件渲染)。 |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | 停留在链路出边上的信封(积压)。 |
 | `arkflow_job_chain_mean_latency_us` | gauge | `job`, `chain` | 平均每批处理时间(µs)。 |
 | `arkflow_job_checkpoint_duration_ms` | gauge | `job` | 最近一次检查点耗时。 |

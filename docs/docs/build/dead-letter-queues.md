@@ -154,6 +154,25 @@ sink backpressures the pipeline through the bounded error edge; a failing one
 is retried with capped backoff (30 attempts) before the job fails — and a
 delivery that never reached the DLQ is never acknowledged.
 
+**When the DLQ retries are exhausted, the job fails (fatal) and the loss
+boundary depends on the source's acknowledgement semantics** — the DLQ is a
+delivery aid, not a zero-loss guarantee:
+
+- **At-least-once sources** (Kafka and other ack-based inputs): nothing is
+  lost. The delivery was never acknowledged, so the source's cursor never
+  advanced past it — replay after the failure re-delivers the records
+  (see [delivery semantics](/docs/build/delivery-semantics)).
+- **`NoopAck` sources** (the one-shot `file` input and any source without
+  acknowledgement semantics): that delivery **is really lost**. There is no
+  stored offset to replay from — do not read the DLQ path as a safety net
+  for unacked sources.
+
+The exhaustion is visible: the
+`arkflow_job_chain_dlq_retry_exhausted_total` counter (below) increments on
+the error-sink chain of every job whose DLQ retries ran out, so operations
+can find jobs where this happened and size the retry budget accordingly
+(configurable retry budget is tracked in the structured-DLQ roadmap).
+
 ## Circuit breaker
 
 `dlq.max_consecutive_errors` (unset by default — the breaker is off) bounds
@@ -168,7 +187,10 @@ error-level log names the operator and threshold, and the
 ## Metrics
 
 Each chain exports `arkflow_job_chain_dlq_routed_total`,
-`arkflow_job_chain_dlq_dropped_total` and
+`arkflow_job_chain_dlq_dropped_total`,
+`arkflow_job_chain_dlq_retry_exhausted_total` (DLQ-sink write retries that
+ran out of attempts — the job fails and, for a `NoopAck` source, that
+delivery is really lost) and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
 only. See [Observability](/docs/operate/observability).
 

@@ -597,7 +597,7 @@ pub fn init() -> Result<(), Error> {
     arkflow_core::input::register_input_builder("file", Arc::new(FileBuilder))?;
     register_input_metadata(ComponentMetadata::with_schema(
         "file",
-        "Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats.",
+        "One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned `file_tail` component.",
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,

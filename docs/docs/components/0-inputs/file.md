@@ -7,6 +7,20 @@ sidebar_label: File
 
 The File input reads JSON / CSV / Parquet / Avro / Arrow files via DataFusion. It supports local paths and cloud object storage (S3, GCS, Azure, HTTP, HDFS), with optional SQL over the file data or integration with the Ballista distributed engine.
 
+## Read semantics: a one-shot batch reader
+
+The `file` input is a **one-shot batch reader**, not a streaming tailer:
+
+- **No acknowledgement semantics** (`NoopAck`): batches are not offset-tracked, so nothing can be replayed from a stored position.
+- **No offset persistence**: restarts never resume where the previous run stopped.
+- **No log rotation handling**: an actively-written or rotated file is read as the snapshot present when the engine reads it.
+- **Reconnect/restart re-reads everything**: after a read failure the engine reconnects and re-reads the data from its start — downstream consumers see duplicates unless they deduplicate or use idempotent outputs. There is no tail/watch/resume capability, and none should be assumed from this component.
+
+If you need persisted offsets, log-rotation-aware streaming collection, or
+tail semantics, that is the separate `file_tail` component's scope (planned
+for a later minor release — see the roadmap in `openspec/PLANNING.md`); the
+existing `file` component intentionally stays a one-shot reader.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |

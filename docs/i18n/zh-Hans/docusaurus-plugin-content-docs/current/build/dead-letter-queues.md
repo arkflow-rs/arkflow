@@ -111,13 +111,22 @@ streams:
 
 一次投递拆成主路与 DLQ 两路时，两路共享扇出确认：**只有主 sink 与 DLQ sink 都确认写入后，源位点与 WAL 游标才前进。** 慢的 DLQ sink 通过有界错误边对流水线背压；失败的 DLQ sink 以有界退避重试（30 次）后才让作业失败——从未抵达 DLQ 的投递永远不会被确认。
 
+**DLQ 重试耗尽时作业失败（致命熔断），丢失边界取决于源的确认语义**——DLQ 是投递辅助，不是零丢失保证：
+
+- **at-least-once 源**（Kafka 等基于确认的输入）：不丢数据。该投递从未被确认，源位点从未越过它——失败后重放会重新投递（见[投递语义](/zh-Hans/docs/build/delivery-semantics)）。
+- **`NoopAck` 源**（一次性 `file` 输入等无确认语义的源）：该批数据**真实丢失**。没有可回放的已存位点——不要把 DLQ 路径当作无确认源的安全网。
+
+耗尽可观测：`arkflow_job_chain_dlq_retry_exhausted_total` 计数器（下文）在
+每次 DLQ 重试耗尽的作业 error-sink 链上递增，运维可据此找到发生过耗尽的
+作业并调整重试预算（重试预算可配在 structured-DLQ 路线图中跟踪）。
+
 ## 熔断器
 
 `dlq.max_consecutive_errors`（缺省不设置——熔断关闭）限制静默分流。连续计数按投递内行序折叠：任何成功处理的记录清零计数，每条被处置的记录——改道、丢弃或结构化模式下的 legacy 改道——加一，交错失败永远不会积累连续计数。当一次投递将越过阈值时，**该投递的任何内容都不改道、不丢弃**：算子按 `fail` 行为失败，error 级日志给出算子与阈值，`circuit_breaker_trips` 计数加一。
 
 ## 指标
 
-每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total` 与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
+每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_retry_exhausted_total`（DLQ sink 写入重试耗尽——作业失败,对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
 
 ## 三个 DLQ 事故与修复
 

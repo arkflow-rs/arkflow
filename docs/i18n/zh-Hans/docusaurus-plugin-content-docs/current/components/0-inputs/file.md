@@ -7,6 +7,19 @@ sidebar_label: File
 
 文件输入(Input)通过 DataFusion 读取 JSON / CSV / Parquet / Avro / Arrow 文件。它支持本地路径与云对象存储(S3、GCS、Azure、HTTP、HDFS),并可选地对文件数据执行 SQL,或与 Ballista 分布式引擎集成。
 
+## 读取语义:一次性批读取器
+
+`file` 输入是**一次性批读取器**,不是流式 tailer:
+
+- **无确认语义**(`NoopAck`):批次不做 offset 跟踪,没有任何已存位置可供回放。
+- **无 offset 持久化**:重启后不会从上次停止的位置续读。
+- **无日志轮转处理**:引擎读取时,文件呈现为当前快照——不感知写入中或轮转中的文件。
+- **重连/重启全量重读**:读取失败后引擎重连并从头重读数据——下游不去重或使用幂等输出就会看到重复。本组件没有 tail/watch/断点续读能力,也不要假设它有。
+
+需要持久化 offset、感知日志轮转的流式采集或 tail 语义,那是独立新组件
+`file_tail` 的范围(规划于后续小版本——见 `openspec/PLANNING.md` 路线图);
+既有 `file` 组件刻意保持一次性读取器定性。
+
 ## 配置
 
 | Field | Type | Required | Default | 描述 |
