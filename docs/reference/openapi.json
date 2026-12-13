@@ -1,9 +1,9 @@
 {
-  "openapi": "3.0.3",
+  "openapi": "3.1.0",
   "info": {
     "title": "ArkFlow control-plane API",
     "version": "v1",
-    "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1)."
+    "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1). Schemas use JSON Schema (OpenAPI 3.1); nullable fields are typed [T, null]."
   },
   "servers": [
     {
@@ -4326,34 +4326,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/ControlEvent"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ControlEvent"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubEvent"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -8132,38 +8166,72 @@
         ],
         "responses": {
           "200": {
-            "description": "Page of node snapshots.",
+            "description": "Page of node snapshots (local: NodeResource; Hub: HubNode).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/HubNode"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/NodeResource"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubNode"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -10926,34 +10994,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/OperationRecord"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/OperationRecord"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubOperation"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -11155,11 +11257,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Operation record.",
+            "description": "Operation record (local `OperationRecord` or Hub `HubOperation`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationRecord"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OperationRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubOperation"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "op-1734100000000",
@@ -11292,11 +11401,18 @@
         ],
         "responses": {
           "200": {
-            "description": "The cancelled operation record.",
+            "description": "The cancelled operation record (local `OperationRecord` or Hub `HubOperation`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationRecord"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/OperationRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubOperation"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "op-1734100000000",
@@ -13136,7 +13252,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HubSystemResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SystemResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubSystemResponse"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "arkflow-control-hub",
@@ -15370,7 +15493,10 @@
             ]
           },
           "desired_state": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "running",
               "stopped"
@@ -15380,13 +15506,22 @@
             "type": "integer"
           },
           "desired_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "convergence": {
             "type": "string",
@@ -15400,28 +15535,49 @@
             ]
           },
           "intent_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_completed_action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "retry_count": {
             "type": "integer"
           },
           "next_retry_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "transition_started_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "active_operation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "node_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Present on Hub-plane listings; injected per node report."
           },
           "started_at_ms": {
@@ -15661,16 +15817,25 @@
             "type": "string"
           },
           "checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "generation": {
             "type": "integer"
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "state": {
             "type": "string",
@@ -15696,49 +15861,91 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "dispatched_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "acknowledged_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "finished_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failure_class": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "intent_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "convergence_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "retry_count": {
             "type": "integer"
           },
           "next_retry_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "superseded_by_intent_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "superseded_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "result": {
             "type": "object",
@@ -15845,7 +16052,10 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "action": {
             "type": "string"
@@ -15854,25 +16064,43 @@
             "type": "string"
           },
           "resource_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "node_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "stream_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "outcome": {
             "type": "string"
           },
           "failure_code": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "message": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "occurred_at_ms": {
             "type": "integer"
@@ -16152,10 +16380,16 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16188,13 +16422,22 @@
             "type": "string"
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at_ms": {
             "type": "integer"
@@ -16245,13 +16488,22 @@
             ]
           },
           "approver_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "decided_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
             "type": "string"
@@ -16266,7 +16518,10 @@
             "type": "integer"
           },
           "failure_note": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -16317,10 +16572,16 @@
             }
           },
           "checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at_ms": {
             "type": "integer"
@@ -16384,7 +16645,10 @@
             "type": "string"
           },
           "manifest_uri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "format_version": {
             "type": "integer"
@@ -16428,7 +16692,10 @@
             "type": "string"
           },
           "savepoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "target_spec_json": {
             "type": "string",
@@ -16444,16 +16711,28 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "paused_from": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16719,13 +16998,22 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "last_used_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "revoked_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       },
@@ -16767,13 +17055,22 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "last_used_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "revoked_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       },
@@ -16820,7 +17117,10 @@
             "type": "boolean"
           },
           "created_by": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16881,10 +17181,16 @@
             "type": "string"
           },
           "config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "intent_state": {
             "type": "string"
@@ -16928,22 +17234,40 @@
             "type": "integer"
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "payload": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": true
           },
           "required_capabilities": {
@@ -17213,34 +17537,61 @@
             "maximum": 100
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "generation": {
             "type": "integer"
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failure_class": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "checkpoint_manifest_uri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "result": {
             "type": "object",
@@ -17374,6 +17725,391 @@
         "properties": {
           "revoked_sessions": {
             "type": "integer"
+          }
+        }
+      },
+      "CreateJobRequest": {
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The JobSpec document."
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "desired_state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "default": "stopped"
+          }
+        }
+      },
+      "ValidateJobRequest": {
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The JobSpec document."
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "JobUpgradeRequest": {
+        "type": "object",
+        "required": [
+          "spec",
+          "expected_generation"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected_generation": {
+            "type": "integer",
+            "description": "Optimistic-concurrency fence read from the Job."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "stopped",
+              "atomic"
+            ]
+          },
+          "savepoint_id": {
+            "type": "string",
+            "description": "Required for the stopped mode; the atomic mode takes its own savepoint."
+          },
+          "verify_timeout_ms": {
+            "type": "integer",
+            "default": 0
+          }
+        }
+      },
+      "JobUpgradeActionRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "cancel",
+              "rollback"
+            ]
+          }
+        }
+      },
+      "JobDesiredStateRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ]
+          }
+        }
+      },
+      "DesiredStateRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ]
+          },
+          "config_version": {
+            "type": "string"
+          },
+          "action_id": {
+            "type": "string"
+          }
+        }
+      },
+      "RestartActionRequest": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateRolloutRequest": {
+        "type": "object",
+        "required": [
+          "config_version"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "batch_size": {
+            "type": "integer",
+            "default": 1
+          },
+          "target_selector": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Label selector resolved once at request time; mutually exclusive with node_ids."
+          }
+        }
+      },
+      "SubmitApprovalRequest": {
+        "type": "object",
+        "required": [
+          "config_version"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "batch_size": {
+            "type": "integer",
+            "default": 1
+          },
+          "target_selector": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ApprovalDecisionRequest": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "RolloutActionRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "pause, resume, cancel, or abort."
+          },
+          "config_version": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateUserRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "resource_type": {
+                  "type": "string"
+                },
+                "resource_id": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "oidc_subject": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateUserRequest": {
+        "type": "object",
+        "description": "At least one field must be provided; an empty oidc_subject clears the binding.",
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "resource_type": {
+                  "type": "string"
+                },
+                "resource_id": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "oidc_subject": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "CreateNodeCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "ReplaceLabelsRequest": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The submitted map becomes the node's complete label set."
+          }
+        }
+      },
+      "ReplaceWebhooksRequest": {
+        "type": "object",
+        "properties": {
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "event_types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "secret": {
+                  "type": "string",
+                  "description": "Write-only: responses never echo it."
+                }
+              }
+            }
           }
         }
       },

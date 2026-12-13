@@ -205,20 +205,20 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                 "properties": {
                     "id": {"type": "string"},
                     "state": {"type": "string", "enum": ["created", "starting", "running", "stopping", "stopped", "failed", "restarting"]},
-                    "desired_state": {"type": "string", "enum": ["running", "stopped"]},
+                    "desired_state": {"type": ["string", "null"], "enum": ["running", "stopped"]},
                     "desired_generation": {"type": "integer"},
-                    "desired_config_version": {"type": "string"},
-                    "observed_generation": {"type": "integer"},
-                    "observed_config_version": {"type": "string"},
+                    "desired_config_version": {"type": ["string", "null"]},
+                    "observed_generation": {"type": ["integer", "null"]},
+                    "observed_config_version": {"type": ["string", "null"]},
                     "convergence": {"type": "string", "enum": ["unknown", "pending", "applying", "in_sync", "degraded", "blocked"]},
-                    "intent_id": {"type": "string"},
-                    "attempt_id": {"type": "string"},
-                    "last_completed_action_id": {"type": "string"},
+                    "intent_id": {"type": ["string", "null"]},
+                    "attempt_id": {"type": ["string", "null"]},
+                    "last_completed_action_id": {"type": ["string", "null"]},
                     "retry_count": {"type": "integer"},
-                    "next_retry_at_ms": {"type": "integer"},
-                    "transition_started_at_ms": {"type": "integer"},
-                    "active_operation_id": {"type": "string"},
-                    "node_id": {"type": "string", "description": "Present on Hub-plane listings; injected per node report."},
+                    "next_retry_at_ms": {"type": ["integer", "null"]},
+                    "transition_started_at_ms": {"type": ["integer", "null"]},
+                    "active_operation_id": {"type": ["string", "null"]},
+                    "node_id": {"type": ["string", "null"], "description": "Present on Hub-plane listings; injected per node report."},
                     "started_at_ms": {"type": ["integer", "null"]},
                     "last_error": {"anyOf": [sref("RuntimeErrorEvent"), {"type": "null"}]},
                     "metrics": sref("StreamMetricsSnapshot"),
@@ -297,28 +297,28 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "node_id": {"type": "string"},
                     "operation": {"type": "string", "description": "Agent operation name (start, stop, restart, apply_configuration, job_checkpoint, ...)."},
                     "resource_id": {"type": "string"},
-                    "checkpoint_id": {"type": "string"},
+                    "checkpoint_id": {"type": ["string", "null"]},
                     "generation": {"type": "integer"},
-                    "attempt_id": {"type": "string"},
-                    "config_version_id": {"type": "string"},
+                    "attempt_id": {"type": ["string", "null"]},
+                    "config_version_id": {"type": ["string", "null"]},
                     "state": {"type": "string", "enum": ["queued", "dispatched", "acknowledged", "running", "succeeded", "failed", "timed_out", "node_unavailable", "cancelled", "superseded"]},
                     "progress": {"type": "integer", "minimum": 0, "maximum": 100},
                     "created_at_ms": {"type": "integer"},
-                    "expires_at_ms": {"type": "integer"},
-                    "dispatched_at_ms": {"type": "integer"},
-                    "acknowledged_at_ms": {"type": "integer"},
-                    "finished_at_ms": {"type": "integer"},
-                    "correlation_id": {"type": "string"},
-                    "error": {"type": "string"},
-                    "failure_class": {"type": "string"},
-                    "intent_state": {"type": "string"},
-                    "convergence_state": {"type": "string"},
+                    "expires_at_ms": {"type": ["integer", "null"]},
+                    "dispatched_at_ms": {"type": ["integer", "null"]},
+                    "acknowledged_at_ms": {"type": ["integer", "null"]},
+                    "finished_at_ms": {"type": ["integer", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
+                    "error": {"type": ["string", "null"]},
+                    "failure_class": {"type": ["string", "null"]},
+                    "intent_state": {"type": ["string", "null"]},
+                    "convergence_state": {"type": ["string", "null"]},
                     "retry_count": {"type": "integer"},
-                    "next_retry_at_ms": {"type": "integer"},
-                    "superseded_by_intent_id": {"type": "string"},
-                    "superseded_generation": {"type": "integer"},
-                    "observed_generation": {"type": "integer"},
-                    "observed_state": {"type": "string"},
+                    "next_retry_at_ms": {"type": ["integer", "null"]},
+                    "superseded_by_intent_id": {"type": ["string", "null"]},
+                    "superseded_generation": {"type": ["integer", "null"]},
+                    "observed_generation": {"type": ["integer", "null"]},
+                    "observed_state": {"type": ["string", "null"]},
                     "result": {"type": "object", "additionalProperties": true, "description": "Report payload of a read-only command (validation/diff)."},
                 }
             }),
@@ -366,16 +366,16 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                 "required": ["event_id", "action", "resource_type", "outcome", "occurred_at_ms"],
                 "properties": {
                     "event_id": {"type": "integer"},
-                    "actor": {"type": "string"},
+                    "actor": {"type": ["string", "null"]},
                     "action": {"type": "string"},
                     "resource_type": {"type": "string"},
-                    "resource_id": {"type": "string"},
-                    "node_id": {"type": "string"},
-                    "stream_id": {"type": "string"},
-                    "correlation_id": {"type": "string"},
+                    "resource_id": {"type": ["string", "null"]},
+                    "node_id": {"type": ["string", "null"]},
+                    "stream_id": {"type": ["string", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
                     "outcome": {"type": "string"},
-                    "failure_code": {"type": "string"},
-                    "message": {"type": "string"},
+                    "failure_code": {"type": ["string", "null"]},
+                    "message": {"type": ["string", "null"]},
                     "occurred_at_ms": {"type": "integer"},
                 }
             }),
@@ -498,8 +498,8 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "batch_size": {"type": "integer"},
                     "current_batch": {"type": "integer"},
                     "total_targets": {"type": "integer"},
-                    "actor": {"type": "string"},
-                    "correlation_id": {"type": "string"},
+                    "actor": {"type": ["string", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
                     "created_at_ms": {"type": "integer"},
                     "updated_at_ms": {"type": "integer"},
                 }
@@ -515,9 +515,9 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "node_id": {"type": "string"},
                     "ordinal": {"type": "integer"},
                     "state": {"type": "string"},
-                    "attempt_id": {"type": "string"},
-                    "error": {"type": "string"},
-                    "observed_config_version": {"type": "string"},
+                    "attempt_id": {"type": ["string", "null"]},
+                    "error": {"type": ["string", "null"]},
+                    "observed_config_version": {"type": ["string", "null"]},
                     "updated_at_ms": {"type": "integer"},
                 }
             }),
@@ -534,14 +534,14 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "batch_size": {"type": "integer"},
                     "requester_id": {"type": "string"},
                     "status": {"type": "string", "enum": ["pending", "approving", "approved", "rejected", "expired"]},
-                    "approver_id": {"type": "string"},
-                    "decided_at_ms": {"type": "integer"},
-                    "rollout_id": {"type": "string"},
+                    "approver_id": {"type": ["string", "null"]},
+                    "decided_at_ms": {"type": ["integer", "null"]},
+                    "rollout_id": {"type": ["string", "null"]},
                     "correlation_id": {"type": "string"},
                     "expires_at_ms": {"type": "integer"},
                     "created_at_ms": {"type": "integer"},
                     "updated_at_ms": {"type": "integer"},
-                    "failure_note": {"type": "string"},
+                    "failure_note": {"type": ["string", "null"]},
                 }
             }),
         ),
@@ -561,8 +561,8 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "convergence": {"type": "string"},
                     "generation": {"type": "integer", "description": "Optimistic-concurrency fence; mutations may pin it via If-Match."},
                     "node_ids": {"type": "array", "items": {"type": "string"}},
-                    "checkpoint_id": {"type": "string"},
-                    "last_error": {"type": "string"},
+                    "checkpoint_id": {"type": ["string", "null"]},
+                    "last_error": {"type": ["string", "null"]},
                     "updated_at_ms": {"type": "integer"},
                     "pause_phase": {"type": "string", "enum": ["capturing", "stopping", "paused", "resuming"]},
                     "pause_artifact_id": {"type": "string"},
@@ -584,7 +584,7 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "checkpoint_id": {"type": "string"},
                     "kind": {"type": "string", "enum": ["checkpoint", "savepoint"]},
                     "status": {"type": "string"},
-                    "manifest_uri": {"type": "string"},
+                    "manifest_uri": {"type": ["string", "null"]},
                     "format_version": {"type": "integer"},
                     "created_at_ms": {"type": "integer"},
                     "updated_at_ms": {"type": "integer"},
@@ -602,15 +602,15 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "from_version": {"type": "integer"},
                     "to_version": {"type": "integer"},
                     "phase": {"type": "string"},
-                    "savepoint_id": {"type": "string"},
+                    "savepoint_id": {"type": ["string", "null"]},
                     "target_spec_json": {"type": "string", "description": "Persisted new spec (secrets redacted on responses)."},
                     "phase_deadline_at_ms": {"type": "integer"},
                     "savepoint_retries": {"type": "integer"},
                     "verify_timeout_ms": {"type": "integer"},
-                    "actor": {"type": "string"},
-                    "correlation_id": {"type": "string"},
-                    "last_error": {"type": "string"},
-                    "paused_from": {"type": "string"},
+                    "actor": {"type": ["string", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
+                    "last_error": {"type": ["string", "null"]},
+                    "paused_from": {"type": ["string", "null"]},
                     "created_at_ms": {"type": "integer"},
                     "updated_at_ms": {"type": "integer"},
                 }
@@ -712,9 +712,9 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "credential_id": {"type": "string"},
                     "label": {"type": "string"},
                     "created_at_ms": {"type": "integer"},
-                    "expires_at_ms": {"type": "integer"},
-                    "last_used_at_ms": {"type": "integer"},
-                    "revoked_at_ms": {"type": "integer"},
+                    "expires_at_ms": {"type": ["integer", "null"]},
+                    "last_used_at_ms": {"type": ["integer", "null"]},
+                    "revoked_at_ms": {"type": ["integer", "null"]},
                 }
             }),
         ),
@@ -739,9 +739,9 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "node_id": {"type": "string"},
                     "label": {"type": "string"},
                     "created_at_ms": {"type": "integer"},
-                    "expires_at_ms": {"type": "integer"},
-                    "last_used_at_ms": {"type": "integer"},
-                    "revoked_at_ms": {"type": "integer"},
+                    "expires_at_ms": {"type": ["integer", "null"]},
+                    "last_used_at_ms": {"type": ["integer", "null"]},
+                    "revoked_at_ms": {"type": ["integer", "null"]},
                 }
             }),
         ),
@@ -766,7 +766,7 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "url": {"type": "string"},
                     "event_types": {"type": "array", "items": {"type": "string"}},
                     "enabled": {"type": "boolean"},
-                    "created_by": {"type": "string"},
+                    "created_by": {"type": ["string", "null"]},
                     "created_at_ms": {"type": "integer"},
                     "has_secret": {"type": "boolean", "description": "True when a signing secret is configured; the value itself never leaves the Hub."},
                 }
@@ -796,8 +796,8 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "stream_id": {"type": "string"},
                     "generation": {"type": "integer"},
                     "desired_state": {"type": "string"},
-                    "config_version": {"type": "string"},
-                    "action_id": {"type": "string"},
+                    "config_version": {"type": ["string", "null"]},
+                    "action_id": {"type": ["string", "null"]},
                     "intent_state": {"type": "string"},
                     "convergence": {"type": "string"},
                 }
@@ -816,12 +816,12 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "resource_id": {"type": "string"},
                     "expires_at_ms": {"type": "integer"},
                     "generation": {"type": "integer"},
-                    "action_id": {"type": "string"},
-                    "config_version_id": {"type": "string"},
-                    "attempt_id": {"type": "string"},
-                    "rollout_id": {"type": "string"},
-                    "correlation_id": {"type": "string"},
-                    "payload": {"type": "object", "additionalProperties": true},
+                    "action_id": {"type": ["string", "null"]},
+                    "config_version_id": {"type": ["string", "null"]},
+                    "attempt_id": {"type": ["string", "null"]},
+                    "rollout_id": {"type": ["string", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
+                    "payload": {"type": ["object", "null"], "additionalProperties": true},
                     "required_capabilities": {"type": "array", "items": {"type": "string"}},
                 }
             }),
@@ -925,16 +925,16 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "operation_id": {"type": "string"},
                     "state": {"type": "string", "enum": ["queued", "dispatched", "acknowledged", "running", "succeeded", "failed", "timed_out", "node_unavailable", "cancelled", "superseded"]},
                     "progress": {"type": "integer", "minimum": 0, "maximum": 100},
-                    "error": {"type": "string"},
-                    "correlation_id": {"type": "string"},
+                    "error": {"type": ["string", "null"]},
+                    "correlation_id": {"type": ["string", "null"]},
                     "generation": {"type": "integer"},
-                    "observed_generation": {"type": "integer"},
-                    "action_id": {"type": "string"},
-                    "failure_class": {"type": "string"},
-                    "config_version_id": {"type": "string"},
-                    "rollout_id": {"type": "string"},
-                    "observed_checkpoint_id": {"type": "string"},
-                    "checkpoint_manifest_uri": {"type": "string"},
+                    "observed_generation": {"type": ["integer", "null"]},
+                    "action_id": {"type": ["string", "null"]},
+                    "failure_class": {"type": ["string", "null"]},
+                    "config_version_id": {"type": ["string", "null"]},
+                    "rollout_id": {"type": ["string", "null"]},
+                    "observed_checkpoint_id": {"type": ["string", "null"]},
+                    "checkpoint_manifest_uri": {"type": ["string", "null"]},
                     "result": {"type": "object", "additionalProperties": true, "description": "Read-only command report (validation/diff)."},
                 }
             }),
@@ -998,6 +998,207 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                 "type": "object",
                 "required": ["revoked_sessions"],
                 "properties": {"revoked_sessions": {"type": "integer"}}
+            }),
+        ),
+        // ---- request types referenced by operation bodies ----
+        (
+            "CreateJobRequest",
+            json!({
+                "type": "object",
+                "required": ["spec"],
+                "properties": {
+                    "spec": {"type": "object", "additionalProperties": true, "description": "The JobSpec document."},
+                    "node_ids": {"type": "array", "items": {"type": "string"}},
+                    "desired_state": {"type": "string", "enum": ["running", "stopped"], "default": "stopped"},
+                }
+            }),
+        ),
+        (
+            "ValidateJobRequest",
+            json!({
+                "type": "object",
+                "required": ["spec"],
+                "properties": {
+                    "spec": {"type": "object", "additionalProperties": true, "description": "The JobSpec document."},
+                    "node_ids": {"type": "array", "items": {"type": "string"}},
+                }
+            }),
+        ),
+        (
+            "JobUpgradeRequest",
+            json!({
+                "type": "object",
+                "required": ["spec", "expected_generation"],
+                "properties": {
+                    "spec": {"type": "object", "additionalProperties": true},
+                    "node_ids": {"type": "array", "items": {"type": "string"}},
+                    "expected_generation": {"type": "integer", "description": "Optimistic-concurrency fence read from the Job."},
+                    "mode": {"type": "string", "enum": ["stopped", "atomic"]},
+                    "savepoint_id": {"type": "string", "description": "Required for the stopped mode; the atomic mode takes its own savepoint."},
+                    "verify_timeout_ms": {"type": "integer", "default": 0},
+                }
+            }),
+        ),
+        (
+            "JobUpgradeActionRequest",
+            json!({
+                "type": "object",
+                "required": ["action"],
+                "properties": {"action": {"type": "string", "enum": ["pause", "resume", "cancel", "rollback"]}}
+            }),
+        ),
+        (
+            "JobDesiredStateRequest",
+            json!({
+                "type": "object",
+                "required": ["state"],
+                "properties": {"state": {"type": "string", "enum": ["running", "stopped"]}}
+            }),
+        ),
+        (
+            "DesiredStateRequest",
+            json!({
+                "type": "object",
+                "required": ["state"],
+                "properties": {
+                    "state": {"type": "string", "enum": ["running", "stopped"]},
+                    "config_version": {"type": "string"},
+                    "action_id": {"type": "string"},
+                }
+            }),
+        ),
+        (
+            "RestartActionRequest",
+            json!({
+                "type": "object",
+                "properties": {"action_id": {"type": "string"}}
+            }),
+        ),
+        (
+            "CreateRolloutRequest",
+            json!({
+                "type": "object",
+                "required": ["config_version"],
+                "properties": {
+                    "config_version": {"type": "string"},
+                    "node_ids": {"type": "array", "items": {"type": "string"}},
+                    "batch_size": {"type": "integer", "default": 1},
+                    "target_selector": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Label selector resolved once at request time; mutually exclusive with node_ids."},
+                }
+            }),
+        ),
+        (
+            "SubmitApprovalRequest",
+            json!({
+                "type": "object",
+                "required": ["config_version"],
+                "properties": {
+                    "config_version": {"type": "string"},
+                    "node_ids": {"type": "array", "items": {"type": "string"}},
+                    "batch_size": {"type": "integer", "default": 1},
+                    "target_selector": {"type": "object", "additionalProperties": {"type": "string"}},
+                }
+            }),
+        ),
+        (
+            "ApprovalDecisionRequest",
+            json!({
+                "type": "object",
+                "required": ["decision"],
+                "properties": {
+                    "decision": {"type": "string", "enum": ["approve", "reject"]},
+                    "note": {"type": "string"},
+                }
+            }),
+        ),
+        (
+            "RolloutActionRequest",
+            json!({
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": {"type": "string", "description": "pause, resume, cancel, or abort."},
+                    "config_version": {"type": "string"},
+                }
+            }),
+        ),
+        (
+            "CreateUserRequest",
+            json!({
+                "type": "object",
+                "required": ["user_id", "role"],
+                "properties": {
+                    "user_id": {"type": "string"},
+                    "display_name": {"type": "string"},
+                    "role": {"type": "string"},
+                    "scopes": {"type": "array", "items": {"type": "object", "properties": {
+                        "resource_type": {"type": "string"},
+                        "resource_id": {"type": "string"},
+                        "actions": {"type": "array", "items": {"type": "string"}},
+                    }}},
+                    "oidc_subject": {"type": "string"},
+                }
+            }),
+        ),
+        (
+            "UpdateUserRequest",
+            json!({
+                "type": "object",
+                "description": "At least one field must be provided; an empty oidc_subject clears the binding.",
+                "properties": {
+                    "display_name": {"type": "string"},
+                    "role": {"type": "string"},
+                    "scopes": {"type": "array", "items": {"type": "object", "properties": {
+                        "resource_type": {"type": "string"},
+                        "resource_id": {"type": "string"},
+                        "actions": {"type": "array", "items": {"type": "string"}},
+                    }}},
+                    "disabled": {"type": "boolean"},
+                    "oidc_subject": {"type": "string"},
+                }
+            }),
+        ),
+        (
+            "CreateCredentialRequest",
+            json!({
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "expires_at_ms": {"type": "integer"},
+                }
+            }),
+        ),
+        (
+            "CreateNodeCredentialRequest",
+            json!({
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "expires_at_ms": {"type": "integer"},
+                }
+            }),
+        ),
+        (
+            "ReplaceLabelsRequest",
+            json!({
+                "type": "object",
+                "required": ["labels"],
+                "properties": {"labels": {"type": "object", "additionalProperties": {"type": "string"}, "description": "The submitted map becomes the node's complete label set."}}
+            }),
+        ),
+        (
+            "ReplaceWebhooksRequest",
+            json!({
+                "type": "object",
+                "properties": {
+                    "subscriptions": {"type": "array", "items": {"type": "object", "required": ["id", "url"], "properties": {
+                        "id": {"type": "string"},
+                        "url": {"type": "string"},
+                        "event_types": {"type": "array", "items": {"type": "string"}},
+                        "enabled": {"type": "boolean"},
+                        "secret": {"type": "string", "description": "Write-only: responses never echo it."},
+                    }}},
+                }
             }),
         ),
         (

@@ -309,7 +309,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                 "responses": {
                     "200": json_response(
                         "Process identity. The local plane echoes the legacy admin principal; the Hub adds fleet counters and HA leadership when the caller may read nodes.",
-                        sref("HubSystemResponse"),
+                        json!({"oneOf": [sref("SystemResource"), sref("HubSystemResponse")]}),
                         json!({
                             "id": "arkflow-control-hub",
                             "version": "0.6.0",
@@ -357,7 +357,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                 "summary": "List compute nodes (paginated).",
                 "parameters": [page_param(), page_size_param()],
                 "responses": {
-                    "200": json_response("Page of node snapshots.", page("HubNode"), json!({
+                    "200": json_response("Page of node snapshots (local: NodeResource; Hub: HubNode).", json!({"oneOf": [page("NodeResource"), page("HubNode")]}), json!({
                         "items": [{
                             "id": "node-a",
                             "protocol_version": "v1",
@@ -545,7 +545,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                     query_param("correlation_id", json!({"type": "string"}), "req-7"),
                 ],
                 "responses": {
-                    "200": json_response("Page of operations: local `OperationRecord`s or Hub `HubOperation`s.", page("OperationRecord"), json!({
+                    "200": json_response("Page of operations: local `OperationRecord`s or Hub `HubOperation`s.", json!({"oneOf": [page("OperationRecord"), page("HubOperation")]}), json!({
                         "items": [{
                             "id": "op-1734100000000",
                             "operation": "start",
@@ -576,7 +576,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                 "summary": "Read one operation.",
                 "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "op-1734100000000"})],
                 "responses": {
-                    "200": json_response("Operation record.", sref("OperationRecord"), json!({
+                    "200": json_response("Operation record (local `OperationRecord` or Hub `HubOperation`).", json!({"oneOf": [sref("OperationRecord"), sref("HubOperation")]}), json!({
                         "id": "op-1734100000000",
                         "operation": "start",
                         "resource_type": "stream",
@@ -603,7 +603,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                 "summary": "Cancel a running operation.",
                 "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "op-1734100000000"})],
                 "responses": {
-                    "200": json_response("The cancelled operation record.", sref("OperationRecord"), json!({
+                    "200": json_response("The cancelled operation record (local `OperationRecord` or Hub `HubOperation`).", json!({"oneOf": [sref("OperationRecord"), sref("HubOperation")]}), json!({
                         "id": "op-1734100000000",
                         "operation": "start",
                         "resource_type": "stream",
@@ -637,7 +637,7 @@ pub(crate) fn local_operations() -> Vec<Operation> {
                     query_param("correlation_id", json!({"type": "string"}), "req-7"),
                 ],
                 "responses": {
-                    "200": json_response("Page of events (Hub events additionally carry `node_id` and the persisted `event_id` cursor).", page("ControlEvent"), json!({
+                    "200": json_response("Page of events (Hub events additionally carry `node_id` and the persisted `event_id` cursor).", json!({"oneOf": [page("ControlEvent"), page("HubEvent")]}), json!({
                         "items": [{
                             "occurred_at_ms": 1734100000500i64,
                             "event_type": "stream_started",
@@ -1053,11 +1053,11 @@ pub(crate) fn render_openapi() -> Value {
         schemas.insert(name.to_owned(), schema);
     }
     json!({
-        "openapi": "3.0.3",
+        "openapi": "3.1.0",
         "info": {
             "title": "ArkFlow control-plane API",
             "version": "v1",
-            "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1).",
+            "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1). Schemas use JSON Schema (OpenAPI 3.1); nullable fields are typed [T, null].",
         },
         "servers": [{"url": "/api/v1"}],
         "paths": paths,

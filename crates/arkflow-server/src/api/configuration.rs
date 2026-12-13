@@ -473,27 +473,31 @@ pub(super) async fn rollback_configuration(
     State(cp): State<ControlPlane>,
     Path(id): Path<String>,
 ) -> Response {
-    // Existence pre-check: rolling back a version that never existed is a
-    // 404 with a purpose-built message — the previous behavior mapped the
+    // Classify the TARGET version by loading exactly that record — not by
+    // listing the whole history, which would let one corrupt unrelated
+    // record block the rollback of an intact target. A missing target is a
+    // 404 with a purpose-built message; the previous behavior mapped the
     // internal load error (`Configuration error: IO error: No such file or
     // directory`) straight into a 422 body. Only a genuinely failed
     // execution falls through to the 422 path below.
-    let exists = match cp.versions() {
-        Ok(versions) => versions.iter().any(|version| version.id == id),
-        Err(_) => {
+    match cp.version_store().load(&id) {
+        Err(arkflow_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return problem(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "configuration_versions_failed",
-                "Configuration version history is unavailable".into(),
-            )
+                StatusCode::NOT_FOUND,
+                "configuration_version_not_found",
+                format!("Configuration version '{id}' does not exist"),
+            );
         }
-    };
-    if !exists {
-        return problem(
-            StatusCode::NOT_FOUND,
-            "configuration_version_not_found",
-            format!("Configuration version '{id}' does not exist"),
-        );
+        // The store rejected the id itself (not a record read): same 404
+        // semantics as a missing target.
+        Err(arkflow_core::Error::Config(_)) => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "configuration_version_not_found",
+                format!("Configuration version '{id}' does not exist"),
+            );
+        }
+        _ => {}
     }
     match cp.rollback_configuration(&id).await {
         Ok(value) => (StatusCode::ACCEPTED, Json(value)).into_response(),

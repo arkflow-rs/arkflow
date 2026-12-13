@@ -529,3 +529,30 @@ fn legacy_68_operations_survive() {
     );
     assert_eq!(LEGACY.len(), 68);
 }
+
+/// Every local `$ref: #/components/schemas/...` in the rendered document
+/// resolves to a registered component schema — a byte-equality snapshot
+/// alone would happily pin an unresolvable pointer on both sides.
+#[test]
+fn every_local_ref_resolves_to_a_component_schema() {
+    let document = render_openapi();
+    let schemas = document["components"]["schemas"]
+        .as_object()
+        .expect("components.schemas");
+    let mut unresolved = BTreeSet::new();
+    let rendered = serde_json::to_string(&document).unwrap();
+    for capture in rendered.match_indices("#/components/schemas/") {
+        let rest = &rendered[capture.0 + "#/components/schemas/".len()..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !schemas.contains_key(&name) {
+            unresolved.insert(name);
+        }
+    }
+    assert!(
+        unresolved.is_empty(),
+        "unresolved $ref targets in openapi.json: {unresolved:?}"
+    );
+}
