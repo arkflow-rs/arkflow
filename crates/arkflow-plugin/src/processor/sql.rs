@@ -79,6 +79,11 @@ fn utf8_keys(value: ColumnarValue) -> Result<Vec<String>, Error> {
 }
 
 /// SQL processor configuration
+///
+/// The resource-bound keys are optional with defaults equal to the
+/// pre-configuration behavior (`pool_size` 4, no memory cap, no query
+/// timeout), so existing config files compile and run unchanged
+/// (component-config-honesty: defaults never change silently).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SqlProcessorConfig {
     /// SQL query statement
@@ -88,6 +93,27 @@ struct SqlProcessorConfig {
     table_name: Option<String>,
 
     temporary_list: Option<Vec<TemporaryConfig>>,
+
+    /// Number of pooled DataFusion session contexts. Defaults to 4 (the
+    /// historical hard-coded value).
+    #[serde(default)]
+    pool_size: Option<usize>,
+
+    /// DataFusion memory pool cap in bytes, applied per pooled session
+    /// context (so the worst-case process footprint is roughly
+    /// `pool_size * memory_limit_bytes`). Memory-reserving operators —
+    /// hash joins, CROSS JOIN, sorts, aggregates — fail with a structured
+    /// resources-exhausted error instead of growing the process unbounded.
+    /// Defaults to unlimited.
+    #[serde(default)]
+    memory_limit_bytes: Option<u64>,
+
+    /// Per-batch query deadline in milliseconds. A query exceeding the
+    /// deadline is cancelled and surfaces as a structured processing error
+    /// (the worker is never parked on a hung query). Defaults to no
+    /// timeout.
+    #[serde(default)]
+    query_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +466,8 @@ struct SqlProcessor {
     #[allow(clippy::type_complexity)]
     temporary: Option<HashMap<String, (Arc<dyn Temporary>, TemporaryConfig)>>,
     context_pool: Arc<SessionContextPool>,
+    /// Per-batch execution deadline (`None` = no timeout).
+    query_timeout: Option<std::time::Duration>,
     /// Keyed by pooled context address; a context is used by one caller at a
     /// time, so entries are never accessed concurrently for the same key.
     context_caches: std::sync::Mutex<HashMap<usize, ContextPlanCache>>,
@@ -489,8 +517,16 @@ impl SqlProcessor {
             }
         };
 
-        // Create SessionContext pool with 4 contexts
-        let context_pool = Arc::new(SessionContextPool::new(4)?);
+        // Pool size defaults to 4 — the historical hard-coded value — so
+        // configs without the new keys behave exactly as before.
+        let pool_size = config.pool_size.unwrap_or(4);
+        let context_pool = Arc::new(SessionContextPool::new(
+            pool_size,
+            config.memory_limit_bytes,
+        )?);
+        let query_timeout = config
+            .query_timeout_ms
+            .map(std::time::Duration::from_millis);
 
         let ctx = SessionContext::new();
         let statement = ctx
@@ -502,6 +538,7 @@ impl SqlProcessor {
             statement,
             temporary,
             context_pool,
+            query_timeout,
             context_caches: std::sync::Mutex::new(HashMap::new()),
             time_dependent: std::sync::OnceLock::new(),
             recursive_query: std::sync::OnceLock::new(),
@@ -525,34 +562,60 @@ impl SqlProcessor {
             .unwrap_or(DEFAULT_TABLE_NAME);
         let record: RecordBatch = batch.into();
 
-        let result_batches = if self.temporary.is_some() {
-            // Temporary tables vary per batch, so every batch re-plans. The
-            // guard deregisters the main table and every temporary table on
-            // ALL paths — `?` early exits included — so a failed batch can
-            // never leave stale registrations that break the next batch's
-            // registration on this pooled context.
-            let mut temp_table_names = Vec::new();
-            if let Some(temporary) = self.temporary.as_ref() {
-                for (_, config) in temporary.values() {
-                    temp_table_names.push(config.table_name.clone());
+        // The per-batch execution, wrapped in the optional query deadline
+        // below. The timeout cancels the execution future (DataFusion
+        // releases operator memory reservations on drop), so a hung query
+        // surfaces as a structured error instead of parking the worker; the
+        // context guard is NOT part of the cancelled future and still
+        // releases its slot at the end of this function.
+        let execution = async {
+            if self.temporary.is_some() {
+                // Temporary tables vary per batch, so every batch re-plans. The
+                // guard deregisters the main table and every temporary table on
+                // ALL paths — `?` early exits included — so a failed batch can
+                // never leave stale registrations that break the next batch's
+                // registration on this pooled context.
+                let mut temp_table_names = Vec::new();
+                if let Some(temporary) = self.temporary.as_ref() {
+                    for (_, config) in temporary.values() {
+                        temp_table_names.push(config.table_name.clone());
+                    }
                 }
+                let _tables_guard = TempTablesGuard::new(
+                    ctx_arc.clone(),
+                    table_name.to_string(),
+                    temp_table_names,
+                );
+                self.get_temporary_message_batch(&ctx_arc, &record).await?;
+                ctx_arc
+                    .register_batch(table_name, record)
+                    .map_err(|e| Error::Process(format!("Registration failed: {}", e)))?;
+                let df = self
+                    .execute_query_with_statement(&ctx_arc)
+                    .await
+                    .map_err(|e| Error::Process(format!("Execution query error: {}", e)))?;
+                df.collect()
+                    .await
+                    .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))
+            } else {
+                self.execute_with_cached_plan(&ctx_arc, table_name, record)
+                    .await
             }
-            let _tables_guard =
-                TempTablesGuard::new(ctx_arc.clone(), table_name.to_string(), temp_table_names);
-            self.get_temporary_message_batch(&ctx_arc, &record).await?;
-            ctx_arc
-                .register_batch(table_name, record)
-                .map_err(|e| Error::Process(format!("Registration failed: {}", e)))?;
-            let df = self
-                .execute_query_with_statement(&ctx_arc)
+        };
+
+        let result_batches = match self.query_timeout {
+            Some(deadline) => tokio::time::timeout(deadline, execution)
                 .await
-                .map_err(|e| Error::Process(format!("Execution query error: {}", e)))?;
-            df.collect()
-                .await
-                .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))?
-        } else {
-            self.execute_with_cached_plan(&ctx_arc, table_name, record)
-                .await?
+                .map_err(|_| {
+                    tracing::warn!(
+                        timeout_ms = deadline.as_millis() as u64,
+                        "sql query exceeded query_timeout_ms; cancelled"
+                    );
+                    Error::Process(format!(
+                        "SQL query timed out after {deadline:?} (query_timeout_ms)"
+                    ))
+                })??,
+            None => execution.await?,
         };
 
         // The context slot is released when ctx_guard drops at the end of
@@ -859,6 +922,21 @@ pub fn init() -> Result<(), Error> {
                         },
                         "required": ["name", "table_name", "key"]
                     }
+                },
+                "pool_size": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Number of pooled DataFusion session contexts (default 4 — the historical hard-coded value)."
+                },
+                "memory_limit_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "DataFusion memory pool cap in bytes, applied per pooled session context. Memory-reserving operators (hash joins, CROSS JOIN, sorts, aggregates) fail with a structured resources-exhausted error instead of growing the process unbounded. Default: unlimited."
+                },
+                "query_timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Per-batch query deadline in milliseconds; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker. Default: no timeout."
                 }
             },
             "required": ["query"]
@@ -901,6 +979,9 @@ mod tests {
                 query: "SELECT * FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -948,6 +1029,9 @@ mod tests {
                 query: "SELECT v, v * 2 AS doubled FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1008,6 +1092,9 @@ mod tests {
                 query: "SELECT * FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1033,6 +1120,9 @@ mod tests {
                 query: "INVALID SQL QUERY".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1050,6 +1140,9 @@ mod tests {
                 query: "SELECT * FROM custom_table".to_string(),
                 table_name: Some("custom_table".to_string()),
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1086,6 +1179,9 @@ mod tests {
                 query: "SELECT sum(id) as total FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1129,6 +1225,9 @@ mod tests {
                 query: "SELECT sum(value) as total FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1200,6 +1299,9 @@ mod tests {
                     query: "SELECT min(id) as lo, max(id) as hi FROM flow".to_string(),
                     table_name: None,
                     temporary_list: None,
+                    pool_size: None,
+                    memory_limit_bytes: None,
+                    query_timeout_ms: None,
                 },
                 &Resource {
                     temporary: Default::default(),
@@ -1297,6 +1399,9 @@ mod tests {
                         value: "ignored".to_string(),
                     },
                 }]),
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary,
@@ -1351,6 +1456,9 @@ mod tests {
                 query: "EXPLAIN SELECT sum(id) as total FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1385,6 +1493,9 @@ mod tests {
                 query: "SELECT now() as ts FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1430,6 +1541,9 @@ mod tests {
                 query: "SELECT * FROM flow WHERE id > 0".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary: Default::default(),
@@ -1524,6 +1638,9 @@ mod tests {
                 query: "SELECT id FROM flow WHERE id > 0".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &empty_resource(),
         )
@@ -1564,6 +1681,9 @@ mod tests {
                 query: "SELECT sum(v) AS total FROM flow".to_string(),
                 table_name: None,
                 temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &empty_resource(),
         )
@@ -1678,6 +1798,9 @@ mod tests {
                         query: query.to_string(),
                         table_name: None,
                         temporary_list: None,
+                        pool_size: None,
+                        memory_limit_bytes: None,
+                        query_timeout_ms: None,
                     },
                     &empty_resource(),
                 )
@@ -1734,6 +1857,9 @@ mod tests {
                     query: query.to_string(),
                     table_name: None,
                     temporary_list: None,
+                    pool_size: None,
+                    memory_limit_bytes: None,
+                    query_timeout_ms: None,
                 },
                 &empty_resource(),
             )
@@ -1807,6 +1933,9 @@ mod tests {
                         query: query.to_string(),
                         table_name: None,
                         temporary_list: None,
+                        pool_size: None,
+                        memory_limit_bytes: None,
+                        query_timeout_ms: None,
                     },
                     &empty_resource(),
                 )
@@ -1916,6 +2045,9 @@ mod tests {
                         value: "ignored".to_string(),
                     },
                 }]),
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
             },
             &Resource {
                 temporary,
@@ -1944,6 +2076,158 @@ mod tests {
         assert!(
             !second_err.contains("already exists"),
             "stale tables must be deregistered on the error path, got: {second_err}"
+        );
+    }
+
+    fn ids_batch(rows: i64) -> RecordBatch {
+        let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+        RecordBatch::try_new(
+            schema,
+            vec![Arc::new(Int64Array::from((0..rows).collect::<Vec<_>>()))],
+        )
+        .unwrap()
+    }
+
+    /// Scenario "缺省零变化": a config without the resource keys behaves
+    /// exactly like the pre-configuration processor (pool of 4, no memory
+    /// cap, no query timeout) and runs normally.
+    #[tokio::test]
+    async fn config_without_resource_keys_keeps_the_historical_defaults() {
+        let processor = SqlProcessor::new(
+            SqlProcessorConfig {
+                query: "SELECT * FROM flow".to_string(),
+                table_name: None,
+                temporary_list: None,
+                pool_size: None,
+                memory_limit_bytes: None,
+                query_timeout_ms: None,
+            },
+            &Resource {
+                temporary: Default::default(),
+                input_names: RefCell::new(Default::default()),
+            },
+        )
+        .unwrap();
+        assert_eq!(processor.context_pool.pool_size(), 4);
+        assert!(processor.query_timeout.is_none());
+
+        let result = processor
+            .process(Arc::new(MessageBatch::new_arrow(ids_batch(3))))
+            .await
+            .unwrap();
+        match result {
+            ProcessResult::Single(batch) => assert_eq!(batch.len(), 3),
+            _ => panic!("expected single result"),
+        }
+    }
+
+    /// Scenario "内存上限防 OOM": a query whose buffered build side exceeds
+    /// the configured memory pool surfaces as a structured resources
+    /// error — the process keeps running and the pool slot is released on
+    /// the error path (proved by a follow-up query succeeding on the same
+    /// single-slot pool; the gauge itself is covered by the dedicated
+    /// `context_pool_gauge` integration binary). Note the pool caps
+    /// DataFusion's pool-reserving operators (the CROSS JOIN's buffered
+    /// side, hash joins/aggregates, sorts); enormous query OUTPUT streams
+    /// are collected by the processor and stay outside the pool —
+    /// documented on the component page.
+    #[tokio::test]
+    async fn memory_limit_turns_an_over_limit_query_into_a_structured_error() {
+        let processor = SqlProcessor::new(
+            SqlProcessorConfig {
+                // The CROSS JOIN buffers its build side in the memory pool:
+                // 2000 rows of i64 pair to ~32 KB, far over the 1 KB cap.
+                query: "SELECT a.id, b.id AS other FROM flow a CROSS JOIN flow b".to_string(),
+                table_name: None,
+                temporary_list: None,
+                pool_size: Some(1),
+                memory_limit_bytes: Some(1024),
+                query_timeout_ms: None,
+            },
+            &Resource {
+                temporary: Default::default(),
+                input_names: RefCell::new(Default::default()),
+            },
+        )
+        .unwrap();
+
+        let outcome = processor
+            .process(Arc::new(MessageBatch::new_arrow(ids_batch(2000))))
+            .await;
+        match outcome {
+            Err(error) => {
+                let text = error.to_string();
+                assert!(
+                    text.contains("Resources") || text.contains("resources"),
+                    "expected a resources-exhausted error, got: {text}"
+                );
+            }
+            Ok(_) => panic!("the over-limit CROSS JOIN must fail, not complete"),
+        }
+
+        // The failed query must not leak the single pool slot: a valid
+        // batch processes again (a leaked slot would park on acquisition
+        // until the 10 s pool deadline instead).
+        let recovered = processor
+            .process(Arc::new(MessageBatch::new_arrow(ids_batch(2))))
+            .await
+            .unwrap_or_else(|error| panic!("pool slot leaked by the failed query: {error}"));
+        match recovered {
+            ProcessResult::Single(batch) => assert_eq!(batch.len(), 4),
+            _ => panic!("expected single result"),
+        }
+    }
+
+    /// `query_timeout_ms` cancels a query that never completes (an
+    /// unbounded recursive CTE) and surfaces a structured error instead of
+    /// parking the worker; the pool slot is released on the error path.
+    #[tokio::test]
+    async fn query_timeout_cancels_a_hung_query() {
+        let processor = SqlProcessor::new(
+            SqlProcessorConfig {
+                query: "WITH RECURSIVE r(n) AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r) \
+                         SELECT count(*) FROM r"
+                    .to_string(),
+                table_name: None,
+                temporary_list: None,
+                pool_size: Some(1),
+                memory_limit_bytes: None,
+                query_timeout_ms: Some(100),
+            },
+            &Resource {
+                temporary: Default::default(),
+                input_names: RefCell::new(Default::default()),
+            },
+        )
+        .unwrap();
+
+        let outcome = processor
+            .process(Arc::new(MessageBatch::new_arrow(ids_batch(1))))
+            .await;
+        let error = outcome.unwrap_err();
+        assert!(
+            error.to_string().contains("timed out"),
+            "expected the timeout error, got: {error}"
+        );
+
+        // The cancelled query must not leak the single pool slot. Re-run the
+        // (still non-terminating) fixed query: the error must be the QUERY
+        // deadline again, NOT the 10 s pool-acquisition deadline — acquiring
+        // the slot proves the lease was released on the timeout path (the
+        // dedicated `context_pool_gauge` binary covers the gauge itself).
+        let started = std::time::Instant::now();
+        let rerun = processor
+            .process(Arc::new(MessageBatch::new_arrow(ids_batch(2))))
+            .await;
+        let rerun_error = rerun.unwrap_err().to_string();
+        assert!(
+            rerun_error.contains("SQL query timed out"),
+            "the rerun must acquire the pool slot and hit the query deadline \
+             (a pool-acquisition timeout would mean the slot leaked), got: {rerun_error}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the rerun must not have waited on a leaked pool slot"
         );
     }
 }

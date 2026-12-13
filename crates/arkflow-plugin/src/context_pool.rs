@@ -18,6 +18,7 @@
 //! to avoid the overhead of repeatedly creating new contexts.
 
 use arkflow_core::Error;
+use arkflow_core::executor::metrics::SQL_POOL_IN_USE;
 use datafusion::prelude::SessionContext;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +50,10 @@ impl SessionContextPool {
     /// # Arguments
     ///
     /// * `pool_size` - Number of SessionContext instances to maintain
+    /// * `memory_limit_bytes` - DataFusion memory pool cap applied to every
+    ///   pooled context (`None` = unlimited). Memory-intensive queries
+    ///   (large batches + CROSS JOIN) fail with a structured
+    ///   resources-exhausted error instead of growing unbounded.
     ///
     /// # Examples
     ///
@@ -56,11 +61,11 @@ impl SessionContextPool {
     /// use arkflow_plugin::context_pool::SessionContextPool;
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-    /// let pool = SessionContextPool::new(4)?;
+    /// let pool = SessionContextPool::new(4, None)?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn new(pool_size: usize) -> Result<Self, Error> {
+    pub fn new(pool_size: usize, memory_limit_bytes: Option<u64>) -> Result<Self, Error> {
         if pool_size == 0 {
             return Err(Error::Config(
                 "Pool size must be greater than 0".to_string(),
@@ -71,7 +76,7 @@ impl SessionContextPool {
         let mut available = Vec::with_capacity(pool_size);
 
         for i in 0..pool_size {
-            let ctx = create_session_context()?;
+            let ctx = create_session_context(memory_limit_bytes)?;
             contexts.push(Arc::new(ctx));
             available.push(i);
         }
@@ -94,6 +99,10 @@ impl SessionContextPool {
         // DataFusion context to two callers.
         if !available.contains(&index) {
             available.push(index);
+            // One decrement per accepted release: the gauge counts leased
+            // slots (grants minus accepted releases), so a double release
+            // cannot drive it negative.
+            SQL_POOL_IN_USE.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             drop(available);
             self.released.notify_one();
         }
@@ -106,6 +115,10 @@ impl SessionContextPool {
         let deadline = tokio::time::Instant::now() + ACQUIRE_TIMEOUT;
         loop {
             if let Some(index) = self.pop_available() {
+                // One increment per successful grant: paired with the
+                // decrement in `push_available` so the gauge tracks leased
+                // slots for the `arkflow_sql_pool_in_use` export.
+                SQL_POOL_IN_USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Ok(index);
             }
             // Register for the next release BEFORE re-checking, so a push
@@ -114,6 +127,7 @@ impl SessionContextPool {
             tokio::pin!(released);
             released.as_mut().enable();
             if let Some(index) = self.pop_available() {
+                SQL_POOL_IN_USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Ok(index);
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -124,6 +138,7 @@ impl SessionContextPool {
                 // The deadline and a release can race: take a slot that
                 // arrived alongside the timeout before declaring failure.
                 if let Some(index) = self.pop_available() {
+                    SQL_POOL_IN_USE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(index);
                 }
                 return Err(self.exhausted_error());
@@ -240,9 +255,13 @@ impl Drop for PooledContext {
 /// Create a new SessionContext with default configuration
 ///
 /// This is the same function used by SQL processors, ensuring
-/// consistency across the application.
-fn create_session_context() -> Result<SessionContext, Error> {
-    crate::component::sql::create_session_context()
+/// consistency across the application. `memory_limit_bytes` caps the
+/// DataFusion memory pool of the context (used by memory-reserving
+/// operators — hash joins, CROSS JOIN, sorts, aggregates): queries over the
+/// cap fail with a structured resources-exhausted error instead of growing
+/// the process unbounded.
+fn create_session_context(memory_limit_bytes: Option<u64>) -> Result<SessionContext, Error> {
+    crate::component::sql::create_session_context(memory_limit_bytes)
 }
 
 #[cfg(test)]
@@ -251,19 +270,19 @@ mod tests {
 
     #[test]
     fn test_pool_creation() {
-        let pool = SessionContextPool::new(4).unwrap();
+        let pool = SessionContextPool::new(4, None).unwrap();
         assert_eq!(pool.pool_size(), 4);
     }
 
     #[test]
     fn test_pool_invalid_size() {
-        let result = SessionContextPool::new(0);
+        let result = SessionContextPool::new(0, None);
         assert!(result.is_err());
     }
 
     #[tokio::test]
     async fn test_pool_acquire() {
-        let pool = SessionContextPool::new(2).unwrap();
+        let pool = SessionContextPool::new(2, None).unwrap();
 
         // Acquire a context
         let ctx1 = pool.acquire().await.unwrap();
@@ -288,7 +307,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_pool_concurrent_usage() {
-        let pool = Arc::new(SessionContextPool::new(4).unwrap());
+        let pool = Arc::new(SessionContextPool::new(4, None).unwrap());
 
         let mut handles = Vec::new();
 

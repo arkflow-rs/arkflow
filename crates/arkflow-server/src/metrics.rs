@@ -87,6 +87,7 @@ pub fn kernel_job_families(
     let mut errors = Vec::new();
     let mut dlq_routed = Vec::new();
     let mut dlq_dropped = Vec::new();
+    let mut dlq_retry_exhausted = Vec::new();
     let mut circuit_breaker_trips = Vec::new();
     let mut in_flight = Vec::new();
     let mut mean_latency_us = Vec::new();
@@ -97,6 +98,7 @@ pub fn kernel_job_families(
         errors.push((with_chain(chain_id), chain.errors));
         dlq_routed.push((with_chain(chain_id), chain.dlq_routed));
         dlq_dropped.push((with_chain(chain_id), chain.dlq_dropped));
+        dlq_retry_exhausted.push((with_chain(chain_id), chain.dlq_retry_exhausted));
         circuit_breaker_trips.push((with_chain(chain_id), chain.circuit_breaker_trips));
         in_flight.push((with_chain(chain_id), chain.in_flight));
         mean_latency_us.push((with_chain(chain_id), chain.mean_latency_us));
@@ -136,6 +138,14 @@ pub fn kernel_job_families(
         "Records discarded by on_error: drop.",
         MetricType::COUNTER,
         dlq_dropped,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_dlq_retry_exhausted_total",
+        "DLQ-sink write retries that ran out of attempts: the delivery could \
+         not be dead-lettered and the job fails (fatal). For a NoopAck source \
+         the delivery is really lost.",
+        MetricType::COUNTER,
+        dlq_retry_exhausted,
     ));
     families.extend(family(
         "arkflow_job_chain_circuit_breaker_trips_total",
@@ -298,6 +308,23 @@ pub fn local_job_families(
     ]
     .into_iter()
     .flatten()
+    .collect()
+}
+
+/// Process-global gauge of pooled SQL session contexts currently leased (the
+/// sum over every SQL processor's context pool, maintained by
+/// arkflow-plugin's `SessionContextPool`). Renders unconditionally from zero
+/// so dashboards can alert on the family's presence; the gauge is
+/// process-wide — no per-job attribution — because the component owns its
+/// pool and receives no per-chain handle at construction time.
+pub fn sql_pool_families() -> Vec<MetricFamily> {
+    family(
+        "arkflow_sql_pool_in_use",
+        "Pooled SQL session contexts currently leased across the process.",
+        MetricType::GAUGE,
+        vec![(vec![], arkflow_core::executor::sql_pool_in_use())],
+    )
+    .into_iter()
     .collect()
 }
 
@@ -513,6 +540,30 @@ mod tests {
                 "missing HELP for {name}"
             );
         }
+    }
+
+    #[test]
+    fn dlq_retry_exhaustion_renders_as_a_counter_with_help() {
+        let mut jobs = BTreeMap::new();
+        jobs.insert("orders-job".to_string(), job_snapshot());
+        let text = data_plane_exposition(&[], &jobs);
+        assert!(text.contains("# TYPE arkflow_job_chain_dlq_retry_exhausted_total counter"));
+        assert!(
+            text.contains("# HELP arkflow_job_chain_dlq_retry_exhausted_total "),
+            "the exhaustion counter must carry HELP"
+        );
+        assert!(
+            text.contains("arkflow_job_chain_dlq_retry_exhausted_total{job=\"orders-job\",chain=\"sql\"} 0"),
+            "zero series renders so scrapes can alert on presence:\n{text}"
+        );
+    }
+
+    #[test]
+    fn sql_pool_gauge_renders_unconditionally_from_zero() {
+        let text = encode_families(sql_pool_families());
+        assert!(text.contains("# TYPE arkflow_sql_pool_in_use gauge"), "{text}");
+        assert!(text.contains("# HELP arkflow_sql_pool_in_use "), "{text}");
+        assert!(text.contains("arkflow_sql_pool_in_use 0"), "{text}");
     }
 
     #[test]

@@ -214,7 +214,7 @@ impl BaseWindow {
                 crate::component::batch_merge::normalize_and_concat(&batches)
             }
             Some(join) => {
-                let ctx = component::sql::create_session_context()?;
+                let ctx = component::sql::create_session_context(None)?;
                 let messages: Vec<_> = messages_ref.iter().map(|m| (**m).clone()).collect();
                 join.join_operation(&ctx, messages).await
             }
