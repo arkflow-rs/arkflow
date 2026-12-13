@@ -49,6 +49,25 @@ flowchart LR
     CONSOLE["web console"] --> HUB
 ```
 
+## One engine, four deployment tiers
+
+The same binary runs at every scale — pick the tier that matches the
+operation you actually want to run, and move up only when the workload
+demands it:
+
+<DeploymentTiers />
+
+| Tier | You operate | Durability story |
+| --- | --- | --- |
+| Standalone binary | A process and a YAML file | Local WAL/state/checkpoint paths |
+| Container | A container and a volume | Same paths, on a mounted volume |
+| Kubernetes | A Deployment (+ ConfigMap/Service) | PVC or S3-backed WAL/state/checkpoints |
+| Hub–Agent fleet | One Hub, N Agents, jobs over the API | Checkpoints + savepoints, fenced recovery |
+
+Details per tier: [Docker](/docs/operate/docker),
+[Kubernetes](/docs/operate/kubernetes), the
+[control plane](/docs/operate/control-plane/overview).
+
 ## Supported scenarios
 
 | Scenario | Start with |

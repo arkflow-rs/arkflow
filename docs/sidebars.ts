@@ -58,6 +58,9 @@ const sidebars: SidebarsConfig = {
       'sdk/python/execution-lifecycle', 'sdk/python/udf-and-arrow', 'sdk/python/state-and-recovery',
       'sdk/python/errors', 'sdk/python/graduation-to-server', 'sdk/python/limitations',
     ]},
+    {type: 'category', label: 'Solutions', items: [
+      'solutions/industrial-iot',
+    ]},
     {type: 'category', label: 'Migration', items: [
       'migration/routes', 'migration/from-kafka-connect', 'migration/from-flink-sql',
     ]},
@@ -68,6 +71,7 @@ const sidebars: SidebarsConfig = {
     {type: 'category', label: 'About', link: {type: 'doc', id: 'about/product-overview'}, items: [
       'about/product-overview',
       'about/comparison',
+      'about/roadmap',
       'about/logo',
     ]},
     'contribute',
@@ -96,6 +100,7 @@ const sidebars: SidebarsConfig = {
   operate: [
     'operate/overview', 'operate/docker', 'operate/kubernetes', 'operate/helm',
     'operate/rollout', 'operate/observability', 'operate/recovery', 'operate/tls-matrix',
+    'operate/security',
     'operate/production-readiness', 'operate/troubleshooting', 'operate/faq',
     'operate/replay-and-backfill',
     {type: 'category', label: 'Control Plane', link: {type: 'doc', id: 'operate/control-plane'}, items: [

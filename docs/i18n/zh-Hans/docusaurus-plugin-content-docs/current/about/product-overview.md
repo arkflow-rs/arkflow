@@ -46,6 +46,21 @@ flowchart LR
     CONSOLE["Web 控制台"] --> HUB
 ```
 
+## 一个引擎，四档部署
+
+同一份二进制在每个规模上都能跑——按你真正想运维的形态选档，工作负载需要时再向上迁移：
+
+<DeploymentTiers />
+
+| 档位 | 你运维的东西 | 持久化故事 |
+| --- | --- | --- |
+| 单机二进制 | 一个进程 + 一份 YAML | 本地 WAL/状态/检查点路径 |
+| 容器 | 一个容器 + 一个卷 | 同样的路径，落在挂载卷上 |
+| Kubernetes | 一个 Deployment（+ ConfigMap/Service） | PVC 或 S3 支撑的 WAL/状态/检查点 |
+| Hub–Agent 机群 | 一个 Hub、N 个 Agent、经 API 提交作业 | 检查点 + savepoint，代际围栏恢复 |
+
+各档细节：[Docker](/zh-Hans/docs/operate/docker)、[Kubernetes](/zh-Hans/docs/operate/kubernetes)、[控制面](/zh-Hans/docs/operate/control-plane/overview)。
+
 ## 适用场景
 
 | 场景 | 起步页面 |

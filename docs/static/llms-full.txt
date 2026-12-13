@@ -9,10 +9,47 @@ URL: https://arkflow-rs.com/docs/about/comparison
 
 # Comparison
 
-This page states factual boundaries — where each system starts and stops — so
-you can decide what to migrate and what to keep. It is not a scorecard.
+Two tools live on this page. The **matrix** answers "how do the streaming
+engines differ" across seven closed dimensions — every fact sourced from
+public documentation with its access date, unverifiable cells marked
+*unverified* rather than guessed. The **boundaries** section answers "where
+does ArkFlow start and stop" against adjacent systems, so you can decide
+what to migrate and what to keep.
 
-## vs Apache Flink
+Both are statements of difference, not scorecards: these products optimize
+for different goals, and the right choice follows from your workload.
+
+## The seven-dimension matrix
+
+Redpanda Connect, Arroyo, and RisingWave — compared as of **2026-12-13**.
+Click any cell for the fact and its source.
+
+<ComparisonMatrix />
+
+### How the dimensions were chosen
+
+Seven dimensions, closed set (no ad-hoc rows): deployment shape, time to a
+first real pipeline, sandbox/embedding surface, connector breadth, backpressure
+and fault-tolerance semantics, license, and benchmark reproducibility. The
+rules the matrix obeys:
+
+- **Public sources only.** Every fact links the page it was read on, with
+  the access date — facts drift, dates make claims auditable.
+- **Unverified beats guessed.** A cell that could not be confirmed from
+  public materials says so. Second-hand reviews and benchmarks are not
+  sources.
+- **Versions noted.** Products move fast; the matrix states which point in
+  time each column describes.
+- **Neutral phrasing.** Differences are stated; no ranking, no derogatory
+  framing — the migration decision needs facts, not cheering.
+- **No self-made numbers.** ArkFlow's own cells cite the repository and its
+  docs; benchmark claims follow the disclosure protocol, and measured
+  baselines are published only with their full environment (pending a
+  dedicated benchmark effort — no estimates in the meantime).
+
+## Factual boundaries
+
+### vs Apache Flink
 
 | Aspect | ArkFlow | Flink |
 | --- | --- | --- |
@@ -26,7 +63,7 @@ you can decide what to migrate and what to keep. It is not a scorecard.
 Choose ArkFlow when a single process with YAML config and embedded state fits;
 choose Flink when you need its scale, ecosystem, or Flink SQL semantics.
 
-## vs Kafka Streams
+### vs Kafka Streams
 
 | Aspect | ArkFlow | Kafka Streams |
 | --- | --- | --- |
@@ -39,7 +76,7 @@ Choose ArkFlow when the pipeline spans non-Kafka systems or you want
 declarative config without a JVM application; Kafka Streams is strongest when
 the whole pipeline already lives in Kafka and in-JVM processing is acceptable.
 
-## vs Kafka Connect
+### vs Kafka Connect
 
 | Aspect | ArkFlow | Kafka Connect |
 | --- | --- | --- |
@@ -52,7 +89,7 @@ Connect moves data; ArkFlow transforms it. Common pattern: replace a
 Connect-based pipeline when per-record transforms grow into stateful logic —
 see [migrating from Kafka Connect](/docs/migration/from-kafka-connect).
 
-## vs Vector
+### vs Vector
 
 | Aspect | ArkFlow | Vector |
 | --- | --- | --- |
@@ -66,7 +103,7 @@ and topology but adds SQL, stateful windows, joins, and a control plane. VRL
 experience transfers — the [VRL processor](/docs/components/processors/vrl)
 uses the same language.
 
-## What all four share
+## What they all share
 
 Streams, backpressure, and at-least-once defaults. The differences that decide
 migrations are usually: deployment shape, state semantics, and the config
@@ -79,6 +116,7 @@ verifying delivery.
 - [From Kafka Connect](/docs/migration/from-kafka-connect)
 - [From Flink SQL](/docs/migration/from-flink-sql)
 - [Input delivery semantics](/docs/build/delivery-semantics)
+- [Benchmarks](/docs/develop/benchmark) — the reproducibility protocol behind the matrix's honesty rules.
 
 ---
 
@@ -199,6 +237,25 @@ flowchart LR
     CONSOLE["web console"] --> HUB
 ```
 
+## One engine, four deployment tiers
+
+The same binary runs at every scale — pick the tier that matches the
+operation you actually want to run, and move up only when the workload
+demands it:
+
+<DeploymentTiers />
+
+| Tier | You operate | Durability story |
+| --- | --- | --- |
+| Standalone binary | A process and a YAML file | Local WAL/state/checkpoint paths |
+| Container | A container and a volume | Same paths, on a mounted volume |
+| Kubernetes | A Deployment (+ ConfigMap/Service) | PVC or S3-backed WAL/state/checkpoints |
+| Hub–Agent fleet | One Hub, N Agents, jobs over the API | Checkpoints + savepoints, fenced recovery |
+
+Details per tier: [Docker](/docs/operate/docker),
+[Kubernetes](/docs/operate/kubernetes), the
+[control plane](/docs/operate/control-plane/overview).
+
 ## Supported scenarios
 
 | Scenario | Start with |
@@ -233,6 +290,85 @@ These are factual boundaries, not a scorecard. See
 - Read [Architecture](/docs/build/architecture) for the execution model.
 - Browse the [component catalog](/docs/components) or the
   [example catalog](/docs/reference/examples).
+
+---
+
+# Roadmap
+URL: https://arkflow-rs.com/docs/about/roadmap
+
+# Roadmap
+
+This page states where ArkFlow is heading, with the same honesty rules the
+rest of the docs obey: **shipped** means it is in a release you can install;
+**in progress** means there is a public, checkable signal (an open issue, a
+branch); **under consideration** means a direction is being evaluated and no
+commitment is made. No dates are promised — a date without a plan behind it
+is fiction. What ships, ships through the
+[changelog](https://github.com/arkflow-rs/arkflow/blob/main/CHANGELOG.md) and
+the [release notes](/docs/releases/0.7.0).
+
+## Shipped recently — 0.7.0
+
+The [0.7.0 release](/docs/releases/0.7.0) closed the production-readiness
+wave. Highlights:
+
+- **Fleet operations**: per-node credentials and mTLS, job pause/resume with
+  captured recovery artifacts, label-targeted rollouts, configuration
+  approvals with audit, rate limiting.
+- **Structured DLQ**: operator-level `on_error` policies, the fixed
+  dead-letter envelope, row-level isolation, circuit breaker, DLQ metrics.
+- **Durability ladder**: object-store WAL retention with crash-safe
+  reclamation; Iceberg output with exactly-once delivery from Kafka source
+  positions; transactional Kafka (L2/L3).
+- **Right-sized builds**: feature-gated connector families, `engine-minimal`
+  for edge and custom images.
+
+## In progress
+
+Signals you can check today — each links its issue:
+
+- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/docs/get-started/quickstart))
+  already runs a real wasm build of the engine for validation and DAG
+  export; broader wasm execution surface continues from that base
+  ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
+- **Benchmark disclosure** — the reproducible benchmark suite ships with the
+  repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
+  closed by the suite); publishing measured baseline numbers for the docs
+  (with full environment annotation per the disclosure protocol) remains
+  open work, and until it lands the docs publish **no** estimated numbers.
+- **Community connector proposals** — open enhancement issues, such as
+  additional sink targets ([#274](https://github.com/arkflow-rs/arkflow/issues/274)),
+  are triaged through the normal issue flow.
+
+## Under consideration
+
+Directions being evaluated, stated as directions — not commitments:
+
+- **Central secret store.** Hub-side secret material with node-local
+  resolution (today `${secret:}`/`${env:}` resolve at dispatch on each node);
+  tracked in [known limitations](/docs/reference/known-limitations).
+- **WAL high availability.** A replicated/consensus WAL across nodes; today
+  the alternatives are the object-store WAL or a durable replayable source
+  in front.
+- **Deeper CDC envelopes.** Avro/Protobuf Debezium envelopes beyond the
+  current JSON codec.
+- **Processor toolbox growth.** More first-class processors where SQL/VRL/
+  Python prove too heavy for a common pattern.
+
+Each of these is also an explicit
+[known limitation](/docs/reference/known-limitations) with a documented
+alternative — that page is the authoritative "what ArkFlow does not do
+today" list, and it changes together with this one.
+
+## How to influence this
+
+- Open or upvote an [issue](https://github.com/arkflow-rs/arkflow/issues) —
+  use-case-first descriptions beat feature lists.
+- Contribute: the [contribution guide](/docs/contribute) covers the
+  component pattern, docs gates, and review flow.
+- You can also watch releases for what actually landed — the
+  [changelog](https://github.com/arkflow-rs/arkflow/blob/main/CHANGELOG.md)
+  is the ground truth; this page is the map, not the territory.
 
 ---
 
@@ -10395,18 +10531,104 @@ URL: https://arkflow-rs.com/docs/contribute
 
 # Contribute
 
-ArkFlow documentation is maintained alongside the implementation. A page should help a reader complete a task, understand a behavior, or look up a precise reference.
+ArkFlow is Apache-2.0 and welcomes contributions: code, documentation,
+examples, and issue triage. This page is the map; the authoritative,
+CI-checked rules live in [`AGENTS.md`](https://github.com/arkflow-rs/arkflow/blob/main/AGENTS.md)
+at the repository root — read it before your first PR.
 
-## Page contract
+## Set up a development environment
 
-- Add front matter with a stable title/description and an intentional sidebar position when appropriate.
-- Identify the audience and prerequisites near the top of task-oriented pages.
-- Use complete commands and configuration snippets; state the expected result.
-- Link to the relevant concept and reference pages rather than duplicating rules.
-- Add a compatibility or deprecation notice when behavior differs by release.
-- Update the component inventory when adding or changing a supported component.
+Requirements: Rust ≥ 1.97 (`rust-version`), `protoc` on `PATH` (CI requires
+the protobuf compiler), Node + pnpm for the docs/console. Then:
 
-Run `pnpm docs:check` and `pnpm build` from `docs/` before opening a pull request. Runtime behavior changes should also update the relevant OpenSpec change and tests.
+```bash
+git clone https://github.com/arkflow-rs/arkflow.git
+cd arkflow
+cargo build                       # debug builds for iteration — release uses fat LTO and is slow
+cargo test --workspace --all-targets   # what CI runs
+cargo clippy --workspace --all-targets # lint before finishing
+cargo fmt                              # CI has a Rustfmt gate — fmt before committing
+```
+
+## Repository layout
+
+| Path | What lives there |
+| --- | --- |
+| `crates/arkflow-core/` | Engine abstractions + the unified execution kernel (`src/executor/`) |
+| `crates/arkflow-plugin/` | Every component: `input/`, `output/`, `processor/`, `buffer/`, `codec/`, `wal/` |
+| `crates/arkflow/` | The binary; component `init()` wiring in `main.rs` |
+| `crates/arkflow-server/` | Control plane (Hub–Agent) |
+| `crates/arkflow-wasm/` | Browser wasm sandbox (standalone nested workspace) |
+| `docs/` | Docusaurus site; `console/` is a separate Vite app |
+| `openspec/` | Spec-driven change workflow; `specs/` are authoritative |
+
+## Contribute a component
+
+The same pattern for every component kind (input, output, processor,
+buffer, codec):
+
+1. Implement the trait + builder trait (`InputBuilder`, `ProcessorBuilder`, …)
+   in `arkflow-plugin`.
+2. Register via `register_*_builder()` in the plugin's `init()`, and wire
+   that `init()` from the kind's `init()` in the plugin's `mod.rs`.
+3. Register the component's schema metadata — a hand-written schema cannot
+   drift from the serde struct the builder deserializes:
+   `metadata_conformance.rs` checks this on every workspace test run.
+4. Add an example YAML under `examples/` **and** register it in
+   `docs/reference/example-manifest.json` — the example is deep-validated
+   through the real engine parser in CI.
+5. Add the docs page with `components:` front matter, the README bullets in
+   both `README.md` and `README_zh.md`, and regenerate the inventory if the
+   schema changed:
+
+```bash
+ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot
+```
+
+Everything in steps 4–5 is CI-checked (`pnpm docs:check` fails on a missing
+inventory bullet, an unregistered example, a broken internal link, or an
+unclassified YAML block).
+
+## Contribute documentation
+
+Documentation lives with the code and passes the same review. The contract:
+
+- A page helps a reader complete a task, understand a behavior, or look up
+  a precise reference — state prerequisites near the top of task pages.
+- Every ` ```yaml ` block carries a classification marker
+  (`validate=full`, `validate=fragment wrap=<kind>`, or
+  `validate=foreign reason="..."`) — snippets are validated through the
+  real engine parser, so a snippet that cannot run is a CI failure, not a
+  cosmetic issue.
+- The zh-Hans tree mirrors the English one structurally (front matter,
+  ownership, byte-identical YAML fences); translations may lag prose, but
+  never structure — see [DOCUMENTATION.md](https://github.com/arkflow-rs/arkflow/blob/main/docs/DOCUMENTATION.md)
+  for the linking rules between locales.
+
+```bash
+cd docs
+pnpm install --frozen-lockfile
+pnpm docs:check   # the same gate CI runs
+pnpm build
+```
+
+## Propose a large change
+
+Behavioral changes beyond a single component go through the OpenSpec
+workflow: a proposal with a **Non-goals** section, WHEN/THEN scenarios for
+the affected specs, then implementation and archive. `openspec/PLANNING.md`
+holds the strategy context; `openspec/specs/` is the authoritative behavior
+record (for example, read `input-durability` before touching ack/state/
+recovery code).
+
+## Pull requests
+
+- Small and surgical beats large and speculative — every changed line
+  should trace to the change being made.
+- CI runs the workspace tests, clippy, Rustfmt, the docs gates, and the
+  wasm guard; keep the branch green before requesting review.
+- If your change touches ack/state/recovery, note which spec scenarios
+  cover it in the PR description.
 
 ## Review ownership
 
@@ -10415,7 +10637,16 @@ Run `pnpm docs:check` and `pnpm build` from `docs/` before opening a pull reques
 - Deployment/control plane: operations or control-plane maintainer.
 - Release/version pages: release maintainer.
 
-If ownership is unclear, request review from the maintainers of the changed implementation area and explain the intended reader journey in the pull request.
+If ownership is unclear, request review from the maintainers of the changed
+implementation area and explain the intended reader journey in the pull
+request.
+
+## Reporting issues
+
+One issue per problem, with: the config that reproduces it (secrets
+redacted), the command line, the observed vs expected behavior, and the
+`arkflow --version` output. Feature requests work best as the use case
+first — what are you trying to ship? — the implementation sketch can follow.
 
 ---
 
@@ -16781,6 +17012,103 @@ and the [operations guide](./control-plane/operations.md).
 
 ---
 
+# Security & procurement notes
+URL: https://arkflow-rs.com/docs/operate/security
+
+# Security & procurement notes
+
+For evaluators: the questions a security review or procurement process asks
+about a stream-processing engine, answered for ArkFlow with pointers to the
+governing pages — and, where something is not supported today, the boundary
+stated instead of glossed.
+
+## Transport security
+
+Every network hop has a TLS surface; the complete per-component matrix is
+the [TLS support matrix](/docs/operate/tls-matrix). Summary:
+
+- **Data plane to brokers/databases**: Kafka (`security.protocol` +
+  SASL/TLS, SCRAM), MQTT (`tls` block, mTLS), NATS/AMQP/Pulsar/Redis
+  (TLS URL schemes), SQL outputs (`sslmode`), HTTP(S) endpoints.
+- **Control plane**: Hub and Agents run TLS (`ARKFLOW_HUB_TLS_*`), with
+  mutual TLS between Hub and Agents; the Agent↔Agent shuffle data plane has
+  its own TLS plus per-edge HMAC keys.
+
+## Credentials and secrets
+
+- **No plaintext secrets in YAML by design**: configuration accepts
+  [secret references](/docs/reference/configuration#secret-references) —
+  `${env:VAR}` and `${file:...}` — resolved at load time. Secret
+  *references* documented in the 0.7.0 control plane (`${secret:NAME}`)
+  resolve from the Hub/node environment at materialization.
+- **Per-node control-plane credentials**: Agents enroll one-time node
+  credentials (`arkn_…`), rotatable and revocable; a shared `node_token`
+  boots an unenrolled node exactly once, and later shared-token
+  registrations fail closed (break-glass flag aside).
+- **Kafka**: SCRAM credentials, client certificates for mTLS, and
+  `transactional_offsets` pairing validated at startup.
+
+## Authorization and multi-tenancy
+
+The control plane ships role-based access with scoped tokens: operator /
+admin / viewer roles, per-credential rate limiting, a two-principal
+configuration approval gate (`approval_required`), and job operations bound
+to the authenticated principal. The data plane itself is single-tenant per
+process — a node runs the jobs assigned to it by the Hub it is enrolled
+with, and there is no per-stream multi-tenant isolation *within* one agent.
+Where that matters, run separate nodes (or separate fleets).
+
+## Audit and evidence
+
+- **Audit log**: identity, job operations, configuration changes — with
+  `ReadAudit` enforcement on the audit API, actor/action/time filters, and
+  a structured event log (`GET /events`, SSE stream) recording every
+  accepted or rejected mutation and node state transition.
+- **Metrics**: Prometheus exposition with bounded label cardinality
+  (never message content) — see
+  [observability](/docs/operate/observability).
+
+## Supply chain
+
+- **Source-first**: the engine builds from a pinned `Cargo.lock`; connector
+  families are [feature-gated](/docs/build/feature-gating), so a minimal
+  build compiles only the dependency surface you actually use.
+- **Published images**: release-tagged container images for amd64/arm64,
+  built by CI from the repository Dockerfile; pin tags or digests.
+- **No telemetry by default in the engine**: the data plane makes no
+  outbound calls beyond the sources and sinks you configure.
+
+## Honest boundaries (what to note in your review)
+
+- **Client-certificate rotation, OCSP stapling, online revocation** are
+  explicit non-goals of the current TLS surface — see the
+  [TLS matrix non-goals](/docs/operate/tls-matrix#non-goals).
+- **Central secret store** is under consideration, not shipped — today
+  `${secret:}` references resolve from each node's environment
+  ([roadmap](/docs/about/roadmap)).
+- **Malicious-admin self-approval** is not prevented by design when one
+  admin holds `ManageUsers`; mitigate with external review/alerting on the
+  audit trail ([known limitations](/docs/reference/known-limitations)).
+- **WAL HA across nodes** (replicated/consensus WAL) is not supported;
+  use the object-store WAL or a durable replayable source in front.
+- **NATS mTLS** is server-side TLS only.
+
+For the consolidated list with version boundaries and alternatives, see
+[known limitations](/docs/reference/known-limitations) — that page and this
+one change together.
+
+## Evaluation checklist
+
+- [ ] Broker/database TLS configured for every hop in your topology (TLS matrix).
+- [ ] Secrets delivered via `${env:}`/`${file:}` references; config files access-controlled.
+- [ ] Control plane TLS + mTLS between Hub and Agents; per-node credentials enrolled.
+- [ ] Roles and approval gates configured (two-principal publishing where required).
+- [ ] Audit retention and alerting wired to `/events` and the audit API.
+- [ ] Feature-gated build reviewed — dependency surface matches your topology.
+- [ ] Known limitations reviewed against your compliance requirements.
+
+---
+
 # TLS support matrix
 URL: https://arkflow-rs.com/docs/operate/tls-matrix
 
@@ -20061,6 +20389,237 @@ and SQL sees them as ordinary columns.
 - [Pipeline builder](/docs/sdk/python/pipeline-builder)
 - [Execution lifecycle](/docs/sdk/python/execution-lifecycle)
 - [Metadata](/docs/build/metadata)
+
+---
+
+# Industrial & IoT edge streaming
+URL: https://arkflow-rs.com/docs/solutions/industrial-iot
+
+# Industrial & IoT edge streaming
+
+The edge is where general-purpose stream engines usually give up: no cluster,
+flaky networks, devices that speak protocols, hardware with a memory budget.
+This page describes how ArkFlow's own capabilities fit that environment —
+with generic interfaces (MQTT, HTTP, files) as the device-facing story.
+
+<TrackMark track="iot-windowing" />
+
+## When ArkFlow fits an edge site (and when it doesn't)
+
+ArkFlow's edge story rests on four capabilities, each of which maps to a
+concrete constraint:
+
+| Edge constraint | ArkFlow capability | Where it is configured |
+| --- | --- | --- |
+| Hardware with a memory/CPU budget | Single static binary; `engine-minimal` build strips every connector family you don't use | [Feature gating](/docs/build/feature-gating) |
+| Sites that can't keep a broker connection | MQTT/HTTP/file inputs; WAL so ingestion survives a crash | [WAL durability](/docs/build/wal) |
+| Dirty telemetry (units, gaps, malformed frames) | SQL filters + structured DLQ: bad records routed, not lost, not fatal | [DLQ](/docs/build/dead-letter-queues) |
+| Cloud aggregation without cloud-side reprocessing | Edge pre-processing (window/filter/enrich) → cloud topic → cloud-side aggregation | [Recipes: telemetry windows](/docs/build/recipes/case-telemetry-windows) |
+
+**When it doesn't fit:** if the site needs protocol mediation beyond
+MQTT/HTTP/files — fieldbus variants (Modbus is the one field protocol
+ArkFlow ships an input for), proprietary PLC drivers, or sub-millisecond
+control loops — that is gateway firmware territory, not a stream engine's.
+ArkFlow sits behind the gateway, doing the streaming part.
+
+The anti-pattern to avoid: shipping the full-featured binary to an edge box
+"because it's simpler than choosing features". A default build links every
+connector family — the minimal build exists exactly for this:
+
+```bash
+cargo build --release --no-default-features --features engine-minimal,connectors-mqtt
+```
+
+## Minimal runnable: an edge pipeline
+
+One file, one process, entirely local — MQTT in, dead letters aside, windowed
+aggregates out to stdout:
+
+```yaml validate=full
+logging:
+  level: info
+
+streams:
+  - id: edge-telemetry
+    input:
+      type: mqtt
+      host: localhost
+      port: 1883
+      client_id: arkflow-edge-01
+      topics: ["sensors/+/telemetry"]
+      qos: 1
+      clean_session: false
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+    buffer:
+      type: tumbling_window
+      interval: 10s
+    pipeline:
+      processors:
+        - type: json_to_arrow
+          on_error: dlq
+        - type: sql
+          query: |
+            SELECT
+              sensor,
+              count(*) AS samples,
+              min(value) AS min_value,
+              max(value) AS max_value,
+              avg(value) AS avg_value
+            FROM flow
+            GROUP BY sensor
+        - type: arrow_to_json
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+```
+
+```bash
+./target/release/arkflow --config edge.yaml --validate
+./target/release/arkflow --config edge.yaml
+```
+
+This is the runnable base of
+[`examples/case_telemetry_windows.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_telemetry_windows.yaml)
+(with MQTT as the source), validated by CI.
+
+## The same reading, four stages: device → cloud
+
+One temperature reading on its way from a sensor to a cloud warehouse:
+
+| Stage | Where | What happens |
+| --- | --- | --- |
+| 1. Publish | device → broker | The device PUBLISHes at QoS 1 to `sensors/temp_1/telemetry`; the broker acks to the device |
+| 2. Ingest | broker → edge ArkFlow | The edge process consumes, decodes (`json_to_arrow`); malformed frames route to the DLQ — telemetry quality is visible, not silent |
+| 3. Pre-process | edge pipeline | 10-second window → per-sensor aggregates; the WAN now carries summaries (5 rows) instead of raw samples (thousands) |
+| 4. Aggregate | cloud stream | The cloud stream consumes the edge topic and does the site-wide rollup — windows over windows, each tier stateful where it must be |
+
+The load-shaping math is the point of the cascade: a site with 500 sensors at
+1 Hz produces 500 msg/s; after a 10-second windowed pre-aggregation the
+uplink carries ~50 rows per 10 seconds regardless of sensor count. Edge
+processing is a bandwidth decision before it is a compute decision.
+
+## Production edge configuration
+
+The full edge site: TLS to the broker, minimal build, WAL for outage
+tolerance, DLQ for data quality, and the uplink to the cloud topic — with
+`start_from_latest: false` so an offline edge does not silently skip the
+topic backlog on reconnect:
+
+```yaml validate=full
+streams:
+  - id: edge-site-prod
+    input:
+      type: mqtt
+      host: broker.site.local
+      port: 8883
+      client_id: arkflow-edge-site-a
+      username: arkflow
+      password: change-me
+      topics:
+        - "sensors/+/telemetry"
+      qos: 1
+      clean_session: false
+      keep_alive: 30
+      tls:
+        enabled: true
+        ca: /etc/arkflow/certs/ca.pem
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+    buffer:
+      type: tumbling_window
+      interval: 10s
+    pipeline:
+      processors:
+        - type: json_to_arrow
+          on_error: dlq
+        - type: sql
+          query: |
+            SELECT sensor, count(*) AS samples, avg(value) AS avg_value
+            FROM flow
+            WHERE value IS NOT NULL
+            GROUP BY sensor
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [cloud-broker.example.com:9094]
+      topic:
+        type: value
+        value: edge.site-a.telemetry
+    error_output:
+      type: stdout          # journald captures it; ship logs upstream
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+Notes on the edge-specific choices:
+
+- **WAL with `group_commit`**: the site's uplink may be gone; when it
+  returns, unacknowledged entries replay — no telemetry silently lost
+  during the outage window.
+- **`error_output: stdout`**: on a systemd box stdout lands in journald,
+  which survives disconnects and rotates for you — a remote DLQ topic is
+  useless exactly when the uplink is the thing that broke. Ship the journal
+  (or re-run a DLQ consumer locally) when connectivity returns.
+- **`clean_session: false` + stable client id**: the broker queues QoS 1
+  messages for the offline edge, bridging short gaps without data loss.
+
+## Three edge incidents (and their fixes)
+
+**1. After a long outage, cloud aggregates look complete but totals are
+short.**
+The edge reconnected and Kafka's `start_from_latest: true` (or a
+`clean_session: true` MQTT subscription that lost its queue) skipped the
+backlog. Edge sites must resume from where they left off:
+
+```diff
+     input:
+       type: mqtt
+       ...
+-      clean_session: true
++      clean_session: false
+```
+
+**2. The edge box OOMs every few days.**
+Two usual causes, both configuration: (a) the full binary where a
+`engine-minimal` build would use a fraction of the RSS; (b) a window sized
+for the cloud, not the box — a 1-hour tumbling window on a 512 MB device
+holds an hour of raw samples in memory. Window duration is a memory budget:
+size it on the device, not on the dashboard.
+
+**3. Devices publish garbage (wrong units, half frames); dashboards show
+values that "look fine".**
+Without a DLQ, malformed JSON either crashes the stream or (worse, with
+`on_error: drop`) disappears silently and the aggregate keeps computing on
+the surviving rows. Route, count, and alert:
+
+```diff
+     pipeline:
+       processors:
+         - type: json_to_arrow
++          on_error: dlq
+```
+
+then alert on `arkflow_job_chain_dlq_routed_total` — a rising rate is a
+fleet-quality signal (firmware rollout regression is the usual cause).
+
+## Related pages
+
+- [MQTT input](/docs/components/inputs/mqtt) — the device-facing door.
+- [Tumbling window](/docs/components/buffers/tumbling_window) — the pre-aggregation primitive.
+- [WAL durability](/docs/build/wal) — outage tolerance.
+- [DLQ](/docs/build/dead-letter-queues) — telemetry data quality.
+- [Case: IoT telemetry windows](/docs/build/recipes/case-telemetry-windows) — the runnable base.
 
 ---
 

@@ -5543,3 +5543,385 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 .af-tutorial__codeaction {
   margin-left: auto;
 }
+
+/* ---------------------------------------------------------------------------
+ * Competitive comparison matrix (S3 evaluator loop) — same canvas language
+ * as the topology figure family: mono labels on the 8px dot grid, hairline
+ * rows, accent reserved for the self column and the selected cell.
+ * ------------------------------------------------------------------------- */
+
+.af-cmp {
+  margin: 20px 0;
+}
+
+.af-cmp__grid {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot, var(--afh-hairline)) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+  overflow: hidden;
+}
+
+.af-cmp__row {
+  display: grid;
+  grid-template-columns: 150px repeat(4, 1fr);
+  border-top: 1px solid var(--afh-hairline);
+}
+
+.af-cmp__row:first-child {
+  border-top: none;
+}
+
+.af-cmp__row--head {
+  background: var(--afh-surface-2);
+}
+
+.af-cmp__dim {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+}
+
+.af-cmp__row--head .af-cmp__dim,
+.af-cmp__prod {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-cmp__dim-label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--afh-muted);
+}
+
+.af-cmp__prod {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.af-cmp__prod-name {
+  color: var(--afh-fg);
+  font-size: 12px;
+}
+
+.af-cmp__prod-accent {
+  color: var(--afh-accent);
+  margin-left: 6px;
+  font-size: 9px;
+  vertical-align: 1px;
+}
+
+.af-cmp__prod-note,
+.af-cmp__prod-ver {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--afh-faint);
+}
+
+.af-cmp__prod-ver {
+  font-size: 10px;
+}
+
+.af-cmp__cell {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--afh-hairline);
+  border-top: none;
+  background: transparent;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  min-height: 56px;
+  transition: background 120ms ease;
+}
+
+.af-cmp__cell:hover {
+  background: var(--afh-accent-soft);
+}
+
+.af-cmp__cell:focus-visible {
+  outline: 2px solid var(--afh-accent);
+  outline-offset: -2px;
+}
+
+.af-cmp__cell--self {
+  background: var(--afh-accent-soft);
+}
+
+.af-cmp__cell--self:hover {
+  background: var(--afh-accent-soft);
+  filter: brightness(0.97);
+}
+
+.af-cmp__cell--sel {
+  box-shadow: inset 0 0 0 2px var(--afh-accent);
+  border-radius: 8px;
+}
+
+.af-cmp__chip {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-fg);
+  line-height: 1.35;
+}
+
+.af-cmp__uv {
+  font-family: var(--afh-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-warn);
+  background: var(--afh-warn-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.af-cmp__panel {
+  margin-top: 12px;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 16px 18px;
+}
+
+.af-cmp__panel-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.af-cmp__panel-dim {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-cmp__panel-prod {
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-cmp__panel-detail {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--afh-fg-2);
+}
+
+.af-cmp__panel-src {
+  margin: 0;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-muted);
+}
+
+.af-cmp__panel-src a {
+  color: var(--afh-accent-strong);
+}
+
+.af-cmp__panel-src--uv {
+  color: var(--afh-warn);
+}
+
+.af-cmp__panel-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--afh-faint);
+}
+
+.af-cmp__foot {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--afh-faint);
+}
+
+/* Below 900px: dimension label spans the full row, products fall into a
+ * 2×2 grid so chips stay readable at phone widths. */
+@media (max-width: 900px) {
+  .af-cmp__row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .af-cmp__row--head {
+    display: none;
+  }
+
+  .af-cmp__dim {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--afh-hairline);
+  }
+
+  .af-cmp__cell {
+    border-top: 1px solid var(--afh-hairline);
+    min-height: 48px;
+  }
+
+  .af-cmp__cell:nth-child(odd) {
+    border-right: 1px solid var(--afh-hairline);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Deployment tiers (S3 evaluator loop) — tab rail + SVG canvas on the
+ * topology-figure language: mono labels, rounded node cards, solid data
+ * edges, dashed control edges. Colors ride the afh variables.
+ * ------------------------------------------------------------------------- */
+
+.af-deploy {
+  margin: 20px 0;
+}
+
+.af-deploy__tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.af-deploy__tab {
+  appearance: none;
+  border: 1px solid var(--afh-border);
+  background: var(--afh-surface);
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.af-deploy__tab:hover {
+  border-color: var(--afh-accent);
+}
+
+.af-deploy__tab:focus-visible {
+  outline: 2px solid var(--afh-accent);
+  outline-offset: 1px;
+}
+
+.af-deploy__tab--active {
+  border-color: var(--afh-accent);
+  background: var(--afh-accent-soft);
+}
+
+.af-deploy__tab-name {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-deploy__tab-tag {
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-deploy__figure {
+  margin: 0;
+}
+
+.af-deploy__canvas {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot, var(--afh-hairline)) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+  padding: 12px;
+}
+
+.af-deploy__canvas svg {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  height: auto;
+}
+
+.af-deploy__node {
+  fill: var(--afh-surface-raised);
+  stroke: var(--afh-border-strong);
+  stroke-width: 1;
+}
+
+.af-deploy__node--accent {
+  fill: var(--afh-accent-soft);
+  stroke: var(--afh-accent);
+}
+
+.af-deploy__node--side {
+  fill: var(--afh-surface-2);
+}
+
+.af-deploy__edge {
+  fill: none;
+  stroke: var(--afh-border-strong);
+  stroke-width: 1.5;
+}
+
+.af-deploy__edge--control {
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.af-deploy__label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  fill: var(--afh-fg);
+}
+
+.af-deploy__label--faint {
+  font-size: 9px;
+  fill: var(--afh-faint);
+}
+
+.af-deploy__caption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--afh-muted);
+}
+
+.af-deploy__caption strong {
+  color: var(--afh-fg);
+}
+
+@media (max-width: 900px) {
+  .af-deploy__tabs {
+    grid-template-columns: 1fr 1fr;
+  }
+}
