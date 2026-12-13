@@ -826,6 +826,9 @@
     "description": "Code section heading",
     "message": "所有说法都在配置里。"
   },
+  "home.components.allDocs": {
+    "message": "浏览全部组件文档"
+  },
   "home.components.boundaries": {
     "description": "Boundary note under the component catalog",
     "message": "AI/RAG 处理器调用 OpenAI 兼容的 HTTP API——引擎不内嵌模型权重。Iceberg 输出只写已有表。Python SDK 状态：{experimental}。"
@@ -842,28 +845,30 @@
     "description": "Tooltip of the deprecated chip migration link",
     "message": "迁移说明"
   },
+  "home.components.empty": {
+    "message": "没有匹配的组件。"
+  },
   "home.components.filter.clear": {
     "description": "Aria label of the filter clear button",
-    "message": "清除过滤"
+    "message": "清除搜索"
   },
   "home.components.filter.groups": {
-    "description": "Aria label of the kind/scenario filter chip rows",
-    "message": "按类型与场景筛选"
+    "message": "组件类型"
   },
   "home.components.filter.label": {
-    "description": "Label of the component filter input",
-    "message": "过滤组件"
+    "message": "搜索全部组件"
   },
   "home.components.filter.placeholder": {
-    "description": "Placeholder of the component filter input (mentions alias search)",
-    "message": "筛选组件或搜索 卡夫卡、向量…"
+    "message": "搜索 {count} 个组件"
   },
   "home.components.kicker": {
     "description": "Components section kicker",
-    "message": "生态"
+    "message": "组件目录"
+  },
+  "home.components.matches": {
+    "message": "找到 {count} 个组件"
   },
   "home.components.sub": {
-    "description": "Components section lead",
     "message": "下面的每个 ID 都已在引擎中注册并有文档。先过滤目录，再打开任意组件的参考页。"
   },
   "home.components.temporaryNote": {
@@ -872,7 +877,7 @@
   },
   "home.components.title": {
     "description": "Components section heading; count comes from the generated inventory data",
-    "message": "{count} 个组件，六类，一份配置。"
+    "message": "连接现有的数据栈"
   },
   "home.copy.failed": {
     "description": "Receipt shown when copying to the clipboard fails",
@@ -886,17 +891,44 @@
     "description": "CTA note: no account required",
     "message": "无需账号"
   },
+  "home.cta.playground": {
+    "message": "在线试用"
+  },
   "home.cta.sub": {
     "description": "CTA lead",
-    "message": "本地运行一条流水线，校验配置；等机群真的出现时，再加 Hub。"
+    "message": "在浏览器里试用，或按快速入门在本地运行。"
   },
   "home.cta.title": {
     "description": "CTA heading",
-    "message": "从一个二进制开始。"
+    "message": "跑通第一条数据流"
   },
   "home.eos.icebergRequirements": {
     "description": "Link text: the Iceberg output's documented exactly-once requirements",
     "message": "文档所述条件"
+  },
+  "home.flow.compute": {
+    "message": "Arrow 与 SQL"
+  },
+  "home.flow.deliver": {
+    "message": "输出"
+  },
+  "home.flow.ingest": {
+    "message": "接入"
+  },
+  "home.flow.pause": {
+    "message": "暂停动画"
+  },
+  "home.flow.play": {
+    "message": "播放动画"
+  },
+  "home.flow.process": {
+    "message": "处理"
+  },
+  "home.flow.sources": {
+    "message": "消息、文件与 API"
+  },
+  "home.flow.targets": {
+    "message": "数据库与队列"
   },
   "home.footer.backToTop": {
     "description": "Footer: back to top link",
@@ -990,6 +1022,9 @@
     "description": "Footer docs column",
     "message": "快速开始"
   },
+  "home.hero.config": {
+    "message": "一份配置"
+  },
   "home.hero.cta.getStarted": {
     "description": "Hero primary call to action",
     "message": "快速开始"
@@ -1001,6 +1036,9 @@
   "home.hero.dockerGuide": {
     "description": "Link text to the Docker operations guide",
     "message": "Docker 指南"
+  },
+  "home.hero.example": {
+    "message": "查看配置示例"
   },
   "home.hero.fact.components": {
     "description": "Hero fact: component count",
@@ -1022,17 +1060,19 @@
     "description": "Aria label of the hero facts list",
     "message": "ArkFlow 一览"
   },
+  "home.hero.mobile": {
+    "message": "ArkFlow 是开源流处理引擎，{lineBreak}基于 Rust 和 Apache Arrow 构建。{lineBreak}用 YAML 和 SQL 定义管道，无需集群。"
+  },
   "home.hero.sub": {
     "description": "Hero subtitle",
-    "message": "用 YAML 或 Python 定义流水线。同一个 Rust 引擎在 Apache Arrow 与 DataFusion 内核上运行——起步无需集群，扩展时即可成机群。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。{lineBreak}用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
   },
   "home.hero.title.1": {
     "description": "Hero title line 1",
-    "message": "流处理，"
+    "message": "实时流处理"
   },
   "home.hero.title.2": {
-    "description": "Hero title line 2 (gradient)",
-    "message": "构建于 Arrow。"
+    "message": "从{config}开始"
   },
   "home.hub.approvalGate": {
     "description": "Link text to the configuration approval-gate docs",
@@ -1146,17 +1186,26 @@
     "description": "Component kind label: temporary stores",
     "message": "临时存储"
   },
+  "home.links.control": {
+    "message": "控制面"
+  },
+  "home.links.label": {
+    "message": "页脚导航"
+  },
+  "home.links.releases": {
+    "message": "版本发布"
+  },
   "home.meta.description": {
     "description": "Homepage meta description",
-    "message": "ArkFlow 是基于 Apache Arrow 与 DataFusion 的 Rust 流处理引擎：53 个组件、可选开启的 exactly-once、可选的 Hub 控制平面，以及内嵌 Python SDK。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
   },
   "home.meta.title": {
     "description": "Homepage browser tab title",
-    "message": "流处理，构建于 Arrow。"
+    "message": "实时流处理，从一份配置开始"
   },
   "home.nav.benchmarks": {
     "description": "Homepage nav link: benchmarks",
-    "message": "基准测试"
+    "message": "性能测试"
   },
   "home.nav.blog": {
     "description": "Homepage nav link: blog",
@@ -1185,6 +1234,9 @@
   "home.nav.openMenu": {
     "description": "Aria label of the closed mobile menu button",
     "message": "打开导航菜单"
+  },
+  "home.nav.playground": {
+    "message": "在线试用"
   },
   "home.nav.primary": {
     "description": "Aria label of the homepage nav",
@@ -1241,6 +1293,45 @@
   "home.receipt.prefix": {
     "description": "Receipt prefix before the copied payload",
     "message": "已复制："
+  },
+  "home.sample.body": {
+    "message": "这条管道接收 HTTP 请求，将 JSON 转成 Arrow 列，再把筛选后的读数写到终端。调一下阈值，看看哪些行会留下。"
+  },
+  "home.sample.copied": {
+    "message": "已复制"
+  },
+  "home.sample.copy": {
+    "message": "复制"
+  },
+  "home.sample.copyConfig": {
+    "message": "复制完整配置"
+  },
+  "home.sample.count": {
+    "message": "{count} / {total} 条通过"
+  },
+  "home.sample.drop": {
+    "message": "过滤"
+  },
+  "home.sample.keep": {
+    "message": "保留"
+  },
+  "home.sample.kicker": {
+    "message": "配置示例"
+  },
+  "home.sample.output": {
+    "message": "模拟输出"
+  },
+  "home.sample.threshold": {
+    "message": "筛选阈值"
+  },
+  "home.sample.title": {
+    "message": "用 SQL 筛选实时数据"
+  },
+  "home.sample.tutorial": {
+    "message": "查看完整教程"
+  },
+  "home.sample.yaml": {
+    "message": "YAML 配置"
   },
   "home.scenario.ai": {
     "description": "Scenario tag: AI",
