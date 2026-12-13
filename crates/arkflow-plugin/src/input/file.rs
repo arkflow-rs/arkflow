@@ -290,7 +290,7 @@ impl FileInput {
                     .into(),
             )),
             #[cfg(feature = "connectors-hdfs")]
-            Store::Hdfs(config) => self.hdfs_store(ctx, config),
+            Store::Hdfs(config) => self.hdfs_store(_ctx, config),
         }
     }
 
