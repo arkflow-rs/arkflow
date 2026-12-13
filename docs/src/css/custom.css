@@ -1192,25 +1192,19 @@ button[class*='announcementBarClose'] {
 }
 
 /* Mermaid renders at natural width (useMaxWidth: false, see
- * docusaurus.config.ts) so diagram text stays legible on phones.
- * Infima clamps every svg to max-width: 100%, which would rescale
- * the diagram back down to the column. A2 split: on desktop the
- * content column is wide enough — rescale the diagram to fit so the
- * right edge is never clipped behind an invisible scrollbar; on
- * phones keep natural width and scroll the container instead. */
+ * docusaurus.config.ts) so diagram text stays legible. The container is
+ * the horizontal scroller in every layout, and the svg rescales to the
+ * container on ALL viewports: letting the svg keep natural width on
+ * phones left node/edge labels poking 100–800px past the 390px
+ * viewport behind the invisible scrollbar (P1-3/P1-5) — a scaled
+ * diagram is always fully inside the frame instead. */
 .docusaurus-mermaid-container {
   overflow-x: auto;
 }
 
 .docusaurus-mermaid-container svg {
-  max-width: none;
-}
-
-@media (min-width: 997px) {
-  .docusaurus-mermaid-container svg {
-    max-width: 100%;
-    height: auto;
-  }
+  max-width: 100%;
+  height: auto;
 }
 
 /* ------------------------------------------------------------
@@ -1476,6 +1470,48 @@ body:has(.af-home-page) div[class*='announcementBar'] {
   color: #fff !important;
 }
 
+/* Navbar folding (P0-2): desktop items render down to Infima's 996px
+ * breakpoint, so between 996 and ~1280 the zh labels + right-side stack
+ * must fit on their own. Never let a nav label wrap vertically (a 38px
+ * "基准测试" crushed to 4 lines), and retire the decorative pieces
+ * progressively as the viewport narrows. */
+.navbar__link,
+.navbar__item,
+.dropdown__link,
+.af-nav-kbtn,
+.af-nav-version,
+.af-nav-cta {
+  white-space: nowrap;
+}
+
+@media (max-width: 1279.98px) {
+  /* "v0.7.0 · Apache-2.0" pill is decoration — the version dropdown
+   * already carries the number. */
+  .af-nav-version {
+    display: none;
+  }
+}
+
+@media (max-width: 1149.98px) {
+  .navbar__inner {
+    gap: 16px;
+  }
+
+  .navbar__items--right {
+    gap: 6px;
+  }
+
+  /* Keep the ⌘K affordance, drop the "Search…" word. */
+  .af-nav-kbtn span {
+    display: none;
+  }
+
+  .navbar__item {
+    padding: var(--ifm-navbar-item-padding-vertical)
+      calc(var(--ifm-navbar-item-padding-horizontal) * 0.6);
+  }
+}
+
 .navbar__search-input {
   height: 32px;
   border: 1px solid var(--afh-border);
@@ -1717,6 +1753,24 @@ article .markdown h1 {
   background: var(--afh-surface-2);
 }
 
+/* Markdown tables sized by their content can overrun the reading
+ * column (API route tables at 1024 overflowed by 51–69px); a direct
+ * table child of the prose becomes a scrollable block instead of
+ * pushing the page wide (P1-8/P1-10). Component-internal tables
+ * (.af-*) keep their own layout. */
+.theme-doc-markdown > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Admonition paragraphs pack several inline links; at phone widths a
+ * link wrapping across two lines made its union rect intersect the
+ * neighboring link's box (wal warning, P1-9). Links keep to one line. */
+.theme-admonition p a {
+  white-space: nowrap;
+}
+
 .markdown td {
   border-color: var(--afh-border);
 }
@@ -1870,10 +1924,16 @@ article .markdown h1 {
   color: var(--afh-accent-strong);
 }
 
+/* Language label lives in the terminal bar's left slot, right after the
+ * traffic dots (1rem–3.4rem) — the buttonGroup owns the right side on
+ * untitled blocks, and an absolutely-positioned label there collided
+ * with the copy/word-wrap buttons on narrow blocks (P1-1). Titled
+ * blocks keep the label in the traffic bar while the title sits on its
+ * own line below, so the two never share a slot. */
 .af-code-lang {
   top: 0.55rem;
-  left: auto;
-  right: 3.6rem;
+  left: 3.6rem;
+  right: auto;
   height: 1.3rem;
   line-height: 1.3rem;
   padding: 0 6px;
@@ -2429,7 +2489,7 @@ article .markdown h1 {
 button[class*='collapseSidebarButton'] {
   position: absolute;
   top: calc(var(--ifm-navbar-height) + 12px);
-  right: 12px;
+  right: 16px;
   width: 26px;
   min-width: 26px;
   height: 26px;
@@ -2677,8 +2737,12 @@ button[class*='collapseSidebarButton'] svg {
 
 @media (min-width: 1200px) {
   /* Workbench pages give the split the full content width; the prose
-   * measure lives on the left column instead of the article. */
-  [data-layout='workbench'] article {
+   * measure lives on the left column instead of the article. `wide`
+   * pages (API workbench) drop the prose cap the same way: a two-pane
+   * workbench in a 720px reading column squeezes the pane grids to
+   * one-character columns (P0-3). */
+  [data-layout='workbench'] article,
+  [data-layout='wide'] article {
     max-width: none;
     margin-inline: 0;
   }
@@ -3365,6 +3429,18 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   color: var(--afh-fg-2);
 }
 
+/* Same bare prism-react-renderer <pre> situation as .af-tutorial__pre:
+ * without block-level lines, adjacent line spans glue together
+ * (kafka component page, P0-1). */
+.af-codegroup__pre code {
+  display: block;
+  white-space: pre;
+}
+
+.af-codegroup__pre .token-line {
+  display: block;
+}
+
 .af-codegroup .token.comment,
 .af-codegroup .token.prolog,
 .af-codegroup .token.doctype,
@@ -3907,9 +3983,17 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 }
 
 /* The stock search-local input has no affordance since the ⌘K palette
- * took over (SPEC §3.2); the plugin chunk still ships, so hide it. */
+ * took over (SPEC §3.2); the plugin chunk still ships, so hide the
+ * whole search container — its absolutely-positioned magnifier svg
+ * hung 12px past the navbar's right edge on every docs page at every
+ * viewport (the constant +12px page overflow, P1-2). Attribute
+ * selector because the plugin ships a hashed CSS-module class. */
 .navbar__search-input {
   display: none;
+}
+
+[class*='navbarSearchContainer'] {
+  display: none !important;
 }
 
 /* ============================================================
@@ -4908,7 +4992,11 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-apiwb {
   display: grid;
-  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  /* Left endpoint tree capped at 320px (was minmax(280px, 400px)): the
+   * workbench content pane needs the room — a 400px rail in a 720px
+   * reading column left 318px for the content and 52px for the param
+   * detail column (P0-3). */
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
   gap: 0;
   border: 1px solid var(--afh-border);
   border-radius: 12px;
@@ -5047,6 +5135,26 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   background: var(--afh-danger-soft);
 }
 
+/* Dark: the soft tokens are translucent tints whose raw channels equal
+ * the border hue exactly, so the hairline melts into the badge fill.
+ * Opaque color-mix fills keep the stroke legible (P2-2). */
+[data-theme='dark'] .af-apibadge--get {
+  background: color-mix(in srgb, var(--afh-ok) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--post {
+  background: color-mix(in srgb, var(--afh-accent) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--put,
+[data-theme='dark'] .af-apibadge--patch {
+  background: color-mix(in srgb, var(--afh-warn) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--delete {
+  background: color-mix(in srgb, var(--afh-danger) 12%, var(--afh-surface));
+}
+
 .af-apiwb__content {
   padding: 18px 22px 26px;
   min-width: 0;
@@ -5055,6 +5163,25 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   position: sticky;
   top: 90px;
   align-self: start;
+  /* The workbench pane can be narrower than any viewport breakpoint
+   * (the wide layout keeps the page span full-width at 1200–1350px),
+   * so the param card's two-column row keys off the pane width via a
+   * container query, not the viewport (P0-3: a 52px detail column). */
+  container: af-apiwb-content / inline-size;
+}
+
+/* Narrow pane: drop the param card to a single column (detail ≥96px is
+ * unreachable once the pane is under ~360px). */
+@container af-apiwb-content (max-width: 359.98px) {
+  .af-apiwb__content .af-param__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .af-apiwb__content .af-param__name {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
 }
 
 .af-apiwb__planeheading {
@@ -5574,6 +5701,20 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   padding: 10px 12px;
   margin: 0;
   overflow-x: auto;
+}
+
+/* This bare prism-react-renderer <pre> sits outside Docusaurus's themed
+ * code block container, so Infima's block-level line rules don't reach
+ * it: inline line spans stacked with shared line boxes glued adjacent
+ * lines together (P0-1). Block-ify the lines — one box per line, no
+ * sticking, and long lines scroll on the pre instead of clipping. */
+.af-tutorial__pre code {
+  display: block;
+  white-space: pre;
+}
+
+.af-tutorial__pre .token-line {
+  display: block;
 }
 
 .af-tutorial__code--mini .af-tutorial__pre {

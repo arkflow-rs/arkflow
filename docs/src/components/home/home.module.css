@@ -3501,6 +3501,13 @@
   .version {
     display: none;
   }
+
+  /* The nav CTA duplicates the hero CTA one screen down; on the
+   * narrowest phones the action row (search + locale + GitHub + menu +
+   * theme + CTA) overflowed the viewport by 41px. */
+  .navActions .btn {
+    display: none;
+  }
 }
 
 @media (max-width: 420px) {
