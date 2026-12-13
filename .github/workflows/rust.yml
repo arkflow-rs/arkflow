@@ -88,6 +88,45 @@ jobs:
       - name: Run clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+  # Crate-packaging guard: `cargo publish --dry-run` in dependency order on
+  # every PR. The v0.6.0 release failed here after the regression had sat in
+  # the workspace for months — nothing between tags exercised the publish
+  # path. The script tolerates only the inherent not-yet-published state
+  # (an internal dependency version missing from crates.io); a missing
+  # version requirement — the actual regression — or any other packaging
+  # failure fails the PR.
+  crate-packaging:
+    name: Crate packaging (publish --dry-run)
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/lib/jvm
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies (protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
+
+      - name: Set PROTOC Environment Variable
+        run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
+
+      - name: cargo publish --dry-run (dependency order)
+        run: .github/scripts/cargo-publish-dry-run.sh
+
   # Reduced feature-set builds (add-cargo-feature-gating). The default
   # all-families combination is covered by the clippy and build-and-test jobs
   # above, which run the full test suite — the full-inventory gate tests are

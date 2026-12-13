@@ -73,4 +73,5 @@ workspace = true
 
 [dev-dependencies]
 serde = { workspace = true }
+toml = { workspace = true }
 
