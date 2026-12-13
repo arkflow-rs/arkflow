@@ -1,15 +1,18 @@
 # arkflow-wasm
 
-Browser WASM sandbox for the ArkFlow engine (L1): config parsing, deep
-validation with precise error locations, and JobSpec DAG export — by
-calling the **same** `arkflow-core` functions the native binary uses
-(`configuration::validate_config`, `stream_compiler::compile_engine_streams`),
-so there is no second logic copy that could drift.
+Browser WASM sandbox for the ArkFlow engine: config parsing, deep
+validation with precise error locations, JobSpec DAG export, and (L2)
+the synchronous execute sandbox — by calling the **same** functions the
+native binary uses (`configuration::validate_config`,
+`stream_compiler::compile_engine_streams`, the real plugin builders via
+`StreamJobAdapter`, the kernel's DLQ envelope builder), so there is no
+second logic copy that could drift.
 
-L1 **never executes streams**: `run_sample` always rejects, and
-`capabilities()` declares `execute: false`. A false execution result is
-never produced; L2 (lazy-loaded execution chunk) will take over the
-`run_sample` slot.
+`capabilities()` truthfully declares the surface; the execute contract
+(`run_pipeline` + the six hard limits + `RunResponse`) lives in
+`docs/l2-execute-contract.md`. A build without the execute chunk
+declares `execute: false` + a human-readable `degrade_reason` — there is
+deliberately no third half-enabled state.
 
 Feasibility findings and measurements: `docs/research/arkflow-wasm-spike.md`.
 UI contract: ArkFlow UI SPEC v1.0.1 §4.1 (Live Playground).
@@ -17,7 +20,8 @@ UI contract: ArkFlow UI SPEC v1.0.1 §4.1 (Live Playground).
 ## JSON interface (stable contract)
 
 Every export takes/returns JSON strings and never throws: failures arrive
-as `{ok: false, ...}` payloads.
+as `{ok: false, ...}` payloads (execution failures as the `RunResponse`
+envelope).
 
 ### `parse_and_validate(yaml: string) -> string`
 
@@ -66,22 +70,36 @@ source/sink declarations); `meta` carries `stateful`, the window
 ### `capabilities() -> string`
 
 ```json
-{ "execute": false, "validate": true, "dag": true, "version": "0.6.0",
-  "components": [ { "kind": "input", "name": "generate", "deprecated": false } ] }
+{ "execute": true, "validate": true, "dag": true, "version": "0.6.0",
+  "components": [ { "kind": "input", "name": "generate", "deprecated": false } ],
+  "execute_caps": {
+    "operators": ["generate", "memory", "json_to_arrow", "arrow_to_json",
+                   "stdout", "drop", "__dlq_file", "__dlq_stream"],
+    "limits": { "max_input_rows": 10000, "max_input_rows_hard": 100000,
+                 "max_payload_bytes": 8388608, "timeout_ms": 5000,
+                 "wasm_linear_memory_bytes": 268435456, "capture_rows": 1000 }
+  } }
 ```
 
-### `run_sample(yaml: string, sample_json: string) -> string`
+### `run_pipeline(config_yaml: string, input_jsonl: string) -> string`
 
-Always `{ "ok": false, "error": "execution is not available in this build (L1): ..." }`.
+The L2 execute sandbox: replays a single-stream config synchronously over
+real engine components, enforcing the six contract limits. Dirty rows
+dead-letter into the response's `dlq` array without interrupting the main
+flow. See `docs/l2-execute-contract.md` for the full `RunResponse`
+envelope and the error-code vocabulary.
 
-## Component whitelist
+## Component registry
 
-`src/registry.rs` declares the Playground's wasm-safe component subset.
-The full plugin crate cannot compile to wasm yet (unconditional axum
-base; see the spike report §3.2), so whitelisted components register
-**construction stubs**: the deep validator proves component existence and
-graph integrity, but component-specific configuration semantics are NOT
-checked (that lands with L2's plugin targeting work). Deprecated
+`src/registry.rs` declares the Playground's component whitelist. The L2
+subset (`generate`, `memory`, `stdout`, `drop`, `json_to_arrow`,
+`arrow_to_json`, `json` codec) registers the **real plugin builders** —
+the plugin's wasm-safe base compiles for wasm32 since its axum/tower
+http stack moved behind the native-only target table (see the plugin's
+Cargo.toml WASM divergence notes and the spike report §3.2) — so browser
+validation constructs real components and execution drives them. The
+rest of the whitelist keeps construction stubs: the deep validator
+proves component existence and graph integrity only. Deprecated
 components (`sliding_window`) register rejecting builders.
 
 `tests/registry_alignment.rs` aligns the whitelist against the generated
@@ -98,17 +116,21 @@ workspace root carrying its own `Cargo.lock` and the arrow-ipc
 `[patch.crates-io]` entry. A `[patch]` cannot be target-conditional, so
 keeping it in the main workspace would leak it into docker/cargo-chef
 builds whose context lacks the fork's source; here it applies only to
-this crate's own builds. `arkflow-core` is consumed as a `path`
-dependency (zero drift — same source the native binary runs), and its
-manifest resolves `workspace = true` entries against the main workspace,
-so versions stay in lockstep with mainline.
+this crate's own builds. `arkflow-core`/`arkflow-plugin` are consumed as
+`path` dependencies (zero drift — same source the native binary runs),
+and their manifests resolve `workspace = true` entries against the main
+workspace, so versions stay in lockstep with mainline.
+
+The module's linear memory is capped at 256 MiB at link time
+(`.cargo/config.toml` wasm32 rustflags, `--max-memory`) so a missed
+in-executor guard can only trap the Worker, never the tab.
 
 The independent CI gate (`.github/workflows/wasm.yml`) runs the same
 script plus the crate's native clippy and host tests (the main
 workspace's jobs do not see nested members); it doubles as the mainline
 wasm-drift alarm (a new C dependency escaping the feature partition turns
-it red) and enforces the gzip size budget (≤ 2.0 MB; measured 1.45 MB).
-Binary output is never committed — CI uploads
+it red) and enforces the gzip size budget (≤ 2.0 MB; L2 measured
+1.59 MB). Binary output is never committed — CI uploads
 `crates/arkflow-wasm/target/arkflow-wasm/pkg/` as the `arkflow-wasm-l1`
 artifact for the docs-site build (S2-B).
 
