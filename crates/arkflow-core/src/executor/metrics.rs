@@ -7,6 +7,22 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
+/// Process-wide gauge of pooled SQL session contexts currently leased (the
+/// sum of `pool_size - available` over every SQL processor's context pool,
+/// updated by the plugin's `SessionContextPool`). The component owns its
+/// pool — there is no per-chain handle at component-construction time — so
+/// the gauge is process-global, exactly like the data-plane rejection
+/// counter (`executor::remote::process_rejected_connections`): it answers
+/// "is any SQL pool under pressure / leaking slots" without per-job
+/// attribution. Exported by arkflow-server's `/metrics` as
+/// `arkflow_sql_pool_in_use`.
+pub static SQL_POOL_IN_USE: AtomicI64 = AtomicI64::new(0);
+
+/// Current process-wide leased SQL session contexts (never negative).
+pub fn sql_pool_in_use() -> u64 {
+    SQL_POOL_IN_USE.load(Ordering::Relaxed).max(0) as u64
+}
+
 /// Counters for one chain (vertex).
 #[derive(Debug, Default)]
 pub struct ChainMetrics {
@@ -22,6 +38,11 @@ pub struct ChainMetrics {
     pub dlq_routed: AtomicU64,
     /// Records discarded by `on_error: drop`.
     pub dlq_dropped: AtomicU64,
+    /// DLQ-sink write retries that ran out of attempts on this chain: the
+    /// delivery could not be dead-lettered and the job fails (fatal). For a
+    /// NoopAck source (e.g. the one-shot `file` input) that delivery is
+    /// really lost — this counter is how ops finds jobs where it happened.
+    pub dlq_retry_exhausted: AtomicU64,
     /// Consecutive-error circuit-breaker trips on this chain.
     pub circuit_breaker_trips: AtomicU64,
     /// Envelopes currently parked on this chain's outbound edges (backlog),
@@ -41,6 +62,7 @@ impl ChainMetrics {
             errors: self.errors.load(Ordering::Relaxed),
             dlq_routed: self.dlq_routed.load(Ordering::Relaxed),
             dlq_dropped: self.dlq_dropped.load(Ordering::Relaxed),
+            dlq_retry_exhausted: self.dlq_retry_exhausted.load(Ordering::Relaxed),
             circuit_breaker_trips: self.circuit_breaker_trips.load(Ordering::Relaxed),
             in_flight: self.in_flight.load(Ordering::Relaxed).max(0) as u64,
             mean_latency_us: {
@@ -65,6 +87,9 @@ pub struct ChainMetricsSnapshot {
     pub dlq_routed: u64,
     #[serde(default)]
     pub dlq_dropped: u64,
+    /// `serde(default)` keeps mixed-version Hub/Agent heartbeats decodable.
+    #[serde(default)]
+    pub dlq_retry_exhausted: u64,
     #[serde(default)]
     pub circuit_breaker_trips: u64,
     pub in_flight: u64,

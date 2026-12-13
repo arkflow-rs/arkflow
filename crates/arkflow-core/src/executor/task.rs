@@ -3896,7 +3896,22 @@ async fn process_chain(
                         .and_then(|outcome| outcome);
                 }
             }
+            // After the loop, a still-retryable write error can only mean the
+            // attempts ran out (a non-retryable error breaks the loop): the
+            // delivery could not be dead-lettered and the job fails below
+            // (fatal). Count that once — for a NoopAck source the delivery is
+            // really lost (no acknowledgement to replay), which this counter
+            // makes visible to ops.
+            let retries_exhausted = chain.is_error_sink
+                && matches!(&write, Err((error, kernel_timed_out)) if super::dlq::dlq_sink_retryable(error, *kernel_timed_out));
             if let Err((error, kernel_timed_out)) = write {
+                if retries_exhausted {
+                    if let Some(chain_metrics) = &chain_metrics {
+                        chain_metrics
+                            .dlq_retry_exhausted
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
                 if let Some(metrics) = metrics {
                     metrics
                         .output_errors

@@ -2142,12 +2142,28 @@ async fn dlq_sink_transient_failure_then_success() {
     let graph = ExecutionGraphBuilder::default()
         .build(&plan, &adapter, &resource())
         .unwrap();
-    run_graph(graph, CancellationToken::new()).await.unwrap();
+    let metrics = Arc::new(crate::runtime::RuntimeMetrics::default());
+    crate::executor::task::run_graph_with_metrics(
+        graph,
+        CancellationToken::new(),
+        Some(metrics.clone()),
+    )
+    .await
+    .unwrap();
 
     let error_written = flaky.written.lock().unwrap();
     assert_eq!(error_written.len(), 1, "the envelope landed after retries");
     drop(error_written);
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+    // A retry budget that recovered within its attempts must NOT count as
+    // exhausted.
+    let snapshot = metrics.kernel.snapshot();
+    let exhausted: u64 = snapshot
+        .chains
+        .values()
+        .map(|chain| chain.dlq_retry_exhausted)
+        .sum();
+    assert_eq!(exhausted, 0, "a recovered retry is not exhaustion");
 }
 
 /// A persistently failing DLQ sink fails the job without acknowledging.
@@ -2180,11 +2196,28 @@ async fn dlq_sink_persistent_failure_fails_without_acknowledging() {
     let graph = ExecutionGraphBuilder::default()
         .build(&plan, &adapter, &resource())
         .unwrap();
+    let metrics = Arc::new(crate::runtime::RuntimeMetrics::default());
     assert!(
-        run_graph(graph, CancellationToken::new()).await.is_err(),
+        crate::executor::task::run_graph_with_metrics(
+            graph,
+            CancellationToken::new(),
+            Some(metrics.clone())
+        )
+        .await
+        .is_err(),
         "the exhausted DLQ retry budget must fail the job"
     );
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
+    // The exhaustion itself must be visible: every retry attempt ran out on
+    // the error-sink chain, so `dlq_retry_exhausted` counts the delivery
+    // (input-durability: for a NoopAck source that delivery is really lost).
+    let snapshot = metrics.kernel.snapshot();
+    let exhausted: u64 = snapshot
+        .chains
+        .values()
+        .map(|chain| chain.dlq_retry_exhausted)
+        .sum();
+    assert_eq!(exhausted, 1, "the exhausted delivery must be counted");
 }
 
 /// CodeRabbit #1414 (Major): the pooled collector applies the same policy
