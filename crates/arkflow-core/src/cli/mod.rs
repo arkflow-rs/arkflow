@@ -24,6 +24,13 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
+pub mod diagnostics;
+pub mod init;
+pub mod signal;
+pub mod test_engine;
+use diagnostics::render_config_diagnostics;
+pub use test_engine::{run_test, StreamTestReport, TestDlqEntry};
+
 #[derive(Default)]
 pub struct Cli {
     pub config: Option<EngineConfig>,
@@ -38,41 +45,9 @@ pub enum ParseOutcome {
     Exit(i32),
 }
 
-impl Cli {
-    pub fn config(&self) -> Option<EngineConfig> {
-        self.config.clone()
-    }
-
-    pub fn parse(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let argv: Vec<String> = std::env::args().skip(1).collect();
-        match self.parse_from(argv) {
-            Ok(ParseOutcome::Run) => Ok(()),
-            Ok(ParseOutcome::Exit(code)) => process::exit(code),
-            // clap errors (bad flags) keep clap's own usage output + exit 2.
-            Err(e) if e.is::<clap::Error>() => e.downcast_ref::<clap::Error>().unwrap().exit(),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Testable core of [`Cli::parse`]: identical logic, but the argument
-    /// vector is passed explicitly and exits surface as [`ParseOutcome`]
-    /// instead of terminating the process.
-    pub fn parse_from(
-        &mut self,
-        argv: impl IntoIterator<Item = String>,
-    ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
-        self.parse_from_with_reader(argv, &mut std::io::stdin())
-    }
-
-    /// Variant of [`Cli::parse_from`] that takes the stdin reader explicitly
-    /// so `--config -` (read the profile from stdin) is unit-testable without
-    /// touching the process's real stdin.
-    pub fn parse_from_with_reader(
-        &mut self,
-        argv: impl IntoIterator<Item = String>,
-        reader: &mut impl std::io::Read,
-    ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
-        let matches = Command::new("arkflow")
+/// The clap command tree, shared by parsing and `completions` generation.
+fn build_cli_command() -> Command {
+    Command::new("arkflow")
             .version(env!("CARGO_PKG_VERSION"))
             .author("chenquan")
             .about("High-performance Rust stream processing engine, providing powerful data stream processing capabilities, supporting multiple input/output sources and processors.")
@@ -127,6 +102,56 @@ impl Cli {
                 Command::new("schema")
                     .about("Print the JSON Schema for the engine configuration (useful for IDE auto-completion)."),
             )
+            .subcommand(
+                Command::new("init")
+                    .about("Scaffold a runnable config from a built-in template.")
+                    .arg(
+                        Arg::new("template")
+                            .value_name("TEMPLATE")
+                            .help("Template name: quickstart, cdc, iot-window, dlq. Omit to list templates."),
+                    )
+                    .arg(
+                        Arg::new("dir")
+                            .long("dir")
+                            .value_name("DIR")
+                            .help("Target directory for the generated config (default: current directory)."),
+                    ),
+            )
+            .subcommand(
+                Command::new("test")
+                    .about("Trial-run one stream in memory against a JSONL sample; no external services are touched.")
+                    .arg(
+                        Arg::new("config")
+                            .short('c')
+                            .long("config")
+                            .value_name("FILE")
+                            .help("Config path. Use '-' to read the config from stdin (YAML).")
+                            .required(true),
+                    )
+                    .arg(
+                        Arg::new("input")
+                            .long("input")
+                            .value_name("FILE")
+                            .help("JSONL sample file that replaces the stream's source (e.g. samples.jsonl)."),
+                    )
+                    .arg(
+                        Arg::new("max-rows")
+                            .long("max-rows")
+                            .value_name("N")
+                            .default_value("20")
+                            .help("Cap on captured output rows."),
+                    ),
+            )
+            .subcommand(
+                Command::new("completions")
+                    .about("Print a shell completion script for arkflow.")
+                    .arg(
+                        Arg::new("shell")
+                            .value_name("SHELL")
+                            .required(true)
+                            .help("Target shell: zsh, bash, or fish."),
+                    ),
+            )
             .arg(
                 Arg::new("config")
                     .short('c')
@@ -142,9 +167,50 @@ impl Cli {
                     .help("Only the profile is verified, not the engine is started.")
                     .action(clap::ArgAction::SetTrue),
             )
-            .try_get_matches_from(
-                std::iter::once("arkflow".to_string()).chain(argv),
-            )?;
+            .arg(
+                Arg::new("dry_run")
+                    .long("dry-run")
+                    .help("Compile only: print the compiled DAG summary (nodes/edges/types) without running.")
+                    .action(clap::ArgAction::SetTrue),
+            )
+}
+
+impl Cli {
+    pub fn config(&self) -> Option<EngineConfig> {
+        self.config.clone()
+    }
+
+    pub fn parse(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        match self.parse_from(argv) {
+            Ok(ParseOutcome::Run) => Ok(()),
+            Ok(ParseOutcome::Exit(code)) => process::exit(code),
+            // clap errors (bad flags) keep clap's own usage output + exit 2.
+            Err(e) if e.is::<clap::Error>() => e.downcast_ref::<clap::Error>().unwrap().exit(),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Testable core of [`Cli::parse`]: identical logic, but the argument
+    /// vector is passed explicitly and exits surface as [`ParseOutcome`]
+    /// instead of terminating the process.
+    pub fn parse_from(
+        &mut self,
+        argv: impl IntoIterator<Item = String>,
+    ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
+        self.parse_from_with_reader(argv, &mut std::io::stdin())
+    }
+
+    /// Variant of [`Cli::parse_from`] that takes the stdin reader explicitly
+    /// so `--config -` (read the profile from stdin) is unit-testable without
+    /// touching the process's real stdin.
+    pub fn parse_from_with_reader(
+        &mut self,
+        argv: impl IntoIterator<Item = String>,
+        reader: &mut impl std::io::Read,
+    ) -> Result<ParseOutcome, Box<dyn std::error::Error>> {
+        let matches = build_cli_command()
+            .try_get_matches_from(std::iter::once("arkflow".to_string()).chain(argv))?;
 
         // Dispatch subcommands that don't require a config file.
         match matches.subcommand() {
@@ -157,21 +223,38 @@ impl Cli {
                 println!("{}", serde_json::to_string_pretty(&schema)?);
                 return Ok(ParseOutcome::Exit(0));
             }
+            Some(("init", sub)) => {
+                let code = init::handle_init(sub)?;
+                return Ok(ParseOutcome::Exit(code));
+            }
+            Some(("test", sub)) => {
+                let code = handle_test_subcommand(sub, reader)?;
+                return Ok(ParseOutcome::Exit(code));
+            }
+            Some(("completions", sub)) => {
+                handle_completions_subcommand(sub)?;
+                return Ok(ParseOutcome::Exit(0));
+            }
             _ => {}
         }
 
         // Get the profile path; required when not running a subcommand.
         let Some(config_path) = matches.get_one::<String>("config") else {
             return Err(Box::new(Error::Config(
-                "missing --config <FILE> (or run a subcommand: components, schema)".to_string(),
+                "missing --config <FILE> (or run a subcommand: components, schema, init, test, \
+                 completions)"
+                    .to_string(),
             )));
         };
 
         // Load the profile from the path, or from stdin when it is "-".
-        let config = match Self::load_config(config_path, reader) {
+        // Errors go to stderr (P1-1): CI convention captures stderr to
+        // detect failure, so stdout must stay clean of them.
+        let config = match Cli::load_config(config_path, reader) {
             Ok(config) => config,
             Err(e) => {
-                println!("Failed to load configuration file: {}", e);
+                let rendered = render_config_diagnostics(config_path, &e.to_string());
+                eprintln!("{rendered}");
                 return Ok(ParseOutcome::Exit(1));
             }
         };
@@ -179,29 +262,40 @@ impl Cli {
         // Deep validation: stream ids and declared Job specs (graph checks,
         // duplicate ids, operator references) beyond deserialization.
         if let Err(e) = config.stream_ids() {
-            println!("Invalid configuration: {}", e);
+            eprintln!("Invalid configuration: {}", e);
             return Ok(ParseOutcome::Exit(1));
         }
         if let Err(e) = config.job_specs() {
-            println!("Invalid configuration: {}", e);
+            eprintln!("Invalid configuration: {}", e);
             return Ok(ParseOutcome::Exit(1));
         }
         let validation = crate::configuration::validate_config(&config);
         if !validation.valid {
-            let details = validation
-                .errors
-                .iter()
-                .map(|issue| format!("{}: {}", issue.path, issue.message))
-                .collect::<Vec<_>>()
-                .join("; ");
-            println!("Invalid configuration: {details}");
+            for issue in &validation.errors {
+                let rendered = render_config_diagnostics(
+                    config_path,
+                    &format!("{}: {}", issue.path, issue.message),
+                );
+                eprintln!("{rendered}");
+            }
             return Ok(ParseOutcome::Exit(1));
         }
 
-        // If you just verify the configuration, exit it
+        // If you just verify the configuration, exit it — visibly (P1-2):
+        // success and failure paths print symmetric, distinguishable
+        // results. The stdout marker is the contract; the logging
+        // subscriber stays untouched here (a parse must not install
+        // process-global state on embedders, and the binary installs it
+        // right after parsing for the run path).
         if matches.get_flag("validate") {
-            info!("The config is validated.");
+            println!("OK: config is valid");
             return Ok(ParseOutcome::Run);
+        }
+        // `--dry-run` compiles only: the DAG summary proves the config
+        // compiles without running anything.
+        if matches.get_flag("dry_run") {
+            print_dry_run_summary(&config)?;
+            return Ok(ParseOutcome::Exit(0));
         }
         self.config = Some(config);
         Ok(ParseOutcome::Run)
@@ -271,6 +365,159 @@ fn handle_components_subcommand(matches: &ArgMatches) -> Result<(), Box<dyn std:
             print_component_list(None);
             Ok(())
         }
+    }
+}
+
+/// `arkflow test`: load + deep-validate the config, run the stream in
+/// memory, and print the captured rows, dead letters, and honest skips.
+fn handle_test_subcommand(
+    matches: &ArgMatches,
+    reader: &mut impl std::io::Read,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let config_path = matches
+        .get_one::<String>("config")
+        .expect("clap marks --config required");
+    let config = match Cli::load_config(config_path, reader) {
+        Ok(config) => config,
+        Err(e) => {
+            let rendered = render_config_diagnostics(config_path, &e.to_string());
+            eprintln!("{rendered}");
+            return Ok(1);
+        }
+    };
+    let validation = crate::configuration::validate_config(&config);
+    if !validation.valid {
+        for issue in &validation.errors {
+            let rendered = render_config_diagnostics(
+                config_path,
+                &format!("{}: {}", issue.path, issue.message),
+            );
+            eprintln!("{rendered}");
+        }
+        return Ok(1);
+    }
+    let max_rows = matches
+        .get_one::<String>("max-rows")
+        .and_then(|value| value.parse::<usize>().ok())
+        .ok_or_else(|| {
+            crate::Error::Config("--max-rows must be a non-negative integer".to_string())
+        })?;
+    let input = matches
+        .get_one::<String>("input")
+        .map(std::fs::read_to_string)
+        .transpose()
+        .map_err(|error| crate::Error::Config(format!("cannot read --input sample: {error}")))?;
+
+    let reports = test_engine::run_test(&config, input.as_deref(), max_rows)?;
+    for report in &reports {
+        print_test_report(report);
+    }
+    Ok(0)
+}
+
+fn print_test_report(report: &StreamTestReport) {
+    println!(
+        "stream {}: {} row(s) in, {} out, {} dead-lettered",
+        report.stream_id,
+        report.rows_in,
+        report.rows_out,
+        report.dlq.len()
+    );
+    for line in &report.outputs {
+        println!("  out: {line}");
+    }
+    for entry in &report.dlq {
+        println!(
+            "  dlq: [{}] {}: {} | payload {}{}",
+            entry.code,
+            entry.stage,
+            entry.message,
+            entry.payload,
+            if entry.truncated { " (truncated)" } else { "" }
+        );
+    }
+    for skip in &report.skipped {
+        println!("  {skip}");
+    }
+    if let Some(error) = &report.error {
+        println!("  error: {error}");
+    }
+}
+
+/// `arkflow completions <shell>`: emit the shell completion script. The
+/// spec'd surface is exactly zsh/bash/fish, so anything else is a usage
+/// error (clap_complete itself would happily generate more).
+fn handle_completions_subcommand(matches: &ArgMatches) -> Result<(), Box<dyn std::error::Error>> {
+    use clap_complete::Shell;
+    let shell = matches
+        .get_one::<String>("shell")
+        .ok_or_else(|| crate::Error::Config("missing shell".to_string()))?;
+    let shell = match shell.as_str() {
+        "zsh" => Shell::Zsh,
+        "bash" => Shell::Bash,
+        "fish" => Shell::Fish,
+        other => {
+            return Err(Box::new(crate::Error::Config(format!(
+                "unknown shell '{other}'; supported: zsh, bash, fish"
+            ))));
+        }
+    };
+    let mut command = build_cli_command();
+    clap_complete::generate(shell, &mut command, "arkflow", &mut std::io::stdout());
+    Ok(())
+}
+
+/// `--dry-run`: compile every stream and job and print the DAG summary.
+/// Compilation only — nothing connects, nothing runs.
+fn print_dry_run_summary(config: &EngineConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let specs = crate::executor::stream_compiler::compile_engine_streams(config)?;
+    let job_specs = config.job_specs()?;
+    println!(
+        "dry-run: config compiles ({} stream(s), {} job(s))",
+        specs.len(),
+        job_specs.len()
+    );
+    for spec in &specs {
+        println!("stream {}:", spec.id.as_str());
+        print_spec_dag(spec);
+    }
+    for spec in job_specs {
+        println!("job {}:", spec.id.as_str());
+        print_spec_dag(spec);
+    }
+    Ok(())
+}
+
+fn print_spec_dag(spec: &crate::job::JobSpec) {
+    let mut nodes = Vec::new();
+    for operator in &spec.operators {
+        let detail = operator
+            .config
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .map(|type_name| type_name.to_string())
+            .unwrap_or_else(|| format!("{:?}", operator.kind).to_lowercase());
+        nodes.push(format!("{}[{}]", operator.id, detail));
+    }
+    println!("  nodes: {}", nodes.join(", "));
+    let edges: Vec<String> = spec
+        .edges
+        .iter()
+        .map(|edge| format!("{} -> {}", edge.from, edge.to))
+        .collect();
+    if edges.is_empty() {
+        println!("  edges: (none)");
+    } else {
+        println!("  edges: {}", edges.join(", "));
+    }
+    for source in &spec.sources {
+        println!("  source: {} ({})", source.operator_id, source.input_type);
+    }
+    for sink in &spec.sinks {
+        if sink.operator_id == "error-sink" {
+            continue;
+        }
+        println!("  sink: {} ({})", sink.operator_id, sink.output_type);
     }
 }
 
@@ -469,6 +716,9 @@ fn build_subscriber(
         }
     });
 
+    // ANSI colors only on a real terminal (P2-1): pipes and redirected
+    // files get clean output. The console layer writes to stdout.
+    let ansi = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let fmt_layer: Box<dyn tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync> =
         match (file, logging.format) {
             (Some(writer), crate::config::LogFormat::JSON) => {
@@ -477,8 +727,10 @@ fn build_subscriber(
             (Some(writer), crate::config::LogFormat::PLAIN) => {
                 fmt::layer().with_writer(writer).pretty().boxed()
             }
-            (None, crate::config::LogFormat::JSON) => fmt::layer().json().boxed(),
-            (None, crate::config::LogFormat::PLAIN) => fmt::layer().pretty().boxed(),
+            (None, crate::config::LogFormat::JSON) => fmt::layer().with_ansi(ansi).json().boxed(),
+            (None, crate::config::LogFormat::PLAIN) => {
+                fmt::layer().with_ansi(ansi).pretty().boxed()
+            }
         };
 
     let (otel_layer, otel_provider) = build_otel_layer(tracing_config);

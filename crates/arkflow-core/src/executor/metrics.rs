@@ -24,6 +24,9 @@ pub struct ChainMetrics {
     pub dlq_dropped: AtomicU64,
     /// Consecutive-error circuit-breaker trips on this chain.
     pub circuit_breaker_trips: AtomicU64,
+    /// Error-sink write retries actually taken on this chain (bounded by the
+    /// configured DLQ retry budget).
+    pub dlq_sink_retries: AtomicU64,
     /// Envelopes currently parked on this chain's outbound edges (backlog),
     /// maintained by senders as in-flight counts.
     pub in_flight: AtomicI64,
@@ -42,6 +45,7 @@ impl ChainMetrics {
             dlq_routed: self.dlq_routed.load(Ordering::Relaxed),
             dlq_dropped: self.dlq_dropped.load(Ordering::Relaxed),
             circuit_breaker_trips: self.circuit_breaker_trips.load(Ordering::Relaxed),
+            dlq_sink_retries: self.dlq_sink_retries.load(Ordering::Relaxed),
             in_flight: self.in_flight.load(Ordering::Relaxed).max(0) as u64,
             mean_latency_us: {
                 let batches = self.batches_out.load(Ordering::Relaxed);
@@ -67,6 +71,8 @@ pub struct ChainMetricsSnapshot {
     pub dlq_dropped: u64,
     #[serde(default)]
     pub circuit_breaker_trips: u64,
+    #[serde(default)]
+    pub dlq_sink_retries: u64,
     pub in_flight: u64,
     pub mean_latency_us: u64,
 }

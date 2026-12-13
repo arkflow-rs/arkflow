@@ -23,7 +23,19 @@ use serde::{Deserialize, Serialize};
 pub struct PipelineConfig {
     #[serde(default = "default_thread_num")]
     pub thread_num: u32,
+    /// Omitted `processors` mean an empty passthrough pipeline, so a minimal
+    /// stream only has to declare its source and output.
+    #[serde(default)]
     pub processors: Vec<crate::processor::ProcessorConfig>,
+}
+
+impl Default for PipelineConfig {
+    fn default() -> Self {
+        Self {
+            thread_num: default_thread_num(),
+            processors: Vec::new(),
+        }
+    }
 }
 
 pub(crate) fn default_thread_num() -> u32 {

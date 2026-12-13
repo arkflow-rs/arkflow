@@ -37,6 +37,7 @@ rustls-pemfile = "2"
 tokio-rustls = "0.26"
 rustls = "0.23"
 x509-parser = "0.18"
+libc = "0.2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7.18"
 async-trait = "0.1"
@@ -83,6 +84,7 @@ tracing-opentelemetry = "0.34"
 reqwest = { version = "0.13", features = ["json", "query"] }
 percent-encoding = "2.3"
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 flume = "=0.11"
 smallvec = "1"
 subtle = "2.6"
