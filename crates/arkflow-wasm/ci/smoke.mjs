@@ -2,14 +2,14 @@
 // Real-WASM runtime smoke for arkflow-wasm (L1 contract).
 //
 // Loads the wasm-bindgen nodejs glue produced by scripts/build-wasm.sh and
-// exercises the five contract states the CI wasm job guards — the same
-// states crates/arkflow-wasm/tests/host_contract.rs covers natively:
-//   1. valid YAML passes
-//   2. syntax errors carry precise line/column
-//   3. unknown components are rejected
-//   4. deprecated components are rejected
-//   5. export_dag matches the UI contract
-// plus the capability declaration and the run_sample honesty guard.
+// exercises the contract states the CI wasm job guards — the same states
+// crates/arkflow-wasm/tests/host_contract.rs and tests/execute.rs cover
+// natively:
+//   1-5. L1: valid YAML / line-column errors / unknown + deprecated
+//        components / DAG export shape
+//   6. capabilities: execute:true + execute_caps (l2-execute-contract.md)
+//   7-10. L2: real row execution, dead-letter routing, input_jsonl data,
+//        INPUT_LIMIT + UNSUPPORTED_OPERATOR structured errors.
 //
 // Usage: node ci/smoke.mjs target/arkflow-wasm/pkg-node
 import { createRequire } from 'node:module';
@@ -21,7 +21,7 @@ if (!glueDir) {
   process.exit(2);
 }
 
-const { parse_and_validate, export_dag, capabilities, run_sample } = require(`${glueDir}/arkflow_wasm.js`);
+const { parse_and_validate, export_dag, capabilities, run_pipeline } = require(`${glueDir}/arkflow_wasm.js`);
 
 const VALID = `logging:
   level: info
@@ -29,16 +29,32 @@ streams:
   - id: playground
     input:
       type: generate
-      config:
-        kind: text
-        format: fixed
-        size: 1
+      context: '{ "sensor": "temp_1", "value": 21.5 }'
+      interval: 1s
+      count: 3
     pipeline:
-      thread_num: 1
       processors:
         - type: json_to_arrow
     output:
       type: stdout
+`;
+
+// L2 execute fixture: a dirty row dead-letters while clean rows flow.
+const DLQ_FIXTURE = `streams:
+  - id: dlq-shape
+    input:
+      type: memory
+      messages:
+        - '{"sensor": "temp_1", "value": 21.5}'
+        - 'definitely-not-json'
+        - '{"sensor": "temp_2", "value": 22.0}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+    output:
+      type: stdout
+    error_output:
+      type: drop
 `;
 
 const BROKEN = 'streams:\n\t- id: broken\n';
@@ -50,7 +66,6 @@ const UNKNOWN = `streams:
       config:
         topic: t
     pipeline:
-      thread_num: 1
       processors: []
     output:
       type: stdout
@@ -60,17 +75,14 @@ const DEPRECATED = `streams:
   - id: s
     input:
       type: generate
-      config:
-        kind: text
-        format: fixed
-        size: 1
+      context: 'hello'
+      interval: 1s
     buffer:
       type: sliding_window
       window_size: 10
       interval: 1s
       slide_size: 5
     pipeline:
-      thread_num: 1
       processors: []
     output:
       type: stdout
@@ -147,22 +159,98 @@ check(
   JSON.stringify(dag).slice(0, 400),
 );
 
-// 6. Capabilities declare the L1 surface honestly.
+// 6. Capabilities declare the L2 surface: execute:true REQUIRES
+// execute_caps (l2-execute-contract.md §1 — the frontend treats the pair
+// as a drift signal).
 const caps = parseJson(capabilities());
+const limits = caps.execute_caps?.limits ?? {};
 check(
-  'capabilities',
-  caps.execute === false && caps.validate === true && caps.dag === true &&
+  'capabilities (execute:true + execute_caps)',
+  caps.execute === true && caps.validate === true && caps.dag === true &&
+    caps.execute_caps != null &&
+    limits.max_input_rows === 10000 &&
+    limits.max_input_rows_hard === 100000 &&
+    limits.max_payload_bytes === 8 * 1024 * 1024 &&
+    limits.timeout_ms === 5000 &&
+    limits.wasm_linear_memory_bytes === 256 * 1024 * 1024 &&
+    limits.capture_rows === 1000 &&
     Array.isArray(caps.components) && caps.components.length > 0,
-  JSON.stringify(caps).slice(0, 300),
+  JSON.stringify(caps).slice(0, 400),
 );
 
-// 7. run_sample never fakes execution.
-const run = parseJson(run_sample(VALID, '[{"a": 1}]'));
+// 7. run_pipeline: the hello flow executes real rows through the real
+// json_to_arrow component and captures the sample.
+const run = parseJson(run_pipeline(VALID, ''));
 check(
-  'run_sample rejects (no fake execution)',
-  run.ok === false && /not available/.test(run.error ?? ''),
+  'run_pipeline executes rows',
+  run.status === 'ok' &&
+    run.outputs?.playground?.rows === 3 &&
+    run.outputs?.playground?.sample?.[0]?.sensor === 'temp_1' &&
+    run.error == null,
   JSON.stringify(run).slice(0, 300),
 );
+
+// 8. Dirty rows dead-letter without interrupting the main flow.
+const dlqRun = parseJson(run_pipeline(DLQ_FIXTURE, ''));
+check(
+  'run_pipeline dead-letters dirty rows',
+  dlqRun.status === 'ok' &&
+    dlqRun.outputs?.['dlq-shape']?.rows === 2 &&
+    Array.isArray(dlqRun.dlq) && dlqRun.dlq.length === 1 &&
+    /json_to_arrow/.test(dlqRun.dlq[0]?.stage ?? '') &&
+    dlqRun.dlq[0]?.code === 'transform_error' &&
+    dlqRun.dlq[0]?.row_ref === 2 &&
+    (dlqRun.dlq[0]?.ts ?? 0) > 0,
+  JSON.stringify(dlqRun).slice(0, 400),
+);
+
+// 9. User data through run_pipeline's input_jsonl + hard input limit.
+const jsonlRun = parseJson(run_pipeline(VALID, '{"v": 10}\n{"v": 20}'));
+check(
+  'run_pipeline takes input_jsonl',
+  jsonlRun.status === 'ok' && jsonlRun.outputs?.playground?.rows === 2,
+  JSON.stringify(jsonlRun).slice(0, 300),
+);
+const manyLines = Array.from({length: 100001}, (_, i) => `{"v": ${i}}`).join('\n');
+const limitRun = parseJson(run_pipeline(VALID, manyLines));
+check(
+  'run_pipeline rejects beyond the hard input bound (INPUT_LIMIT)',
+  limitRun.status === 'error' &&
+    limitRun.error?.code === 'INPUT_LIMIT' &&
+    limitRun.outputs == null,
+  JSON.stringify(limitRun).slice(0, 300),
+);
+
+// 10. Out-of-phase-1 shapes fail with structured UNSUPPORTED_OPERATOR.
+const windowRun = parseJson(run_pipeline(DEPRECATED, ''));
+// (sliding_window is deprecated → validation rejects it first; use the
+// window fixture through the L2 preflight instead)
+const WINDOW_FIXTURE = `streams:
+  - id: win
+    input:
+      type: generate
+      context: 'x'
+      interval: 1s
+    buffer:
+      type: tumbling_window
+      interval: 10s
+    state:
+      backend: embedded_kv
+      durability: ephemeral
+    pipeline:
+      processors: []
+    output:
+      type: stdout
+`;
+const windowShapeRun = parseJson(run_pipeline(WINDOW_FIXTURE, ''));
+check(
+  'run_pipeline rejects out-of-phase-1 shapes (UNSUPPORTED_OPERATOR)',
+  windowShapeRun.status === 'error' &&
+    windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
+    windowShapeRun.outputs == null,
+  JSON.stringify(windowShapeRun).slice(0, 300),
+);
+void windowRun;
 
 console.log(failures === 0 ? 'SMOKE OK' : `SMOKE FAILED (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

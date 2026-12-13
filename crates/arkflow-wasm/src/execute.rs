@@ -1,0 +1,1186 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+//! L2 — the browser execute sandbox (`docs/l2-execute-contract.md`).
+//!
+//! `run_pipeline(config_yaml, input_jsonl)` replays a single-stream config
+//! synchronously over real engine components: the config is parsed,
+//! deep-validated and compiled by the same L1 path, the operator chain is
+//! built through `StreamJobAdapter` (the kernel's own component builder),
+//! and each input row flows processor by processor into the built-in
+//! `__capture_*` sink. Rows a stage rejects are dead-lettered with the
+//! kernel's own envelope builder — the main flow never stops on them.
+//!
+//! This is deliberately NOT the tokio kernel: `std` clocks panic on
+//! wasm32-unknown-unknown and there is no async runtime in the sandbox, so
+//! the executor polls the await-free component futures with a plain
+//! executor and enforces the six contract limits itself (row/byte bounds
+//! before execution, timeout + linear-memory guards per row, capture
+//! truncation at the sink).
+
+// The `RunResponse` envelope doubles as this module's error variant: it is
+// the structured payload the sandbox returns, not an exception path, so the
+// large-Err lint is noise here (boxing it would not change any hot path).
+#![allow(clippy::result_large_err)]
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use wasm_bindgen::prelude::wasm_bindgen;
+
+use arkflow_core::codec::CodecConfig;
+use arkflow_core::config::EngineConfig;
+use arkflow_core::executor::dlq::{build_envelope_batch, dlq_error_kind, DlqStage};
+use arkflow_core::executor::stream_compiler;
+use arkflow_core::executor::StreamJobAdapter;
+use arkflow_core::job::{JobComponentAdapter, JobSpec, OperatorKind, SinkSpec};
+use arkflow_core::processor::Processor;
+use arkflow_core::{configuration, Error, MessageBatch, ProcessResult, Resource};
+
+use crate::registry::register_once;
+
+// ---------------------------------------------------------------------------
+// Contract limits (execute_caps + enforcement use the same constants)
+// ---------------------------------------------------------------------------
+
+/// Soft input-row bound: inputs above it still run (up to the hard bound)
+/// but the response carries `input_truncated: true`.
+pub const MAX_INPUT_ROWS: usize = 10_000;
+/// Hard input-row bound: beyond it the run rejects with `INPUT_LIMIT`
+/// before executing anything, and unbounded sources stop here.
+pub const MAX_INPUT_ROWS_HARD: usize = 100_000;
+/// Whole-input byte bound.
+pub const MAX_PAYLOAD_BYTES: u64 = 8 * 1024 * 1024;
+/// Execution time budget, enforced at every row boundary (a single row
+/// transform is additionally bounded by its payload size).
+pub const TIMEOUT_MS: u64 = 5_000;
+/// WASM linear-memory budget: crossing it returns a structured `OOM`
+/// error; the optimized module is additionally capped at build time
+/// (build-wasm.sh) so a missed guard can only trap the Worker, never
+/// the tab.
+pub const WASM_LINEAR_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
+/// Rows captured per output stream before `truncated: true`.
+pub const CAPTURE_ROWS: usize = 1_000;
+
+/// Operators the sandbox executes (phase 1). `__dlq_file`/`__dlq_stream`
+/// are the contract's names for the dead-letter routing capability: rows a
+/// stage rejects flow into the response's `dlq` array instead of stopping
+/// the run.
+pub const EXECUTE_OPERATORS: &[&str] = &[
+    "generate",
+    "memory",
+    "json_to_arrow",
+    "arrow_to_json",
+    "stdout",
+    "drop",
+    "__dlq_file",
+    "__dlq_stream",
+];
+
+// ---------------------------------------------------------------------------
+// RunResponse envelope (contract §3; mirrors the frontend wasmClient types)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, serde::Serialize)]
+pub struct RunError {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<u64>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct OutputSample {
+    pub rows: usize,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct DlqEntry {
+    pub ts: i64,
+    pub stage: String,
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_ref: Option<u64>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct RunResponse {
+    pub status: &'static str,
+    pub input_truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<BTreeMap<String, OutputSample>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dlq: Option<Vec<DlqEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<RunError>,
+}
+
+impl RunResponse {
+    /// A completed run. Dirty rows (non-empty `dlq`) do not change the
+    /// status: the whole point of phase 1 is "dead letters flow beside the
+    /// main pipeline".
+    fn ok(
+        stream_id: &str,
+        input_truncated: bool,
+        outputs: OutputSample,
+        dlq: Vec<DlqEntry>,
+    ) -> Self {
+        Self {
+            status: "ok",
+            input_truncated,
+            outputs: Some(BTreeMap::from([(stream_id.to_string(), outputs)])),
+            dlq: (!dlq.is_empty()).then_some(dlq),
+            error: None,
+        }
+    }
+
+    fn fatal(code: &'static str, message: String) -> Self {
+        Self {
+            status: "error",
+            input_truncated: false,
+            outputs: None,
+            dlq: None,
+            error: Some(RunError {
+                code,
+                message,
+                line: None,
+                column: None,
+            }),
+        }
+    }
+
+    /// Mid-run failure: the partial result survives so the UI can show how
+    /// far the flow got before the resource guard fired.
+    fn fatal_with_partial(
+        code: &'static str,
+        message: String,
+        stream_id: &str,
+        input_truncated: bool,
+        outputs: OutputSample,
+        dlq: Vec<DlqEntry>,
+    ) -> Self {
+        Self {
+            status: "error",
+            input_truncated,
+            outputs: Some(BTreeMap::from([(stream_id.to_string(), outputs)])),
+            dlq: (!dlq.is_empty()).then_some(dlq),
+            error: Some(RunError {
+                code,
+                message,
+                line: None,
+                column: None,
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Clock + memory guard
+//
+// std::time panics on wasm32-unknown-unknown (no clock syscall on that
+// target), so the wasm build reads the host clock through js_sys::Date.
+// ---------------------------------------------------------------------------
+
+fn now_ms() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now() as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+}
+
+/// Current linear-memory usage in bytes. Zero on native (no linear memory;
+/// the guard is a wasm-only contract).
+fn linear_memory_bytes() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // One page = 64 KiB.
+        (core::arch::wasm32::memory_size::<0>() as u64) * 65_536
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        0
+    }
+}
+
+/// Timeout budget, test-overridable: the host contract tests fire it at
+/// 0 ms instead of waiting 5 s.
+fn timeout_budget_ms() -> u64 {
+    #[cfg(test)]
+    {
+        if let Some(ms) = crate::test_support::timeout_override_ms() {
+            return ms;
+        }
+    }
+    TIMEOUT_MS
+}
+
+/// Row-boundary guard: deadline first (cheap), then linear memory.
+/// `Err((code, message))` terminates the run with a structured resource
+/// error.
+fn resource_guard(deadline_ms: u64) -> Result<(), (&'static str, String)> {
+    if now_ms() >= deadline_ms {
+        return Err((
+            "TIMEOUT",
+            format!(
+                "execution exceeded the {} ms sandbox budget; aborted at a row boundary",
+                timeout_budget_ms()
+            ),
+        ));
+    }
+    let used = linear_memory_bytes();
+    if used > WASM_LINEAR_MEMORY_BYTES {
+        return Err((
+            "OOM",
+            format!(
+                "sandbox linear memory usage {} bytes exceeds the {} byte budget",
+                used, WASM_LINEAR_MEMORY_BYTES
+            ),
+        ));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Location extraction — same convention as the L1 ValidationError
+// ---------------------------------------------------------------------------
+
+/// Extract the trailing ` at line N column M` location that serde_yaml
+/// embeds in its error display (same routine as the L1 surface).
+fn extract_line_column(text: &str) -> Option<(u64, u64)> {
+    const LINE_MARKER: &str = "at line ";
+    const COLUMN_MARKER: &str = "column ";
+    let position = text.rfind(LINE_MARKER)?;
+    let tail = &text[position + LINE_MARKER.len()..];
+    let line = tail
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    let column_position = tail.find(COLUMN_MARKER)?;
+    let column = tail[column_position + COLUMN_MARKER.len()..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    Some((line, column))
+}
+
+fn located_error(code: &'static str, error: &Error) -> RunResponse {
+    let message = error.to_string();
+    let (line, column) = extract_line_column(&message)
+        .map(|(line, column)| (Some(line), Some(column)))
+        .unwrap_or((None, None));
+    RunResponse {
+        status: "error",
+        input_truncated: false,
+        outputs: None,
+        dlq: None,
+        error: Some(RunError {
+            code,
+            message,
+            line,
+            column,
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Preflight: map the compiled JobSpec onto the phase-1 linear plan
+// ---------------------------------------------------------------------------
+
+struct PlannedProcessor {
+    label: String,
+    processor: Arc<dyn Processor>,
+}
+
+struct RunPlan {
+    source_codec: Option<CodecConfig>,
+    processors: Vec<PlannedProcessor>,
+    /// `stdout` captures sample rows; `drop` counts without capturing.
+    sink_captures: bool,
+    dlq_max_payload_bytes: u64,
+}
+
+fn unsupported(message: String) -> RunResponse {
+    RunResponse::fatal("UNSUPPORTED_OPERATOR", message)
+}
+
+fn sandbox_resource() -> Resource {
+    Resource {
+        temporary: std::collections::HashMap::new(),
+        input_names: std::cell::RefCell::new(Vec::new()),
+    }
+}
+
+/// Walk the compiled spec's main flow (edges into the `error-sink` operator
+/// are error routing, not data flow) and reject anything outside the
+/// phase-1 linear shape: one source, one main sink, supported processors.
+/// Components are built here through the kernel's own adapter — the same
+/// builders the native engine runs.
+fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
+    if spec.sources.len() != 1 {
+        return Err(unsupported(format!(
+            "the sandbox executes exactly one source; this stream compiles {}",
+            spec.sources.len()
+        )));
+    }
+    let source = &spec.sources[0];
+    if !matches!(source.input_type.as_str(), "generate" | "memory") {
+        return Err(unsupported(format!(
+            "input type '{}' is not executable in the sandbox (supported: generate, memory)",
+            source.input_type
+        )));
+    }
+
+    let main_sinks: Vec<&SinkSpec> = spec
+        .sinks
+        .iter()
+        .filter(|sink| sink.operator_id != "error-sink")
+        .collect();
+    if main_sinks.len() != 1 {
+        return Err(unsupported(format!(
+            "the sandbox executes exactly one output; this stream compiles {}",
+            main_sinks.len()
+        )));
+    }
+    let sink = main_sinks[0];
+    if !matches!(sink.output_type.as_str(), "stdout" | "drop") {
+        return Err(unsupported(format!(
+            "output type '{}' is not executable in the sandbox (supported: stdout, drop)",
+            sink.output_type
+        )));
+    }
+    let error_sink = spec
+        .sinks
+        .iter()
+        .find(|sink| sink.operator_id == "error-sink");
+    if let Some(error_sink) = error_sink {
+        if !matches!(error_sink.output_type.as_str(), "stdout" | "drop") {
+            return Err(unsupported(format!(
+                "error_output type '{}' is not executable in the sandbox (supported: stdout, \
+                 drop)",
+                error_sink.output_type
+            )));
+        }
+    }
+
+    let adapter = StreamJobAdapter::new(None)
+        .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
+    let resource = sandbox_resource();
+
+    let mut processors = Vec::new();
+    let mut current = source.operator_id.clone();
+    let mut visited = vec![current.clone()];
+    loop {
+        let next: Vec<&str> = spec
+            .edges
+            .iter()
+            .filter(|edge| edge.from == current && edge.to != "error-sink")
+            .map(|edge| edge.to.as_str())
+            .collect();
+        match next.as_slice() {
+            [] => {
+                return Err(unsupported(
+                    "the compiled stream does not reach its output (broken main flow)".to_string(),
+                ));
+            }
+            [next] => {
+                if visited.iter().any(|visited_id| visited_id == next) {
+                    return Err(unsupported(
+                        "the compiled stream contains a cycle; the sandbox executes linear \
+                         pipelines only"
+                            .to_string(),
+                    ));
+                }
+                let operator =
+                    spec.operators
+                        .iter()
+                        .find(|op| op.id == *next)
+                        .ok_or_else(|| {
+                            unsupported(format!(
+                                "compiled operator '{next}' is missing from the spec"
+                            ))
+                        })?;
+                match operator.kind {
+                    OperatorKind::Sink => {
+                        return Ok(RunPlan {
+                            source_codec: source.codec.clone(),
+                            processors,
+                            sink_captures: sink.output_type == "stdout",
+                            dlq_max_payload_bytes: error_sink
+                                .and_then(|sink| {
+                                    sink.config.get("__arkflow_dlq").and_then(|dlq| {
+                                        dlq.get("max_payload_bytes").and_then(|v| v.as_u64())
+                                    })
+                                })
+                                .unwrap_or(65_536),
+                        });
+                    }
+                    OperatorKind::Map | OperatorKind::Filter => {
+                        let processor_type = operator
+                            .config
+                            .get("type")
+                            .and_then(serde_json::Value::as_str)
+                            .ok_or_else(|| {
+                                unsupported(format!(
+                                    "processor '{next}' has no component type in the compiled \
+                                     config"
+                                ))
+                            })?;
+                        if !matches!(processor_type, "json_to_arrow" | "arrow_to_json") {
+                            return Err(unsupported(format!(
+                                "processor '{processor_type}' is not executable in the sandbox \
+                                 (supported: json_to_arrow, arrow_to_json)"
+                            )));
+                        }
+                        let processor = adapter
+                            .build_processor(operator, &resource)
+                            .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
+                        processors.push(PlannedProcessor {
+                            label: format!("processor:{processor_type}"),
+                            processor,
+                        });
+                        visited.push(next.to_string());
+                        current = next.to_string();
+                    }
+                    other => {
+                        return Err(unsupported(format!(
+                            "operator '{next}' compiles to a {other:?} stage; the sandbox \
+                             executes linear source → processor → output pipelines only"
+                        )));
+                    }
+                }
+            }
+            _ => {
+                return Err(unsupported(format!(
+                    "operator '{current}' fans out to {} main-flow branches; the sandbox \
+                     executes linear pipelines only",
+                    next.len()
+                )));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capture sink (the contract's built-in __capture_* semantics)
+// ---------------------------------------------------------------------------
+
+struct CaptureSink {
+    captures: bool,
+    rows: usize,
+    sample: Vec<serde_json::Value>,
+}
+
+impl CaptureSink {
+    fn new(captures: bool) -> Self {
+        Self {
+            captures,
+            rows: 0,
+            sample: Vec::new(),
+        }
+    }
+
+    /// Capture one delivered batch. Binary payloads keep their original
+    /// text; arrow batches serialize row by row through arrow-json (the
+    /// same display serializer the DLQ envelope uses).
+    fn write(&mut self, batch: &MessageBatch) -> Result<(), Error> {
+        let rows = batch.num_rows();
+        self.rows += rows;
+        if !self.captures {
+            return Ok(());
+        }
+        match batch.to_binary(DEFAULT_BINARY_VALUE_FIELD) {
+            Ok(payloads) => {
+                for payload in payloads {
+                    if self.sample.len() >= CAPTURE_ROWS {
+                        break;
+                    }
+                    self.sample.push(sample_entry(payload));
+                }
+            }
+            Err(_) => {
+                for index in 0..rows {
+                    if self.sample.len() >= CAPTURE_ROWS {
+                        break;
+                    }
+                    self.sample
+                        .push(row_json_value(batch.record_batch(), index)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> OutputSample {
+        OutputSample {
+            rows: self.rows,
+            // Counting sinks never truncate; capture sinks truncate when
+            // rows beyond the cap were dropped from the sample.
+            truncated: self.captures && self.rows > self.sample.len(),
+            sample: self.captures.then_some(self.sample),
+        }
+    }
+}
+
+use arkflow_core::DEFAULT_BINARY_VALUE_FIELD;
+
+/// One sample row: a payload that parses as a JSON object stays an object
+/// (the playground renders objects); anything else wraps as {"value": …}.
+fn sample_entry(payload: &[u8]) -> serde_json::Value {
+    let text = String::from_utf8_lossy(payload);
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(value @ serde_json::Value::Object(_)) => value,
+        _ => serde_json::json!({ "value": text }),
+    }
+}
+
+/// Serialize one RecordBatch row as a JSON object (arrow-json's display
+/// form, one row per line — the same shape the DLQ payload column uses).
+fn row_json_value(
+    batch: &datafusion::arrow::record_batch::RecordBatch,
+    row: usize,
+) -> Result<serde_json::Value, Error> {
+    let single = datafusion::arrow::compute::take_record_batch(
+        batch,
+        &datafusion::arrow::array::UInt32Array::from(vec![row as u32]),
+    )
+    .map_err(|error| Error::Process(format!("capture serialization failed: {error}")))?;
+    let mut buf = Vec::new();
+    let mut writer = datafusion::arrow::json::LineDelimitedWriter::new(&mut buf);
+    writer
+        .write(&single)
+        .map_err(|error| Error::Process(format!("capture serialization failed: {error}")))?;
+    writer
+        .finish()
+        .map_err(|error| Error::Process(format!("capture serialization failed: {error}")))?;
+    let text = String::from_utf8_lossy(&buf);
+    serde_json::from_str::<serde_json::Value>(&text)
+        .map_err(|error| Error::Process(format!("capture produced invalid JSON: {error}")))
+}
+
+// ---------------------------------------------------------------------------
+// DLQ bookkeeping — the kernel's own envelope builder feeds the response
+// ---------------------------------------------------------------------------
+
+struct DlqCollector {
+    job_id: String,
+    max_payload_bytes: u64,
+    entries: Vec<DlqEntry>,
+}
+
+impl DlqCollector {
+    fn new(job_id: &str, max_payload_bytes: u64) -> Self {
+        Self {
+            job_id: job_id.to_string(),
+            max_payload_bytes,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Dead-letter one record through `build_envelope_batch` — the same
+    /// seven-column schema, payload truncation and error-kind mapping the
+    /// native engine routes to `error_output` — then project the envelope
+    /// row onto the response's flat JSON entry.
+    fn record(
+        &mut self,
+        stage: DlqStage,
+        label: &str,
+        error: &Error,
+        row_ref: u64,
+        failed_row: Option<&MessageBatch>,
+        raw_payload: Option<&[u8]>,
+    ) -> Result<(), Error> {
+        let kind = dlq_error_kind(stage, error, false);
+        let msgs = [error.to_string()];
+        let failed_rows = failed_row.map(|batch| batch.record_batch().clone());
+        let raw_payloads = raw_payload.map(|payload| payload.to_vec());
+        let raws = raw_payloads
+            .as_deref()
+            .map(|payload| vec![payload.to_vec()]);
+        let envelope = build_envelope_batch(
+            &self.job_id,
+            label,
+            kind,
+            &msgs,
+            failed_rows.as_ref(),
+            raws.as_deref(),
+            self.max_payload_bytes,
+        )?;
+        debug_assert_eq!(envelope.num_rows(), 1);
+
+        let column_string = |name: &str| -> Option<String> {
+            envelope
+                .column_by_name(name)
+                .and_then(|column| {
+                    column
+                        .as_any()
+                        .downcast_ref::<datafusion::arrow::array::StringArray>()
+                })
+                .map(|array| array.value(0).to_string())
+        };
+        let ts = envelope
+            .column_by_name(arkflow_core::executor::dlq::DLQ_TIMESTAMP_COLUMN)
+            .and_then(|column| {
+                column
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::Int64Array>()
+            })
+            .map(|array| array.value(0))
+            .unwrap_or(0);
+        self.entries.push(DlqEntry {
+            ts,
+            stage: column_string(arkflow_core::executor::dlq::DLQ_OPERATOR_COLUMN)
+                .unwrap_or_else(|| label.to_string()),
+            code: column_string(arkflow_core::executor::dlq::DLQ_ERROR_KIND_COLUMN)
+                .unwrap_or_else(|| kind.to_string()),
+            message: column_string(arkflow_core::executor::dlq::DLQ_ERROR_MSG_COLUMN)
+                .unwrap_or_default(),
+            row_ref: Some(row_ref),
+        });
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Row transport
+// ---------------------------------------------------------------------------
+
+/// Poll an await-free component future with the plain executor. Every
+/// component in the phase-1 subset completes without ever parking (the
+/// generate cadence — the only real suspension point — is native-only).
+fn wait<F: std::future::Future>(future: F) -> F::Output {
+    futures::executor::block_on(future)
+}
+
+/// A codec-isolation marker row: `Some((reason, raw payload))` when the
+/// decoded row carries the engine's `__arkflow_row_error` /
+/// `__arkflow_row_payload` columns (see `codec::dlq`), `None` for a normal
+/// row.
+fn row_error_marker(row: &MessageBatch) -> Result<Option<(String, Vec<u8>)>, Error> {
+    use arkflow_core::codec::{ROW_ERROR_COLUMN, ROW_PAYLOAD_COLUMN};
+    use datafusion::arrow::array::Array;
+
+    let record = row.record_batch();
+    let Some(error_column) = record.column_by_name(ROW_ERROR_COLUMN) else {
+        return Ok(None);
+    };
+    let errors = error_column
+        .as_any()
+        .downcast_ref::<datafusion::arrow::array::StringArray>()
+        .ok_or_else(|| Error::Process("codec marker row has a malformed error column".into()))?;
+    if errors.is_null(0) {
+        return Ok(None);
+    }
+    let reason = errors.value(0).to_string();
+    let payload = match record.column_by_name(ROW_PAYLOAD_COLUMN) {
+        Some(column) => {
+            let payloads = column
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::BinaryArray>()
+                .ok_or_else(|| {
+                    Error::Process("codec marker row has a malformed payload column".into())
+                })?;
+            payloads.value(0).to_vec()
+        }
+        None => Vec::new(),
+    };
+    Ok(Some((reason, payload)))
+}
+
+/// Split one delivered batch into one-row batches so a single bad row can
+/// be dead-lettered without losing its neighbours.
+fn split_rows(batch: &MessageBatch) -> Result<Vec<MessageBatch>, Error> {
+    let rows = batch.num_rows();
+    let mut out = Vec::with_capacity(rows);
+    for index in 0..rows {
+        let one = datafusion::arrow::compute::take_record_batch(
+            batch.record_batch(),
+            &datafusion::arrow::array::UInt32Array::from(vec![index as u32]),
+        )
+        .map_err(|error| Error::Process(format!("row split failed: {error}")))?;
+        let mut row = MessageBatch::new_arrow(one);
+        row.set_input_name(batch.get_input_name());
+        out.push(row);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// The pipeline
+// ---------------------------------------------------------------------------
+
+/// How a source run ended.
+enum RunFlow {
+    /// The source drained (or hit the input cap); every row either flowed
+    /// through or was dead-lettered.
+    Complete {
+        input_truncated: bool,
+        capture: CaptureSink,
+        dlq: DlqCollector,
+    },
+    /// A structured resource error fired mid-run; partial state is kept.
+    Partial {
+        code: &'static str,
+        message: String,
+        input_truncated: bool,
+        capture: CaptureSink,
+        dlq: DlqCollector,
+    },
+}
+
+fn run_pipeline_impl(content: &str, input_jsonl: &str) -> RunResponse {
+    register_once();
+
+    // 1. Parse + deep-validate + compile: the identical L1 path.
+    let config = match EngineConfig::from_yaml_str(content) {
+        Ok(config) => config,
+        Err(error) => return located_error("PARSE_ERROR", &error),
+    };
+    let report = configuration::validate_config(&config);
+    if !report.valid {
+        let message = report
+            .errors
+            .first()
+            .map(|issue| issue.message.clone())
+            .unwrap_or_else(|| "config failed validation".to_string());
+        let (line, column) = extract_line_column(&message)
+            .map(|(line, column)| (Some(line), Some(column)))
+            .unwrap_or((None, None));
+        return RunResponse {
+            status: "error",
+            input_truncated: false,
+            outputs: None,
+            dlq: None,
+            error: Some(RunError {
+                code: "CONFIG_ERROR",
+                message,
+                line,
+                column,
+            }),
+        };
+    }
+    let specs = match stream_compiler::compile_engine_streams(&config) {
+        Ok(specs) => specs,
+        Err(error) => return located_error("CONFIG_ERROR", &error),
+    };
+    if specs.len() != 1 {
+        return RunResponse::fatal(
+            "UNSUPPORTED_OPERATOR",
+            format!(
+                "run_pipeline executes a single-stream document; this document declares {} \
+                 streams",
+                specs.len()
+            ),
+        );
+    }
+    let spec = &specs[0];
+    let plan = match preflight(spec) {
+        Ok(plan) => plan,
+        Err(response) => return response,
+    };
+
+    // 2. Input bounds — checked before anything executes.
+    let payload_bytes = input_jsonl.len() as u64;
+    if payload_bytes > MAX_PAYLOAD_BYTES {
+        return RunResponse::fatal(
+            "INPUT_LIMIT",
+            format!(
+                "input payload {} bytes exceeds the {} byte sandbox limit",
+                payload_bytes, MAX_PAYLOAD_BYTES
+            ),
+        );
+    }
+
+    // 3. Drive the source.
+    let resource = sandbox_resource();
+    let deadline_ms = now_ms().saturating_add(timeout_budget_ms());
+    let flow = if input_jsonl.is_empty() {
+        run_component_source(spec, &plan, &resource, deadline_ms)
+    } else {
+        run_jsonl_source(spec, &plan, input_jsonl, &resource, deadline_ms)
+    };
+
+    match flow {
+        Ok(RunFlow::Complete {
+            input_truncated,
+            capture,
+            dlq,
+        }) => RunResponse::ok(
+            spec.id.as_str(),
+            input_truncated,
+            capture.finish(),
+            dlq.entries,
+        ),
+        Ok(RunFlow::Partial {
+            code,
+            message,
+            input_truncated,
+            capture,
+            dlq,
+        }) => RunResponse::fatal_with_partial(
+            code,
+            message,
+            spec.id.as_str(),
+            input_truncated,
+            capture.finish(),
+            dlq.entries,
+        ),
+        Err(response) => response,
+    }
+}
+
+/// Feed one row through the processor chain; a rejected row is
+/// dead-lettered and the main flow continues.
+fn process_row(
+    row: MessageBatch,
+    row_ref: u64,
+    plan: &RunPlan,
+    capture: &mut CaptureSink,
+    dlq: &mut DlqCollector,
+) -> Result<(), RunResponse> {
+    let mut current = row;
+    for stage in &plan.processors {
+        let next = match wait(stage.processor.process(Arc::new(current.clone()))) {
+            Ok(ProcessResult::Single(next)) => (*next).clone(),
+            Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
+                (*batches.remove(0)).clone()
+            }
+            Ok(_) => {
+                return Err(unsupported(
+                    "a processor produced a fan-out result; the sandbox executes linear \
+                     pipelines only"
+                        .to_string(),
+                ));
+            }
+            Err(error) => {
+                dlq.record(
+                    DlqStage::Processor,
+                    &stage.label,
+                    &error,
+                    row_ref,
+                    Some(&current),
+                    None,
+                )
+                .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
+                return Ok(());
+            }
+        };
+        current = next;
+    }
+    capture
+        .write(&current)
+        .map_err(|e| RunResponse::fatal("INTERNAL", format!("capture failed: {e}")))
+}
+
+/// Config-driven source (generate/memory): the REAL component built by the
+/// kernel's adapter, driven to EOF or the input cap.
+fn run_component_source(
+    spec: &JobSpec,
+    plan: &RunPlan,
+    resource: &Resource,
+    deadline_ms: u64,
+) -> Result<RunFlow, RunResponse> {
+    let adapter = StreamJobAdapter::new(None)
+        .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
+    let source = &spec.sources[0];
+    let input = adapter
+        .build_input(source, resource)
+        .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
+    wait(input.connect()).map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
+
+    let mut capture = CaptureSink::new(plan.sink_captures);
+    let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
+    let mut delivered_rows: u64 = 0;
+    let mut input_truncated = false;
+
+    loop {
+        if let Err((code, message)) = resource_guard(deadline_ms) {
+            return Ok(RunFlow::Partial {
+                code,
+                message,
+                input_truncated,
+                capture,
+                dlq,
+            });
+        }
+        match wait(input.read()) {
+            Ok((batch, _ack)) => {
+                let rows = split_rows(&batch)
+                    .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
+                for row in rows {
+                    delivered_rows += 1;
+                    if let Err(response) =
+                        process_row(row, delivered_rows, plan, &mut capture, &mut dlq)
+                    {
+                        let (code, message) = response
+                            .error
+                            .map(|error| (error.code, error.message))
+                            .unwrap_or(("INTERNAL", "execution failed".to_string()));
+                        return Ok(RunFlow::Partial {
+                            code,
+                            message,
+                            input_truncated,
+                            capture,
+                            dlq,
+                        });
+                    }
+                }
+                if delivered_rows as usize >= MAX_INPUT_ROWS_HARD {
+                    return Ok(RunFlow::Complete {
+                        input_truncated: true,
+                        capture,
+                        dlq,
+                    });
+                }
+            }
+            Err(Error::EOF) => {
+                // Soft bound honesty: an input that delivered more rows
+                // than the soft bound ran truncated even when it finished
+                // on its own.
+                input_truncated |= delivered_rows as usize > MAX_INPUT_ROWS;
+                return Ok(RunFlow::Complete {
+                    input_truncated,
+                    capture,
+                    dlq,
+                });
+            }
+            Err(error) => {
+                return Err(RunResponse::fatal(
+                    "SOURCE_ERROR",
+                    format!("source '{}' failed: {error}", source.input_type),
+                ));
+            }
+        }
+    }
+}
+
+/// User-data source: every JSONL line is one input row, fed through the
+/// source codec (when the config declares one) before the processor chain.
+fn run_jsonl_source(
+    spec: &JobSpec,
+    plan: &RunPlan,
+    input_jsonl: &str,
+    resource: &Resource,
+    deadline_ms: u64,
+) -> Result<RunFlow, RunResponse> {
+    let lines: Vec<&str> = input_jsonl
+        .lines()
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.len() > MAX_INPUT_ROWS_HARD {
+        return Err(RunResponse::fatal(
+            "INPUT_LIMIT",
+            format!(
+                "input has {} rows; the sandbox hard limit is {MAX_INPUT_ROWS_HARD}",
+                lines.len()
+            ),
+        ));
+    }
+    let input_truncated = lines.len() > MAX_INPUT_ROWS;
+
+    let codec = match &plan.source_codec {
+        Some(config) => Some(config.build(resource).map_err(|error| {
+            RunResponse::fatal("INTERNAL", format!("source codec build failed: {error}"))
+        })?),
+        None => None,
+    };
+    // Non-fail codec policies wrap the codec in the engine's isolating
+    // decoder: bad messages come back as marker rows (ROW_PAYLOAD /
+    // ROW_ERROR columns) beside the survivors. The executor splits them
+    // off before the graph, exactly like the native source loop.
+    let codec_policy = plan
+        .source_codec
+        .as_ref()
+        .and_then(|config| config.on_error);
+    let codec_isolating = matches!(
+        codec_policy,
+        Some(arkflow_core::codec::CodecOnError::Drop)
+            | Some(arkflow_core::codec::CodecOnError::Dlq)
+    );
+    let codec_label = format!(
+        "codec:{}",
+        plan.source_codec
+            .as_ref()
+            .map(|config| config.name.as_deref().unwrap_or(config.codec_type.as_str()))
+            .unwrap_or("unknown")
+    );
+
+    let mut capture = CaptureSink::new(plan.sink_captures);
+    let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
+
+    for (index, line) in lines.iter().enumerate() {
+        let row_ref = (index + 1) as u64;
+        if let Err((code, message)) = resource_guard(deadline_ms) {
+            return Ok(RunFlow::Partial {
+                code,
+                message,
+                input_truncated,
+                capture,
+                dlq,
+            });
+        }
+        let row = match &codec {
+            Some(codec) => match wait(codec.decode(vec![line.as_bytes().to_vec()])) {
+                Ok(batch) => batch,
+                Err(error) => {
+                    return Err(RunResponse::fatal(
+                        "SOURCE_ERROR",
+                        format!("source codec rejected row {row_ref}: {error}"),
+                    ));
+                }
+            },
+            None => MessageBatch::new_binary(vec![line.as_bytes().to_vec()])
+                .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?,
+        };
+        let rows = split_rows(&row).map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
+        for row in rows {
+            // Codec marker rows dead-letter (dlq policy) or drop (drop
+            // policy) without touching the main flow.
+            if codec_isolating {
+                if let Some(marker) = row_error_marker(&row)
+                    .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?
+                {
+                    if codec_policy == Some(arkflow_core::codec::CodecOnError::Dlq) {
+                        let (reason, payload) = marker;
+                        dlq.record(
+                            DlqStage::Codec,
+                            &codec_label,
+                            &Error::Process(reason),
+                            row_ref,
+                            None,
+                            Some(&payload),
+                        )
+                        .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
+                    }
+                    continue;
+                }
+            }
+            if let Err(response) = process_row(row, row_ref, plan, &mut capture, &mut dlq) {
+                let (code, message) = response
+                    .error
+                    .map(|error| (error.code, error.message))
+                    .unwrap_or(("INTERNAL", "execution failed".to_string()));
+                return Ok(RunFlow::Partial {
+                    code,
+                    message,
+                    input_truncated,
+                    capture,
+                    dlq,
+                });
+            }
+        }
+    }
+
+    Ok(RunFlow::Complete {
+        input_truncated,
+        capture,
+        dlq,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// wasm_bindgen export
+// ---------------------------------------------------------------------------
+
+/// Execute a single-stream config against `input_jsonl` (JSON Lines; an
+/// empty string means the config's own generate/memory source provides the
+/// data). Returns a JSON string `RunResponse`; the sandbox never throws
+/// and never exceeds its six contract limits (l2-execute-contract.md).
+#[wasm_bindgen]
+pub fn run_pipeline(content: &str, input_jsonl: &str) -> String {
+    crate::panic_hook();
+    let response = run_pipeline_impl(content, input_jsonl);
+    serde_json::to_string(&response).expect("run response serializes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::set_timeout_override_ms;
+
+    /// The deadline guard terminates with a structured TIMEOUT error at a
+    /// row boundary (test drives the budget to 0 ms; the wasm CI smoke
+    /// re-runs the whole executor through real wasm32 where the same guard
+    /// reads js_sys::Date).
+    #[test]
+    fn timeout_fires_as_a_structured_error_with_partial_state() {
+        set_timeout_override_ms(Some(0));
+        let response = run_pipeline_impl(
+            "streams:\n  - id: hello\n    input:\n      type: generate\n      context: '{ \"v\": 1 }'\n      interval: 1s\n      count: 5\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n",
+            "",
+        );
+        set_timeout_override_ms(None);
+        assert_eq!(response.status, "error");
+        let error = response.error.expect("structured error");
+        assert_eq!(error.code, "TIMEOUT");
+        assert!(!error.message.is_empty());
+        // The guard fired at the first row boundary: outputs is a valid
+        // (empty) envelope member, never a missing one.
+        let outputs = response.outputs.expect("partial outputs kept");
+        assert_eq!(outputs["hello"].rows, 0);
+    }
+
+    /// The OOM decision is a pure threshold check; on wasm32 the usage side
+    /// is the linear-memory size (js-invisible here), and the optimized
+    /// module is additionally capped at build time so a missed guard can
+    /// only trap the Worker, never the tab.
+    #[test]
+    fn oom_threshold_is_a_pure_comparison() {
+        assert_eq!(
+            WASM_LINEAR_MEMORY_BYTES, 268_435_456,
+            "contract: 256 MiB linear-memory budget"
+        );
+        // resource_guard on native never fires the memory arm (usage is 0);
+        // assert the guard passes at the contract budget.
+        resource_guard(u64::MAX).expect("no false resource failures");
+    }
+
+    /// Row splitting preserves row content and input-name metadata: the
+    /// processor chain and the capture sink see exactly the delivered rows.
+    #[test]
+    fn split_rows_preserves_payloads() {
+        let batch = MessageBatch::new_binary(vec![
+            b"{\"v\": 1}".to_vec(),
+            b"{\"v\": 2}".to_vec(),
+            b"{\"v\": 3}".to_vec(),
+        ])
+        .unwrap();
+        let mut batch = batch;
+        batch.set_input_name(Some("src".to_string()));
+        let rows = split_rows(&batch).unwrap();
+        assert_eq!(rows.len(), 3);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.num_rows(), 1);
+            assert_eq!(row.get_input_name(), Some("src".to_string()));
+            let payload = row.to_binary(DEFAULT_BINARY_VALUE_FIELD).unwrap();
+            assert_eq!(payload[0], format!("{{\"v\": {}}}", index + 1).as_bytes());
+        }
+    }
+}

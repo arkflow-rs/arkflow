@@ -36,6 +36,10 @@ arkflow-core = { path = "../arkflow-core" }
 # with its axum/tower http stack native-only (see the plugin's Cargo.toml
 # WASM divergence table and docs/research/arkflow-wasm-spike.md §3.2).
 arkflow-plugin = { path = "../arkflow-plugin", default-features = false }
+# Arrow/RecordBatch manipulation for the row-level executor (split, capture
+# serialization). default-features off matches arkflow-core's wasm table;
+# native host builds unify back up to the workspace spec via arkflow-core.
+datafusion = { version = "54.1", default-features = false }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
@@ -44,6 +48,14 @@ serde_json = "1.0"
 # exercises the same exported functions the browser loads.
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
+# The execute sandbox polls await-free component futures with the plain
+# executor: no tokio runtime exists in the sandbox.
+futures = "0.3"
+
+# Host clock for the wasm target: std's clock panics on
+# wasm32-unknown-unknown, so the executor reads js_sys::Date there.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

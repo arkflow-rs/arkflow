@@ -15,18 +15,21 @@
 //! Playground component whitelist for the browser sandbox.
 //!
 //! The real engine resolves components through runtime-injected builder
-//! registries (`arkflow_plugin::initialize()`), and the full plugin crate
-//! cannot compile to `wasm32-unknown-unknown` yet (its unconditional axum
-//! base drags in mio; see docs/research/arkflow-wasm-spike.md §3.2). A
-//! browser build therefore registers its own wasm-safe subset so the
-//! *unmodified* deep-validation path (`configuration::validate_config`)
-//! can dry-run component construction and graph building.
+//! registries (`arkflow_plugin::initialize()`). Since L2, the plugin's
+//! wasm-safe base compiles for `wasm32-unknown-unknown` (its axum/tower
+//! http stack is native-only; see the plugin's Cargo.toml WASM divergence
+//! table and docs/research/arkflow-wasm-spike.md §3.2), so the browser
+//! build registers the REAL builders for the execute subset
+//! ([`REAL_L2_COMPONENTS`]) and keeps construction stubs for the
+//! validation-only rest. Both register into the same runtime-injected
+//! registries the *unmodified* deep-validation path
+//! (`configuration::validate_config`) dry-runs.
 //!
-//! Two honest boundaries of L1, both surfaced through `capabilities()`:
-//! - **Existence, not semantics.** A whitelisted component's builder is a
+//! Honest boundaries, surfaced through `capabilities()`:
+//! - **Real builders only for the L2 subset.** Everything else remains a
 //!   construction stub: the deep validator proves the component type is
 //!   known and the graph compiles, but component-specific configuration
-//!   semantics are NOT checked (that needs the real plugin builders — L2).
+//!   semantics are NOT checked for stubbed components.
 //! - **Deprecated components are rejected.** A deprecated type registers a
 //!   builder that always fails, so a document referencing it cannot pass
 //!   validation even if the stream compiler ever stopped rejecting it.
@@ -153,14 +156,49 @@ pub fn advertised_components() -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Components whose builders come from the real plugin crate (L2): the
+/// wasm-safe base modules register the same builders the native engine
+/// runs, so browser validation constructs real components and the execute
+/// sandbox drives them. Every name here must stay in `PLAYGROUND_COMPONENTS`
+/// (the whitelist still governs what the UI may reference).
+const REAL_L2_COMPONENTS: &[&str] = &[
+    "generate",
+    "memory",
+    "stdout",
+    "drop",
+    "json_to_arrow",
+    "arrow_to_json",
+    "json",
+];
+
+/// Register the real plugin builders for the L2 subset: the wasm-safe base
+/// modules' own `init()` steps (builder + metadata), exactly what the
+/// native binary runs at startup for these components.
+fn register_real_l2_components() {
+    let _ = arkflow_plugin::input::generate::init();
+    let _ = arkflow_plugin::input::memory::init();
+    let _ = arkflow_plugin::output::stdout::init();
+    let _ = arkflow_plugin::output::drop::init();
+    let _ = arkflow_plugin::processor::json::init();
+    let _ = arkflow_plugin::codec::json::init();
+}
+
 /// Register the whole whitelist into the engine's runtime-injected builder
-/// registries. Whitelisted (non-deprecated) components get construction
-/// stubs; deprecated components get rejecting stubs.
+/// registries. Components backed by the real plugin builders
+/// ([`REAL_L2_COMPONENTS`]) are left untouched (theirs were registered
+/// first); the rest get construction stubs; deprecated components get
+/// rejecting stubs.
 ///
 /// `register_*_builder` rejects duplicate registrations, so callers guard
 /// with [`register_once`] (the registries are process-lifetime singletons).
 pub fn register_playground_components() {
+    register_real_l2_components();
     for component in PLAYGROUND_COMPONENTS {
+        // The real builder is already registered (and is the more honest
+        // one): a stub would only downgrade construction fidelity.
+        if !component.deprecated && REAL_L2_COMPONENTS.contains(&component.name) {
+            continue;
+        }
         match component.kind {
             ComponentKind::Input => {
                 let builder: Arc<dyn InputBuilder> = if component.deprecated {

@@ -12,21 +12,24 @@
  *    limitations under the License.
  */
 
-//! arkflow-wasm — browser WASM sandbox (L1).
+//! arkflow-wasm — browser WASM sandbox (L1 validation + L2 execute).
 //!
-//! Exposes the engine's L1 surface to JavaScript over a stable JSON
-//! contract (UI SPEC v1.0.1 §4.1): config parsing, deep validation with
-//! precise error locations, and JobSpec DAG export — all by calling the
-//! *same* functions the native binary uses (`configuration::validate_config`,
-//! `stream_compiler::compile_engine_streams`), so there is no second logic
-//! copy that could drift.
+//! Exposes the engine's browser surface to JavaScript over stable JSON
+//! contracts: config parsing, deep validation with precise error locations,
+//! JobSpec DAG export, and (L2) the synchronous execute sandbox
+//! (`run_pipeline`, contract: `docs/l2-execute-contract.md`) — all by
+//! calling the *same* functions the native binary uses
+//! (`configuration::validate_config`, `stream_compiler::compile_engine_streams`,
+//! the real plugin builders via `StreamJobAdapter`), so there is no second
+//! logic copy that could drift.
 //!
-//! L1 explicitly does NOT execute streams: `run_sample` always rejects, and
-//! `capabilities()` declares `execute: false`. A false execution result is
-//! never produced.
+//! `capabilities()` truthfully declares what this build does; the L1
+//! degraded shape (`execute:false` + `degrade_reason`) remains part of the
+//! contract for builds without the execute chunk.
 //!
 //! Full feasibility findings: `docs/research/arkflow-wasm-spike.md`.
 
+pub mod execute;
 pub mod registry;
 
 use arkflow_core::config::EngineConfig;
@@ -35,6 +38,31 @@ use arkflow_core::job::{JobSpec, OperatorKind};
 use arkflow_core::{configuration, Error};
 use serde::Serialize;
 use wasm_bindgen::prelude::wasm_bindgen;
+
+use execute::{
+    CAPTURE_ROWS, EXECUTE_OPERATORS, MAX_INPUT_ROWS, MAX_INPUT_ROWS_HARD, MAX_PAYLOAD_BYTES,
+    TIMEOUT_MS, WASM_LINEAR_MEMORY_BYTES,
+};
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::sync::Mutex;
+
+    static TIMEOUT_OVERRIDE_MS: Mutex<Option<u64>> = Mutex::new(None);
+
+    pub(crate) fn timeout_override_ms() -> Option<u64> {
+        *TIMEOUT_OVERRIDE_MS.lock().expect("timeout override lock")
+    }
+
+    pub(crate) fn set_timeout_override_ms(ms: Option<u64>) {
+        *TIMEOUT_OVERRIDE_MS.lock().expect("timeout override lock") = ms;
+    }
+}
+
+/// The shared panic hook for every exported entry point.
+pub(crate) fn panic_hook() {
+    console_error_panic_hook::set_once();
+}
 
 // ---------------------------------------------------------------------------
 // JSON contract (UI SPEC v1.0.1 §4.1)
@@ -131,7 +159,27 @@ pub struct DagResponse {
     pub errors: Option<Vec<ValidationError>>,
 }
 
-/// `capabilities` / `run_sample` response shapes.
+/// `capabilities` response shapes. An L2 build declares `execute: true` +
+/// `execute_caps`; a degraded (L1-only) build declares `execute: false` +
+/// `execute_caps: null` + a human-readable `degrade_reason` — there is
+/// deliberately no third half-enabled state
+/// (l2-execute-contract.md §1).
+#[derive(Debug, Serialize)]
+pub struct ExecuteLimits {
+    pub max_input_rows: usize,
+    pub max_input_rows_hard: usize,
+    pub max_payload_bytes: u64,
+    pub timeout_ms: u64,
+    pub wasm_linear_memory_bytes: u64,
+    pub capture_rows: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecuteCaps {
+    pub operators: Vec<&'static str>,
+    pub limits: ExecuteLimits,
+}
+
 #[derive(Debug, Serialize)]
 pub struct CapabilitiesResponse {
     pub execute: bool,
@@ -139,12 +187,10 @@ pub struct CapabilitiesResponse {
     pub dag: bool,
     pub version: &'static str,
     pub components: Vec<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ErrorResponse {
-    pub ok: bool,
-    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execute_caps: Option<ExecuteCaps>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degrade_reason: Option<&'static str>,
 }
 
 /// Extract the trailing ` at line N column M` location that serde_yaml
@@ -191,7 +237,7 @@ fn parse_document(content: &str) -> Result<EngineConfig, Error> {
 #[wasm_bindgen]
 pub fn parse_and_validate(content: &str) -> String {
     registry::register_once();
-    console_error_panic_hook::set_once();
+    panic_hook();
 
     let config = match parse_document(content) {
         Ok(config) => config,
@@ -230,7 +276,7 @@ pub fn parse_and_validate(content: &str) -> String {
 #[wasm_bindgen]
 pub fn export_dag(content: &str) -> String {
     registry::register_once();
-    console_error_panic_hook::set_once();
+    panic_hook();
 
     let fail = |error: Error| {
         serde_json::to_string(&DagResponse {
@@ -346,33 +392,30 @@ fn dag_from_spec(spec: &JobSpec) -> Dag {
     }
 }
 
-/// Declare what this build can do. L1: validation + DAG export, never
-/// execution. Returns a JSON string `CapabilitiesResponse`.
+/// Declare what this build can do. L2: validation + DAG export + the
+/// synchronous execute sandbox over the whitelisted subset. Returns a JSON
+/// string `CapabilitiesResponse`.
 #[wasm_bindgen]
 pub fn capabilities() -> String {
-    console_error_panic_hook::set_once();
+    panic_hook();
     let response = CapabilitiesResponse {
-        execute: false,
+        execute: true,
         validate: true,
         dag: true,
         version: env!("CARGO_PKG_VERSION"),
         components: registry::advertised_components(),
+        execute_caps: Some(ExecuteCaps {
+            operators: EXECUTE_OPERATORS.to_vec(),
+            limits: ExecuteLimits {
+                max_input_rows: MAX_INPUT_ROWS,
+                max_input_rows_hard: MAX_INPUT_ROWS_HARD,
+                max_payload_bytes: MAX_PAYLOAD_BYTES,
+                timeout_ms: TIMEOUT_MS,
+                wasm_linear_memory_bytes: WASM_LINEAR_MEMORY_BYTES,
+                capture_rows: CAPTURE_ROWS,
+            },
+        }),
+        degrade_reason: None,
     };
     serde_json::to_string(&response).expect("capabilities response serializes")
-}
-
-/// L1 placeholder: the sandbox never executes streams. This always rejects
-/// — a false execution result is never produced. The signature is frozen
-/// so L2 (lazy-loaded execution chunk) can take it over. Returns a JSON
-/// string `ErrorResponse`.
-#[wasm_bindgen]
-pub fn run_sample(_content: &str, _sample_json: &str) -> String {
-    console_error_panic_hook::set_once();
-    let response = ErrorResponse {
-        ok: false,
-        error: "execution is not available in this build (L1): run_sample will be served by the \
-                L2 engine chunk"
-            .to_string(),
-    };
-    serde_json::to_string(&response).expect("error response serializes")
 }
