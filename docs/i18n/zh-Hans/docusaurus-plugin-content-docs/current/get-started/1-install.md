@@ -12,7 +12,7 @@ ArkFlow 以单个静态二进制发行。安装方式两种：用 Cargo 从源�
 
 **从源码构建**：想要最小的镜像、自定义特性集（见下文[构建 profile（特性门禁）](#构建-profile特性门禁)），或者参与引擎开发。唯一工具链要求是 Rust ≥ 1.97——不需要 protobuf 编译器，因为 Protobuf 编解码器的 `.proto` 文件在运行时由内置的纯 Rust `protox` 编译器编译（构建没有 `build.rs`，也不会外调 `protoc`）。
 
-**用容器镜像**：部署在 Docker 或 Kubernetes 上。CI 把 release tag 发布为 `ghcr.io/arkflow-rs/arkflow:<version>`，amd64 与 arm64 双架构——arm64 是原生构建而非模拟层，Apple Silicon 和 ARM 服务器全速运行。
+**用容器镜像**：部署在 Docker 或 Kubernetes 上。CI 把 release tag 发布为 `ghcr.io/arkflow-rs/arkflow:v<version>`（`v` 前缀是 tag 的一部分）。自携带双架构构建的发布线起，release 镜像为 amd64 + arm64 双架构（arm64 是原生构建而非模拟层，Apple Silicon 和 ARM 服务器全速运行）；更早的 release tag 仅提供 amd64。
 
 第一次安装别想太多：一次普通的 `cargo build --release` 就给你全功能二进制。唯一要避免的习惯是生产环境用浮动标签 `:latest`——请固定 release tag（或 digest），重新部署时才不会悄悄换掉引擎。
 
@@ -108,7 +108,7 @@ cargo build --release --no-default-features --features engine-minimal,connectors
 ### 容器镜像
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 与 arm64 manifest
+docker pull ghcr.io/arkflow-rs/arkflow:v0.6.0    # amd64 与 arm64 manifest
 ```
 
 Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。release 构建用 fat LTO，构建需要充足的磁盘和内存（CI 为此预留了额外内存和 swap）；调试引擎本身请用 debug 构建。

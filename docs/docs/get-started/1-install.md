@@ -21,9 +21,11 @@ files compile at runtime through the bundled pure-Rust `protox` compiler (the
 build has no `build.rs` and never shells out to `protoc`).
 
 **Use the container image** when you deploy on Docker or Kubernetes. Release
-tags are published by CI as `ghcr.io/arkflow-rs/arkflow:<version>` for both
-amd64 and arm64 — the arm64 image is a native build, not an emulation layer,
-so Apple Silicon and ARM servers run at full speed.
+tags are published by CI as `ghcr.io/arkflow-rs/arkflow:v<version>` (the `v`
+prefix is part of the tag). Release images are multi-arch (amd64 + arm64,
+the arm64 variant a native build, not an emulation layer) starting with the
+release line that carries the dual-arch build; earlier release tags ship
+amd64 only.
 
 Don't overthink a first install: a plain `cargo build --release` gives you the
 full-featured binary. The one habit to avoid is floating `:latest` in
@@ -137,7 +139,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 ### Container images
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:0.6.0    # amd64 and arm64 manifests
+docker pull ghcr.io/arkflow-rs/arkflow:v0.6.0    # amd64 and arm64 manifests
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,

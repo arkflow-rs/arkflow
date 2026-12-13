@@ -48,7 +48,7 @@ Prebuilt images are published to GHCR (the entrypoint is
 docker run -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0
+  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 Control plane (Hub) and console images are also available:

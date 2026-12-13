@@ -12,10 +12,12 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a **released tag** (`0.6.0` in the examples) or a digest. `:latest`
+Pin a **released tag** (`v0.6.0` in the examples) or a digest. `:latest`
 moves under your feet: a redeploy can silently pick up a different engine,
-and a rollback becomes guesswork. The published images are multi-arch
-(amd64 + arm64) — the arm64 variant is a native build, not emulation.
+and a rollback becomes guesswork. Release images are multi-arch (amd64 +
+arm64) starting with the release line that carries the dual-arch build — the
+arm64 variant is a native build, not emulation; earlier release tags ship
+amd64 only.
 Build-your-own is for custom feature sets; the release images carry the
 full-featured binary.
 
@@ -29,7 +31,7 @@ docker run -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-p 8080:8080`** exposes the HTTP health server (`/health`, `/readiness`,
@@ -58,7 +60,7 @@ before it enters orchestration:
 ```bash
 docker run --rm \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -93,9 +95,9 @@ durable paths inside it:
  docker run -d --name arkflow \
    -p 8080:8080 \
    -v $PWD/config.yaml:/app/etc/config.yaml:ro \
--  ghcr.io/arkflow-rs/arkflow:0.6.0
+-  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**

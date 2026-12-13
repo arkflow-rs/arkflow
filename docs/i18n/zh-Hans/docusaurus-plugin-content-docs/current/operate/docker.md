@@ -9,7 +9,7 @@ description: 以 Docker 容器方式运行 ArkFlow。
 
 ## 选镜像标签
 
-固定使用**已发布的 tag**(示例中的 `0.6.0`)或 digest。`:latest` 会从脚下滑走:重新部署可能悄悄换掉引擎,回滚变成猜谜。已发布镜像为多架构(amd64 + arm64)——arm64 是原生构建而非模拟。自行构建留给自定义特性集;release 镜像带的是全功能二进制。
+固定使用**已发布的 tag**(示例中的 `v0.6.0`)或 digest。`:latest` 会从脚下滑走:重新部署可能悄悄换掉引擎,回滚变成猜谜。自携带双架构构建的发布线起,release 镜像为多架构(amd64 + arm64)——arm64 是原生构建而非模拟;更早的 release tag 仅提供 amd64。自行构建留给自定义特性集;release 镜像带的是全功能二进制。
 
 ## 运行引擎
 
@@ -20,7 +20,7 @@ docker run -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
 ```
 
 - **`-p 8080:8080`** 暴露 HTTP 健康服务(`/health`、`/readiness`、`/liveness`——见[运维概览](/zh-Hans/docs/operate/overview)),供容器健康检查使用。
@@ -37,7 +37,7 @@ docker run -d --name arkflow \
 ```bash
 docker run --rm \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -64,9 +64,9 @@ release profile 使用 fat LTO;构建需要充足的磁盘与内存(BuildKit 缓
  docker run -d --name arkflow \
    -p 8080:8080 \
    -v $PWD/config.yaml:/app/etc/config.yaml:ro \
--  ghcr.io/arkflow-rs/arkflow:0.6.0
+-  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 **二、split 放置节点从不宣告 `network_shuffle`。**
