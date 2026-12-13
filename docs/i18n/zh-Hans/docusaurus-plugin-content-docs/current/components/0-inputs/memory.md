@@ -3,9 +3,9 @@ components: [input/memory]
 sidebar_label: Memory
 ---
 
-# 内存(Memory)
+# 内存（Memory）
 
-内存输入(Input)从内存队列读取消息(Message),该队列可以在配置中预先填充初始消息。主要用于测试和开发。
+内存输入（Input）从内存队列读取消息（Message），该队列可以在配置中预先填充初始消息。主要用于测试和开发。
 
 ## 配置
 

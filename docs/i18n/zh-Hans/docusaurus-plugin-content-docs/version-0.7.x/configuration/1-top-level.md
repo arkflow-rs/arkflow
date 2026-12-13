@@ -1,5 +1,5 @@
 ---
-title: 配置(已迁移)
+title: 配置（已迁移）
 description: 本页已迁移至 reference/configuration。
 ---
 # 配置已迁移

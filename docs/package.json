@@ -12,7 +12,7 @@
     "homepage:check": "node scripts/generate-homepage-data.mjs --check",
     "docusaurus": "docusaurus",
     "start": "docusaurus start",
-    "build": "node scripts/build-wasm-chunk.mjs && node scripts/generate-search-index.mjs && node scripts/generate-llms.mjs && docusaurus build",
+    "build": "node scripts/build-wasm-chunk.mjs && node scripts/generate-search-index.mjs && node scripts/generate-llms.mjs && docusaurus build && node scripts/check-built-placeholders.mjs",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
     "clear": "docusaurus clear",

@@ -1,5 +1,5 @@
 ---
-title: Install(已迁移)
+title: Install（已迁移）
 description: 本页已迁移到 get-started/install。
 ---
 # Install 已迁移

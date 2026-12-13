@@ -1,5 +1,5 @@
 ---
-title: 作业(已迁移)
+title: 作业（已迁移）
 description: 本页已迁移至 build/jobs。
 ---
 # 作业已迁移

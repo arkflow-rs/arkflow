@@ -1,5 +1,5 @@
 ---
-title: Windowed Aggregation(已迁移)
+title: Windowed Aggregation（已迁移）
 description: 本页已迁移到 build/recipes/windowed-aggregation。
 ---
 # Windowed Aggregation 已迁移

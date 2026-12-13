@@ -6,13 +6,13 @@ description: ArkFlow 文档页面。
 
 本文介绍如何在 Kubernetes 集群中部署 ArkFlow。
 
-对大多数安装而言,[Helm Chart](./helm.md) 是推荐路径——它以内置的安全
-默认值渲染下文的清单。当你需要理解或手工管理 Chart 生成的各个对象时,
+对大多数安装而言，[Helm Chart](./helm.md) 是推荐路径——它以内置的安全
+默认值渲染下文的清单。当你需要理解或手工管理 Chart 生成的各个对象时，
 再使用本页。
 
 ## 前提条件
 
-- Kubernetes 集群(版本 >= 1.27)
+- Kubernetes 集群（版本 >= 1.27）
 - kubectl 命令行工具
 - 已构建的 ArkFlow Docker 镜像
 
@@ -20,7 +20,7 @@ description: ArkFlow 文档页面。
 
 ### ConfigMap
 
-首先,创建一个 ConfigMap 来存放 ArkFlow 配置文件:
+首先，创建一个 ConfigMap 来存放 ArkFlow 配置文件：
 
 ```yaml validate=foreign reason="Kubernetes manifest"
 apiVersion: v1
@@ -143,12 +143,12 @@ kubectl get svc arkflow
 
 ## 配置说明
 
-- **镜像配置**:在 Deployment 配置中,将 `image: arkflow:latest` 替换为你的实际镜像地址
-- **环境变量**:可通过 env 字段配置环境变量;清单中设置的 `RUST_LOG=info` 会作为 `logging.level` 之上的过滤覆盖,被引擎与 `arkflow-server` 同时遵守
-- **端口配置**:Service 默认暴露 8080 端口(ArkFlow HTTP 服务器的默认端口)。确保 `health_check.address` 绑定到 `0.0.0.0:8080`,以便 kubelet 探针可以访问。
-- **配置文件**:通过 ConfigMap 挂载到容器的 /app/etc 目录
-- **资源限制**:设置了默认的资源请求与上限,以防止资源争用
-- **健康检查**:配置了存活与就绪探针,确保对应用健康状态的正常监控
+- **镜像配置**：在 Deployment 配置中，将 `image: arkflow:latest` 替换为你的实际镜像地址
+- **环境变量**：可通过 env 字段配置环境变量；清单中设置的 `RUST_LOG=info` 会作为 `logging.level` 之上的过滤覆盖，被引擎与 `arkflow-server` 同时遵守
+- **端口配置**:Service 默认暴露 8080 端口（ArkFlow HTTP 服务器的默认端口）。确保 `health_check.address` 绑定到 `0.0.0.0:8080`，以便 kubelet 探针可以访问。
+- **配置文件**：通过 ConfigMap 挂载到容器的 /app/etc 目录
+- **资源限制**：设置了默认的资源请求与上限，以防止资源争用
+- **健康检查**：配置了存活与就绪探针，确保对应用健康状态的正常监控
 
 ## 注意事项
 
@@ -156,11 +156,11 @@ kubectl get svc arkflow
 2. 根据实际需要调整副本数
 3. 根据你的环境选择合适的 Service 类型
 4. 根据应用的实际资源消耗调整资源限制
-5. 修改健康检查端点,使其与应用的实际健康检查端点相匹配
+5. 修改健康检查端点，使其与应用的实际健康检查端点相匹配
 
-## 持久化存储(可选)
+## 持久化存储（可选）
 
-如果 ArkFlow 部署需要持久化存储,可以添加一个 PersistentVolumeClaim:
+如果 ArkFlow 部署需要持久化存储，可以添加一个 PersistentVolumeClaim:
 
 ```yaml validate=foreign reason="Kubernetes manifest"
 apiVersion: v1
@@ -192,7 +192,7 @@ volumeMounts:
 
 ## 故障排查
 
-如果部署后服务无法正常运行,可以用以下命令排查问题:
+如果部署后服务无法正常运行，可以用以下命令排查问题：
 
 ```bash
 # 查看 Pod 日志
