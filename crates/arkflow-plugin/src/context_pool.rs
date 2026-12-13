@@ -17,8 +17,8 @@
 //! This module provides a pooling mechanism for DataFusion SessionContext
 //! to avoid the overhead of repeatedly creating new contexts.
 
-use arkflow_core::Error;
 use arkflow_core::executor::metrics::SQL_POOL_IN_USE;
+use arkflow_core::Error;
 use datafusion::prelude::SessionContext;
 use std::sync::Arc;
 use std::time::Duration;

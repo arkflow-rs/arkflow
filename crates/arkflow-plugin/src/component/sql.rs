@@ -24,7 +24,9 @@ pub(crate) fn create_session_context(
     let mut ctx = match memory_limit_bytes {
         Some(limit) => {
             let runtime = RuntimeEnvBuilder::new()
-                .with_memory_pool(Arc::new(GreedyMemoryPool::new(limit as usize)) as Arc<dyn MemoryPool>)
+                .with_memory_pool(
+                    Arc::new(GreedyMemoryPool::new(limit as usize)) as Arc<dyn MemoryPool>
+                )
                 .build()
                 .map_err(|e| Error::Config(format!("memory_limit_bytes: {}", e)))?;
             SessionContext::new_with_config_rt(SessionConfig::new(), Arc::new(runtime))

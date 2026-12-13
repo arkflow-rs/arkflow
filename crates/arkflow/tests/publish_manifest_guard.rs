@@ -36,8 +36,7 @@ fn read(path: &Path) -> String {
 fn internal_workspace_dependencies_carry_the_workspace_version() {
     let root = repo_root().join("Cargo.toml");
     let manifest = read(&root);
-    let parsed: toml::Table =
-        toml::from_str(&manifest).expect("root Cargo.toml parses as TOML");
+    let parsed: toml::Table = toml::from_str(&manifest).expect("root Cargo.toml parses as TOML");
 
     let workspace = parsed
         .get("workspace")
@@ -80,7 +79,12 @@ fn internal_workspace_dependencies_carry_the_workspace_version() {
 #[test]
 fn member_manifests_reference_published_crates_through_the_workspace() {
     let root = repo_root();
-    for member in ["arkflow-core", "arkflow-plugin", "arkflow-server", "arkflow"] {
+    for member in [
+        "arkflow-core",
+        "arkflow-plugin",
+        "arkflow-server",
+        "arkflow",
+    ] {
         let manifest = read(&root.join(format!("crates/{member}/Cargo.toml")));
         for crate_name in PUBLISHED_CRATES {
             // Any direct edge on a published crate must go through

@@ -553,7 +553,9 @@ mod tests {
             "the exhaustion counter must carry HELP"
         );
         assert!(
-            text.contains("arkflow_job_chain_dlq_retry_exhausted_total{job=\"orders-job\",chain=\"sql\"} 0"),
+            text.contains(
+                "arkflow_job_chain_dlq_retry_exhausted_total{job=\"orders-job\",chain=\"sql\"} 0"
+            ),
             "zero series renders so scrapes can alert on presence:\n{text}"
         );
     }
@@ -561,7 +563,10 @@ mod tests {
     #[test]
     fn sql_pool_gauge_renders_unconditionally_from_zero() {
         let text = encode_families(sql_pool_families());
-        assert!(text.contains("# TYPE arkflow_sql_pool_in_use gauge"), "{text}");
+        assert!(
+            text.contains("# TYPE arkflow_sql_pool_in_use gauge"),
+            "{text}"
+        );
         assert!(text.contains("# HELP arkflow_sql_pool_in_use "), "{text}");
         assert!(text.contains("arkflow_sql_pool_in_use 0"), "{text}");
     }

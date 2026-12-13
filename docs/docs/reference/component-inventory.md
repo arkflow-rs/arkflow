@@ -19,7 +19,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | codec | `protobuf` | `codecs-protobuf` | Encodes/decodes Arrow RecordBatches using a Protobuf descriptor. | [reference](../components/codecs/protobuf) |
 | codec | `schema_registry` | `codecs-protobuf` | Decodes Confluent wire-format Protobuf and Avro messages by resolving the schema id from a Schema Registry, with an optional subject compatibility gate. | [reference](../components/codecs/schema-registry) |
 | input | `amqp09` | `connectors-amqp09` | Consumes messages from an AMQP 0.9/0.9.1 broker (such as RabbitMQ). | [reference](../components/inputs/amqp09) |
-| input | `file` | — | Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats. | [reference](../components/inputs/file) |
+| input | `file` | — | One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned `file_tail` component. | [reference](../components/inputs/file) |
 | input | `generate` | — | Generates synthetic text messages on a fixed interval (useful for testing and load simulation). | [reference](../components/inputs/generate) |
 | input | `http` | — | Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream. | [reference](../components/inputs/http) |
 | input | `kafka` | `connectors-kafka` | Consumes messages from Apache Kafka topics with a consumer group. | [reference](../components/inputs/kafka) |

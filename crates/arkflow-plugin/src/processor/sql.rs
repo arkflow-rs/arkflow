@@ -581,11 +581,8 @@ impl SqlProcessor {
                         temp_table_names.push(config.table_name.clone());
                     }
                 }
-                let _tables_guard = TempTablesGuard::new(
-                    ctx_arc.clone(),
-                    table_name.to_string(),
-                    temp_table_names,
-                );
+                let _tables_guard =
+                    TempTablesGuard::new(ctx_arc.clone(), table_name.to_string(), temp_table_names);
                 self.get_temporary_message_batch(&ctx_arc, &record).await?;
                 ctx_arc
                     .register_batch(table_name, record)

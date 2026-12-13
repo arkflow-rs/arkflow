@@ -15,7 +15,11 @@ async fn pool_gauge_tracks_leased_slots_and_returns_to_baseline() {
     let pool = std::sync::Arc::new(SessionContextPool::new(2, Some(64 * 1024 * 1024)).unwrap());
 
     let first = pool.acquire().await.unwrap();
-    assert_eq!(sql_pool_in_use() - before, 1, "a grant must raise the gauge");
+    assert_eq!(
+        sql_pool_in_use() - before,
+        1,
+        "a grant must raise the gauge"
+    );
     let second = pool.acquire_guarded().await.unwrap();
     assert_eq!(sql_pool_in_use() - before, 2, "both leases count");
 

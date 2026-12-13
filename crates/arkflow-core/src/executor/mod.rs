@@ -31,9 +31,9 @@ mod tests;
 
 pub use commit::{AckAdvance, CommitFrontier};
 pub use envelope::Envelope;
-pub use metrics::{sql_pool_in_use, SQL_POOL_IN_USE};
 pub use graph::{Chain, ExecutionGraphBuilder};
 pub use job_runner_adapter::run_job;
+pub use metrics::{sql_pool_in_use, SQL_POOL_IN_USE};
 pub use stream_adapter::StreamJobAdapter;
 
 // Internal aliases kept for in-crate call sites (tests, runtime) that import
