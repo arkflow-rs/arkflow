@@ -37,8 +37,10 @@ import type {
   WasmCapabilities,
   WasmDag,
   WasmDlqEntry,
+  WasmOutputSample,
   WasmRunResponse,
 } from './wasmClient';
+import {attachOverflowFade} from '@site/src/components/overflowFade';
 import DagView from './DagView';
 
 export interface PresetEntry {
@@ -216,9 +218,40 @@ function formatCell(value: unknown): string {
   return String(value);
 }
 
+// Epoch-ms columns render as ISO-8601 instead of a bare 13-digit number
+// (D4); the raw value stays available as the cell's title attribute.
+const TS_COLUMN_RE = /^(ts|time|timestamp)$|_(ts|time|timestamp|at)$/;
+const TS_VALUE_MIN = 1e12; // 2001-09-09 in ms — below this it's not an epoch ms column
+const TS_VALUE_MAX = 1e14; // well beyond plausible timestamps
+
+function isEpochMillis(column: string, value: unknown): value is number {
+  return (
+    TS_COLUMN_RE.test(column) &&
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= TS_VALUE_MIN &&
+    value <= TS_VALUE_MAX
+  );
+}
+
+function formatEpoch(value: number): string {
+  return new Date(value).toISOString().replace('T', ' ').replace('Z', ' UTC');
+}
+
 function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
   const outputs = response.outputs ?? {};
   const streamIds = Object.keys(outputs);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  // Edge fades on the sample table (D4): the wrapper carries data-overflow
+  // flags so custom.css only paints gradients when content actually
+  // continues beyond the visible box.
+  useEffect(() => {
+    const el = tableWrapRef.current;
+    if (!el) {
+      return undefined;
+    }
+    return attachOverflowFade(el);
+  }, [streamIds.join(',')]);
   // Structured errors render even without partial outputs (pre-flight
   // rejections carry none).
   const errorView = response.error ? (
@@ -276,26 +309,54 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
                   : ''}
             </p>
             {sample.length > 0 && (
-              <div className="af-playground__tablewrap">
-                <table className="af-playground__table">
-                  <thead>
-                    <tr>
-                      {columns.map((column) => (
-                        <th key={column}>{column}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sample.map((row, index) => (
-                      <tr key={index}>
-                        {columns.map((column) => (
-                          <td key={column}>{formatCell(row[column])}</td>
+              <>
+                <div className="af-playground__tablefade">
+                  <div className="af-playground__tablewrap" ref={tableWrapRef}>
+                    <table className="af-playground__table">
+                      <thead>
+                        <tr>
+                          {columns.map((column) => (
+                            <th key={column}>{column}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sample.map((row, index) => (
+                          <tr key={index}>
+                            {columns.map((column) => {
+                              const value = row[column];
+                              const epoch = isEpochMillis(column, value);
+                              return (
+                                <td
+                                  key={column}
+                                  title={epoch ? String(value) : undefined}>
+                                  {epoch
+                                    ? formatEpoch(value as number)
+                                    : formatCell(value)}
+                                </td>
+                              );
+                            })}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                {output.truncated && (
+                  <p className="af-playground__tablefoot">
+                    {translate(
+                      {
+                        id: 'af.playground.tableFoot',
+                        message:
+                          'Showing the first {shown} of {total} rows — scroll the table for more.',
+                        description:
+                          'Playground output tab: table footnote when the sample is truncated',
+                      },
+                      {shown: sample.length, total: output.rows},
+                    )}
+                  </p>
+                )}
+              </>
             )}
           </div>
         );
@@ -412,6 +473,9 @@ export default function PlaygroundInner({
   const [mobilePane, setMobilePane] = useState<'editor' | 'result'>('editor');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [activePreset, setActivePreset] = useState(() => presets?.findIndex((p) => p.yaml === initialConfig) ?? -1);
+  // D9: runSeq re-keys the DAG panel so each success replays the subtle
+  // pop-in transition.
+  const [runSeq, setRunSeq] = useState(0);
 
   const clearResult = useCallback(() => {
     controller.current?.abort();
@@ -435,6 +499,9 @@ export default function PlaygroundInner({
 
   // Create the editor once. This component only mounts after the lazy
   // chunk loads, so this is the exact point CodeMirror 6 enters the page.
+  // Mod-Enter runs the pipeline (D5); the closure reads the latest run
+  // through a ref so the one-shot extension stays current.
+  const runRef = useRef<() => void>((): void => {});
   useEffect(() => {
     if (!editorHostRef.current || viewRef.current) {
       return;
@@ -445,6 +512,15 @@ export default function PlaygroundInner({
         extensions: [
           lineNumbers(),
           history(),
+          keymap.of([
+            {
+              key: 'Mod-Enter',
+              run: () => {
+                runRef.current();
+                return true;
+              },
+            },
+          ]),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           yaml(),
           diagnosticsField,
@@ -534,12 +610,15 @@ export default function PlaygroundInner({
       setStatus(run?.status === 'error' ? 'failed' : 'succeeded');
       setResultTab(run ? 'output' : 'dag');
       setMobilePane('result');
+      // D9: re-key the DAG panel so each success replays the pop-in.
+      setRunSeq((value) => value + 1);
     } catch (error) {
       if (!mountedRef.current || current.signal.aborted) return;
       setEngineError(error instanceof Error ? error.message : String(error));
       setStatus('failed');
     }
   }, [baseUrl, currentDoc, jsonl, clearResult, applyDiags]);
+  runRef.current = run;
 
   const selectPreset = useCallback((index: number) => {
     setActivePreset(index);
@@ -573,6 +652,9 @@ export default function PlaygroundInner({
   const gz = wasmManifest.available
     ? `${(wasmManifest.gzipBytes / 1024 / 1024).toFixed(2)} MB gz`
     : null;
+  // ⌘⏎ on Apple keyboards, Ctrl+⏎ elsewhere (D5 button affordance).
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 
   const runLabel =
     busy
@@ -620,9 +702,15 @@ export default function PlaygroundInner({
             className="af-playground__runbtn"
             data-status={status}
             onClick={run}
-            disabled={busy}>
+            disabled={busy}
+            title={translate({
+              id: 'af.playground.runHint',
+              message: 'Run the pipeline ({shortcut})',
+              description: 'Playground Run button tooltip with the keyboard shortcut',
+            }, {shortcut: isMac ? '⌘⏎' : 'Ctrl+⏎'})}>
             {busy && <span className="af-playground__spinner" aria-hidden="true" />}
             {runLabel}
+            <kbd className="af-playground__runkbd">{isMac ? '⌘⏎' : 'Ctrl ⏎'}</kbd>
           </button>
         </div>
         {presets?.[activePreset] && (
@@ -768,9 +856,31 @@ export default function PlaygroundInner({
             </div>
           </div>
         ) : resultTab === 'dag' ? (
-          <div className="af-playground__panel" role="tabpanel">
+          <div
+            className="af-playground__panel"
+            role="tabpanel"
+            key={dag ? `dag-${runSeq}` : 'dag-static'}>
             {dag ? (
-              <DagView dag={dag} />
+              <>
+                <DagView dag={dag} response={runResponse} />
+                {runResponse && !runResponse.error && runResponse.outputs && (
+                  <p className="af-playground__dagstat">
+                    {translate(
+                      {
+                        id: 'af.playground.dagstat',
+                        message: 'Run complete — {rows} rows captured, {dlq} dead letters.',
+                        description: 'Playground DAG tab: honest run summary line under the topology',
+                      },
+                      {
+                        rows: Object.values(
+                          runResponse.outputs as Record<string, WasmOutputSample>,
+                        ).reduce((sum, output) => sum + output.rows, 0),
+                        dlq: runResponse.dlq?.length ?? 0,
+                      },
+                    )}
+                  </p>
+                )}
+              </>
             ) : status === 'failed' ? (
               <p className="af-playground__panelnote">
                 {translate({
