@@ -150,8 +150,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -183,7 +183,7 @@ streams:
 ```
 
 What each addition buys: `security` encrypts and authenticates the broker
-hop; `${env:...}` secret references keep credentials out of the file;
+hop; in production, swap the placeholder credentials for `${env:...}` secret references to keep them out of the file;
 `on_error: dlq` routes poison records into the fixed dead-letter envelope
 instead of failing the batch; `durability` makes the WAL the source's commit
 point, so a crash replays instead of losing. Kafka is replayable, so the WAL

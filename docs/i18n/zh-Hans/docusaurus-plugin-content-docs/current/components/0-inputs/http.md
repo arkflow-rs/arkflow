@@ -109,7 +109,7 @@ streams:
       path: "/webhook"
       auth:
         type: bearer
-        token: "${env:WEBHOOK_TOKEN}"
+        token: "change-me-token"
     pipeline:
       processors:
         - type: json_to_arrow

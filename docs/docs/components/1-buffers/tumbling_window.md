@@ -150,8 +150,8 @@ jobs:
             protocol: sasl_ssl
             sasl:
               mechanism: scram-sha-256
-              username: "${env:KAFKA_USER}"
-              password: "${env:KAFKA_PASSWORD}"
+              username: "arkflow"
+              password: "change-me"
             tls:
               ca: /etc/arkflow/certs/ca.crt
         time:

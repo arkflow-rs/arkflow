@@ -123,8 +123,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -155,7 +155,7 @@ streams:
       sync: group_commit
 ```
 
-每一项买到什么：`security` 加密并认证 broker 链路；`${env:...}` 密钥引用让凭据离开配置文件；`on_error: dlq` 把毒记录路由进固定格式的死信信封而不是失败整批；`durability` 让 WAL 成为数据源的提交点，崩溃即重放而不是丢失。Kafka 可重放，所以这里的 WAL 兜的是输出侧的崩溃窗口（已读、已写、未确认）；对 webhook 或 Modbus 这类源端无法重投的接入，同一个配置块就是你和不丢数据之间的距离。完整的持久化阶梯——WAL、Kafka 精确一次、带检查点的作业——见[投递语义](./delivery-semantics.md)。
+每一项买到什么：`security` 加密并认证 broker 链路；生产环境请把占位凭据换成 `${env:...}` 密钥引用，让凭据离开配置文件；`on_error: dlq` 把毒记录路由进固定格式的死信信封而不是失败整批；`durability` 让 WAL 成为数据源的提交点，崩溃即重放而不是丢失。Kafka 可重放，所以这里的 WAL 兜的是输出侧的崩溃窗口（已读、已写、未确认）；对 webhook 或 Modbus 这类源端无法重投的接入，同一个配置块就是你和不丢数据之间的距离。完整的持久化阶梯——WAL、Kafka 精确一次、带检查点的作业——见[投递语义](./delivery-semantics.md)。
 
 ## 线上三个高频坑与修复
 

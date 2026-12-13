@@ -133,6 +133,8 @@ durability:
   enabled: true
   path: "./data/wal"
   sync: "group_commit"
+error_output:
+  type: stdout
 dlq:
   max_payload_bytes: 65536
 ```

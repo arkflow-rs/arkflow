@@ -19,7 +19,8 @@ pipeline:
     - type: json_to_arrow
     - type: vrl
       statement: |
-        if .value >= 20 {
+        .v = to_int(.value) ?? 0
+        if .v >= 20 {
           .high = true
         }
         .
@@ -110,8 +111,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "${env:KAFKA_USER}"
-          password: "${env:KAFKA_PASSWORD}"
+          username: "arkflow"
+          password: "change-me"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
