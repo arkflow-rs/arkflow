@@ -48,6 +48,8 @@ mod job_pause_tests;
 #[cfg(test)]
 mod node_identity_tests;
 #[cfg(test)]
+mod rollout_safety_tests;
+#[cfg(test)]
 mod session_report_tests;
 #[cfg(test)]
 mod tests;
@@ -177,6 +179,9 @@ pub struct Hub {
     nodes: Arc<RwLock<BTreeMap<String, NodeRecord>>>,
     operations: Arc<RwLock<BTreeMap<String, HubOperation>>>,
     rollouts: Arc<RwLock<BTreeMap<String, RolloutRecord>>>,
+    // One Hub must not dispatch using a rollout snapshot that an operator
+    // just paused or cancelled. Storage fences writes across Hub epochs.
+    rollout_gate: Arc<RwLock<()>>,
     /// In-flight and recently-active atomic job upgrades, keyed upgrade id.
     /// Kept in sync with `cp_job_upgrades` on create, every phase transition,
     /// and boot recovery; drives the reconciler fence and the retention pin
@@ -391,6 +396,7 @@ impl Hub {
             nodes: Arc::new(RwLock::new(BTreeMap::new())),
             operations: Arc::new(RwLock::new(BTreeMap::new())),
             rollouts: Arc::new(RwLock::new(BTreeMap::new())),
+            rollout_gate: Arc::new(RwLock::new(())),
             job_upgrades: Arc::new(RwLock::new(BTreeMap::new())),
             events: Arc::new(RwLock::new(VecDeque::new())),
             updates,

@@ -373,11 +373,11 @@ pub fn init() -> Result<(), Error> {
 /// Committed-through source offsets: `((topic, partition), exclusive next offset)`.
 type Watermark = HashMap<(String, u32), u64>;
 
-/// Everything `connect()` established. Held behind one mutex: writers take it
-/// for the whole transaction, a transient-failure reload replaces it.
+/// Everything `connect()` established; a transient-failure reload replaces it.
 struct Connected {
     catalog: Arc<RestCatalog>,
-    table: Table,
+    /// `None` means the last commit succeeded but the cache needs a reload.
+    table: Option<Table>,
     /// `None` in at-least-once mode.
     watermark: Option<Watermark>,
 }
@@ -386,6 +386,8 @@ struct IcebergOutput {
     config: IcebergOutputConfig,
     /// Connected state; `None` until `connect()` succeeds, emptied by `close()`.
     inner: tokio::sync::Mutex<Option<Connected>>,
+    /// Serialize commits and cache updates with connect/close.
+    write_gate: tokio::sync::Mutex<()>,
     /// Completion timestamps of the last commits, for the commit-rate warning.
     commit_times: std::sync::Mutex<VecDeque<Instant>>,
     /// Last time the commit-rate warning fired (rate-limited to one/minute).
@@ -399,6 +401,7 @@ impl IcebergOutput {
         Self {
             config,
             inner: tokio::sync::Mutex::new(None),
+            write_gate: tokio::sync::Mutex::new(()),
             commit_times: std::sync::Mutex::new(VecDeque::new()),
             last_rate_warn: std::sync::Mutex::new(None),
             file_prefix_seq: AtomicU64::new(0),
@@ -570,7 +573,7 @@ impl IcebergOutput {
         );
         *self.inner.lock().await = Some(Connected {
             catalog,
-            table,
+            table: Some(table),
             watermark,
         });
         Ok(())
@@ -1222,11 +1225,15 @@ impl IcebergOutput {
                 "iceberg output: write attempted before connect() succeeded".to_string(),
             )
         })?;
-        Ok(AttemptState {
-            catalog: Arc::clone(&connected.catalog),
-            table: connected.table.clone(),
-            watermark: connected.watermark.clone(),
-        })
+        if let Some(table) = &connected.table {
+            return Ok(AttemptState {
+                catalog: Arc::clone(&connected.catalog),
+                table: table.clone(),
+                watermark: connected.watermark.clone(),
+            });
+        }
+        drop(inner);
+        self.reload_state().await
     }
 
     /// Replace the connected table (and watermark) with catalog truth after a
@@ -1254,22 +1261,41 @@ impl IcebergOutput {
         };
         *self.inner.lock().await = Some(Connected {
             catalog,
-            table,
+            table: Some(table),
             watermark: state.watermark.clone(),
         });
         Ok(state)
     }
 
-    /// Record the new watermark after a successful commit. The loaded Table
-    /// is deliberately kept: the Table returned by `commit()` is constructed
-    /// without the per-table storage properties from the loadTable response,
-    /// so caching it would send the next upload to a FileIO without the S3
-    /// endpoint. The stale metadata is harmless — the transaction rebases on
-    /// the catalog's current state, and the watermark is state this output
-    /// owns.
-    async fn persist_watermark(&self, watermark: Option<Watermark>) {
+    /// Advance the metadata used by the next append while retaining the
+    /// original loadTable FileIO (credentials, endpoint and client overrides).
+    /// The commit response carries no loadTable storage configuration.
+    fn committed_table(base: &Table, committed: &Table) -> iceberg::Result<Table> {
+        let mut table = Table::builder()
+            .identifier(committed.identifier().clone())
+            .file_io(base.file_io().clone())
+            .metadata(committed.metadata_ref())
+            .readonly(committed.readonly())
+            .runtime(iceberg::Runtime::try_current()?);
+        if let Some(location) = committed.metadata_location() {
+            table = table.metadata_location(location);
+        }
+        table.build()
+    }
+
+    async fn persist_commit(&self, base: &Table, committed: &Table, watermark: Option<Watermark>) {
+        let table = match Self::committed_table(base, committed) {
+            Ok(table) => Some(table),
+            Err(error) => {
+                // Do not turn an already committed write into an upstream
+                // replay. Force a full catalog load on the next call instead.
+                warn!(%error, "iceberg output: committed metadata cache needs a reload");
+                None
+            }
+        };
         let mut inner = self.inner.lock().await;
         if let Some(connected) = inner.as_mut() {
+            connected.table = table;
             connected.watermark = watermark;
         }
     }
@@ -1479,6 +1505,7 @@ impl IcebergOutput {
         if msgs.is_empty() {
             return Ok(());
         }
+        let _write = self.write_gate.lock().await;
         // Attempt loop: attempt 1 uses the connected state; every transient
         // failure reloads table + watermark from the catalog before the next
         // attempt, so the filter runs against catalog truth. With
@@ -1600,7 +1627,8 @@ impl IcebergOutput {
                     } else {
                         None
                     };
-                    self.persist_watermark(watermark).await;
+                    self.persist_commit(&state.table, &committed, watermark)
+                        .await;
                     self.note_commit_and_warn();
                     return Ok(());
                 }
@@ -1626,6 +1654,7 @@ impl IcebergOutput {
 #[async_trait::async_trait]
 impl Output for IcebergOutput {
     async fn connect(&self) -> Result<(), Error> {
+        let _write = self.write_gate.lock().await;
         self.connect_state().await
     }
 
@@ -1641,6 +1670,7 @@ impl Output for IcebergOutput {
 
     async fn close(&self) -> Result<(), Error> {
         // Nothing to flush: every write_batch committed before returning Ok.
+        let _write = self.write_gate.lock().await;
         self.close_state().await
     }
 }
@@ -1701,6 +1731,115 @@ mod tests {
             "writer_id": writer_id,
         }))
         .expect("config")
+    }
+
+    #[tokio::test]
+    async fn next_attempt_uses_committed_snapshot_and_loaded_file_io() {
+        use iceberg::io::FileIO;
+        use iceberg::spec::{
+            FormatVersion, Operation, Snapshot, SortOrder, Summary, TableMetadataBuilder,
+            UnboundPartitionSpec, MAIN_BRANCH,
+        };
+
+        let arrow = ArrowSchema::new(vec![ArrowField::new("id", DataType::Int64, false)]);
+        let schema =
+            iceberg::arrow::arrow_schema_to_schema_auto_assign_ids(&arrow).expect("schema");
+        let metadata = TableMetadataBuilder::new(
+            schema,
+            UnboundPartitionSpec::builder().build(),
+            SortOrder::unsorted_order(),
+            "memory:///events".to_string(),
+            FormatVersion::V2,
+            HashMap::new(),
+        )
+        .expect("metadata builder")
+        .build()
+        .expect("metadata")
+        .metadata;
+        let snapshot_id = 123;
+        let snapshot = Snapshot::builder()
+            .with_snapshot_id(snapshot_id)
+            .with_sequence_number(1)
+            .with_timestamp_ms(metadata.last_updated_ms())
+            .with_manifest_list("memory:///events/manifest-list.avro")
+            .with_summary(Summary {
+                operation: Operation::Append,
+                additional_properties: HashMap::new(),
+            })
+            .build();
+        let updated = metadata
+            .clone()
+            .into_builder(None)
+            .set_branch_snapshot(snapshot, MAIN_BRANCH)
+            .expect("append snapshot")
+            .build()
+            .expect("committed metadata")
+            .metadata;
+
+        let loaded_io = FileIO::new_with_memory();
+        let marker = "memory:///events/load-table-io-marker";
+        loaded_io
+            .new_output(marker)
+            .expect("marker file")
+            .write(b"original FileIO".as_slice().into())
+            .await
+            .expect("write marker");
+        let ident = TableIdent::new(
+            NamespaceIdent::from_strs(["analytics"]).expect("namespace"),
+            "events".into(),
+        );
+        let base = Table::builder()
+            .identifier(ident.clone())
+            .metadata(metadata)
+            .file_io(loaded_io)
+            .runtime(iceberg::Runtime::current())
+            .build()
+            .expect("loaded table");
+        let committed = Table::builder()
+            .identifier(ident)
+            .metadata(updated)
+            .metadata_location("memory:///events/metadata/next.json")
+            .file_io(FileIO::new_with_memory())
+            .runtime(iceberg::Runtime::current())
+            .build()
+            .expect("committed table");
+
+        let output = IcebergOutput::new(config_with(true, Some("group-1")));
+        let catalog = IcebergOutput::build_catalog(&output.config)
+            .await
+            .expect("construct lazy catalog");
+        *output.inner.lock().await = Some(Connected {
+            catalog,
+            table: Some(base.clone()),
+            watermark: None,
+        });
+        let watermark = HashMap::from([(("events".to_string(), 0), 10)]);
+        output
+            .persist_commit(&base, &committed, Some(watermark.clone()))
+            .await;
+        let next = output.connected_state().await.expect("next attempt state");
+
+        // SingleShotCatalog uses this exact table for the next append's CAS.
+        assert_eq!(
+            next.table.metadata().current_snapshot_id(),
+            Some(snapshot_id)
+        );
+        assert_eq!(
+            next.table.metadata_location(),
+            committed.metadata_location()
+        );
+        assert_eq!(next.watermark, Some(watermark));
+        assert!(next
+            .table
+            .file_io()
+            .exists(marker)
+            .await
+            .expect("shared FileIO"));
+        assert!(!committed
+            .file_io()
+            .exists(marker)
+            .await
+            .expect("independent FileIO"));
     }
 
     #[test]

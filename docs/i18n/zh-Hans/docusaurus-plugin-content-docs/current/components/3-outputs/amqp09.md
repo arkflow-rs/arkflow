@@ -21,7 +21,7 @@ AMQP 0.9 输出(Output)将消息发布到 RabbitMQ 等 AMQP 0.9/0.9.1 交换机,
 | durable | boolean | no | `true` | 声明的交换机是否持久化 |
 | auto_delete | boolean | no | `false` | 声明的交换机在无绑定队列时是否自动删除 |
 | persistent | boolean | no | — | 设置 AMQP `delivery_mode`:`true` 为持久化(`2`),`false` 为非持久化(`1`) |
-| confirm | boolean | no | `false` | 是否启用 Publisher Confirms;开启后若代理返回 NACK 则本次写入报错 |
+| confirm | boolean | no | `false` | 启用发布确认；若代理返回 NACK，或因无匹配队列而退回消息，本次写入报错 |
 | priority | integer | no | — | AMQP 消息优先级(`0`–`255`) |
 | expiration | integer | no | — | 单条消息 TTL(毫秒) |
 | content_type | string | no | — | MIME 内容类型(例如 `application/json`) |

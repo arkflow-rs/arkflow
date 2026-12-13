@@ -1686,6 +1686,7 @@ impl Hub {
     /// offline the outbox row remains unprocessed and its claim lease expires
     /// for a later retry.
     pub async fn reconcile_once(&self, worker_id: &str) -> Result<Option<HubOperation>, HubError> {
+        let _gate = self.rollout_gate.read().await;
         let Some(storage) = self.storage.as_ref() else {
             return Ok(None);
         };

@@ -383,20 +383,8 @@ pub async fn serve_from_config(
         // persisted, BEFORE the Hub mints its first id: a reused durable
         // primary key either fails the insert or silently overwrites an
         // older record.
-        match store.id_sequence_floor().await {
-            Ok(floor) => crate::hub::seed_control_plane_floor(floor),
-            Err(error) => tracing::warn!(
-                %error,
-                "could not read the control-plane id floor; new ids may collide with persisted rows"
-            ),
-        }
-        match store.intent_counter_floor().await {
-            Ok(floor) => crate::storage::seed_intent_counter(floor),
-            Err(error) => tracing::warn!(
-                %error,
-                "could not read the intent counter floor; new intents may collide with persisted rows"
-            ),
-        }
+        crate::hub::seed_control_plane_floor(store.id_sequence_floor().await?);
+        crate::storage::seed_intent_counter(store.intent_counter_floor().await?);
         Hub::with_storage(hub_config, StorageActor::start(store, 128)).with_ha(ha)
     } else {
         Hub::new(hub_config).with_ha(ha)

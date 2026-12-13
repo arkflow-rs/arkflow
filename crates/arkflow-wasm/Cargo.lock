@@ -225,6 +225,7 @@ dependencies = [
  "indexmap",
  "lazy_static",
  "lz4_flex 0.14.2",
+ "matchit",
  "num_cpus",
  "object_store",
  "once_cell",
