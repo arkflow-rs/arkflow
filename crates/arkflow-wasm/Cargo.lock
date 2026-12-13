@@ -196,6 +196,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "web-time",
  "x509-parser",
 ]
 
@@ -245,6 +246,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "url",
+ "web-time",
  "zstd 0.13.6",
 ]
 
@@ -261,6 +263,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "tokio",
  "wasm-bindgen",
 ]
 

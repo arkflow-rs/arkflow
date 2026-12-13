@@ -2,10 +2,10 @@
 # Build the browser WASM sandbox (L1) and run its real-WASM smoke test.
 #
 # One entry point for both the CI wasm job and the docs site build (S2-B):
-#   scripts/build-wasm.sh [--skip-smoke]
+#   scripts/build-wasm.sh [--skip-smoke|--raw-only]
 #
 # Steps: wasm32 build (wasm-release profile) -> wasm-bindgen glue ->
-# wasm-opt -Oz -> gzip size budget -> Node smoke (five states).
+# wasm-opt -Oz -> gzip size budget -> Node contract smoke.
 #
 # arkflow-wasm is a STANDALONE nested workspace (crates/arkflow-wasm/ with
 # its own Cargo.lock and its own [patch.crates-io] for the arrow-ipc fork):
@@ -49,6 +49,11 @@ fi
 
 echo "==> cargo build (nested workspace) --target wasm32-unknown-unknown --profile wasm-release"
 cargo build --locked -p arkflow-wasm --target wasm32-unknown-unknown --profile wasm-release
+# The docs build requests only the raw, up-to-date module; it makes the
+# web-target glue and performs its own size and executable-preset gates.
+if [ "${1:-}" = "--raw-only" ]; then
+  exit 0
+fi
 
 RAW="$CRATE_DIR/target/wasm32-unknown-unknown/wasm-release/arkflow_wasm.wasm"
 
@@ -79,7 +84,7 @@ if [ "$GZ_SIZE" -gt "$SIZE_BUDGET_BYTES" ]; then
 fi
 
 if [ "$SKIP_SMOKE" = false ]; then
-  echo "==> Node smoke (five contract states on the real WASM module)"
+  echo "==> Node smoke (real WASM contract)"
   node "$CRATE_DIR/ci/smoke.mjs" "$OUT_DIR/pkg-node"
 fi
 

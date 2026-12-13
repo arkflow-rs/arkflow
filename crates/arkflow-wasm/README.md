@@ -25,8 +25,9 @@ envelope).
 
 ### `parse_and_validate(yaml: string) -> string`
 
-Same parse + deep validation as `arkflow --validate` (syntax, stream/job
-identity, spec + graph checks, component construction dry-run):
+Uses the `arkflow --validate` parsing and graph path (syntax, stream/job
+identity, spec and topology). Components without a browser builder check
+required keys only; this does not establish connection or full query validity:
 
 ```json
 {
@@ -71,10 +72,11 @@ source/sink declarations); `meta` carries `stateful`, the window
 
 ```json
 { "execute": true, "validate": true, "dag": true, "version": "0.6.0",
-  "components": [ { "kind": "input", "name": "generate", "deprecated": false } ],
+  "components": [ { "kind": "input", "name": "generate", "deprecated": false, "support": "execute" } ],
   "execute_caps": {
-    "operators": ["generate", "memory", "json_to_arrow", "arrow_to_json",
-                   "stdout", "drop", "__dlq_file", "__dlq_stream"],
+    "operators": ["generate", "memory", "multiple_inputs", "drop", "stdout",
+                   "arrow_to_json", "batch", "json_to_arrow", "sql", "session_window",
+                   "tumbling_window", "debezium_json", "json", "__dlq_file", "__dlq_stream"],
     "limits": { "max_input_rows": 10000, "max_input_rows_hard": 100000,
                  "max_payload_bytes": 8388608, "timeout_ms": 5000,
                  "wasm_linear_memory_bytes": 268435456, "capture_rows": 1000 }
@@ -89,21 +91,68 @@ dead-letter into the response's `dlq` array without interrupting the main
 flow. See `docs/l2-execute-contract.md` for the full `RunResponse`
 envelope and the error-code vocabulary.
 
-## Component registry
+## Browser support
 
-`src/registry.rs` declares the Playground's component whitelist. The L2
-subset (`generate`, `memory`, `stdout`, `drop`, `json_to_arrow`,
-`arrow_to_json`, `json` codec) registers the **real plugin builders** —
-the plugin's wasm-safe base compiles for wasm32 since its axum/tower
-http stack moved behind the native-only target table (see the plugin's
-Cargo.toml WASM divergence notes and the spike report §3.2) — so browser
-validation constructs real components and execution drives them. The
-rest of the whitelist keeps construction stubs: the deep validator
-proves component existence and graph integrity only. Deprecated
-components (`sliding_window`) register rejecting builders.
+`capabilities().components` is keyed by **kind and name**, not name alone.
+`build.rs` reads only Stream components and required keys from the generated
+inventory. Newly registered native components default to `structure`, never
+`execute`. A valid configuration can still include `execution_blocker` in
+`parse_and_validate`: it has a graph, not a runnable pipeline. Calling
+`run_pipeline` directly in that case returns `UNSUPPORTED_OPERATOR`.
 
-`tests/registry_alignment.rs` aligns the whitelist against the generated
-`docs/reference/component-inventory.json` (v3) — the drift alarm.
+| Kind | Browser replay |
+| --- | --- |
+| Input | `generate`, `memory`, `multiple_inputs` with local children |
+| Processor | `json_to_arrow`, `arrow_to_json`, `batch`, `sql` (limited SELECT, below) |
+| Buffer | `memory` (compiler no-op), `tumbling_window` and `session_window` (ephemeral only) |
+| Codec | `json`, `debezium_json` |
+| Output | `stdout` (capture), `drop` (count only) |
+
+Each replay has fresh state. Multiple inputs use the native child builders
+and codecs with cooperative round-robin reads instead of background tasks.
+A JSON Lines override replaces **one** source, never a fan-in. Generator
+delays are skipped. Count-triggered batches and partial batches drain in
+pipeline order. Stream windows use the kernel's processing-time operator
+and in-memory state, with a finite source and an end-of-input flush; this
+is not simulated event time, live timer pacing or durable processing.
+`outputs[id].batches` counts deliveries as well as rows. An in-flight
+buffer is bounded to 10,000 rows / 8 MiB of Arrow arrays.
+
+**SQL subset (`processor/sql` only):** `SELECT *` or up to 64 columns
+with optional `AS` aliases from `flow` (or `table_name`) and one
+optional `WHERE` column comparison (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`)
+against a compatible numeric, string or boolean literal, or `IS [NOT] NULL`.
+Queries are limited to 4096 bytes. The finite plan uses DataFusion's
+sqlparser primitives and Arrow comparison, filter and projection kernels.
+Host tests compare output with native DataFusion. This is not a full
+SessionContext. A schema/type mismatch fails the run rather than
+pretending to match no rows.
+
+- **Per-batch aggregates:** `COUNT(*)`, `COUNT(column)`, `SUM`, `AVG`, `MIN`
+  and `MAX`, optionally grouped by one Int64, Utf8 or Boolean column.
+  Numeric functions accept Int64/Float64 only. Checked Int64 overflow
+  fails explicitly. Use `batch` before SQL to combine individual messages;
+  this is not a continuous or cross-batch aggregation.
+- **Self-join:** qualified columns from two explicit aliases of the same
+  current batch, with one inner equality condition (for example
+  `FROM flow AS a JOIN flow AS b ON a.parent = b.id`). No host tables or
+  other inputs. Keys must have matching supported grouping types; nulls
+  never match. Input is limited to 1,024 rows, output to 10,000 pairs and
+  8 MiB. Duplicate multiplicity and projected widths are checked before
+  materializing pairs. Aggregate and join plans project up to 16 columns.
+- **Display:** sample integers outside the JavaScript safe range are
+  decimal strings; the Arrow values themselves are unchanged.
+- **Native only:** independent tables, outer joins, compound filters,
+  expression projections, distinct aggregates and multiple statements.
+
+**Structure only:** native connectors, file/Protobuf descriptors, full SQL,
+Python, VRL, schema registries, remote lookup and AI backends require
+native dependencies or host services. The browser checks required top-level
+keys and the compiled topology, not credentials, native query validity or connectivity.
+`sliding_window` stays rejected. Jobs, WAL, temporary resources and durable
+state are not replayed. Validation and execution run in a disposable Worker;
+input overrides are kept out of share links. YAML itself is in the URL,
+so never paste secrets.
 
 ## Build & CI
 

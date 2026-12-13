@@ -20,13 +20,13 @@
 // wasm32 build that `crates/arkflow-wasm/scripts/build-wasm.sh` (PR #1456)
 // produces, so CI and local runs go through the identical pipeline:
 //
-//   raw wasm32 build (build-wasm.sh, skipped when already present)
+//   raw wasm32 build (build-wasm.sh --raw-only)
 //     -> wasm-bindgen --target web  (browser-loadable glue: fetch +
 //        instantiateStreaming; the bundler-target glue statically imports
 //        the .wasm, which only a bundler can resolve)
 //     -> wasm-opt -Oz (same flag set as build-wasm.sh)
 //     -> gzip size record -> manifest -> sample-preset validation (real
-//        engine, via a throwaway nodejs-target glue)
+//        engine, using the exact optimized web module shipped to browsers)
 //
 // When the toolchain is unavailable the script writes the "unavailable"
 // manifest and exits 0: the docs build still succeeds and the Playground
@@ -39,8 +39,7 @@
 //   docs/src/data/wasm-manifest.generated.ts
 
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
-import {mkdtempSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -100,13 +99,9 @@ if (!hasBindgen || !hasOpt) {
   process.exit(0);
 }
 
-// The docs chunk derives from the same raw build build-wasm.sh produces.
-// If the raw wasm is missing, run the crate's own build (skipping the
-// smoke run — wasm.yml owns that gate; identical steps).
-if (!existsSync(rawWasm)) {
-  console.log('==> raw wasm32 build missing; running crates/arkflow-wasm/scripts/build-wasm.sh --skip-smoke');
-  sh('bash', [join('crates', 'arkflow-wasm', 'scripts', 'build-wasm.sh'), '--skip-smoke'], repoRoot);
-}
+// Let Cargo check source and inventory freshness even after a CI cache
+// restore. A pre-existing .wasm is not proof it matches this checkout.
+sh('bash', [join('crates', 'arkflow-wasm', 'scripts', 'build-wasm.sh'), '--raw-only'], repoRoot);
 
 mkdirSync(outDir, {recursive: true});
 
@@ -145,14 +140,16 @@ writeFileSync(
   `${banner}export default ${JSON.stringify(manifest, null, 2)} as const;\n`,
 );
 
-// Validate the Playground sample presets through the real engine (L1
-// contract) before the site can ship them. A preset that fails validation
-// fails the docs build — samples are engine-true or they do not exist.
+// Validate structure, DAG and actual replay outcomes before shipping.
 console.log('==> validating Playground presets against the real wasm engine');
 const scratch = mkdtempSync(join(tmpdir(), 'arkflow-wasm-node-'));
-copyFileSync(moduleWasm, join(scratch, 'arkflow_wasm_bg.wasm'));
-sh('wasm-bindgen', ['--target', 'nodejs', '--out-dir', scratch, rawWasm]);
-sh('node', [join(docsRoot, 'scripts', 'validate-playground-presets.mjs'), scratch, presetsPath]);
-rmSync(scratch, {recursive: true, force: true});
+try {
+  // Use .mjs to make the bindgen web module explicit on every Node release.
+  copyFileSync(join(outDir, 'arkflow_wasm.js'), join(scratch, 'arkflow_wasm.mjs'));
+  copyFileSync(moduleWasm, join(scratch, 'arkflow_wasm_bg.wasm'));
+  sh('node', [join(docsRoot, 'scripts', 'validate-playground-presets.mjs'), scratch, presetsPath, '--web']);
+} finally {
+  rmSync(scratch, {recursive: true, force: true});
+}
 
 console.log('==> OK — docs wasm chunk + manifest + preset validation complete.');

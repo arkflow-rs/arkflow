@@ -29,6 +29,9 @@ license = "Apache-2.0"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[build-dependencies]
+serde_json = "1.0"
+
 [dependencies]
 arkflow-core = { path = "../arkflow-core" }
 # L2 (execute sandbox): the plugin's wasm-safe base (default-features off)
@@ -39,7 +42,7 @@ arkflow-plugin = { path = "../arkflow-plugin", default-features = false }
 # Arrow/RecordBatch manipulation for the row-level executor (split, capture
 # serialization). default-features off matches arkflow-core's wasm table;
 # native host builds unify back up to the workspace spec via arkflow-core.
-datafusion = { version = "54.1", default-features = false }
+datafusion = { version = "54.1", default-features = false, features = ["sql"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"
@@ -56,6 +59,9 @@ futures = "0.3"
 # wasm32-unknown-unknown, so the executor reads js_sys::Date there.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

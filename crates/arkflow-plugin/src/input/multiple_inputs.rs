@@ -294,6 +294,15 @@ impl MultipleInputs {
     }
 }
 
+/// Decode the same child declarations for native readers and synchronous
+/// replay. In a browser there is no tokio task scheduler; the replay
+/// driver polls these inputs cooperatively after the real builder validates
+/// all names and child configurations.
+pub fn child_inputs(config: &Option<Value>) -> Result<Vec<InputConfig>, Error> {
+    let config: MultipleInputsConfig = parse_config(config, "MultipleInputs input")?;
+    Ok(config.inputs)
+}
+
 struct MultipleInputsBuilder;
 impl InputBuilder for MultipleInputsBuilder {
     fn build(
@@ -303,14 +312,16 @@ impl InputBuilder for MultipleInputsBuilder {
         codec: Option<Arc<dyn Codec>>,
         resource: &Resource,
     ) -> Result<Arc<dyn Input>, Error> {
-        let config: MultipleInputsConfig = parse_config(config, "MultipleInputs input")?;
+        let config = MultipleInputsConfig {
+            inputs: child_inputs(config)?,
+        };
         // Note: codec is not used here as individual inputs have their own codecs
         let _ = codec;
         Ok(Arc::new(MultipleInputs::new(name, config, resource)?))
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+pub fn init() -> Result<(), Error> {
     arkflow_core::input::register_input_builder(
         "multiple_inputs",
         Arc::new(MultipleInputsBuilder),

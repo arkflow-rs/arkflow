@@ -4088,36 +4088,65 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   flex: 1;
 }
 
-.af-playground__presetchips {
-  display: inline-flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.af-playground__presetchip {
-  border: 1px solid var(--afh-border);
-  border-radius: var(--af-radius-pill);
+.af-playground__preset {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--afh-border-strong);
+  border-radius: 6px;
   background: var(--afh-surface);
-  font-family: var(--afh-mono);
-  font-size: 11px;
-  color: var(--afh-faint);
-  padding: 3px 10px;
-  min-height: 26px;
-  cursor: pointer;
-  transition:
-    color var(--af-motion-fast) var(--af-motion-ease),
-    background-color var(--af-motion-fast) var(--af-motion-ease);
-}
-
-.af-playground__presetchip:hover {
   color: var(--afh-fg);
+  cursor: pointer;
 }
 
-.af-playground__presetchip--active {
-  background: var(--afh-accent-soft);
+.af-playground__presetdesc,
+.af-playground__jsonl,
+.af-playground__scope {
+  padding: 10px 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--afh-border);
+  color: var(--afh-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.af-playground__scope {
+  overflow-wrap: anywhere;
+  background: var(--afh-surface-2);
+}
+
+.af-playground__jsonl {
+  border-top: 1px solid var(--afh-border);
+}
+
+.af-playground__jsonl summary {
   color: var(--afh-accent-strong);
-  border-color: transparent;
-  font-weight: 700;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.af-playground__jsonl label,
+.af-playground__jsonl textarea {
+  display: block;
+  margin-top: 8px;
+}
+
+.af-playground__jsonl textarea {
+  width: 100%;
+  resize: vertical;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border-strong);
+  border-radius: 6px;
+  color: var(--afh-fg);
+  padding: 8px;
+  font: 13px/1.5 var(--afh-mono);
+}
+
+.af-playground__support {
+  margin-top: 12px;
+  color: var(--afh-fg);
 }
 
 .af-playground__ghostbtn {
@@ -4426,6 +4455,8 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 }
 
 .af-playground__table {
+  display: table;
+  margin: 0;
   border-collapse: collapse;
   font-size: 12px;
   width: 100%;
@@ -4479,6 +4510,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 /* Footer: persistent privacy line + whitelist disclosure */
 .af-playground__foot {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -4493,6 +4525,10 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-playground__wl {
   margin-left: auto;
+}
+
+.af-playground__wl[open] {
+  width: 100%;
 }
 
 .af-playground__wl summary {
@@ -4616,7 +4652,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 @media (max-width: 899.98px) {
   .af-playground__frame {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .af-playground__pane--editor {
@@ -4629,6 +4665,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   }
 
   .af-playground__seg {
+    grid-row: 1;
     display: flex;
     gap: 6px;
     padding: 8px 12px;

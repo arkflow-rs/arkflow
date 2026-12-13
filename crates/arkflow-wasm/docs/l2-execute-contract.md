@@ -1,4 +1,19 @@
-# WASM L2 第一期执行契约（execute sandbox）—— v1.1（落地定稿）
+# WASM L2 有界回放契约 v1.2
+
+`capabilities().components` 按 `kind/name` 区分 `execute`（可回放）、`subset`（受限回放）、`structure`（必填键与拓扑）和 `rejected`（废弃）。只有已显式接入真实构建器或流编译器的组件可回放。`parse_and_validate` 可返回 `ok: true` 和 `execution_blocker`，表示结构检查通过但不能执行。直接运行此类配置仍返回 `UNSUPPORTED_OPERATOR`；不连接服务，也不返回伪造行。
+
+- 本地源：`generate`、`memory` 和只包含这些源的 `multiple_inputs`。子源分别解码，按轮次读取；某一路 EOF 不结束其他输入。JSON Lines 只可替换单一源。
+- 编解码器：`json`、`debezium_json`。处理器：`json_to_arrow`、`arrow_to_json`、`batch`。输出：`stdout` 和 `drop`；`outputs[id].batches` 记录交付批数。
+- 缓冲：`memory` 按统一编译器语义不插入算子。`tumbling_window`、`session_window` 使用内核处理时间窗口和当次内存状态。输入须有界；回放不等待生成器定时器，各处理器按图顺序在输入结束时排空，包括最后一个不足指定行数的批次。窗口重排后无法证明来源的死信不猜测 `row_ref`。排空失败返回 `PROCESSOR_ERROR`。
+- 原六项上限保持不变，单个缓冲阶段的在途行另限 10,000 行和 8 MiB Arrow 数组。网页在独立 Worker 中运行，异常或卡死后终止 Worker，不让主线程承担执行。
+- `processor/sql` 使用 DataFusion 的 sqlparser 解析器原语和 Arrow 原生算子，支持单表 SELECT、列别名、单个 WHERE 比较或 IS [NOT] NULL。查询 ≤ 4096 字节，投影列名 ≤ 64 个；不支持的语法不运行。列绑定或类型错误返回 `PROCESSOR_ERROR`。
+- 按输入批次执行 COUNT(*)、COUNT(列)、SUM、AVG、MIN 和 MAX，支持单列 GROUP BY；数值聚合限 Int64/Float64，整数溢出报错，样本中的超出 JS 安全范围的整数以十进制字符串展示。批次之间不累计。
+- 仅允许当前批次两个显式别名间的等值内自连接，分组和关联键支持 Int64、Utf8 和 Boolean。自连接输入限 1,024 行，先计算重复键的匹配总数和投影宽度，再按最多 10,000 对、8 MiB 物化。聚合和自连接最多投影 16 列；多源输入不是两张 SQL 表。
+- 完整 SQL 查询、VRL、Python、需文件描述符的 Protobuf、网络与外部资源只做结构检查。`sliding_window` 仍拒绝。Job、WAL 和持久化状态不回放。下文是一期历史契约；上述 v1.2 条目优先。
+
+---
+
+## WASM L2 第一期执行契约（execute sandbox）—— v1.1（落地定稿）
 
 > 状态：已实施（随 `crates/arkflow-wasm` L2 执行沙箱入档）。双向对齐基线：S2-B 前端渲染层（`docs/src/components/playground/wasmClient.ts` 的 `WasmRunResponse` 类型）⇄ L2 Rust 实现（`crates/arkflow-wasm/src/execute.rs`）。上游 L1 契约见 `crates/arkflow-wasm/src/lib.rs`（`capabilities` / `parse_and_validate` / `export_dag`）。
 >

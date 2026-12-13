@@ -32,14 +32,12 @@ import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/
 import {HighlightStyle, syntaxHighlighting} from '@codemirror/language';
 import {tags as hlTags} from '@lezer/highlight';
 import {yaml} from '@codemirror/lang-yaml';
-import {loadWasmEngine} from './wasmClient';
+import {runInWorker} from './wasmClient';
 import type {
   WasmCapabilities,
   WasmDag,
   WasmDlqEntry,
-  WasmEngine,
   WasmRunResponse,
-  WasmValidationError,
 } from './wasmClient';
 import DagView from './DagView';
 
@@ -69,7 +67,7 @@ type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';
 // --- diagnostics plumbing (hand-rolled: line wash + gutter dot) -----------
 
 interface DiagItem {
-  line: number; // 1-based engine line number
+  line?: number; // semantic diagnostics can have a path but no line
   message: string;
 }
 
@@ -82,7 +80,7 @@ const diagnosticsField = StateField.define<{items: DiagItem[]; decos: Decoration
     if (effect) {
       const decos: any[] = [];
       for (const item of effect.value) {
-        if (item.line >= 1 && item.line <= tr.state.doc.lines) {
+        if (item.line != null && item.line >= 1 && item.line <= tr.state.doc.lines) {
           const info = tr.state.doc.line(item.line);
           decos.push(Decoration.line({class: 'af-pg-errline'}).range(info.from));
         }
@@ -111,7 +109,7 @@ const errorGutter = gutter({
     const {items} = view.state.field(diagnosticsField);
     const markers: any[] = [];
     for (const item of items) {
-      if (item.line >= 1 && item.line <= view.state.doc.lines) {
+      if (item.line != null && item.line >= 1 && item.line <= view.state.doc.lines) {
         markers.push(errorMarker.range(view.state.doc.line(item.line).from));
       }
     }
@@ -255,6 +253,11 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
                 message: 'rows',
                 description: 'Playground output tab: row count unit',
               })}
+              {output.batches != null && translate(
+                {id: 'af.playground.outputBatches', message: ' · batches: {count}'},
+                {count: output.batches},
+              )}
+              {response.input_truncated && translate({id: 'af.playground.inputLimit', message: ' · input limit reached'})}
               {output.sample == null
                 ? translate({
                     id: 'af.playground.outputCounted',
@@ -317,13 +320,13 @@ function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
       <p className="af-playground__panelnote">
         {translate({
           id: 'af.playground.dlqEmpty',
-          message: 'No dead letters — every row flowed through the pipeline.',
+          message: 'No dead letters.',
           description: 'Playground DLQ tab when the run produced no dead letters',
         })}
       </p>
     );
   }
-  const rows = dlq.map((entry: WasmDlqEntry, index) => (
+  const rows = dlq.slice(0, 1000).map((entry: WasmDlqEntry, index) => (
     <tr key={index}>
       <td>{new Date(entry.ts).toLocaleTimeString()}</td>
       <td>
@@ -346,6 +349,11 @@ function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
         <div className="af-playground__runerror" role="alert">
           <strong>{response.error.code}</strong> {response.error.message}
         </div>
+      )}
+      {dlq.length > 1000 && (
+        <p className="af-playground__panelnote">
+          {translate({id: 'af.playground.dlqLimit', message: 'Showing the first 1,000 dead letters.'})}
+        </p>
       )}
       <div className="af-playground__tablewrap">
         <table className="af-playground__table">
@@ -392,7 +400,9 @@ export default function PlaygroundInner({
   const changeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const [status, setStatus] = useState<RunStatus>('idle');
-  const [engine, setEngine] = useState<WasmEngine | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [blocker, setBlocker] = useState<string | null>(null);
+  const [jsonl, setJsonl] = useState('');
   const [engineError, setEngineError] = useState<string | null>(null);
   const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
@@ -401,12 +411,24 @@ export default function PlaygroundInner({
   const [resultTab, setResultTab] = useState<'dag' | 'output' | 'dlq'>('dag');
   const [mobilePane, setMobilePane] = useState<'editor' | 'result'>('editor');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [activePreset, setActivePreset] = useState(0);
+  const [activePreset, setActivePreset] = useState(() => presets?.findIndex((p) => p.yaml === initialConfig) ?? -1);
+
+  const clearResult = useCallback(() => {
+    controller.current?.abort();
+    setDag(null);
+    setRunResponse(null);
+    setBlocker(null);
+    setEngineError(null);
+    setErrors([]);
+    setStatus('idle');
+    setResultTab('dag');
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      controller.current?.abort();
       clearTimeout(changeTimer.current);
     };
   }, []);
@@ -429,6 +451,14 @@ export default function PlaygroundInner({
           errorGutter,
           syntaxHighlighting(yamlHighlight),
           editorTheme,
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return;
+            clearResult();
+            if (fullscreen && onConfigChange) {
+              clearTimeout(changeTimer.current);
+              changeTimer.current = setTimeout(() => onConfigChange(update.state.doc.toString()), 400);
+            }
+          }),
           EditorView.contentAttributes.of({
             'aria-label': label ?? 'Pipeline configuration editor',
           }),
@@ -464,25 +494,6 @@ export default function PlaygroundInner({
     }
   }, []);
 
-  // Debounced hash serialization (fullscreen only).
-  const notifyChange = useCallback(() => {
-    if (!fullscreen || !onConfigChange) {
-      return;
-    }
-    clearTimeout(changeTimer.current);
-    changeTimer.current = setTimeout(() => onConfigChange(currentDoc()), 400);
-  }, [fullscreen, onConfigChange, currentDoc]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) {
-      return;
-    }
-    const listener = () => notifyChange();
-    view.dom.addEventListener('input', listener);
-    return () => view.dom.removeEventListener('input', listener);
-  }, [notifyChange]);
-
   const jumpToLine = useCallback((line: number) => {
     const view = viewRef.current;
     if (!view || line < 1 || line > view.state.doc.lines) {
@@ -497,96 +508,49 @@ export default function PlaygroundInner({
   }, []);
 
   const run = useCallback(async () => {
+    clearResult();
+    const current = new AbortController();
+    controller.current = current;
     setStatus('running');
-    const yamlText = currentDoc();
     try {
-      if (!wasmManifest.available) {
-        // Honest static knowledge: this deployment shipped without a chunk.
-        throw new Error(
-          'the wasm engine chunk was not built into this deployment (build-time manifest says unavailable)',
-        );
-      }
-      const active = engine ?? (await loadWasmEngine(baseUrl));
-      if (!mountedRef.current) {
-        return;
-      }
-      setEngine(active);
-      setEngineError(null);
-      setCaps(active.capabilities());
-
-      const validation = active.parseAndValidate(yamlText);
-      if (!mountedRef.current) {
-        return;
-      }
-      applyDiags(
-        validation.errors
-          .filter((e: WasmValidationError) => e.line != null)
-          .map((e) => ({line: e.line as number, message: e.message})),
+      if (!wasmManifest.available) throw new Error('This deployment has no WebAssembly bundle.');
+      const {caps, validation, topology, run} = await runInWorker(
+        baseUrl, currentDoc(), jsonl.trim() ? jsonl : '', current.signal,
       );
-      if (!validation.ok) {
+      if (!mountedRef.current || current.signal.aborted) return;
+      setCaps(caps);
+      const issues = validation.ok ? topology?.errors : validation.errors;
+      applyDiags((issues ?? []).map((issue) => ({
+        line: issue.line ?? undefined,
+        message: issue.path ? issue.path + ': ' + issue.message : issue.message,
+      })));
+      if (!validation.ok || !topology?.ok) {
         setStatus('failed');
         return;
       }
-      const dagResponse = active.exportDag(yamlText);
-      if (!mountedRef.current) {
-        return;
-      }
-      if (!dagResponse.ok) {
-        applyDiags(
-          (dagResponse.errors ?? [])
-            .filter((e) => e.line != null)
-            .map((e) => ({line: e.line as number, message: e.message})),
-        );
-        setStatus('failed');
-        return;
-      }
-      setDag(dagResponse.dag ?? null);
-      // L2: when the engine chunk declares execute, replay the pipeline for
-      // real. An empty input_jsonl means the config's own generate/memory
-      // source provides the data (every shipped preset is self-contained).
-      // An L1 or degraded build has no runPipeline — the Output/DLQ tabs
-      // keep their honest capability cards.
-      setRunResponse(active.runPipeline ? active.runPipeline(yamlText, '') : null);
-      setStatus('succeeded');
-      setResultTab('dag');
+      setDag(topology.dag ?? null);
+      setBlocker(validation.execution_blocker ?? caps.degrade_reason ?? null);
+      setRunResponse(run ?? null);
+      setStatus(run?.status === 'error' ? 'failed' : 'succeeded');
+      setResultTab(run ? 'output' : 'dag');
+      setMobilePane('result');
     } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
+      if (!mountedRef.current || current.signal.aborted) return;
       setEngineError(error instanceof Error ? error.message : String(error));
       setStatus('failed');
     }
-  }, [engine, baseUrl, currentDoc, applyDiags]);
+  }, [baseUrl, currentDoc, jsonl, clearResult, applyDiags]);
 
-  const reset = useCallback(() => {
-    const doc = presets?.[activePreset]?.yaml ?? initialConfig;
-    applyDoc(doc);
+  const selectPreset = useCallback((index: number) => {
+    setActivePreset(index);
+    applyDoc(presets?.[index]?.yaml ?? initialConfig);
     applyDiags([]);
-    setDag(null);
-    setRunResponse(null);
-    setEngineError(null);
-    setStatus('idle');
-    setResultTab('dag');
-    if (fullscreen && onConfigChange) {
-      onConfigChange(doc);
-    }
-  }, [applyDoc, applyDiags, presets, activePreset, initialConfig, fullscreen, onConfigChange]);
+    clearResult();
+    setJsonl('');
+    setMobilePane('editor');
+  }, [presets, applyDoc, applyDiags, clearResult, initialConfig]);
 
-  const selectPreset = useCallback(
-    (index: number) => {
-      const doc = presets?.[index]?.yaml ?? initialConfig;
-      setActivePreset(index);
-      applyDoc(doc);
-      applyDiags([]);
-      setDag(null);
-      setEngineError(null);
-      setStatus('idle');
-      if (fullscreen && onConfigChange) {
-        onConfigChange(doc);
-      }
-    },
-    [presets, applyDoc, applyDiags, initialConfig, fullscreen, onConfigChange],
-  );
+  const reset = useCallback(() => selectPreset(activePreset), [selectPreset, activePreset]);
 
   const exportYaml = useCallback(() => {
     const blob = new Blob([currentDoc()], {type: 'application/yaml'});
@@ -622,20 +586,21 @@ export default function PlaygroundInner({
         className="af-playground__pane af-playground__pane--editor"
         data-mobile-active={mobilePane === 'editor' || undefined}>
         <div className="af-playground__head">
-          <span className="af-playground__fname">config.yaml</span>
-          {presets && presets.length > 0 && (
-            <span className="af-playground__presetchips" role="group" aria-label="Sample presets">
+          {presets?.length ? (
+            <select
+              className="af-playground__preset"
+              aria-label={translate({id: 'af.playground.examples', message: 'Sample pipeline'})}
+              value={activePreset}
+              onChange={(event) => selectPreset(Number(event.target.value))}>
+              {activePreset === -1 && <option value="-1">config.yaml</option>}
               {presets.map((preset, i) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  title={preset.desc}
-                  className={clsx('af-playground__presetchip', i === activePreset && 'af-playground__presetchip--active')}
-                  onClick={() => selectPreset(i)}>
+                <option key={preset.id} value={i}>
                   {translate({id: preset.labelKey, message: preset.label, description: 'Playground sample preset name'})}
-                </button>
+                </option>
               ))}
-            </span>
+            </select>
+          ) : (
+            <span className="af-playground__fname">config.yaml</span>
           )}
           <span className="af-playground__headgrow" />
           {fullscreen && (
@@ -660,12 +625,38 @@ export default function PlaygroundInner({
             {runLabel}
           </button>
         </div>
+        {presets?.[activePreset] && (
+          <p className="af-playground__presetdesc">
+            {translate({id: presets[activePreset].descKey, message: presets[activePreset].desc})}
+          </p>
+        )}
         <div
           className="af-playground__editor"
           style={{height}}
           data-status={status}
           ref={editorHostRef}
         />
+        {fullscreen && (
+          <details className="af-playground__jsonl">
+            <summary>
+              {translate({id: 'af.playground.jsonl', message: 'Input data · JSON Lines (optional)'})}
+              {jsonl.trim() && ' · ' + translate({id: 'af.playground.override', message: 'Override active'})}
+            </summary>
+            <label>
+              {translate({id: 'af.playground.inputHint', message: 'One message per line replaces a single source. Leave blank to use YAML. Input rows are not included in the share link.'})}
+              <textarea
+                rows={4}
+                spellCheck={false}
+                value={jsonl}
+                placeholder={'{"sensor":"A","value":21}\n{"sensor":"B","value":23}'}
+                onChange={(event) => {
+                  clearResult();
+                  setJsonl(event.target.value);
+                }}
+              />
+            </label>
+          </details>
+        )}
         {status === 'failed' && errors.length > 0 && (
           <div className="af-playground__errbar" role="alert">
             <span className="af-playground__errbar-title">
@@ -677,7 +668,7 @@ export default function PlaygroundInner({
                   <button
                     type="button"
                     className="af-playground__errline-jump"
-                    onClick={() => jumpToLine(item.line)}>
+                    onClick={() => jumpToLine(item.line!)}>
                     :{item.line}
                   </button>
                 )}
@@ -699,7 +690,7 @@ export default function PlaygroundInner({
         {status === 'failed' && engineError && (
           <div className="af-playground__errbar af-playground__errbar--engine" role="alert">
             <span className="af-playground__errbar-title">
-              {translate({id: 'af.playground.engineFailed', message: 'Browser engine failed to load', description: 'Playground engine load failure title'})}
+              {translate({id: 'af.playground.engineFailed', message: 'Browser engine unavailable', description: 'Playground engine load failure title'})}
             </span>
             <span className="af-playground__errbar-msg">{engineError}</span>
           </div>
@@ -716,7 +707,7 @@ export default function PlaygroundInner({
           </span>
           <span className="af-playground__headgrow" />
           <span className="af-playground__wasmchip">
-            wasm · in-browser{gz ? ` · ${gz}` : ''}
+            {translate({id: 'af.playground.wasmChip', message: 'Wasm · in-browser'})}{gz ? ` · ${gz}` : ''}
           </span>
         </div>
         <div className="af-playground__rstabs" role="tablist" aria-label="Result views">
@@ -735,10 +726,20 @@ export default function PlaygroundInner({
               className={clsx('af-playground__rstab', resultTab === tab && 'af-playground__rstab--active')}
               onClick={() => setResultTab(tab)}>
               {translate(t)}
+              {tab === 'dlq' && runResponse?.dlq && ' (' + runResponse.dlq.length + ')'}
             </button>
           ))}
         </div>
 
+        {blocker && (
+          <div className="af-playground__scope" role="status">
+            <strong>{translate({id: 'af.playground.structureOnly', message: 'Structure only'})}</strong>
+            {' · '}{blocker.startsWith('sql:') ? translate({
+              id: 'af.playground.sqlBlocker',
+              message: 'This SQL query needs native ArkFlow. Try the SQL filter, group or same-batch self-join examples.',
+            }) : blocker}
+          </div>
+        )}
         {engineError ? (
           <div className="af-playground__degrade" role="note">
             <p className="af-playground__degrade-title">
@@ -768,7 +769,7 @@ export default function PlaygroundInner({
           </div>
         ) : resultTab === 'dag' ? (
           <div className="af-playground__panel" role="tabpanel">
-            {status === 'succeeded' && dag ? (
+            {dag ? (
               <DagView dag={dag} />
             ) : status === 'failed' ? (
               <p className="af-playground__panelnote">
@@ -796,26 +797,17 @@ export default function PlaygroundInner({
               <RunDlqView response={runResponse} />
             )}
           </div>
+        ) : !dag ? (
+          <div className="af-playground__panel" role="tabpanel">
+            <p className="af-playground__panelnote">
+              {translate({id: 'af.playground.noOutput', message: 'Run a valid pipeline to inspect output and dead letters.'})}
+            </p>
+          </div>
         ) : (
           <div className="af-playground__panel" role="tabpanel">
             <div className="af-playground__l2card">
-              <p className="af-playground__l2title">
-                {resultTab === 'output'
-                  ? translate({id: 'af.playground.l2OutputTitle', message: 'Output preview ships with L2', description: 'Honest L2 card title for the Output tab'})
-                  : translate({id: 'af.playground.l2DlqTitle', message: 'DLQ rows ship with L2', description: 'Honest L2 card title for the DLQ tab'})}
-              </p>
-              {caps?.degrade_reason && (
-                <p className="af-playground__l2body">
-                  <span className="af-playground__enginelabel">{caps.degrade_reason}</span>
-                </p>
-              )}
               <p className="af-playground__l2body">
-                {translate({
-                  id: 'af.playground.l2Body',
-                  message:
-                    'This sandbox is L1: real config validation and real compiled-DAG export, in your browser. Data-plane execution (output / DLQ rows) is planned for L2 — until then this site will not fabricate execution results. Run the exact config below locally:',
-                  description: 'Honest L2 card body explaining the capability boundary',
-                })}
+                {translate({id: 'af.playground.native', message: 'No rows were run. Save the YAML and validate it with native ArkFlow before running locally.'})}
               </p>
               <pre className="af-playground__cmd">{buildLocalCommand(currentDoc())}</pre>
               <div className="af-playground__l2row">
@@ -824,22 +816,6 @@ export default function PlaygroundInner({
                     ? translate({id: 'af.playground.copied', message: 'Copied ✓', description: 'Label after copying the local run command'})
                     : translate({id: 'af.playground.copyCommand', message: 'Copy local run command', description: 'Copy the arkflow -c - command'})}
                 </button>
-                {caps && (
-                  <span className="af-playground__enginelabel">
-                    arkflow {caps.version} ·{' '}
-                    {caps.execute
-                      ? translate({
-                          id: 'af.playground.engineL2',
-                          message: 'L2 (real in-browser execution)',
-                          description: 'Engine label when the build executes pipelines',
-                        })
-                      : translate({
-                          id: 'af.playground.engineL1',
-                          message: 'L1 (validation + DAG only)',
-                          description: 'Engine label when the build cannot execute',
-                        })}
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -860,22 +836,33 @@ export default function PlaygroundInner({
           <details className="af-playground__wl">
             <summary>
               {translate(
-                {id: 'af.playground.whitelist', message: 'Sandbox whitelist ({count} components)', description: 'Playground sandbox component whitelist disclosure'},
+                {id: 'af.playground.whitelist', message: 'Component support ({count})'},
                 {count: caps.components.length},
               )}
             </summary>
-            <div className="af-playground__wlchips">
-              {caps.components.map((component) => (
-                <span
-                  key={`${component.kind}/${component.name}`}
-                  className={clsx('af-playground__wlchip', component.deprecated && 'af-playground__wlchip--deprecated')}>
-                  {component.kind}/{component.name}
-                  {component.deprecated && (
-                    <em>{translate({id: 'af.playground.deprecated', message: 'rejected', description: 'Flag for deprecated sandbox components'})}</em>
-                  )}
-                </span>
-              ))}
-            </div>
+            {(['execute', 'subset', 'structure', 'rejected'] as const).map((mode) => {
+              const components = caps.components.filter((component) => {
+                if (component.deprecated) return mode === 'rejected';
+                return (caps.execute ? component.support ?? 'structure' : 'structure') === mode;
+              });
+              if (!components.length) return null;
+              const labels = {
+                execute: translate({id: 'af.playground.canRun', message: 'Browser replay'}),
+                subset: translate({id: 'af.playground.sqlSubset', message: 'Batch SQL · filter, aggregate or self-join'}),
+                structure: translate({id: 'af.playground.structureOnly', message: 'Structure only'}),
+                rejected: translate({id: 'af.playground.deprecated', message: 'Rejected'}),
+              };
+              return (
+                <div key={mode} className="af-playground__support">
+                  <strong>{labels[mode]} · {components.length}</strong>
+                  <div className="af-playground__wlchips">
+                    {components.map(({kind, name}) => (
+                      <span key={kind + '/' + name} className="af-playground__wlchip">{kind}/{name}</span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </details>
         )}
       </div>

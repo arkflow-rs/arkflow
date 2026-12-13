@@ -400,6 +400,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "web-time",
  "x509-parser",
 ]
 
@@ -482,6 +483,7 @@ dependencies = [
  "tracing",
  "url",
  "vrl",
+ "web-time",
  "wiremock",
  "zstd",
 ]

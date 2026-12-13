@@ -23,7 +23,9 @@
 
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {join} from 'node:path';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 
 const [, , glueDir, presetsPath] = process.argv;
 if (!glueDir || !presetsPath) {
@@ -32,7 +34,10 @@ if (!glueDir || !presetsPath) {
 }
 
 const require = createRequire(import.meta.url);
-const engine = require(join(glueDir, 'arkflow_wasm.js'));
+const web = process.argv[4] === '--web';
+const engine = web ? await import(pathToFileURL(resolve(glueDir, 'arkflow_wasm.mjs')).href)
+  : require(resolve(glueDir, 'arkflow_wasm.js'));
+if (web) await engine.default({module_or_path: readFileSync(resolve(glueDir, 'arkflow_wasm_bg.wasm'))});
 
 const presets = JSON.parse(readFileSync(presetsPath, 'utf8'));
 if (!Array.isArray(presets) || presets.length === 0) {
@@ -40,6 +45,27 @@ if (!Array.isArray(presets) || presets.length === 0) {
   process.exit(2);
 }
 
+// A successful graph alone is not proof of execution. In particular a
+// missing EOS drain will lose the final row of the batch demo.
+const expected = new Map([
+  ['hello-generate', {rows: 12}],
+  ['arrow-columnar', {rows: 20}],
+  ['batch', {rows: 5, batches: 3}],
+  ['debezium-cdc', {rows: 2}],
+  ['multiple-inputs', {rows: 3}],
+  ['tumbling-window', {rows: 3, batches: 1}],
+  ['session-window', {rows: 3, batches: 1}],
+  ['error-output', {rows: 1, dlq: 1}],
+  ['sql-groups', {rows: 2, batches: 1, sample: [
+    {device: 'hub', events: 1, mean: 20, total: 20},
+    {device: 'sensor', events: 2, mean: 12, total: 24},
+  ]}],
+  ['sql-self-join', {rows: 2, batches: 1, sample: [
+    {id: 2, child: 'sensor', parent: 'hub'},
+    {id: 3, child: 'sensor', parent: 'hub'},
+  ]}],
+  ['sql-select', {rows: 2, sample: [{sensor: 'north', reading: 21.5}, {sensor: 'south', reading: 14.2}]}],
+]);
 let failed = 0;
 for (const preset of presets) {
   const name = `${preset.id} (${preset.labelKey ?? '?'})`;
@@ -60,7 +86,28 @@ for (const preset of presets) {
     failed += 1;
     continue;
   }
-  console.log(`PASS ${name} — ${validated.summary.streams} stream(s), ${dag.dag.nodes.length} DAG nodes`);
+  const run = JSON.parse(engine.run_pipeline(preset.yaml, ''));
+  if (preset.mode === 'structure') {
+    if (!validated.execution_blocker || run.error?.code !== 'UNSUPPORTED_OPERATOR' || run.outputs != null) {
+      console.error('FAIL', name, 'must be structure-only', run.error);
+      failed += 1;
+    } else {
+      console.log('PASS', name, 'structure-only');
+    }
+    continue;
+  }
+  const goal = expected.get(preset.id);
+  const output = run.outputs?.[dag.dag.id];
+  const dlq = run.dlq ?? [];
+  if (validated.execution_blocker || run.status !== 'ok' || !goal || !output ||
+      output.rows !== goal.rows || (goal.batches != null && output.batches !== goal.batches) ||
+      (goal.sample && !isDeepStrictEqual(output.sample, goal.sample)) ||
+      !Array.isArray(dlq) || dlq.length !== (goal.dlq ?? 0) || run.input_truncated) {
+    console.error('FAIL', name, 'unexpected replay', run.error ?? {rows: output?.rows, batches: output?.batches, dlq: dlq.length});
+    failed += 1;
+    continue;
+  }
+  console.log('PASS', name, 'rows:', output.rows, 'batches:', output.batches, 'DLQ:', dlq.length);
 }
 
 // l2-execute-contract.md §1: an L2 build declares execute:true REQUIRES
@@ -83,7 +130,7 @@ if (!capsOk) {
   console.error(`FAIL capabilities contract drifted: ${JSON.stringify(caps)}`);
   failed += 1;
 } else {
-  console.log(`PASS capabilities contract — engine ${caps.version}, ${caps.components.length} whitelisted components`);
+  console.log(`PASS capabilities contract — engine ${caps.version}, ${caps.components.length} component entries`);
 }
 
 if (failed > 0) {
