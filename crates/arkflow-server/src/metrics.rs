@@ -464,6 +464,7 @@ mod tests {
             dlq_routed: 0,
             dlq_dropped: 0,
             circuit_breaker_trips: 0,
+            dlq_sink_retries: 0,
             batches_in,
             batches_out: batches_in,
             rows: batches_in * 3,
@@ -638,6 +639,7 @@ mod tests {
             watermark_lag_ms: 0,
             late_events: 0,
             wal_flush_failures: 3,
+            dlq_sink_retries: 0,
         };
         let text = encode_families(stream_families("orders", &metrics, &[]));
         assert!(text.contains("arkflow_stream_input_messages{stream_id=\"orders\"} 11"));
