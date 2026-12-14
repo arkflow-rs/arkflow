@@ -8,9 +8,9 @@ use super::wire::{
     NodeConnectionState,
 };
 use super::{now_ms, persist_operation, Hub, HUB_SEQUENCE, MAX_COMMANDS_PER_NODE, MAX_OPERATIONS};
-use crate::storage::{AttemptRecord, IntentRecord};
+use crate::storage::{AttemptRecord, IntentRecord, JobRecord};
 use arkflow_core::control::NodeMaintenanceState;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use subtle::ConstantTimeEq;
 
@@ -98,6 +98,39 @@ pub(crate) fn is_durable_job_start(operation: &HubOperation) -> bool {
     operation.operation == AgentOperation::JobStart
         && (operation.state == HubOperationState::Succeeded
             || operation.failure_class.as_deref() == Some("recovery_required"))
+}
+
+/// A peer success proves the Job once ran; it cannot clear another
+/// owner's failure fence for the active execution. Keep one such marker
+/// per current generation independently of ordinary operation history.
+pub(super) fn current_job_recovery_failure_ids(
+    operations: &BTreeMap<String, HubOperation>,
+    jobs: &BTreeMap<String, JobRecord>,
+) -> BTreeSet<String> {
+    let mut latest = BTreeMap::<&str, &HubOperation>::new();
+    let key = |op: &HubOperation| {
+        (
+            op.finished_at_ms.unwrap_or(op.created_at_ms),
+            op.created_at_ms,
+        )
+    };
+    for op in operations.values().filter(|op| {
+        op.operation == AgentOperation::JobStart
+            && op.failure_class.as_deref() == Some("recovery_required")
+            && jobs
+                .get(&op.resource_id)
+                .is_some_and(|job| job.generation == op.generation)
+    }) {
+        latest
+            .entry(&op.resource_id)
+            .and_modify(|old| {
+                if (key(op), &op.id) > (key(old), &old.id) {
+                    *old = op;
+                }
+            })
+            .or_insert(op);
+    }
+    latest.into_values().map(|op| op.id.clone()).collect()
 }
 
 impl Hub {
@@ -552,6 +585,39 @@ impl Hub {
                 "operation {operation} for {resource_id} exhausted its retry budget at generation {generation}"
             )));
         }
+        let eviction = if operations.len() >= MAX_OPERATIONS {
+            let protected = {
+                // Same lock order as the JobStart lease fence.
+                let jobs = self.jobs.read().await;
+                current_job_recovery_failure_ids(&operations, &jobs)
+            };
+            // Preserve the existing oldest-terminal-first policy among
+            // unprotected rows, never evicting the current execution fence.
+            let Some(oldest) = operations
+                .values()
+                .filter(|op| !protected.contains(&op.id))
+                .min_by_key(|op| (!op.state.is_terminal(), op.created_at_ms, op.id.as_str()))
+            else {
+                // All slots contain unresolved Jobs. Reject before queuing
+                // rather than remove the only barrier to a stale lease.
+                drop(nodes);
+                drop(operations);
+                self.reject_enqueue(
+                    &actor,
+                    operation.as_str(),
+                    &resource_id,
+                    &node_id,
+                    correlation_id.as_deref(),
+                    generation,
+                    "capacity",
+                )
+                .await;
+                return Err(HubError::Capacity);
+            };
+            Some(oldest.id.clone())
+        } else {
+            None
+        };
         let operation_record = HubOperation {
             id,
             actor: operation.is_job().then(|| actor.clone()),
@@ -623,28 +689,10 @@ impl Hub {
             }
         }
         node.commands.push_back(command);
-        if operations.len() >= MAX_OPERATIONS {
-            // Evict the oldest TERMINAL operation when one exists; the map is
-            // keyed by id (not insertion order), so lexicographically-first
-            // is not oldest, and evicting an in-flight operation would make
-            // the Agent's eventual command result miss with a 404 — which the
-            // Agent treats as a fatal session error.
-            let terminal = |operation: &HubOperation| operation.state.is_terminal();
-            let eviction = operations
-                .values()
-                .filter(|operation| terminal(operation))
-                .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then(a.id.cmp(&b.id)))
-                .or_else(|| {
-                    operations
-                        .values()
-                        .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then(a.id.cmp(&b.id)))
-                })
-                .map(|operation| operation.id.clone());
-            let evicted_command = eviction.and_then(|oldest| {
-                operations
-                    .remove(&oldest)
-                    .map(|operation| operation.command_id)
-            });
+        if let Some(oldest) = eviction {
+            let evicted_command = operations
+                .remove(&oldest)
+                .map(|operation| operation.command_id);
             if let Some(command_id) = evicted_command {
                 // The settled marker only needs to outlive its operation;
                 // evicting the operation without it leaks one command id per

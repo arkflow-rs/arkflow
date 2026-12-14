@@ -2291,10 +2291,7 @@ impl SqliteBackend {
         resource_id: &str,
     ) -> Result<Vec<PersistedOperation>, StorageError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(&format!(
-                "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%' OR operation_json LIKE '%\"job_start_cohort\":[%') ORDER BY CASE WHEN ({}) THEN 0 ELSE 1 END, updated_at_ms DESC, operation_id DESC LIMIT 4096",
-                super::current_split_cohort_sql("cp_operations"),
-            ))?;
+            let mut statement = connection.prepare(&super::job_start_history_sql())?;
             let rows = statement.query_map([resource_id], |row| {
                 Ok(PersistedOperation {
                     operation_id: row.get(0)?,

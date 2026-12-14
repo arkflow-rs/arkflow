@@ -2973,6 +2973,110 @@ async fn count_pruning_protects_only_the_latest_current_split_cohort_for_each_jo
     assert_eq!(retained, ["a-prior-start", "a-roster", "b-roster"]);
 }
 
+#[tokio::test]
+async fn pruning_and_bounded_lookup_preserve_a_current_failure_separately_from_success() {
+    let store = ControlPlaneStore::contract("current_split_failure_retention").await;
+    let job = store
+        .upsert_job(
+            serde_json::from_value(serde_json::json!({
+                "job_id": "split-failure", "version": 1, "spec_json": "{}",
+                "desired_state": "running", "observed_state": "failed",
+                "convergence": "reconciling", "generation": 12, "node_ids": ["node-a", "node-b"],
+                "updated_at_ms": 0
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let operation = |id: &str, node: &str, generation, timestamp, state: &str, failure: bool| {
+        let mut body = serde_json::json!({"generation": generation, "state": state});
+        if failure {
+            body["failure_class"] = serde_json::json!("recovery_required");
+        }
+        PersistedOperation {
+            operation_id: id.into(),
+            node_id: node.into(),
+            resource_id: job.job_id.clone(),
+            operation: "job_start".into(),
+            state: state.into(),
+            created_at_ms: timestamp,
+            updated_at_ms: timestamp,
+            operation_json: body.to_string(),
+        }
+    };
+    let failed = operation(
+        "current-failure",
+        "node-a",
+        job.generation,
+        1,
+        "timed_out",
+        true,
+    );
+    store.upsert_operation(failed.clone()).await.unwrap();
+    store
+        .upsert_operation(operation(
+            "stale-failure",
+            "node-a",
+            job.generation - 1,
+            2,
+            "timed_out",
+            true,
+        ))
+        .await
+        .unwrap();
+    for n in 0..4096 {
+        store
+            .upsert_operation(operation(
+                &format!("later-{n:04}"),
+                "node-b",
+                job.generation,
+                n + 3,
+                "succeeded",
+                false,
+            ))
+            .await
+            .unwrap();
+    }
+    let starts = store.list_job_start_operations(&job.job_id).await.unwrap();
+    assert_eq!(starts.len(), 4096);
+    assert_eq!(
+        starts.first().unwrap().operation_id,
+        "current-failure",
+        "newer peer history must not hide the unresolved current failure at the lookup limit"
+    );
+    store.prune_operation_history(0, 0).await.unwrap();
+    let rows = store.list_job_start_operations(&job.job_id).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|op| op.operation_id.as_str())
+            .collect::<Vec<_>>(),
+        ["current-failure", "later-4095"]
+    );
+    let next = store
+        .update_job_pause(
+            &job.job_id,
+            JobPauseUpdate {
+                expected_generation: job.generation,
+                bump_generation: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.generation, job.generation + 1);
+    store.prune_operation_history(i64::MAX, 0).await.unwrap();
+    assert!(
+        store
+            .get_operation(&failed.operation_id)
+            .await
+            .unwrap()
+            .is_none(),
+        "the independent failure pin must end when the Job generation advances"
+    );
+    assert!(store.get_operation("later-4095").await.unwrap().is_some());
+}
+
 /// The status surface reports every counter family: node and maintenance
 /// states, intent/attempt/convergence groupings, failure classes, the
 /// outbox queue, and the pending age.

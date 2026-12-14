@@ -18,9 +18,33 @@ pub use sqlite::SqliteBackend;
 /// These aliases are internal SQL identifiers, never request data. Match
 /// the compact JSON written by the Hub without a backend-specific migration
 /// or requiring JSON functions on existing SQLite installs.
+fn current_job_generation_sql(alias: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM cp_jobs AS current_job WHERE current_job.job_id = {alias}.resource_id AND {alias}.operation_json LIKE ('%\"generation\":' || CAST(current_job.generation AS TEXT) || ',%'))"
+    )
+}
+
 fn current_split_cohort_sql(alias: &str) -> String {
     format!(
-        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"job_start_cohort\":[%' AND EXISTS (SELECT 1 FROM cp_jobs AS cohort_job WHERE cohort_job.job_id = {alias}.resource_id AND {alias}.operation_json LIKE ('%\"generation\":' || CAST(cohort_job.generation AS TEXT) || ',%'))"
+        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"job_start_cohort\":[%' AND {}",
+        current_job_generation_sql(alias),
+    )
+}
+
+fn current_job_recovery_failure_sql(alias: &str) -> String {
+    format!(
+        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"failure_class\":\"recovery_required\"%' AND {}",
+        current_job_generation_sql(alias),
+    )
+}
+
+/// Prefer the unresolved current execution's failure evidence, then its
+/// placement roster, before the bounded scan of historical starts.
+fn job_start_history_sql() -> String {
+    let failed = current_job_recovery_failure_sql("cp_operations");
+    let cohort = current_split_cohort_sql("cp_operations");
+    format!(
+        "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%' OR operation_json LIKE '%\"job_start_cohort\":[%') ORDER BY CASE WHEN ({failed}) THEN 0 WHEN ({cohort}) THEN 1 ELSE 2 END, updated_at_ms DESC, operation_id DESC LIMIT 4096"
     )
 }
 
@@ -45,15 +69,19 @@ fn latest_job_starts_sql(predicate: &str, timestamp_column: &str) -> String {
 }
 
 /// Preserve the most recently updated durable start fact, even if a
-/// reboot rewrote it as recovery_required, and independently the newest
-/// created roster for the current generation, even before its first success.
+/// reboot rewrote it as recovery_required. Independently preserve the
+/// current generation's failure fence and its newest created roster.
 fn protected_job_starts_sql() -> String {
     let durable = latest_job_starts_sql(
         "candidate.state = 'succeeded' OR candidate.operation_json LIKE '%\"failure_class\":\"recovery_required\"%'",
         "updated_at_ms",
     );
     let cohort = latest_job_starts_sql(&current_split_cohort_sql("candidate"), "created_at_ms");
-    format!("({durable}) OR ({cohort})")
+    let failure = latest_job_starts_sql(
+        &current_job_recovery_failure_sql("candidate"),
+        "updated_at_ms",
+    );
+    format!("({durable}) OR ({cohort}) OR ({failure})")
 }
 
 #[derive(Debug, Clone, Default)]

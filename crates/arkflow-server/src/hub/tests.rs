@@ -6643,6 +6643,215 @@ mod split_recovery_tests {
     }
 
     #[tokio::test]
+    async fn current_split_failure_survives_a_later_peer_success_and_cold_hub_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("hub.sqlite");
+        let open = || async {
+            StorageActor::start(
+                crate::storage::ControlPlaneStore::open(path.to_str().unwrap())
+                    .await
+                    .unwrap(),
+                16,
+            )
+        };
+        let cfg = || HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        };
+        let storage = open().await;
+        let hub = Hub::with_storage(cfg(), storage.clone());
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        let job = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": ["node-a", "node-b"],
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        let first = succeed_command(&hub, &a, "job_start").await.unwrap();
+        // B already leased its start. A's later failure cannot recall a
+        // command under execution, so B can report success legitimately.
+        let later = hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        complete_artifact(&hub, JOB, "before-peer-success", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        assert_eq!(
+            hub.operation(&first.operation_id)
+                .await
+                .unwrap()
+                .failure_class
+                .as_deref(),
+            Some("recovery_required")
+        );
+        let success = serde_json::from_value(serde_json::json!({
+            "command_id": later.id, "operation_id": later.operation_id,
+            "generation": 1, "observed_generation": 1, "state": "succeeded", "progress": 100
+        }))
+        .unwrap();
+        hub.command_result(b, success).await.unwrap();
+        // Preserve the actual command/result payloads. Only disambiguate
+        // update order so the test cannot depend on a wall-clock millisecond.
+        for (id, timestamp) in [(&first.operation_id, 10), (&later.operation_id, 20)] {
+            let mut row = storage.get_operation(id.clone()).await.unwrap().unwrap();
+            row.updated_at_ms = timestamp;
+            storage.upsert_operation(row).await.unwrap();
+        }
+        storage.prune_operation_history(i64::MAX, 0).await.unwrap();
+        drop(hub);
+        drop(storage);
+
+        // Both endpoints are already available when cold reconciliation
+        // starts. Node loss or an endpoint change cannot accidentally make
+        // this test pass by triggering a different recovery path.
+        let mut restarted = Hub::new(cfg());
+        let a = register(&restarted, "node-a").await;
+        let b = register(&restarted, "node-b").await;
+        restarted.storage = Some(open().await);
+        restarted.recover_persisted_state().await.unwrap();
+        let failed = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(failed.generation, 1);
+        restarted.reconcile_job(&failed).await.unwrap();
+        for member in [&a, &b] {
+            assert!(
+                restarted
+                    .commands(member.clone())
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|cmd| {
+                        cmd.operation != AgentOperation::JobStart || cmd.generation != 1
+                    }),
+                "an old-generation start reached an Agent after a recorded kernel failure"
+            );
+        }
+        let recovery = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(recovery.generation, 2);
+        assert_eq!(
+            recovery.checkpoint_id.as_deref(),
+            Some("before-peer-success")
+        );
+        assert_eq!(restarted.reconcile_job(&recovery).await.unwrap(), 2);
+        for member in [a, b] {
+            let start = restarted
+                .commands(member)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 2);
+            assert_eq!(
+                start.payload.unwrap()["recovery"]["checkpoint_id"],
+                "before-peer-success"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn current_split_failure_survives_in_memory_age_pruning() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, false).await;
+        complete_artifact(&hub, JOB, "before-age-prune", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        {
+            let mut ops = hub.operations.write().await;
+            for op in ops
+                .values_mut()
+                .filter(|op| op.operation == AgentOperation::JobStart)
+            {
+                let timestamp = if op.node_id == "node-a" { 1 } else { 2 };
+                op.created_at_ms = timestamp;
+                op.finished_at_ms = Some(timestamp);
+            }
+        }
+        hub.prune_operation_history().await.unwrap();
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        hub.reconcile_job(&failed).await.unwrap();
+        let recovery = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(
+            recovery.generation, 2,
+            "a later peer start cannot erase an unresolved split failure"
+        );
+        assert_eq!(recovery.checkpoint_id.as_deref(), Some("before-age-prune"));
+        hub.prune_operation_history().await.unwrap();
+        assert!(
+            hub.operations.read().await.values().all(|op| {
+                op.generation != 1 || op.failure_class.as_deref() != Some("recovery_required")
+            }),
+            "the independent marker pin ends at the generation advance"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_in_memory_command_ring_does_not_unfence_a_current_split_start() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, false).await;
+        fail(&hub, &a, 1).await;
+        {
+            let mut ops = hub.operations.write().await;
+            let mark = ops
+                .values_mut()
+                .find(|op| op.failure_class.as_deref() == Some("recovery_required"))
+                .unwrap();
+            mark.created_at_ms = 1;
+            let mut filler = mark.clone();
+            filler.created_at_ms = 2;
+            filler.failure_class = None;
+            filler.operation = AgentOperation::JobStop;
+            filler.state = HubOperationState::Succeeded;
+            let missing = crate::hub::MAX_OPERATIONS - ops.len();
+            for n in 0..missing {
+                let mut entry = filler.clone();
+                entry.id = format!("history-{n}");
+                entry.command_id = entry.id.clone();
+                entry.resource_id = entry.id.clone();
+                ops.insert(entry.id.clone(), entry);
+            }
+        }
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.operations.read().await.len(),
+            crate::hub::MAX_OPERATIONS
+        );
+        assert!(
+            hub.commands(a)
+                .await
+                .unwrap()
+                .iter()
+                .all(|cmd| cmd.operation_id != stale.id),
+            "ring eviction must not allow a stale split start to be leased"
+        );
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Superseded
+        );
+    }
+
+    #[tokio::test]
     async fn a_same_boot_refresh_is_inert_and_recovery_never_uses_a_missing_or_mixed_cut() {
         use arkflow_core::checkpoint::{
             recovery_manifest_key, CheckpointManifest, RecoveryArtifactKind,
