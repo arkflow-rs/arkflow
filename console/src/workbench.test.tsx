@@ -92,7 +92,13 @@ describe('Console menu workspaces', () => {
     fireEvent.click(action.closest('summary')!)
     expect(screen.getByText('missing_checkpoint')).toBeVisible()
     expect(screen.getByText(/trace-9/)).toBeVisible()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    // One audit-list call plus one /audit/summary aggregate call (C12,
+    // polish-console-fixes): the summary rides the same window without
+    // fetching another page of records.
+    const auditListCalls = (fetch.mock.calls as unknown as Array<[string]>).filter(([url]) =>
+      String(url).includes('/audit?'),
+    ).length
+    expect(auditListCalls).toBe(1)
   })
 
   it('moves keyboard focus with category selection and derives required fields only from the schema', async () => {
@@ -160,9 +166,15 @@ describe('Console menu workspaces', () => {
       ),
     )
     renderPage(<Configuration onError={vi.fn()} />)
+    // The editor is CodeMirror 6 (C9): read the doc through its view; the
+    // read-only state rides the wrapper's data attribute.
+    const { getConfigEditorView } = await import('./features/config-editor')
     const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(editor).toHaveValue('{\n  "streams": []\n}'))
-    expect(editor).toHaveAttribute('readonly')
+    await waitFor(() => expect(getConfigEditorView(editor)).toBeDefined())
+    await waitFor(() =>
+      expect(getConfigEditorView(editor)!.state.doc.toString()).toBe('{\n  "streams": []\n}'),
+    )
+    expect(editor).toHaveAttribute('data-readonly', 'true')
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
   })

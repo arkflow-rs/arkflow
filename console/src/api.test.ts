@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  api,
   oidcStatus,
   request,
   resetOidcStatusCacheForTests,
   resolveDiff,
   resolveValidation,
+  setHubPlane,
   streamEvents,
 } from './api'
 
@@ -231,5 +233,50 @@ describe('read-only configuration reports', () => {
     const diff = await resolveDiff('v1', 'v2', 'node-a')
     expect(diff.changed).toBe(true)
     expect(diff.from_format).toBe('yaml')
+  })
+})
+
+describe('C1 cross-plane command routing (polish-console-fixes)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    setHubPlane(undefined)
+  })
+
+  /** Capture the URL a command request hits. */
+  async function commandUrl(nodeId?: string): Promise<string> {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(url)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'op-1', state: 'succeeded' }),
+        }
+      }) as unknown as typeof fetch,
+    )
+    await api.command('orders', 'start', nodeId)
+    return calls[0] ?? ''
+  }
+
+  it('ignores the nodeId on a flat local plane (zero 404 on start/stop/restart)', async () => {
+    setHubPlane(false)
+    expect(await commandUrl('local-node')).toBe('/api/v1/streams/orders/start')
+  })
+
+  it('keeps node-scoped routing on a Hub plane', async () => {
+    setHubPlane(true)
+    expect(await commandUrl('node-a')).toBe('/api/v1/nodes/node-a/streams/orders/start')
+  })
+
+  it('treats an unresolved plane as flat (the P0 regression was local-only)', async () => {
+    setHubPlane(undefined)
+    expect(await commandUrl('local-node')).toBe('/api/v1/streams/orders/start')
+  })
+
+  it('still goes flat on a Hub when the caller has no nodeId', async () => {
+    setHubPlane(true)
+    expect(await commandUrl(undefined)).toBe('/api/v1/streams/orders/start')
   })
 })

@@ -11,6 +11,8 @@ import { useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
 import { useConfirm } from './confirm'
 import { useCopilot } from './copilot'
+import { ConfigEditor } from './config-editor'
+import { unifiedDiff } from './shared'
 
 export function convertConfiguration(
   content: string,
@@ -60,7 +62,11 @@ export function Configuration({
   // after an explicit publish/rollback.
   const draftQuery = useQuery({
     queryKey: ['config-draft', nodeId ?? null],
-    queryFn: api.draft,
+    // C3 (polish-console-fixes): a 204 (no draft yet) is a NORMAL empty
+    // state, not an error — React Query rejects `undefined` data, so the
+    // query normalizes it to `null` and the UI renders「尚无草稿」instead of
+    // surfacing an internal error banner on a fresh install.
+    queryFn: async () => (await api.draft()) ?? null,
     staleTime: Infinity,
     enabled: systemKnown && !nodeId && !isHub,
   })
@@ -238,7 +244,24 @@ export function Configuration({
       setActiveSnapshot(false)
       setValidatedCandidate(undefined)
     })
-  const publish = () =>
+  // C9 (polish-console-fixes):「发布」is the only primary button and it
+  // ALWAYS passes through a diff preview against the running active config
+  // before the apply request is sent.
+  const [publishPreview, setPublishPreview] = useState<string[] | null>(null)
+  const publish = () => {
+    if (!canMutate) return
+    try {
+      const before = JSON.stringify(configQuery.data ?? {}, null, 2)
+      const after = format === 'json' ? content : convertConfiguration(content, format, 'json')
+      setPublishPreview(unifiedDiff(before, after))
+    } catch (cause) {
+      onError(
+        t('common.actionFailed', { object: t('config.title'), action: t('config.diffPreview') }) +
+          ` · ${cause instanceof Error ? cause.message : String(cause)}`,
+      )
+    }
+  }
+  const confirmPublish = () =>
     void run(t('config.busyPublishing'), async () => {
       if (!canMutate) return
       const operation = await api.applyConfig(candidate, nodeId)
@@ -408,7 +431,7 @@ export function Configuration({
           {activeSnapshot && (
             <small className="read-only">
               <Glyph name="lock" size={13} />
-              {t('config.activeRedacted')}
+              {t('config.activeRedacted')} · {t('config.noDraft')}
             </small>
           )}
         </div>
@@ -442,6 +465,13 @@ export function Configuration({
             <option value="yaml">YAML</option>
             <option value="json">JSON</option>
           </select>
+          {/* C3 (polish-console-fixes): one action unlocks a fresh install —
+              the hydrated active config becomes the draft, editable = true. */}
+          {activeSnapshot && !isHub && (
+            <button disabled={!canMutate || isBusy} onClick={saveDraft} data-testid="create-draft">
+              {t('config.createFromActive')}
+            </button>
+          )}
           <button disabled={!editable || !dirty || isBusy || isHub} onClick={saveDraft}>
             {t('config.saveDraft')}
           </button>
@@ -471,6 +501,27 @@ export function Configuration({
           )}
         </div>
       )}
+      {publishPreview && (
+        <div className="publish-preview" data-testid="publish-preview" role="dialog" aria-modal="true">
+          <h4>{t('config.publishPreviewTitle')}</h4>
+          <pre className="unified-diff">
+            {publishPreview.map((line, index) => (
+              <div
+                key={index}
+                className={line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'}
+              >
+                {line}
+              </div>
+            ))}
+          </pre>
+          <div className="actions">
+            <button onClick={() => setPublishPreview(null)}>{t('common.cancel')}</button>
+            <button className="primary" disabled={isBusy} onClick={confirmPublish}>
+              {t('config.publish')}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="config-grid">
         <div className="config-code">
           <div className="file-caption">
@@ -479,20 +530,21 @@ export function Configuration({
             </span>
             <small>{t('work.lines', { count: content.split('\n').length })}</small>
           </div>
-          <textarea
-            aria-label={t('config.editorLabel')}
+          {/* C9 (polish-console-fixes): CodeMirror 6 — syntax highlighting,
+              line numbers, undo history; theme rides the console tokens. */}
+          <ConfigEditor
             value={content}
+            format={format}
             readOnly={!editable || isBusy}
-            onChange={(event) => {
+            onChange={(next) => {
               validationTokenRef.current = {
                 nodeId: nodeId ?? '',
                 generation: validationTokenRef.current.generation + 1,
               }
-              setContent(event.target.value)
+              setContent(next)
               setIssues([])
               setValidatedCandidate(undefined)
             }}
-            spellCheck={false}
           />
           {!activeSnapshot && (
             <div className="config-status" role="status">

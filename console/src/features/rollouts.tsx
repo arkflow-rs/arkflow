@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, AuditRecord, errorMessage, formatTime, Rollout, RolloutDetail } from '../api'
+import {
+  api,
+  AuditRecord,
+  errorMessage,
+  formatTime,
+  Rollout,
+  RolloutDetail,
+  SNAPSHOT_INTERVAL_MS,
+} from '../api'
 import { useLocale, useT } from '../i18n'
 import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Glyph } from './console-icons'
@@ -36,6 +44,26 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
     detailQuery.data && detailQuery.data.rollout.rollout_id === selectedId ? detailQuery.data : undefined
   const pollError = detailQuery.isError ? errorMessage(detailQuery.error) : ''
   const [version, setVersion] = useState('')
+  // C11 (polish-console-fixes): the configuration version is picked from a
+  // dropdown fed by the same /versions source the configuration page uses —
+  // the union of every node's reported versions. Falls back to the free-text
+  // input when no node has reported versions yet.
+  const versionOptions = useQuery({
+    queryKey: ['live', 'rollout-version-options', nodes.map((node) => node.id).join(',')],
+    queryFn: async () => {
+      const perNode = await Promise.all(nodes.map((node) => api.versions(node.id).catch(() => [])))
+      const newest = new Map<string, { id: string; created_at_ms: number }>()
+      for (const list of perNode) {
+        for (const entry of list) {
+          const known = newest.get(entry.id)
+          if (!known || known.created_at_ms < entry.created_at_ms) newest.set(entry.id, entry)
+        }
+      }
+      return [...newest.values()].sort((a, b) => b.created_at_ms - a.created_at_ms)
+    },
+    enabled: nodes.length > 0,
+    staleTime: SNAPSHOT_INTERVAL_MS,
+  })
   const [targets, setTargets] = useState<string[]>([])
   const [targetMode, setTargetMode] = useState<'nodes' | 'labels'>('nodes')
   const [labelSelector, setLabelSelector] = useState('')
@@ -137,12 +165,27 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
           {targetMode === 'nodes' && <small>{t('work.selectTargets', { count: targets.length })}</small>}
         </PaneTitle>
         <div className="release-options">
-          <input
-            aria-label={t('rollouts.configurationVersion')}
-            placeholder={t('rollouts.configurationVersion')}
-            value={version}
-            onChange={(event) => setVersion(event.target.value)}
-          />
+          {(versionOptions.data?.length ?? 0) > 0 ? (
+            <select
+              aria-label={t('rollouts.configurationVersion')}
+              value={version}
+              onChange={(event) => setVersion(event.target.value)}
+            >
+              <option value="">{t('rollouts.pickVersion')}</option>
+              {versionOptions.data?.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.id}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              aria-label={t('rollouts.configurationVersion')}
+              placeholder={t('rollouts.configurationVersion')}
+              value={version}
+              onChange={(event) => setVersion(event.target.value)}
+            />
+          )}
           <select
             aria-label={t('rollouts.batchSizeLabel')}
             value={batch}
@@ -302,7 +345,10 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
 // This shows the ordinal batch, never an inferred percentage of healthy nodes.
 function BatchPosition({ item }: { item: Rollout }) {
   const t = useT()
-  const total = item.batch_size > 0 ? Math.ceil(item.total_targets / item.batch_size) : 0
+  // C11 (polish-console-fixes): prefer the server-derived denominator
+  // (total_batches); the ceil fallback keeps older planes rendering.
+  const total =
+    item.total_batches ?? (item.batch_size > 0 ? Math.ceil(item.total_targets / item.batch_size) : 0)
   const current = Math.min(total, Math.max(1, item.current_batch + 1))
   return (
     <span className="batch-position">
@@ -420,7 +466,18 @@ function RolloutDetailPanel({
             </span>
             <small>
               {target.observed_config_version ?? t('rollouts.targetNotObserved')}
-              {target.error ? ` · ${target.error}` : ''}
+              {/* C11 (polish-console-fixes): failed targets fold their full
+                  error behind a details panel with a link into that node's
+                  complete event history. */}
+              {target.error && (
+                <details className="target-error">
+                  <summary>{t('rollouts.targetFailed')}</summary>
+                  <pre>{target.error}</pre>
+                  <a href={`/events?node_id=${encodeURIComponent(target.node_id)}`}>
+                    {t('rollouts.openEvents')}
+                  </a>
+                </details>
+              )}
             </small>
           </div>
         ))}

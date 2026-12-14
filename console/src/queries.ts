@@ -6,10 +6,12 @@ import {
   useQueryClient,
   type QueryState,
 } from '@tanstack/react-query'
+import { useT } from './i18n'
 import {
   api,
   errorMessage,
   isPermissionError,
+  setHubPlane,
   type AuditListQuery,
   type ConfigApproval,
   type ControlNode,
@@ -58,19 +60,25 @@ export function useLiveFailure(): QueryState | null {
 // enabled control refresh the echoed identity — the action list went stale
 // (role changed mid-session), and role gating must recover without a manual
 // reload. The mutation itself is never retried.
+// C10 (polish-console-fixes): with an {object, action} context the banner
+// message is the structured「{对象} {动作}失败 · 原因」; without one, the
+// reason alone (legacy call sites).
 export function useMutationFailure(): (
   onError: ((message: string) => void) | undefined,
   cause: unknown,
+  context?: { object: string; action: string },
 ) => void {
   const queryClient = useQueryClient()
+  const t = useT()
   return useCallback(
-    (onError, cause) => {
+    (onError, cause, context) => {
       if (isPermissionError(cause)) {
         void queryClient.invalidateQueries({ queryKey: ['live', 'system'] })
       }
-      onError?.(errorMessage(cause))
+      const reason = errorMessage(cause)
+      onError?.(context ? `${t('common.actionFailed', context)} · ${reason}` : reason)
     },
-    [queryClient],
+    [queryClient, t],
   )
 }
 
@@ -84,7 +92,18 @@ const live = {
 }
 
 export function useSystem() {
-  return useQuery({ queryKey: ['live', 'system'], queryFn: api.system, ...live })
+  return useQuery({
+    queryKey: ['live', 'system'],
+    queryFn: async () => {
+      const system = await api.system()
+      // Publish the resolved plane kind before the data lands in any
+      // component: api.command() routes by it (C1, polish-console-fixes).
+      // Same discriminator as the shell's hub mode (fleet_aggregation).
+      setHubPlane(system.capabilities?.includes('fleet_aggregation') ?? undefined)
+      return system
+    },
+    ...live,
+  })
 }
 
 export function useStatus() {

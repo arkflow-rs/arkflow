@@ -538,7 +538,13 @@ describe('denied controls stay visible and name the permission', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     renderWithQueries(<Configuration onError={() => {}} canMutate={false} />)
-    await screen.findByDisplayValue('{"streams":[]}')
+    // The editor is CodeMirror 6 (C9): read the doc through its view.
+    const { getConfigEditorView } = await import('./features/config-editor')
+    const editor = await screen.findByLabelText('Configuration editor')
+    await waitFor(() => {
+      expect(getConfigEditorView(editor)).toBeDefined()
+      expect(getConfigEditorView(editor)!.state.doc.toString()).toBe('{"streams":[]}')
+    })
     const publish = screen.getByRole('button', { name: 'Publish' })
     expect(publish).toBeDisabled()
     expect(publish).toHaveAttribute('title', 'Requires the configure permission')

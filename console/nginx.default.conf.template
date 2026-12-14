@@ -9,5 +9,17 @@ server {
   # Put the API behind the same protected origin in deployment.
   ${ARKFLOW_HUB_PROXY_SSL}
   location /api/ { proxy_pass ${ARKFLOW_HUB_UPSTREAM}; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; }
+  # SSE (polish-console-fixes): the event stream must arrive event-by-event —
+  # without these four lines nginx buffers the response and the console sees
+  # bursts instead of live pushes.
+  location /api/v1/events/stream {
+    proxy_pass ${ARKFLOW_HUB_UPSTREAM};
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_buffering off;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_read_timeout 3600s;
+  }
   location /metrics { proxy_pass ${ARKFLOW_HUB_UPSTREAM}/metrics; proxy_set_header Host $host; }
 }

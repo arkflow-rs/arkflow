@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useConfirm } from './confirm'
 import { formatTime } from '../api'
@@ -24,6 +24,36 @@ import type { Command } from './types'
 
 const EMPTY_STREAMS: StreamStatus[] = []
 const OPERATION_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out'] as const
+
+/**
+ * C7 (polish-console-fixes): per-stream throughput rate over the snapshot
+ * interval. Keeps the previous poll's message counters keyed by stream id and
+ * derives messages/second from the two samples; unknown while only one
+ * sample exists (first render after mount).
+ */
+function useThroughputRates(streams: StreamStatus[]): Map<string, number> {
+  const previous = useRef<Map<string, { messages: number; at: number }>>(new Map())
+  const [rates, setRates] = useState<Map<string, number>>(new Map())
+  useEffect(() => {
+    // All timing/measurement happens post-commit: sampling is an effect, not
+    // render work (react-hooks/purity).
+    const now = Date.now()
+    const next = new Map<string, number>()
+    const fresh = new Map<string, { messages: number; at: number }>()
+    for (const stream of streams) {
+      const key = `${stream.node_id ?? ''}:${stream.id}`
+      fresh.set(key, { messages: stream.metrics.input_messages, at: now })
+      const prior = previous.current.get(key)
+      if (prior && now > prior.at && stream.metrics.input_messages >= prior.messages) {
+        next.set(key, (stream.metrics.input_messages - prior.messages) / ((now - prior.at) / 1000))
+      }
+    }
+    previous.current = fresh
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- derived from the new snapshot, not render state
+    setRates(next)
+  }, [streams])
+  return rates
+}
 
 // The fetched fleet can span many server pages. Reuse the filtered result
 // when the shell refreshes or the operator opens a detail pane.
@@ -76,6 +106,8 @@ export function Runtime({
   // against the wrong node.
   const staleScope = streamsQuery.isPlaceholderData || operationsQuery.isPlaceholderData
   const streams = staleScope ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
+  // C7: per-stream throughput over the snapshot interval.
+  const throughput = useThroughputRates(streams)
   const operations = staleScope ? [] : (operationsQuery.data?.items ?? [])
   const streamTotal = streamsQuery.data?.total
   const operationTotal = operationsQuery.data?.total
@@ -213,7 +245,16 @@ export function Runtime({
                     <Glyph name="chevron" size={14} />
                   </button>
                 </div>
-                <div role="cell" className="stream-state">
+                <div
+                  role="cell"
+                  className="stream-state"
+                  // C8 (polish-console-fixes): spell the expected-vs-observed
+                  // semantics out on hover instead of two bare state words.
+                  title={t('runtime.stateHint', {
+                    state: stream.state,
+                    desired: stream.desired_state ?? t('common.unknown'),
+                  })}
+                >
                   <StateBadge state={stream.state} />
                 </div>
                 <div role="cell" className="convergence">
@@ -244,6 +285,34 @@ export function Runtime({
                   <small>{t('runtime.metricErrors')}</small>
                   {number(stream.metrics.processing_errors)}
                 </div>
+                {/* C7 (polish-console-fixes): throughput / last change /
+                    restarts — the three operator columns for wide screens. */}
+                <div role="cell" className="counter" title={t('runtime.throughputHint')}>
+                  <small>
+                    {t('runtime.throughput', {
+                      value:
+                        throughput.get(streamKey(stream)) !== undefined
+                          ? `${(throughput.get(streamKey(stream)) ?? 0).toFixed(1)}/s`
+                          : t('runtime.warmingUp'),
+                    })}
+                  </small>
+                  <span aria-hidden="true">
+                    {throughput.get(streamKey(stream)) !== undefined
+                      ? (throughput.get(streamKey(stream)) ?? 0).toFixed(1)
+                      : '·'}
+                  </span>
+                </div>
+                <div role="cell" className="counter" title={t('runtime.lastChangeHint')}>
+                  <small>
+                    {stream.transition_started_at_ms !== undefined
+                      ? t('runtime.lastChange', { value: formatTime(stream.transition_started_at_ms) })
+                      : t('runtime.lastChange', { value: t('runtime.noTransitions') })}
+                  </small>
+                </div>
+                <div role="cell" className="counter" title={t('runtime.restartsHint')}>
+                  <small>{t('runtime.restarts', { count: number(stream.metrics.restarts) })}</small>
+                  <span aria-hidden="true">{number(stream.metrics.restarts)}</span>
+                </div>
                 {canOperate && (
                   <div role="cell" className="stream-actions">
                     {(['start', 'stop', 'restart'] as const).map((action) => (
@@ -259,7 +328,14 @@ export function Runtime({
                               action: t(`common.${action}`),
                               id: stream.id,
                             }),
-                            body: stream.node_id ? t('runtime.node') + ': ' + stream.node_id : undefined,
+                            // C10 (polish-console-fixes): stopping a stream
+                            // must spell out the consequence first.
+                            body:
+                              action === 'stop'
+                                ? t('runtime.stopConsequence')
+                                : stream.node_id
+                                  ? t('runtime.node') + ': ' + stream.node_id
+                                  : undefined,
                             confirmLabel: t(`common.${action}`),
                           }).then((accepted) => {
                             if (accepted) void command(stream.id, action, stream.node_id)

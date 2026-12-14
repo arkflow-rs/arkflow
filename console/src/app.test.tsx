@@ -341,7 +341,9 @@ describe('console application', () => {
       }),
     )
     render(<App />)
-    fireEvent.click(screen.getByText('Audit', { selector: 'a' }))
+    // The audit entry renders as a nav skeleton while /system is pending
+    // (C5); wait for the settled navigation before navigating.
+    fireEvent.click(await screen.findByText('Audit', { selector: 'a' }))
     expect(await screen.findByText('node.drain')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/audit'),
@@ -804,7 +806,9 @@ describe('console application', () => {
     const { THEME_STORAGE_KEY } = await import('./theme')
     render(<App />)
     await screen.findByText('Fleet health')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'light' } })
+    // C14 (polish-console-fixes): the theme modes moved to a segmented icon
+    // control; each button carries an accessible name per mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }))
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
     window.localStorage.removeItem(THEME_STORAGE_KEY)
@@ -829,14 +833,18 @@ describe('console application', () => {
     )
     window.history.replaceState(null, '', '/configuration')
     render(<App />)
+    // The editor is CodeMirror 6 (C9): drive it through its view instance.
+    const { getConfigEditorView } = await import('./features/config-editor')
     const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(editor).toHaveValue('{\n  "streams": []\n}'))
-    fireEvent.change(editor, { target: { value: 'streams: [] # my draft' } })
+    await waitFor(() => expect(getConfigEditorView(editor)).toBeDefined())
+    const view = getConfigEditorView(editor)!
+    await waitFor(() => expect(view.state.doc.toString()).toBe('{\n  "streams": []\n}'))
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'streams: [] # my draft' } })
     const configCalls = () =>
       fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/configuration')).length
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(configCalls()).toBe(1)
-    expect(editor).toHaveValue('streams: [] # my draft')
+    expect(view.state.doc.toString()).toBe('streams: [] # my draft')
   })
 })

@@ -2677,3 +2677,164 @@ body:has(.stream-pane[open]) {
 .token-prompt .toolbar {
   margin-top: 14px;
 }
+
+/* ---------- polish-console-fixes additions (C4/C5/C7/C9/C10/C11/C12/C14) ---------- */
+/* C4: normal polling is neutral, never a warning. */
+.connection.snapshot {
+  color: var(--work-muted, var(--muted));
+  background: var(--surface-2, var(--color-bg));
+}
+/* C5: nav placeholders while /system is pending. */
+.nav-skeleton {
+  display: block;
+  height: 12px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: var(--surface-hover, var(--surface-2));
+  animation: pf-pulse 1.4s ease-in-out infinite;
+}
+@keyframes pf-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* C14: segmented icon control for the theme modes. */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.segmented button {
+  border: none;
+  border-radius: 0;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--work-muted, var(--muted));
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button.active {
+  background: var(--accent-soft, var(--accent));
+  color: var(--accent, var(--text));
+}
+/* C9: publish is the page's only primary button and every publish passes
+   through this diff preview. */
+button.primary,
+.publish-preview .primary {
+  background: var(--accent);
+  color: var(--bg, #fff);
+  border-color: var(--accent);
+}
+.publish-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 14px;
+  margin: 12px 0;
+}
+.publish-preview h4 {
+  margin: 0 0 10px;
+}
+.unified-diff {
+  font-family: var(--mono-font, monospace);
+  font-size: 12px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  white-space: pre;
+  text-align: left;
+}
+.diff-add {
+  color: var(--ok, #3fb950);
+  background: rgb(63 185 80 / 0.12);
+}
+.diff-del {
+  color: var(--danger, #f85149);
+  background: rgb(248 81 73 / 0.12);
+}
+.diff-ctx {
+  color: var(--work-muted, var(--muted));
+}
+/* C12: outcome chips, sampled-count badge, aggregate summary table. */
+.chip-row {
+  display: inline-flex;
+  gap: 6px;
+}
+.chip {
+  padding: 3px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--work-muted, var(--muted));
+  font-size: 12px;
+}
+.chip.active {
+  background: var(--accent-soft, var(--accent));
+  color: var(--accent, var(--text));
+  border-color: var(--accent);
+}
+.chip-failed.active {
+  background: rgb(248 81 73 / 0.15);
+  color: var(--danger, #f85149);
+  border-color: var(--danger, #f85149);
+}
+.sample-badge {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: rgb(248 81 73 / 0.15);
+  color: var(--danger, #f85149);
+  font-size: 11px;
+  font-weight: 600;
+}
+.audit-summary {
+  margin-top: 12px;
+}
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.summary-table th,
+.summary-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.summary-outcome.failed {
+  color: var(--danger, #f85149);
+  font-weight: 600;
+}
+/* C11: failed rollout targets fold their full error away. */
+.target-error summary {
+  cursor: pointer;
+  color: var(--danger, #f85149);
+}
+.target-error pre {
+  font-family: var(--mono-font, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 6px 0;
+}
+/* C10: mutation banners carry an explicit retry (the shell already had one;
+   this keeps the banner layout stable). */
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}

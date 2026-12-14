@@ -61,10 +61,17 @@ export type AuditListQuery = {
   resource_id?: string
   actor?: string
   action?: string
+  outcome?: string
   from_ms?: number
   to_ms?: number
   page?: number
   page_size?: number
+}
+export type AuditSummaryRow = {
+  action: string
+  outcome: string
+  failure_code?: string
+  count: number
 }
 
 function withQuery(path: string, query: Record<string, string | number | undefined>): string {
@@ -75,6 +82,33 @@ function withQuery(path: string, query: Record<string, string | number | undefin
   const search = params.toString()
   return search ? `${path}?${search}` : path
 }
+
+// Which plane the control plane identity (`/system`) resolved to. The system
+// query publishes it as soon as capabilities arrive; until then the console
+// assumes the flat LOCAL plane, because the P0 regression this guards
+// (polish-console-fixes C1) was a local plane receiving node-scoped paths.
+let hubPlane: boolean | undefined
+
+/** Publish the resolved plane kind; called by the system query. */
+export function setHubPlane(value: boolean | undefined) {
+  hubPlane = value
+}
+
+/**
+ * C1 contract invariant (polish-console-fixes): a plane whose responses carry
+ * a non-empty `node_id` MUST accept node-scoped commands; a flat plane MUST
+ * ignore the nodeId and serve the plain route. The local plane is flat, so
+ * `command` drops the nodeId there — stream rows always carry
+ * `node_id: "local-node"` and appending it produced 100% 404s on
+ * start/stop/restart. An UNRESOLVED plane (`/system` still pending) is
+ * treated as flat: the P0 regression was a local plane receiving node-scoped
+ * paths, so the safe default routes plain.
+ */
+function scopedPath(prefix: string, nodeId: string | undefined, rest: string): string {
+  if (nodeId && hubPlane === true) return `/nodes/${encodeURIComponent(nodeId)}${rest}`
+  return prefix + rest
+}
+
 export type SystemHaStatus = {
   enabled: boolean
   role: string
@@ -304,6 +338,11 @@ export type Rollout = {
   batch_size: number
   current_batch: number
   total_targets: number
+  /** Derived batch contract (polish-console-fixes): the real denominator and
+   * the fully-completed count, so「第 N/M 批」never derives either from the
+   * 0-based cursor. Absent on older planes. */
+  total_batches?: number
+  completed_batches?: number
   actor?: string
   correlation_id?: string
   created_at_ms: number
@@ -339,6 +378,11 @@ export type AuditRecord = {
   failure_code?: string
   message?: string
   occurred_at_ms: number
+  /** Real events behind this row: the write-side sampler collapses
+   * consecutive same-(action, failure_code) failures into one aggregate row
+   * and this is how many it stands for (polish-console-fixes). Plain rows
+   * are 1; older planes omit the field. */
+  sample_count?: number
 }
 /** Durable Job pause state machine phase. `paused` is the settled state;
  * `capturing`/`stopping` mark a pause in flight and `resuming` means the Job
@@ -732,6 +776,17 @@ export const api = {
     request<ConfigVersion[]>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/versions` : '/configuration/versions',
     ),
+  /** D2 contract (polish-console-fixes): the stored version's full content,
+   * redacted with the safe-display rules and normalized to pretty JSON —
+   * what the publish detail and the pre-publish unified diff both consume. */
+  versionContent: (id: string) =>
+    request<{ id: string; format: string; content: string }>(
+      `/configuration/versions/${encodeURIComponent(id)}/content`,
+    ),
+  /** C12 query side: GROUP BY (action, outcome, failure_code) counts inside
+   * an optional time window (polish-console-fixes). */
+  auditSummary: (query: { from_ms?: number; to_ms?: number } = {}) =>
+    request<AuditSummaryRow[]>(withQuery('/audit/summary', query)),
   rollback: (id: string, nodeId?: string) =>
     request<Operation>(
       nodeId
@@ -742,12 +797,9 @@ export const api = {
   components: () => request<Component[]>('/components'),
   schema: () => request<unknown>('/schema'),
   command: (id: string, action: 'start' | 'stop' | 'restart', nodeId?: string) =>
-    request<Operation>(
-      nodeId
-        ? `/nodes/${encodeURIComponent(nodeId)}/streams/${encodeURIComponent(id)}/${action}`
-        : `/streams/${encodeURIComponent(id)}/${action}`,
-      { method: 'POST' },
-    ),
+    request<Operation>(scopedPath('', nodeId, `/streams/${encodeURIComponent(id)}/${action}`), {
+      method: 'POST',
+    }),
   cancel: (id: string) => request<Operation>(`/operations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   jobs: (page?: number, pageSize?: number) =>
     request<Page<Job>>(
