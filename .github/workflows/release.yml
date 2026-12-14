@@ -98,6 +98,22 @@ jobs:
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           df -h /
 
+      # The fat-LTO link of the final `arkflow` binary peaks beyond the
+      # runner's 15.6GiB of RAM (aarch64 >27Gi, amd64 ~25Gi — see
+      # docker/Dockerfile and the docker.yml swap step). Without swap the
+      # runner agent is terminated by platform OOM management at exactly
+      # that link ("runner received a shutdown signal", exit 143) — the
+      # recurring Linux-leg failure behind the historical zero-asset
+      # releases, reproduced by the dispatch drill on this very fix.
+      - name: Add swap for the release LTO link (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo fallocate -l 24G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
