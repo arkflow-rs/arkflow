@@ -1094,6 +1094,30 @@
     "description": "Footer docs column",
     "message": "快速开始"
   },
+  "home.hero.aurora.action": {
+    "message": "用 YAML 接入数据，用 SQL 实时处理，无需集群。"
+  },
+  "home.hero.aurora.explore": {
+    "message": "探索数据流"
+  },
+  "home.hero.aurora.eyebrow": {
+    "message": "开源流处理引擎"
+  },
+  "home.hero.aurora.foundation": {
+    "message": "ArkFlow 基于 Rust 和 Apache Arrow 构建。"
+  },
+  "home.hero.aurora.playground": {
+    "message": "在线体验"
+  },
+  "home.hero.aurora.stages": {
+    "message": "按处理阶段浏览组件"
+  },
+  "home.hero.aurora.title1": {
+    "message": "一份配置，"
+  },
+  "home.hero.aurora.title2": {
+    "message": "跑通实时数据流。"
+  },
   "home.hero.config": {
     "message": "一份配置"
   },
