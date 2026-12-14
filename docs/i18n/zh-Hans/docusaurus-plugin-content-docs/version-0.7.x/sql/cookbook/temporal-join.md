@@ -6,11 +6,11 @@ description: 用 temporary 表与范围谓词把流与缓慢变化维度做时�
 # 时间连接
 
 **模式。** 用事件发生时生效的维度版本补全每个事件。ArkFlow 的 `sql`
-processor 把批次与 `temporary` source 连接;时间范围谓词完成时间选择。
+processor 把批次与 `temporary` source 连接；时间范围谓词完成时间选择。
 
 ## 配置
 
-维度表放在 Redis(由上游 Job 写入,例如
+维度表放在 Redis（由上游 Job 写入，例如
 [SCD-2 查询](/zh-Hans/docs/sql/cookbook/slowly-changing-dimensions));SQL
 连接选出每个订单 `ts` 时生效的 tier:
 
@@ -44,26 +44,26 @@ pipeline:
             expr: user
 ```
 
-- `key`(`expr: user`)限定 temporary source 每行加载的内容;`JOIN` 条件随后
+- `key`（`expr: user`）限定 temporary source 每行加载的内容；`JOIN` 条件随后
   施加时间范围。
 - `next_effective_ts IS NULL` 让最新版本无限期生效。
 
 ## 输入与输出
 
-批次输入:
+批次输入：
 
 | order_id | user | ts |
 | --- | --- | --- |
 | o-1 | a | 1500 |
 
-维度(`tiers`,来自 SCD-2):
+维度（`tiers`，来自 SCD-2）:
 
 | user | tier | effective_ts | next_effective_ts |
 | --- | --- | --- | --- |
 | a | silver | 1000 | 2000 |
 | a | gold | 2000 | NULL |
 
-输出:
+输出：
 
 | order_id | user | ts | tier |
 | --- | --- | --- | --- |
@@ -79,8 +79,8 @@ pipeline:
 
 - **两条流按事件时间区间连接**是 Job DAG 的
   [键控区间连接](/zh-Hans/docs/concepts/stream-joins)——两侧都是流时请用它。
-- temporary source 每批次重新读取;大而快变的维度应放入 SQL 可达的正式表
-  sink,或使用连接算子。
+- temporary source 每批次重新读取；大而快变的维度应放入 SQL 可达的正式表
+  sink，或使用连接算子。
 
 ## 相关页面
 

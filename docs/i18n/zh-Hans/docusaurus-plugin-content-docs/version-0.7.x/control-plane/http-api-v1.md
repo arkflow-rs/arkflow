@@ -1,5 +1,5 @@
 ---
-title: Api(已迁移)
+title: Api（已迁移）
 description: 本页已迁移到 reference/api。
 ---
 # Api 已迁移

@@ -1,5 +1,5 @@
 ---
-title: Overview(已迁移)
+title: Overview（已迁移）
 description: 本页已迁移到 operate/control-plane/overview。
 ---
 # Overview 已迁移

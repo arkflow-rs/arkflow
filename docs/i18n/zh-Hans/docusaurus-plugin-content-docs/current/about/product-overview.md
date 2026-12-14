@@ -1,28 +1,28 @@
 ---
 sidebar_position: 1
-description: ArkFlow 是什么、为什么存在,以及适用场景。
+description: ArkFlow 是什么、为什么存在，以及适用场景。
 ---
 
 # 产品概览
 
-ArkFlow 是一个**单二进制流处理引擎**:从 source 读取数据,用 SQL、Python 或
-VRL 变换,再写入 sink,全部由一份分层 YAML 文件声明。它运行在 Tokio +
-Apache Arrow/DataFusion 内核上,可选预写日志持久化、checkpoint 状态,以及
+ArkFlow 是一个**单二进制流处理引擎**：从 source 读取数据，用 SQL、Python 或
+VRL 变换，再写入 sink，全部由一份分层 YAML 文件声明。它运行在 Tokio +
+Apache Arrow/DataFusion 内核上，可选预写日志持久化、checkpoint 状态，以及
 用于把多节点当舰队运营的控制面。
 
-它面向希望「不搭集群也能做流处理」的团队:一个进程、一份配置,从笔记本到
+它面向希望「不搭集群也能做流处理」的团队：一个进程、一份配置，从笔记本到
 Kubernetes 都是同一个引擎。
 
 ## 为什么选择 ArkFlow
 
-- **单二进制,无需集群。** 用二进制加一份 YAML 起步;需要运营舰队时再加控制面。
-- **列式优先。** `MessageBatch` 封装 Arrow `RecordBatch`,SQL 直接在数据上运行,
+- **单二进制，无需集群。** 用二进制加一份 YAML 起步；需要运营舰队时再加控制面。
+- **列式优先。** `MessageBatch` 封装 Arrow `RecordBatch`,SQL 直接在数据上运行，
   无需重新序列化行。
 - **持久化是显式的。** 至少一次投递、面向不可重放 source 的 WAL、有状态
-  checkpoint,以及可选的 Kafka 事务输出以获得精确一次效果。
-- **处理方式灵活。** SQL 做分析、Python 写自定义逻辑、VRL 塑形字段,
+  checkpoint，以及可选的 Kafka 事务输出以获得精确一次效果。
+- **处理方式灵活。** SQL 做分析、Python 写自定义逻辑、VRL 塑形字段，
   向量/AI processor 支持 embedding 与 LLM 流水线。
-- **可嵌入。** 实验性 Python SDK 在进程内运行同一引擎,导出的 YAML 可把流水线
+- **可嵌入。** 实验性 Python SDK 在进程内运行同一引擎，导出的 YAML 可把流水线
   升级到 `arkflow-server`。
 
 ## 它长什么样
@@ -75,17 +75,17 @@ flowchart LR
 
 ## 与其他工具的关系
 
-- **Apache Flink**——分布式有状态引擎,需要集群运行时;ArkFlow 是单二进制,
-  需要时用 Hub–Agent 控制面扩展。ArkFlow 的 SQL 是 DataFusion 方言,不是
+- **Apache Flink**——分布式有状态引擎，需要集群运行时；ArkFlow 是单二进制，
+  需要时用 Hub–Agent 控制面扩展。ArkFlow 的 SQL 是 DataFusion 方言，不是
   Flink SQL。
-- **Kafka Streams**——嵌入 JVM 应用的库;ArkFlow 是独立进程,使用 YAML 配置,
+- **Kafka Streams**——嵌入 JVM 应用的库；ArkFlow 是独立进程，使用 YAML 配置，
   且有 Kafka 之外的连接器。
-- **Kafka Connect**——以连接器为中心的流水线;ArkFlow 增加 processor、有状态
-  Job、SQL,以及面向非 Kafka source 的同一套组件体系。
-- **Vector**——可观测性数据流水线;ArkFlow 面向带状态、SQL 与持久化的通用
+- **Kafka Connect**——以连接器为中心的流水线；ArkFlow 增加 processor、有状态
+  Job、SQL，以及面向非 Kafka source 的同一套组件体系。
+- **Vector**——可观测性数据流水线；ArkFlow 面向带状态、SQL 与持久化的通用
   流处理。
 
-这些是事实边界,不是打分。完整对比见[对比](/zh-Hans/docs/about/comparison);
+这些是事实边界，不是打分。完整对比见[对比](/zh-Hans/docs/about/comparison)；
 从这些工具迁移时见[迁移指南](/zh-Hans/docs/migration/routes)。
 
 ## 下一步

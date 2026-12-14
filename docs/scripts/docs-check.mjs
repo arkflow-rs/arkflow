@@ -821,6 +821,169 @@ for (const locale of ['zh-Hans']) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// zh punctuation (D2). Chinese prose must use full-width , : ; ? ! ( ) —
+// half-width forms touching a han character render as cramped latin
+// punctuation inside CJK text. Scans the localized docs trees (current +
+// version-0.7.x, the release snapshot; older frozen snapshots are exempt),
+// the zh blog tree and the zh translation JSON chrome. Protected regions —
+// code fences, inline code spans, markdown link/image targets, HTML/JSX
+// tags, link definitions — are stripped before the adjacency test, and a
+// paren pair must be width-consistent with han context driving the width.
+// ---------------------------------------------------------------------------
+
+const ZH_PUNCT_TREES = [
+  'i18n/zh-Hans/docusaurus-plugin-content-docs/current',
+  'i18n/zh-Hans/docusaurus-plugin-content-docs/version-0.7.x',
+  'i18n/zh-Hans/docusaurus-plugin-content-blog',
+];
+const ZH_PUNCT_JSONS = [
+  'i18n/zh-Hans/code.json',
+  'i18n/zh-Hans/docusaurus-theme-classic',
+];
+
+const ZH_HAN = /[一-鿿㐀-䶿]/;
+const ZH_HALF_PUNCT = /[,:;?!]/;
+
+// Inline code becomes a transparent sentinel: punctuation hugging a code
+// span must still see the prose beyond it, while the code content itself
+// never counts as prose. Links collapse to their label text for the same
+// reason ([SQL 输出](url)(UPSERT) reads as han-adjacent parens).
+const ZH_CODE_SENTINEL = '';
+
+function zhStripProtected(line) {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // images carry no prose flow
+    .replace(/`[^`]*`/g, ZH_CODE_SENTINEL)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^<>\n]*>/g, '');
+}
+
+function zhVisibleNeighbor(clean, index, step) {
+  let i = index;
+  while (i >= 0 && i < clean.length && clean[i] === ZH_CODE_SENTINEL) {
+    i += step;
+  }
+  return i >= 0 && i < clean.length ? clean[i] : '';
+}
+
+function zhScanLine(line, rel, lineno, errors, where) {
+  if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(line)) {
+    return; // markdown link definition, not prose
+  }
+  const clean = zhStripProtected(line);
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ZH_HALF_PUNCT.test(ch)) {
+      const prev = zhVisibleNeighbor(clean, i - 1, -1);
+      const next = zhVisibleNeighbor(clean, i + 1, 1);
+      if (ZH_HAN.test(prev) || ZH_HAN.test(next)) {
+        errors.push(
+          `${where}:${lineno}: half-width "${ch}" adjacent to han — use full-width punctuation in zh prose (D2)`,
+        );
+      }
+    }
+  }
+  // Paren pairs must be width-consistent; a pair converts to full-width
+  // when han sits at either edge or just inside it, so a surviving
+  // half-width pair around han (or a mismatched pair) is drift.
+  const chars = [...clean];
+  const stack = [];
+  const pairs = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '(' || chars[i] === '（') {
+      stack.push(i);
+    } else if ((chars[i] === ')' || chars[i] === '）') && stack.length > 0) {
+      pairs.push([stack.pop(), i]);
+    }
+  }
+  for (const [lo, hi] of pairs) {
+    const fullLo = chars[lo] === '（';
+    const fullHi = chars[hi] === '）';
+    if (fullLo !== fullHi) {
+      errors.push(
+        `${where}:${lineno}: paren pair (${chars[lo]}…${chars[hi]}) mixes widths — both halves must match (D2)`,
+      );
+      continue;
+    }
+    if (fullLo) {
+      continue;
+    }
+    const ctx = [
+      zhVisibleNeighbor(clean, lo - 1, -1),
+      zhVisibleNeighbor(clean, hi + 1, 1),
+      lo + 1 < hi ? chars[lo + 1] : '',
+      hi - 1 > lo ? chars[hi - 1] : '',
+    ];
+    if (ctx.some((c) => ZH_HAN.test(c))) {
+      errors.push(
+        `${where}:${lineno}: half-width paren pair around han context — use （） (D2)`,
+      );
+    }
+  }
+}
+
+function checkZhPunctuation() {
+  for (const tree of ZH_PUNCT_TREES) {
+    const treeRoot = path.join(root, tree);
+    if (!fs.existsSync(treeRoot)) continue;
+    for (const file of walkFlat(treeRoot)) {
+      if (!file.endsWith('.md') && !file.endsWith('.mdx')) continue;
+      const where = tree + path.sep + path.relative(treeRoot, file);
+      let inFence = false;
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (/^\s*(```|~~~)/.test(lines[i])) {
+          inFence = !inFence;
+          continue;
+        }
+        if (inFence) continue;
+        zhScanLine(lines[i], file, i + 1, errors, where);
+      }
+    }
+  }
+  for (const entry of ZH_PUNCT_JSONS) {
+    const jsonPath = path.join(root, entry);
+    const stats = fs.existsSync(jsonPath) ? fs.statSync(jsonPath) : null;
+    if (stats?.isFile()) {
+      const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      const where = entry;
+      const visit = (value) => {
+        if (typeof value === 'string') {
+          value.split('\n').forEach((line, i) =>
+            zhScanLine(line, jsonPath, i + 1, errors, where),
+          );
+        } else if (Array.isArray(value)) {
+          value.forEach(visit);
+        } else if (value && typeof value === 'object') {
+          Object.values(value).forEach(visit);
+        }
+      };
+      visit(data);
+    } else if (stats?.isDirectory()) {
+      for (const file of walkFlat(jsonPath)) {
+        if (!file.endsWith('.json')) continue;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const where = entry + path.sep + path.relative(jsonPath, file);
+        const visit = (value) => {
+          if (typeof value === 'string') {
+            value.split('\n').forEach((line, i) =>
+              zhScanLine(line, file, i + 1, errors, where),
+            );
+          } else if (Array.isArray(value)) {
+            value.forEach(visit);
+          } else if (value && typeof value === 'object') {
+            Object.values(value).forEach(visit);
+          }
+        };
+        visit(data);
+      }
+    }
+  }
+}
+
+checkZhPunctuation();
+
 if (errors.length) {
   console.error(`docs check failed (${errors.length} issue${errors.length === 1 ? '' : 's'}):`);
   for (const error of errors) console.error(`- ${error}`);

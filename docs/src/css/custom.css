@@ -1034,6 +1034,17 @@ button[class*='announcementBarClose'] {
   font-size: 0.78rem;
 }
 
+/* Pipeline role strip: the DocItem header action bar (copy / AI buttons,
+ * ~90px wide, absolute at right:0 top:44px) shares this row, so the
+ * content box reserves that width on desktop — otherwise the OUTPUT chip
+ * renders underneath the icons (N1). Below 768px the bar docks to its own
+ * static row and no reservation is needed. */
+@media (min-width: 768px) {
+  .af-pipeline {
+    padding-right: 114px;
+  }
+}
+
 .af-pipeline__types {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2550,6 +2561,7 @@ button[class*='collapseSidebarButton'] svg {
 .af-spacebar {
   position: sticky;
   top: var(--ifm-navbar-height);
+  transition: top var(--af-motion-fast) var(--af-motion-ease);
   z-index: calc(var(--ifm-z-index-fixed, 200) - 10);
   display: flex;
   align-items: center;
@@ -2558,6 +2570,15 @@ button[class*='collapseSidebarButton'] svg {
   padding: 0 var(--doc-gutter);
   background: var(--afh-surface-2);
   border-bottom: 1px solid var(--afh-border);
+}
+
+/* D6: with the navbar hidden on scroll down, the bar docks to the top
+ * edge — otherwise a transparent band of scrolling content shows between
+ * the viewport top and the bar. html[data-af-navbar-hidden] is maintained
+ * by the IntersectionObserver in Root.tsx (the theme's hidden state is a
+ * CSS-modules hash class we cannot target). */
+html[data-af-navbar-hidden='true'] .af-spacebar {
+  top: 0;
 }
 
 .af-spacebar__search {
@@ -3559,6 +3580,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 /* ---- CodeGroup card chrome + brand syntax palette ---- */
 
 .af-codegroup__card {
+  position: relative;
   border: 1px solid var(--afh-border);
   border-radius: 10px;
   background: var(--afh-code-bg);
@@ -3585,6 +3607,43 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-codegroup__pre .token-line {
   display: block;
+}
+
+/* D7: the codegroup card hosts the overflow fades (data-overflow-* set
+ * by attachOverflowFade on the pre's parent card). NOTE: the card has
+ * `overflow: hidden`, which would clip absolutely-positioned overlays if
+ * they escaped; they stay inside, so the fades render at the card edges. */
+.af-codegroup__card::before,
+.af-codegroup__card::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__card::before {
+  left: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(to right, var(--afh-code-bg) 20%, transparent);
+}
+
+.af-codegroup__card::after {
+  right: 0;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(to left, var(--afh-code-bg) 20%, transparent);
+}
+
+.af-codegroup__card[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-codegroup__card[data-overflow-end='true']::after {
+  opacity: 1;
 }
 
 .af-codegroup .token.comment,
@@ -4383,6 +4442,40 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   background: var(--afh-accent-strong);
 }
 
+/* ⌘⏎ shortcut hint inside the Run button (D5) */
+.af-playground__runkbd {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.16);
+  border: none;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* Edited-after-success state (D3): chip next to the RESULT label plus a
+ * dimmed result pane, so the stale result reads as stale at a glance. */
+.af-playground__stalechip {
+  font-size: 11px;
+  color: var(--afh-accent-strong);
+  background: var(--afh-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--afh-accent) 35%, transparent);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-playground__pane--result[data-stale] .af-playground__panel {
+  opacity: 0.55;
+  filter: saturate(0.6);
+  transition:
+    opacity var(--af-motion-fast) var(--af-motion-ease),
+    filter var(--af-motion-fast) var(--af-motion-ease);
+}
+
 .af-playground__runbtn:disabled {
   opacity: 0.72;
   cursor: progress;
@@ -4504,6 +4597,119 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   padding: 12px;
   min-height: 180px;
   overflow: auto;
+}
+
+/* Success feedback (D9): the panel re-keys on every successful Run, so
+ * this plays once per run. The sitewide prefers-reduced-motion net
+ * collapses it to a plain appearance switch. */
+@keyframes af-panel-pop {
+  from {
+    opacity: 0.4;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.af-playground__panel {
+  animation: af-panel-pop var(--af-motion-fast) var(--af-motion-ease);
+}
+
+/* Honest run summary under the DAG (D9) */
+.af-playground__dagstat {
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  text-align: center;
+}
+
+/* Edge fades for horizontally/vertically clipped boxes (D4/D7). The
+ * wrapper div carries data-overflow-* flags set by attachOverflowFade();
+ * gradients only appear when content actually continues past an edge. */
+.af-fadewrap,
+.af-playground__tablefade {
+  position: relative;
+}
+
+.af-fadewrap::before,
+.af-fadewrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-fadewrap::before {
+  left: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(to right, var(--afh-surface) 20%, transparent);
+}
+
+.af-fadewrap::after {
+  right: 0;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(to left, var(--afh-surface) 20%, transparent);
+}
+
+.af-fadewrap[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-fadewrap[data-overflow-end='true']::after {
+  opacity: 1;
+}
+
+/* Truncated-sample footnote under the output table (D4). The output table
+ * scrolls vertically, so its wrapper paints top/bottom gradient overlays
+ * (data-voverflow-* from attachOverflowFade) — the cut-off row reads as
+ * "continues" instead of vanishing mid-line. */
+.af-playground__tablefade::before,
+.af-playground__tablefade::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__tablefade::before {
+  top: 1px;
+  border-radius: 8px 8px 0 0;
+  background: linear-gradient(to bottom, var(--afh-surface) 20%, transparent);
+}
+
+.af-playground__tablefade::after {
+  bottom: 1px;
+  border-radius: 0 0 8px 8px;
+  background: linear-gradient(to top, var(--afh-surface) 20%, transparent);
+}
+
+.af-playground__tablefade[data-voverflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-playground__tablefade[data-voverflow-end='true']::after {
+  opacity: 1;
+}
+
+/* Truncated-sample footnote under the output table (D4): the wasm sandbox
+ * captures at most 1000 sample rows (CAPTURE_ROWS), so the note only
+ * appears when the pipeline produced more than that. */
+.af-playground__tablefoot {
+  margin: 4px 2px 0;
+  font-size: 11px;
+  color: var(--afh-faint);
 }
 
 .af-playground__panelnote {
@@ -4772,8 +4978,25 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 }
 
 .af-dagview__card {
-  width: min(280px, 100%);
+  width: min(340px, 100%);
   text-align: left;
+}
+
+/* Hover-only engine facts on DAG nodes (D9): rows out on the sink,
+ * input truncation on the source. Hidden otherwise — numbers only come
+ * from a real run response, never fabricated for the static view. */
+.af-dagview__stat {
+  margin-top: 6px;
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-accent-strong);
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-dagview__card:hover .af-dagview__stat,
+.af-dagview__card:focus-within .af-dagview__stat {
+  opacity: 1;
 }
 
 .af-dagview__card--error {
@@ -5946,6 +6169,45 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 .af-tutorial__code--mini .af-tutorial__pre {
   max-height: 260px;
   overflow: auto;
+}
+
+/* D7: the code card is the fade host (attachOverflowFade sets
+ * data-overflow-* on the pre's parent); gradients fade from the card's
+ * own surface so clipped long lines read as "continues" not "missing". */
+.af-tutorial__code {
+  position: relative;
+}
+
+.af-tutorial__code::before,
+.af-tutorial__code::after {
+  content: '';
+  position: absolute;
+  top: 23px; /* below the codehead strip */
+  bottom: 1px;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+  border-radius: 8px;
+}
+
+.af-tutorial__code::before {
+  left: 1px;
+  background: linear-gradient(to right, var(--afh-surface) 20%, transparent);
+}
+
+.af-tutorial__code::after {
+  right: 1px;
+  background: linear-gradient(to left, var(--afh-surface) 20%, transparent);
+}
+
+.af-tutorial__code[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-tutorial__code[data-overflow-end='true']::after {
+  opacity: 1;
 }
 
 .af-tutorial__nodes {

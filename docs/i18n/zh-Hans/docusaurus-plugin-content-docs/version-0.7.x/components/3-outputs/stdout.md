@@ -5,7 +5,7 @@ description: ArkFlow 文档页面。
 
 # Stdout
 
-Stdout 输出(Output)将每条消息(Message)的载荷写入标准输出。它适用于调试、演示与小型本地流水线(Pipeline)。
+Stdout 输出（Output）将每条消息（Message）的载荷写入标准输出。它适用于调试、演示与小型本地流水线（Pipeline）。
 
 ## 配置
 

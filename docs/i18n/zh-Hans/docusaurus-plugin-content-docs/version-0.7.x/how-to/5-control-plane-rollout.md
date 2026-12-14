@@ -1,5 +1,5 @@
 ---
-title: 灰度发布(已迁移)
+title: 灰度发布（已迁移）
 description: 本页已迁移到 operate/rollout。
 ---
 # 灰度发布 已迁移

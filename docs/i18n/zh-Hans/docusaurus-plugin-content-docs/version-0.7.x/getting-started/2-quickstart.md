@@ -1,5 +1,5 @@
 ---
-title: Quickstart(已迁移)
+title: Quickstart（已迁移）
 description: 本页已迁移到 get-started/quickstart。
 ---
 # Quickstart 已迁移

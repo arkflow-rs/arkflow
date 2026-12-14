@@ -20,6 +20,7 @@ import {useColorMode} from '@docusaurus/theme-common';
 import {Highlight, themes} from 'prism-react-renderer';
 import {Braces, FileCode2, ScrollText} from 'lucide-react';
 import clsx from 'clsx';
+import {attachOverflowFade} from '@site/src/components/overflowFade';
 import {playgroundUrl} from '../playground/configHash';
 
 // <CodeGroup> multi-file code card (SPEC §2.3): file tabs over one card,
@@ -149,6 +150,16 @@ export default function CodeGroup({
   const {siteConfig} = useDocusaurusContext();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timeout = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // D7: the rendered pane's card shows edge fades only while the code
+  // actually overflows the visible box.
+  const codePreRef = useRef<HTMLPreElement | null>(null);
+  useEffect(() => {
+    const el = codePreRef.current;
+    if (!el) {
+      return undefined;
+    }
+    return attachOverflowFade(el);
+  }, [active, files]);
   useEffect(() => () => clearTimeout(timeout.current), []);
 
   const file = files[active];
@@ -240,7 +251,7 @@ export default function CodeGroup({
           code={file.code}
           language={file.language}>
           {({tokens, getLineProps, getTokenProps}) => (
-            <pre className="af-codegroup__pre">
+            <pre className="af-codegroup__pre" ref={codePreRef}>
               <code>
                 {tokens.map((line, i) => {
                   const lineNo = i + 1;

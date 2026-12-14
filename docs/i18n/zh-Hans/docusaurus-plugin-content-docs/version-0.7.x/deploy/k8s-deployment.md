@@ -1,5 +1,5 @@
 ---
-title: Kubernetes(已迁移)
+title: Kubernetes（已迁移）
 description: 本页已迁移到 operate/kubernetes。
 ---
 # Kubernetes 已迁移

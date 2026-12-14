@@ -1,5 +1,5 @@
 ---
-title: Wal(已迁移)
+title: Wal（已迁移）
 description: 本页已迁移到 build/wal。
 ---
 # Wal 已迁移

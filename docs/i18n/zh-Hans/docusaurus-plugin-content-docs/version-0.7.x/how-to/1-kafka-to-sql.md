@@ -1,5 +1,5 @@
 ---
-title: Kafka To Sql(已迁移)
+title: Kafka To Sql（已迁移）
 description: 本页已迁移到 build/recipes/kafka-to-sql。
 ---
 # Kafka To Sql 已迁移
