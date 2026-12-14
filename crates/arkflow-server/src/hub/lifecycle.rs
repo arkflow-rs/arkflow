@@ -1,6 +1,7 @@
 //! Job lifecycle bookkeeping: observation, recovery, operational status.
 
 use super::error::HubError;
+use super::split_recovery::current_coordinated_split;
 use super::wire::{
     AgentOperation, CommandResult, HubOperation, HubOperationState, JobObservationRequest,
 };
@@ -143,6 +144,35 @@ impl Hub {
                 request.state
             )));
         }
+        // Classify only this active durable split generation. For this
+        // path, atomically invalidate a cached success before any storage
+        // await, or defer leases while looking up the missing durable row.
+        let early_fence = request.state == "failed"
+            && self.storage.is_some()
+            && self
+                .jobs
+                .read()
+                .await
+                .get(&request.job_id)
+                .is_some_and(|job| current_coordinated_split(job, request.generation));
+        if early_fence {
+            let invalidated = self
+                .invalidate_succeeded_start_on_runtime_failure(
+                    &request.auth.node_id,
+                    &request.job_id,
+                    request.generation,
+                    true,
+                )
+                .await?;
+            if !invalidated {
+                self.record_uncached_split_runtime_failure(
+                    &request.job_id,
+                    Some(&request.auth.node_id),
+                    request.generation,
+                )
+                .await?;
+            }
+        }
         let observed = self
             .observe_job(
                 &request.job_id,
@@ -158,25 +188,28 @@ impl Hub {
         // dispatch-skip forever and the dead tasks never restart at this
         // generation. Mirror the boot-change invalidation: settle the start
         // as retriable so the next reconcile re-dispatches with recovery.
-        if request.state == "failed" {
+        if request.state == "failed" && !early_fence {
             self.invalidate_succeeded_start_on_runtime_failure(
                 &request.auth.node_id,
                 &request.job_id,
                 request.generation,
+                false,
             )
-            .await;
+            .await?;
         }
         observed
     }
 
-    /// Settle this node's Succeeded job_start at `generation` as TimedOut
-    /// with the `runtime_failed` class so reconciliation re-dispatches it.
+    /// Atomically replace a cached succeeded start with a recovery marker.
+    /// The scoped durable split path also retries a marker whose write failed;
+    /// other callers retain their existing best-effort persistence behavior.
     async fn invalidate_succeeded_start_on_runtime_failure(
         &self,
         node_id: &str,
         job_id: &str,
         generation: u64,
-    ) {
+        require_durable: bool,
+    ) -> Result<bool, HubError> {
         let now = now_ms();
         let mutated: Vec<HubOperation> = {
             let mut operations = self.operations.write().await;
@@ -187,9 +220,14 @@ impl Hub {
                         && operation.resource_id == job_id
                         && operation.operation == AgentOperation::JobStart
                         && operation.generation == generation
-                        && operation.state == HubOperationState::Succeeded
+                        && (operation.state == HubOperationState::Succeeded
+                            || (require_durable
+                                && operation.failure_class.as_deref() == Some("recovery_required")))
                 })
                 .map(|operation| {
+                    if operation.state != HubOperationState::Succeeded {
+                        return operation.clone();
+                    }
                     operation.state = HubOperationState::TimedOut;
                     // `recovery_required` (not a generic runtime class): the
                     // boot-change invalidation established that this class
@@ -209,6 +247,9 @@ impl Hub {
         if let Some(storage) = self.storage.as_ref() {
             for operation in &mutated {
                 if let Err(error) = persist_operation(storage, operation).await {
+                    if require_durable {
+                        return Err(error.into());
+                    }
                     tracing::warn!(
                         operation_id = %operation.id,
                         %error,
@@ -217,6 +258,7 @@ impl Hub {
                 }
             }
         }
+        Ok(!mutated.is_empty())
     }
 
     /// Restore recently persisted operations into the in-memory map so the

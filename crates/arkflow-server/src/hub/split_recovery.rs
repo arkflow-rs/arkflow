@@ -2,11 +2,12 @@
 
 use super::checkpoint::recovery_record_is_compatible;
 use super::error::HubError;
-use super::wire::{AgentOperation, HubOperation};
-use super::{now_ms, Hub};
+use super::wire::{AgentOperation, HubOperation, HubOperationState};
+use super::{now_ms, persist_operation, Hub};
 use crate::agent::recovery_record_is_valid;
 use crate::storage::{JobCheckpointRecord, JobPauseUpdate, JobRecord, StorageError};
 use arkflow_core::job::{JobPlan, JobSpec, PlacementStrategy, RecoveryPolicy, StateDurability};
+use std::collections::BTreeSet;
 
 /// The checkpoint, not the TCP receipt session, is the common recovery
 /// boundary for a pipelined split Job with durable operator state.
@@ -20,13 +21,172 @@ pub(super) fn coordinated_split(spec: &JobSpec) -> bool {
             .is_some_and(|state| state.durability == StateDurability::Durable)
 }
 
+pub(super) fn current_coordinated_split(job: &JobRecord, generation: u64) -> bool {
+    job.generation == generation
+        && job.desired_state == "running"
+        && job.pause_phase.is_none()
+        && serde_json::from_str::<JobSpec>(&job.spec_json)
+            .is_ok_and(|spec| coordinated_split(&spec))
+}
+
 pub(super) enum SplitCohort {
     New,
     Retained(Vec<String>),
     Waiting,
 }
 
+pub(super) struct SplitRuntimeFence {
+    pub(super) generation: u64,
+    // Some: prove/persist the failure before handling more starts.
+    // None: the failure is durable; reconciliation can advance the cut.
+    pub(super) pending: Option<SplitRuntimeFailure>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct SplitRuntimeFailure {
+    // Reports are authenticated and assignment-checked by the caller, so
+    // this set is bounded by the owning nodes of this Job generation.
+    nodes: BTreeSet<String>,
+    // Once a successful start is proven, do not forget it on a write error
+    // even if storage history changes before the next reconciliation tick.
+    proof: Option<HubOperation>,
+}
+
 impl Hub {
+    pub(super) async fn split_runtime_failure_pending(
+        &self,
+        job_id: &str,
+        generation: u64,
+    ) -> bool {
+        self.split_runtime_fences
+            .read()
+            .await
+            .get(job_id)
+            .is_some_and(|fence| fence.generation == generation && fence.pending.is_some())
+    }
+
+    /// The operation ring can evict a successful start while its Agent
+    /// keeps running. Use matching durable success as proof of a failure
+    /// after a valid runtime report, not to fabricate one on initial start.
+    pub(super) async fn record_uncached_split_runtime_failure(
+        &self,
+        job_id: &str,
+        reported_node: Option<&str>,
+        generation: u64,
+    ) -> Result<(), HubError> {
+        let Some(storage) = &self.storage else {
+            return Ok(());
+        };
+        // Serialize lookups for this Job (not the fleet-wide lease gate).
+        let _reconcile = self.split_reconciliations.lock(job_id).await;
+        let pending = {
+            let jobs = self.jobs.read().await;
+            if !jobs
+                .get(job_id)
+                .is_some_and(|job| current_coordinated_split(job, generation))
+            {
+                return Ok(());
+            }
+            let mut fences = self.split_runtime_fences.write().await;
+            if fences
+                .get(job_id)
+                .is_none_or(|fence| fence.generation != generation)
+            {
+                if reported_node.is_none() {
+                    return Ok(());
+                }
+                fences.insert(
+                    job_id.to_owned(),
+                    SplitRuntimeFence {
+                        generation,
+                        pending: Some(SplitRuntimeFailure::default()),
+                    },
+                );
+            }
+            let Some(pending) = fences
+                .get_mut(job_id)
+                .and_then(|fence| fence.pending.as_mut())
+            else {
+                return Ok(());
+            };
+            if let Some(node) = reported_node {
+                pending.nodes.insert(node.to_owned());
+            }
+            pending.clone()
+        };
+
+        // An error leaves Pending intact. The periodic reconciler can retry
+        // independently of Agent delivery, and leases remain deferred.
+        let mut proof = pending.proof;
+        let mut already_durable = false;
+        if proof.is_none() {
+            for row in storage.list_job_start_operations(job_id.to_owned()).await? {
+                let op: HubOperation =
+                    serde_json::from_str(&row.operation_json).map_err(|error| {
+                        HubError::Invalid(format!(
+                            "invalid persisted Job start '{}': {error}",
+                            row.operation_id
+                        ))
+                    })?;
+                if op.resource_id != job_id
+                    || op.node_id != row.node_id
+                    || op.operation != AgentOperation::JobStart
+                    || op.generation != generation
+                {
+                    continue;
+                }
+                if op.failure_class.as_deref() == Some("recovery_required") {
+                    already_durable = true;
+                    break;
+                }
+                if proof.is_none()
+                    && pending.nodes.contains(&op.node_id)
+                    && op.state == HubOperationState::Succeeded
+                {
+                    proof = Some(op);
+                }
+            }
+        }
+        let proven = already_durable || proof.is_some();
+        if !already_durable {
+            if let Some(mut op) = proof {
+                op.state = HubOperationState::TimedOut;
+                op.failure_class = Some("recovery_required".into());
+                op.finished_at_ms = Some(now_ms());
+                op.error = Some(
+                    "durable successful Job start invalidated by a failed runtime observation"
+                        .into(),
+                );
+                {
+                    let mut fences = self.split_runtime_fences.write().await;
+                    let Some(current) = fences
+                        .get_mut(job_id)
+                        .filter(|fence| fence.generation == generation)
+                        .and_then(|fence| fence.pending.as_mut())
+                    else {
+                        return Ok(());
+                    };
+                    current.proof = Some(op.clone());
+                }
+                persist_operation(storage, &op).await?;
+            }
+        }
+        let mut fences = self.split_runtime_fences.write().await;
+        if let Some(fence) = fences
+            .get_mut(job_id)
+            .filter(|fence| fence.generation == generation)
+        {
+            if proven {
+                fence.pending = None;
+            } else {
+                // No matching successful start for any reporting owner:
+                // keep the existing retry behavior for an initial failure.
+                fences.remove(job_id);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn recorded_split_cohort(
         &self,
         job_id: &str,

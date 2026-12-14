@@ -745,6 +745,16 @@ impl Hub {
         let coordinated = operation == AgentOperation::JobStart
             && job.pause_phase.is_none()
             && coordinated_split(&spec);
+        if coordinated
+            && self
+                .split_runtime_failure_pending(&job.job_id, job.generation)
+                .await
+        {
+            // Retry an interrupted proof/write even if the Agent never
+            // repeats its report. This takes the per-Job lock itself.
+            self.record_uncached_split_runtime_failure(&job.job_id, None, job.generation)
+                .await?;
+        }
         let auto_split = coordinated && job.node_ids.is_empty();
         let _split_reconcile = if auto_split {
             Some(self.split_reconciliations.lock(&job.job_id).await)
@@ -757,6 +767,13 @@ impl Hub {
                     || current.desired_state != "running"
                     || current.pause_phase.is_some()
             })
+        {
+            return Ok(0);
+        }
+        if coordinated
+            && self
+                .split_runtime_failure_pending(&job.job_id, job.generation)
+                .await
         {
             return Ok(0);
         }

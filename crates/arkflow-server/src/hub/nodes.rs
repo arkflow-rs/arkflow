@@ -1545,6 +1545,12 @@ impl Hub {
             } else {
                 None
             };
+            let runtime_fences = if has_start {
+                Some(self.split_runtime_fences.read().await)
+            } else {
+                None
+            };
+            let mut deferred = VecDeque::new();
             while let Some(command) = node.commands.pop_front() {
                 if command.expires_at_ms <= now {
                     expired.push(command);
@@ -1555,17 +1561,27 @@ impl Hub {
                         .as_ref()
                         .and_then(|jobs| jobs.get(&command.resource_id))
                     {
+                        let fallback = runtime_fences
+                            .as_ref()
+                            .and_then(|fences| fences.get(&command.resource_id))
+                            .filter(|fence| fence.generation == command.generation);
+                        let pending = fallback.is_some_and(|fence| fence.pending.is_some());
                         let invalidated = job.generation != command.generation
+                            || fallback.is_some_and(|fence| fence.pending.is_none())
                             || operations.values().any(|op| {
                                 op.operation == AgentOperation::JobStart
                                     && op.resource_id == command.resource_id
                                     && op.generation == command.generation
                                     && op.failure_class.as_deref() == Some("recovery_required")
                             });
-                        if invalidated
+                        if (invalidated || pending)
                             && serde_json::from_str(&job.spec_json)
                                 .is_ok_and(|spec| super::placement::coordinated_split(&spec))
                         {
+                            if !invalidated {
+                                deferred.push_back(command);
+                                continue;
+                            }
                             if let Some(op) = operations.get_mut(&command.operation_id) {
                                 op.state = HubOperationState::Superseded;
                                 op.superseded_generation = Some(job.generation);
@@ -1587,6 +1603,7 @@ impl Hub {
                     .insert(command.id.clone(), command.clone());
                 commands.push(command);
             }
+            node.commands.extend(deferred);
         }
         let expired_leases = node
             .leased_commands

@@ -6643,6 +6643,331 @@ mod split_recovery_tests {
     }
 
     #[tokio::test]
+    async fn probe_split_runtime_failure_after_success_eviction_from_live_command_ring() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "before-success-eviction", "checkpoint").await;
+        let c = register(&hub, "node-c").await;
+        let original_start = hub
+            .operations
+            .read()
+            .await
+            .values()
+            .find(|op| {
+                op.resource_id == JOB
+                    && op.operation == AgentOperation::JobStart
+                    && op.node_id == a.node_id
+                    && op.state == HubOperationState::Succeeded
+            })
+            .unwrap()
+            .id
+            .clone();
+        let mut ordinary_commands = 0;
+        for sequence in 0..=crate::hub::MAX_OPERATIONS {
+            if !hub.operations.read().await.contains_key(&original_start) {
+                break;
+            }
+            // Exercise real enqueue, lease, result and SQLite writes; do not
+            // remove the successful record from memory in the fixture.
+            hub.enqueue(
+                c.node_id.clone(),
+                AgentOperation::JobStop,
+                format!("ordinary-history-{sequence:04}"),
+                None,
+            )
+            .await
+            .unwrap();
+            succeed_command(&hub, &c, "job_stop").await.unwrap();
+            ordinary_commands += 1;
+        }
+        assert!(!hub.operations.read().await.contains_key(&original_start));
+        let storage = hub.storage.as_ref().unwrap();
+        let stored_before = storage
+            .get_operation(original_start.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored_before.state, "succeeded");
+        fail(&hub, &a, 1).await;
+        let stored_after = storage
+            .get_operation(original_start)
+            .await
+            .unwrap()
+            .unwrap();
+        let marked = serde_json::from_str::<HubOperation>(&stored_after.operation_json).unwrap();
+        eprintln!(
+            "ordinary_commands={ordinary_commands} cached_success_evicted=true SQLite_before={} SQLite_after={} failure_class={:?}",
+            stored_before.state, stored_after.state, marked.failure_class
+        );
+        let observed = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(observed.observed_state, "failed");
+        hub.reconcile_job(&observed).await.unwrap();
+        let generation = hub.job(JOB).await.unwrap().unwrap().generation;
+        let commands = hub.commands(a).await.unwrap();
+        let starts = commands
+            .iter()
+            .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+            .map(|cmd| cmd.generation)
+            .collect::<Vec<_>>();
+        assert!(!starts.contains(&1),
+            "failure report did not fence the live Job: current generation={generation}, starts actually leased to the failed owner={starts:?}");
+        assert_eq!(generation, 2);
+    }
+
+    #[tokio::test]
+    async fn cached_split_runtime_failure_fences_delivery_before_storage_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, true).await;
+        let original = hub
+            .operations
+            .read()
+            .await
+            .values()
+            .find(|op| {
+                op.resource_id == JOB
+                    && op.node_id == a.node_id
+                    && op.operation == AgentOperation::JobStart
+                    && op.state == HubOperationState::Succeeded
+            })
+            .unwrap()
+            .id
+            .clone();
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let connection = rusqlite::Connection::open(root.path().join("hub.sqlite")).unwrap();
+        // Park the async report on a real SQLite writer. Its first poll
+        // executes local authentication/locking, but no write can finish.
+        connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let mut report = Box::pin(hub.report_job_observation(JobObservationRequest {
+            auth: a.clone(),
+            job_id: JOB.into(),
+            generation: 1,
+            state: "failed".into(),
+            error: Some("fixture kernel error".into()),
+        }));
+        assert!(futures_util::poll!(report.as_mut()).is_pending());
+        assert_eq!(
+            hub.operations.read().await[&original]
+                .failure_class
+                .as_deref(),
+            Some("recovery_required"),
+            "cached success must be replaced before awaiting observation storage"
+        );
+        let mut delivery = Box::pin(hub.commands(a));
+        assert!(futures_util::poll!(delivery.as_mut()).is_pending());
+        assert_eq!(
+            hub.operations.read().await[&stale.id].state,
+            HubOperationState::Superseded
+        );
+        connection.execute_batch("ROLLBACK;").unwrap();
+        let (observed, delivered) = tokio::join!(report, delivery);
+        observed.unwrap();
+        assert!(delivered
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        let row = hub
+            .storage
+            .as_ref()
+            .unwrap()
+            .get_operation(original)
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = serde_json::from_str::<HubOperation>(&row.operation_json).unwrap();
+        assert_eq!(marker.failure_class.as_deref(), Some("recovery_required"));
+    }
+
+    #[tokio::test]
+    async fn uncached_split_failure_retries_without_another_report_after_storage_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "before-storage-failures", "checkpoint").await;
+        let (old_a, old_b) = {
+            let mut operations = hub.operations.write().await;
+            let op = |node: &str| {
+                operations
+                    .values()
+                    .find(|op| {
+                        op.resource_id == JOB
+                            && op.operation == AgentOperation::JobStart
+                            && op.node_id == node
+                            && op.state == HubOperationState::Succeeded
+                    })
+                    .unwrap()
+                    .id
+                    .clone()
+            };
+            let (old_a, old_b) = (op("node-a"), op("node-b"));
+            operations.remove(&old_a);
+            operations.remove(&old_b);
+            (old_a, old_b)
+        };
+        let packet = |auth| JobObservationRequest {
+            auth,
+            job_id: JOB.into(),
+            generation: 1,
+            state: "failed".into(),
+            error: Some("fixture runtime stopped".into()),
+        };
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let connection = rusqlite::Connection::open(root.path().join("hub.sqlite")).unwrap();
+
+        // First force an actual lookup error. A queued start must be
+        // deferred (not dispatched or permanently rejected) while proof is unresolved.
+        connection
+            .execute_batch("ALTER TABLE cp_operations RENAME TO parked_operations;")
+            .unwrap();
+        assert!(matches!(
+            hub.report_job_observation(packet(a.clone())).await,
+            Err(HubError::Storage(_))
+        ));
+        assert!(hub
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Queued
+        );
+        connection
+            .execute_batch("ALTER TABLE parked_operations RENAME TO cp_operations;")
+            .unwrap();
+
+        // B's own persisted success is missing. Its new report must not
+        // clear A's outstanding, authenticated failure, even if writing A
+        // as a recovery marker fails in the database.
+        connection
+            .execute(
+                "DELETE FROM cp_operations WHERE operation_id = ?1",
+                [&old_b],
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                r#"CREATE TRIGGER reject_recovery_write BEFORE UPDATE ON cp_operations
+               WHEN NEW.operation_json LIKE '%"failure_class":"recovery_required"%'
+               BEGIN SELECT RAISE(ABORT, 'fixture storage rejects recovery write'); END;"#,
+            )
+            .unwrap();
+        assert!(matches!(
+            hub.report_job_observation(packet(b.clone())).await,
+            Err(HubError::Storage(_))
+        ));
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        assert!(matches!(
+            hub.reconcile_job(&failed).await,
+            Err(HubError::Storage(_))
+        ));
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        assert!(hub
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Queued
+        );
+
+        // No new Agent observation. The ordinary reconciliation entry
+        // point retries the same proven fence and now advances the Job.
+        connection
+            .execute_batch("DROP TRIGGER reject_recovery_write;")
+            .unwrap();
+        assert_eq!(hub.reconcile_job(&failed).await.unwrap(), 0);
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 2);
+        assert_eq!(
+            next.checkpoint_id.as_deref(),
+            Some("before-storage-failures")
+        );
+        let stored = hub
+            .storage
+            .as_ref()
+            .unwrap()
+            .get_operation(old_a)
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = serde_json::from_str::<HubOperation>(&stored.operation_json).unwrap();
+        assert_eq!(marker.failure_class.as_deref(), Some("recovery_required"));
+        assert!(hub.split_runtime_fences.read().await.get(JOB).is_none());
+    }
+
+    #[tokio::test]
+    async fn uncached_split_failure_does_not_invent_proof_when_only_another_node_succeeded() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = StorageActor::start(
+            crate::storage::ControlPlaneStore::open(
+                root.path().join("hub.sqlite").to_str().unwrap(),
+            )
+            .await
+            .unwrap(),
+            16,
+        );
+        let hub = Hub::with_storage(
+            HubConfig {
+                lease_ttl_ms: 60_000,
+                node_token: None,
+                insecure_local: true,
+                ..config()
+            },
+            storage.clone(),
+        );
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        let job = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated", "convergence": "pending",
+            "generation": 1, "node_ids": ["node-a", "node-b"], "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert!(hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .iter()
+            .any(|cmd| cmd.operation == AgentOperation::JobStart));
+        fail(&hub, &b, 1).await;
+        assert!(!hub.split_runtime_fences.read().await.contains_key(JOB));
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        assert!(storage
+            .list_job_start_operations(JOB.to_owned())
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| { !row.operation_json.contains("recovery_required") }));
+    }
+
+    #[tokio::test]
     async fn current_split_failure_survives_a_later_peer_success_and_cold_hub_recovery() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("hub.sqlite");

@@ -15,6 +15,12 @@ impl Hub {
             .get(&job.job_id)
             .is_none_or(|old| old.generation <= job.generation)
         {
+            if jobs
+                .get(&job.job_id)
+                .is_some_and(|old| old.generation < job.generation)
+            {
+                self.split_runtime_fences.write().await.remove(&job.job_id);
+            }
             jobs.insert(job.job_id.clone(), job.clone());
         }
     }
