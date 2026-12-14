@@ -1,6 +1,7 @@
 ---
 title: 快速上手
 sidebar_position: 2
+pagination_next: get-started/install
 description: 在浏览器里运行一条数据流，定位并修复一条无效的 JSON 读数，再用 SQL 过滤数据。
 ---
 

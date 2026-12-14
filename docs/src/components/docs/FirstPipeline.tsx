@@ -13,6 +13,7 @@
  */
 
 import {useState, type ReactNode} from 'react';
+import clsx from 'clsx';
 import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
@@ -58,10 +59,12 @@ export default function FirstPipeline({guide = false}: {guide?: boolean}): React
   ];
 
   return (
-    <section className={styles.lesson} aria-label={title}>
-      <div className={styles.layout}>
+    <section className={clsx(styles.lesson, !guide && styles.launch)} aria-label={title}>
+      <div className={clsx(styles.layout, !guide && 'af-reading-sky')}>
         <div className={styles.intro}>
-          {!guide && <h2>{title}</h2>}
+          {!guide && (
+            <h2><span className="af-reading-mark" aria-hidden="true" />{title}</h2>
+          )}
           <p>{fixed
             ? (zh
                 ? '第 2 条已换成 west 的有效读数。打开示例并点击「运行」，核对三条输出。'

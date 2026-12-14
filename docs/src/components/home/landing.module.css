@@ -25,9 +25,7 @@
   --line: #e3e7f0;
   --aurora-bg: #040812;
   --aurora-tail: clamp(26px, 4.2vw, 62px);
-  --font:
-    'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC',
-    'Microsoft Yahei', sans-serif;
+  --font: var(--ifm-font-family-base);
   --mono: var(--ifm-font-family-monospace);
   --gap: clamp(20px, 7.6vw, 140px);
   --w: 1184px;
@@ -45,7 +43,7 @@
   margin: 0;
 }
 .page :where(h1, h2) {
-  font-family: inherit;
+  font-family: var(--ifm-heading-font-family);
   color: inherit;
 }
 .page :where(svg:not([class*='toggleIcon'])) {
@@ -316,7 +314,7 @@
   font-size: clamp(33px, 3.1vw, 50px);
   line-height: 1.24;
   font-weight: 700;
-  letter-spacing: -0.055em;
+  letter-spacing: var(--af-display-tracking);
 }
 .page[lang='en'] h2 {
   font-size: clamp(39px, 3.4vw, 55px);
@@ -1266,7 +1264,7 @@
   .page[lang='en'] h2 {
     font-size: clamp(28px, 7.7vw, 38px);
     margin-top: 13px;
-    letter-spacing: -0.045em;
+    letter-spacing: var(--af-heading-tracking);
   }
   .desc,
   .closing p {
@@ -1522,7 +1520,7 @@
   }
 }
 .page[lang='zh-Hans'] h2 {
-  letter-spacing: -0.028em;
+  letter-spacing: var(--af-heading-tracking);
 }
 
 /* Keep the homepage masthead and the Aurora hero a single dark surface.

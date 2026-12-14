@@ -1,14 +1,14 @@
 {
   "title": {
-    "message": "Blog",
+    "message": "博客",
     "description": "The title for the blog used in SEO"
   },
   "description": {
-    "message": "Blog",
+    "message": "ArkFlow 的版本说明、Python 集成与流处理工程实践。",
     "description": "The description for the blog used in SEO"
   },
   "sidebar.title": {
-    "message": "Recent posts",
+    "message": "近期文章",
     "description": "The label for the left sidebar"
   }
 }
