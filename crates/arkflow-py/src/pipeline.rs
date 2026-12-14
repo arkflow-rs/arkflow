@@ -586,8 +586,18 @@ pub(crate) fn py_run_yaml(
         return Err(crate::execution::raise_keyboard_interrupt());
     }
     outcome.map_err(|error| {
-        crate::errors::raise(&arkflow_core::Error::Process(format!(
-            "run_yaml failed: {error}"
-        )))
+        // Class-preserving context wrap: the SDK contract routes engine
+        // `Config`/`Serialization` errors to `ConfigError` (errors.rs
+        // classify), so a config-validation failure reaching this outcome
+        // must NOT be blanket-wrapped into `Process` — that would misroute
+        // it to `ExecutionError`. Other classes keep the historical
+        // Process wrap (message context included).
+        let wrapped = match error {
+            arkflow_core::Error::Config(message) => {
+                arkflow_core::Error::Config(format!("run_yaml failed: {message}"))
+            }
+            other => arkflow_core::Error::Process(format!("run_yaml failed: {other}")),
+        };
+        crate::errors::raise(&wrapped)
     })
 }
