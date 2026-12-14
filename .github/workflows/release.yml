@@ -62,11 +62,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # The x86 Linux leg runs on the same Blacksmith 8vcpu tier rust.yml
+          # uses: ubuntu-latest legs were repeatedly reclaimed mid-build
+          # ("shutdown signal" at 20-78 min across four samples on
+          # 2026-12-14 — the drill, the docker engine amd64 leg, and the
+          # v0.6.0 release run). The 8vcpu tier has run the repo's longest
+          # CI jobs without a reclaim. The 24G swap below stays as the
+          # guard against the fat-LTO link OOM itself.
+          - os: blacksmith-8vcpu-ubuntu-2404
             target: x86_64-unknown-linux-gnu
           # GitHub-hosted arm64 runner; native build avoids a cross toolchain
           # (PyO3/protoc/native deps), swap to a cross/QEMU setup only if this
-          # runner tier becomes unavailable.
+          # runner tier becomes unavailable. Arm64 docker image builds run
+          # 40+ min on this tier without reclaims (docker.yml evidence).
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
           # Both darwin targets build on the active Apple Silicon runner:

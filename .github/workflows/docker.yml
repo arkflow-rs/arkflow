@@ -6,6 +6,9 @@ name: Docker
 # documentation.
 
 on:
+  # Dispatch validates image builds (e.g. the amd64 engine leg after runner
+  # or Dockerfile changes) without waiting for a main push or tag.
+  workflow_dispatch:
   push:
     branches: [ "main" ]
     # Publish semver tags as releases.
@@ -57,11 +60,17 @@ jobs:
             dockerfile: console/Dockerfile
             context: ./console
             rust: false
-        # One native runner per architecture (both free for public repos);
-        # no QEMU cross-compilation for the fat-LTO release link.
+        # One native runner per architecture; no QEMU cross-compilation for
+        # the fat-LTO release link. The amd64 leg runs on the same Blacksmith
+        # 8vcpu tier rust.yml uses: cold dependency builds (every dep change
+        # invalidates the cargo-chef layer) need ~1h15+ on ubuntu-latest and
+        # were repeatedly reclaimed mid-build there ("shutdown signal", no
+        # failing step — three ~1h17-19m samples across three heads on
+        # 2026-12-14), while the 8vcpu tier has run the repo's longest CI
+        # jobs without a single reclaim.
         platform:
           - name: linux/amd64
-            runner: ubuntu-latest
+            runner: blacksmith-8vcpu-ubuntu-2404
             arch: amd64
           - name: linux/arm64
             runner: ubuntu-24.04-arm
