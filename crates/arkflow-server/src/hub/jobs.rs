@@ -5,6 +5,20 @@ use super::{now_ms, Hub, MAX_HUB_JOBS};
 use crate::storage::{JobRecord, JobVersionRecord, StorageError};
 
 impl Hub {
+    /// Storage calls can complete out of order. The delivery fence reads
+    /// this cache, so a late result must never put an older generation
+    /// back in front of the command poller. Same-generation updates keep
+    /// their existing semantics. In-memory writes are atomic under jobs.
+    pub(super) async fn cache_job(&self, job: &JobRecord) {
+        let mut jobs = self.jobs.write().await;
+        if jobs
+            .get(&job.job_id)
+            .is_none_or(|old| old.generation <= job.generation)
+        {
+            jobs.insert(job.job_id.clone(), job.clone());
+        }
+    }
+
     pub async fn jobs(&self) -> Result<Vec<JobRecord>, HubError> {
         if let Some(storage) = &self.storage {
             return storage.list_jobs().await.map_err(HubError::from);
@@ -118,10 +132,7 @@ impl Hub {
             entries.sort_by_key(|entry| std::cmp::Reverse(entry.version));
         }
         if self.storage.is_some() {
-            self.jobs
-                .write()
-                .await
-                .insert(job.job_id.clone(), job.clone());
+            self.cache_job(&job).await;
         }
         if job.desired_state != "stopped" {
             self.reconcile_job_as(&job, actor).await?;
@@ -178,10 +189,7 @@ impl Hub {
                     .await
                     .map_err(HubError::from)?;
             }
-            self.jobs
-                .write()
-                .await
-                .insert(updated.job_id.clone(), updated.clone());
+            self.cache_job(&updated).await;
             updated
         } else {
             let mut jobs = self.jobs.write().await;
@@ -289,10 +297,7 @@ impl Hub {
             // write lock; re-inserting the stale clone here would roll a
             // concurrent mutation back (see update_job_desired_state_as).
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
             self.reconcile_job(job).await?;
         }
@@ -364,10 +369,7 @@ impl Hub {
             // one critical section; re-inserting here would let an older
             // record overwrite a newer concurrent mutation.
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
             self.reconcile_job_as(job, actor).await?;
         }

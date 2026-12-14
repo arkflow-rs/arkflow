@@ -6537,3 +6537,372 @@ async fn command_result_persists_the_current_state_not_a_stale_snapshot() {
         "storage must hold the sweep's terminal state, not the stale progress snapshot"
     );
 }
+
+mod split_recovery_tests {
+    use super::*;
+    use crate::hub::wire::JobObservationRequest;
+
+    const JOB: &str = "split-cut-test";
+
+    async fn register(hub: &Hub, node: &str) -> AgentAuth {
+        let session = hub
+            .register(RegisterRequest {
+                node_id: node.into(),
+                node_token: String::new(),
+                protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+                capabilities: vec![
+                    "network_shuffle".into(),
+                    "job_runtime".into(),
+                    "state_backend".into(),
+                ],
+                boot_id: Some(format!("boot-{node}")),
+                data_address: Some(format!(
+                    "127.0.0.1:{}",
+                    if node == "node-a" { 10001 } else { 10002 }
+                )),
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        AgentAuth {
+            node_id: node.into(),
+            session_token: session.session_token,
+        }
+    }
+
+    async fn fixture(
+        root: &std::path::Path,
+        split: bool,
+        sqlite: bool,
+    ) -> (Hub, AgentAuth, AgentAuth) {
+        let cfg = HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        };
+        let hub = if sqlite {
+            let store =
+                crate::storage::ControlPlaneStore::open(root.join("hub.sqlite").to_str().unwrap())
+                    .await
+                    .unwrap();
+            Hub::with_storage(cfg, StorageActor::start(store, 16))
+        } else {
+            Hub::new(cfg)
+        };
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.display()));
+        let mut nodes = vec!["node-a"];
+        if split {
+            spec["placement"] = serde_json::json!("split");
+            nodes.push("node-b");
+        }
+        if sqlite {
+            spec["checkpoint"]["retention"] = serde_json::json!(1);
+        }
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB,
+            "version": 1,
+            "spec_json": spec.to_string(),
+            "desired_state": "running",
+            "observed_state": "validated",
+            "convergence": "pending",
+            "generation": 1,
+            "node_ids": nodes,
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &b).await, usize::from(split));
+        (hub, a, b)
+    }
+
+    async fn fail(hub: &Hub, auth: &AgentAuth, generation: u64) {
+        hub.report_job_observation(JobObservationRequest {
+            auth: auth.clone(),
+            job_id: JOB.into(),
+            generation,
+            state: "failed".into(),
+            error: Some("test kernel ended".into()),
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_same_boot_refresh_is_inert_and_recovery_never_uses_a_missing_or_mixed_cut() {
+        use arkflow_core::checkpoint::{
+            recovery_manifest_key, CheckpointManifest, RecoveryArtifactKind,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let (hub, _, b) = fixture(root.path(), true, false).await;
+        let a = register(&hub, "node-a").await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        fail(&hub, &a, 1).await;
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        let check_blocked = || async {
+            let job = hub.job(JOB).await.unwrap().unwrap();
+            let error = hub.reconcile_job(&job).await.unwrap_err();
+            assert!(error.to_string().contains("requires recovery"), "{error}");
+            assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+            for auth in [&a, &b] {
+                assert!(hub
+                    .commands(auth.clone())
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|cmd| cmd.operation != AgentOperation::JobStart));
+            }
+        };
+        check_blocked().await;
+        complete_artifact(&hub, JOB, "older", "checkpoint").await;
+        complete_artifact(&hub, JOB, "mixed", "checkpoint").await;
+        let path = root.path().join(recovery_manifest_key(
+            RecoveryArtifactKind::Checkpoint,
+            "mixed",
+        ));
+        let mut manifest: CheckpointManifest =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // Even a self-consistent checksum cannot join state and a barrier
+        // from two executions. An explicitly selected cut may not fall back.
+        manifest.in_flight_barrier.generation += 1;
+        manifest.seal();
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        check_blocked().await;
+    }
+
+    #[tokio::test]
+    async fn competing_reconcilers_pin_the_previous_sealed_cut_once_and_ignore_late_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "checkpoint-good", "checkpoint").await;
+        let now = now_ms() + 1;
+        let late_id = format!("checkpoint-{JOB}-1-{now}");
+        let round = JobCheckpointRecord {
+            job_id: JOB.into(),
+            job_version: 1,
+            checkpoint_id: late_id.clone(),
+            kind: "checkpoint".into(),
+            status: "pending".into(),
+            manifest_uri: None,
+            format_version: 1,
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        hub.record_job_checkpoint(round.clone()).await.unwrap();
+        fail(&hub, &a, 1).await;
+        let old = hub.job(JOB).await.unwrap().unwrap();
+        let (left, right) = tokio::join!(hub.reconcile_job(&old), hub.reconcile_job(&old));
+        assert_eq!((left.unwrap(), right.unwrap()), (0, 0));
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 2);
+        assert_eq!(next.checkpoint_id.as_deref(), Some("checkpoint-good"));
+        assert_eq!(next.convergence, "reconciling");
+        // Model a delayed storage response publishing its old Job row
+        // only AFTER the generation CAS. Inspect the actual lease cache,
+        // not hub.job(), which would mask the bug by reading SQLite.
+        hub.cache_job(&old).await;
+        assert_eq!(hub.jobs.read().await[JOB].generation, 2);
+        assert_eq!(hub.reconcile_job(&old).await.unwrap(), 0);
+        let (left, right) = tokio::join!(hub.reconcile_job(&next), hub.reconcile_job(&next));
+        left.unwrap();
+        right.unwrap();
+        let poll = |auth: AgentAuth| {
+            let hub = &hub;
+            async move {
+                let mut starts = hub
+                    .commands(auth)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+                    .collect::<Vec<_>>();
+                assert_eq!(starts.len(), 1);
+                let start = starts.pop().unwrap();
+                assert_eq!(start.generation, 2);
+                assert_eq!(
+                    start.payload.as_ref().unwrap()["recovery"]["checkpoint_id"],
+                    "checkpoint-good"
+                );
+                start
+            }
+        };
+        let ca = poll(a.clone()).await;
+        let cb = poll(b.clone()).await;
+        // A generation must have a single edge-key set even when two
+        // reconcilers see an empty key cache at the same time.
+        let keys = &ca.payload.as_ref().unwrap()["edge_secrets"];
+        assert!(keys.as_array().is_some_and(|keys| !keys.is_empty()));
+        assert!(keys == &cb.payload.as_ref().unwrap()["edge_secrets"]);
+        let result = |cmd: &AgentCommand, state: HubOperationState| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id,
+                "operation_id": cmd.operation_id,
+                "generation": cmd.generation,
+                "observed_generation": cmd.generation,
+                "state": state,
+                "progress": if state == HubOperationState::Running { 1 } else { 100 }
+            }))
+            .unwrap()
+        };
+        hub.command_result(a.clone(), result(&ca, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        hub.command_result(b.clone(), result(&cb, HubOperationState::Running))
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "reconciling"
+        );
+        assert!(hub.record_job_checkpoint(round.clone()).await.is_err());
+
+        // Finish the prior round while B is only renewing its lease. Use
+        // a second fixture to write a real late manifest without moving
+        // this Hub's pointer. With retention=1 the new seal would evict
+        // checkpoint-good if the first success had released the pin.
+        let (writer, _, _) = fixture(root.path(), true, false).await;
+        complete_artifact(&writer, JOB, &late_id, "checkpoint").await;
+        let key = arkflow_core::checkpoint::recovery_manifest_key(
+            arkflow_core::checkpoint::RecoveryArtifactKind::Checkpoint,
+            &late_id,
+        );
+        let uri = format!("file://{}/{}", root.path().display(), key);
+        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri))
+            .await
+            .unwrap();
+        assert!(hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.checkpoint_id == "checkpoint-good"));
+        let current = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(current.checkpoint_id.as_deref(), Some("checkpoint-good"));
+        // Reconciliation may revisit the running command, but it must
+        // neither create another operation nor lease a second start.
+        let before = hub.operations(None).await.len();
+        hub.reconcile_job(&current).await.unwrap();
+        assert_eq!(hub.operations(None).await.len(), before);
+        assert!(hub.commands(b.clone()).await.unwrap().is_empty());
+        hub.command_result(b.clone(), result(&cb, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+        // A scheduler that read generation 1 can resume even later, after
+        // the restoring guard has cleared. It must not create a stale row,
+        // enqueue a command or replace generation 2's restore pointer.
+        let delayed = JobCheckpointRecord {
+            checkpoint_id: format!("checkpoint-{JOB}-1-{}", now + 1),
+            created_at_ms: now + 1,
+            updated_at_ms: now + 1,
+            ..round
+        };
+        let before = hub.operations(None).await.len();
+        assert!(hub
+            .record_job_checkpoint_for_generation(delayed.clone(), "system", Some(old.generation))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.checkpoint_id != delayed.checkpoint_id));
+        assert_eq!(hub.operations(None).await.len(), before);
+        assert_eq!(
+            hub.job(JOB)
+                .await
+                .unwrap()
+                .unwrap()
+                .checkpoint_id
+                .as_deref(),
+            Some("checkpoint-good")
+        );
+        fail(&hub, &b, 1).await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 2);
+    }
+
+    #[tokio::test]
+    async fn stale_split_starts_queued_across_failure_never_reach_an_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, false).await;
+        complete_artifact(&hub, JOB, "checkpoint-good", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        // Model a reconciler which already passed the placement checks
+        // before the failure, but only now got the enqueue lock.
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let before_cas = hub.commands(a.clone()).await.unwrap();
+        assert!(!before_cas
+            .iter()
+            .any(|cmd| cmd.operation == AgentOperation::JobStart));
+        assert!(hub
+            .operations(None)
+            .await
+            .iter()
+            .any(|op| op.id == stale.id && op.state == HubOperationState::Superseded));
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 2);
+
+        // A still older command has no matching failure marker. The
+        // published generation itself must invalidate that queued lease.
+        hub.enqueue_intent(
+            b.node_id.clone(),
+            AgentOperation::JobStart,
+            JOB.into(),
+            0,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 2);
+        for auth in [a, b] {
+            let generations = hub
+                .commands(auth)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+                .map(|cmd| cmd.generation)
+                .collect::<Vec<_>>();
+            assert_eq!(generations, [2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn colocated_kernel_keeps_its_existing_per_node_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), false, false).await;
+        complete_artifact(&hub, JOB, "checkpoint-local", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 1);
+        let start = succeed_command(&hub, &a, "job_start").await.unwrap();
+        assert_eq!(start.generation, 1);
+        assert_eq!(
+            start.payload.unwrap()["recovery"]["checkpoint_id"],
+            "checkpoint-local"
+        );
+    }
+}

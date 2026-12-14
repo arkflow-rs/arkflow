@@ -90,10 +90,7 @@ impl Hub {
             // would let a stale observation roll a concurrent mutation's
             // newer generation back (see update_job_desired_state_as).
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
         }
         Ok(updated)
@@ -319,11 +316,9 @@ impl Hub {
             // reconciler fence and the retention pin before the tick runs.
             self.recover_job_upgrade_cache().await?;
             let recovered_jobs = storage.list_jobs().await.map_err(HubError::from)?;
-            let mut jobs = self.jobs.write().await;
             for job in recovered_jobs {
-                jobs.insert(job.job_id.clone(), job);
+                self.cache_job(&job).await;
             }
-            drop(jobs);
             let recovered_edge_secrets = storage
                 .list_job_edge_secrets()
                 .await
@@ -516,11 +511,19 @@ impl Hub {
             return Ok(None);
         }
         let terminal_success = updated.operation == AgentOperation::JobStop;
+        // A Running command result renews its lease *before* restore starts.
+        // It cannot release the pinned cut to retention or the scheduler.
+        let wait_for_restore = updated.operation == AgentOperation::JobStart
+            && peers
+                .iter()
+                .any(|peer| peer.state == HubOperationState::Running)
+            && self.job(&updated.resource_id).await?.is_some_and(|job| {
+                serde_json::from_str(&job.spec_json)
+                    .is_ok_and(|spec| super::placement::coordinated_split(&spec))
+            });
         let succeeded = |state: &HubOperationState| {
-            matches!(
-                state,
-                HubOperationState::Succeeded | HubOperationState::Running
-            )
+            *state == HubOperationState::Succeeded
+                || (!wait_for_restore && *state == HubOperationState::Running)
         };
         let permanently_failed = |state: &HubOperationState| {
             matches!(
