@@ -3,12 +3,11 @@
 use super::command_metrics::CommandMetrics;
 use super::error::HubError;
 use super::nodes::bounded_text;
-use super::operations::is_durable_job_start;
+use super::operations::{current_job_recovery_failure_ids, is_durable_job_start};
 use super::wire::{HubEvent, HubNodeMetrics, HubOperationState};
 use super::{now_ms, Hub, MAX_EVENTS};
 use arkflow_core::control::{ControlEvent, StreamStatus};
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use tokio::sync::broadcast;
 
 impl Hub {
@@ -74,10 +73,11 @@ impl Hub {
                 protected_starts.insert(record.resource_id.clone(), candidate);
             }
         }
-        let protected_ids = protected_starts
-            .into_values()
-            .map(|(_, _, id)| id)
-            .collect::<BTreeSet<_>>();
+        let mut protected_ids = {
+            let jobs = self.jobs.read().await;
+            current_job_recovery_failure_ids(&operations, &jobs)
+        };
+        protected_ids.extend(protected_starts.into_values().map(|(_, _, id)| id));
         let stale: Vec<(String, String)> = operations
             .iter()
             .filter(|(_, record)| {

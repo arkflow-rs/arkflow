@@ -1122,10 +1122,10 @@ impl Hub {
                 metrics: old.map(|record| record.metrics).unwrap_or_default(),
             },
         );
-        drop(nodes);
         let invalidated_job_starts = self
             .invalidate_job_starts_on_boot_change(&request.node_id, boot_changed, now)
             .await;
+        drop(nodes);
         if let Some(storage) = self.storage.as_ref() {
             storage
                 .upsert_node(NodeMutation {
@@ -1407,10 +1407,10 @@ impl Hub {
         let persisted_boot_id = node.boot_id.clone();
         let persisted_report_seq = Some(node.report_seq);
         let persisted_lease = node.resource.lease_expires_at_ms;
-        drop(nodes);
         let invalidated_job_starts = self
             .invalidate_job_starts_on_boot_change(&report.auth.node_id, boot_changed, now)
             .await;
+        drop(nodes);
         if let Some(storage) = self.storage.as_ref() {
             for operation in &invalidated_job_starts {
                 persist_operation(storage, operation)
@@ -1523,19 +1523,87 @@ impl Hub {
 
     pub async fn commands(&self, auth: AgentAuth) -> Result<Vec<AgentCommand>, HubError> {
         let rollout_gate = self.rollout_gate.read().await;
+        let split_gate = self.split_recovery_gate.read().await;
         let mut nodes = self.nodes.write().await;
         let node = authenticated_node(&mut nodes, &auth)?;
         let now = now_ms();
         let mut commands = Vec::new();
         let mut expired = Vec::new();
-        while let Some(command) = node.commands.pop_front() {
-            if command.expires_at_ms > now {
+        let mut fenced = Vec::new();
+        if !node.commands.is_empty() {
+            // Final fence at lease time: a tick can pass placement checks,
+            // then race a boot change or a recovery CAS before it enqueues.
+            // Lock order matches registration and enqueue (nodes -> operations).
+            // No storage I/O until these locks and the split gate are released.
+            let mut operations = self.operations.write().await;
+            let has_start = node
+                .commands
+                .iter()
+                .any(|c| c.operation == AgentOperation::JobStart);
+            let jobs = if has_start {
+                Some(self.jobs.read().await)
+            } else {
+                None
+            };
+            let runtime_fences = if has_start {
+                Some(self.split_runtime_fences.read().await)
+            } else {
+                None
+            };
+            let mut deferred = VecDeque::new();
+            while let Some(command) = node.commands.pop_front() {
+                if command.expires_at_ms <= now {
+                    expired.push(command);
+                    continue;
+                }
+                if command.operation == AgentOperation::JobStart {
+                    if let Some(job) = jobs
+                        .as_ref()
+                        .and_then(|jobs| jobs.get(&command.resource_id))
+                    {
+                        let fallback = runtime_fences
+                            .as_ref()
+                            .and_then(|fences| fences.get(&command.resource_id))
+                            .filter(|fence| fence.generation == command.generation);
+                        let pending = fallback.is_some_and(|fence| fence.pending.is_some());
+                        let invalidated = job.generation != command.generation
+                            || fallback.is_some_and(|fence| fence.pending.is_none())
+                            || operations.values().any(|op| {
+                                op.operation == AgentOperation::JobStart
+                                    && op.resource_id == command.resource_id
+                                    && op.generation == command.generation
+                                    && op.failure_class.as_deref() == Some("recovery_required")
+                            });
+                        if (invalidated || pending)
+                            && serde_json::from_str(&job.spec_json)
+                                .is_ok_and(|spec| super::placement::coordinated_split(&spec))
+                        {
+                            if !invalidated {
+                                deferred.push_back(command);
+                                continue;
+                            }
+                            if let Some(op) = operations.get_mut(&command.operation_id) {
+                                op.state = HubOperationState::Superseded;
+                                op.superseded_generation = Some(job.generation);
+                                op.finished_at_ms = Some(now);
+                                op.error = Some(
+                                    "split execution was fenced before command delivery".into(),
+                                );
+                                fenced.push(op.clone());
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Some(operation) = operations.get_mut(&command.operation_id) {
+                    operation.state = HubOperationState::Dispatched;
+                    operation.dispatched_at_ms = Some(now);
+                }
                 node.leased_commands
                     .insert(command.id.clone(), command.clone());
                 commands.push(command);
-            } else {
-                expired.push(command);
             }
+            node.commands.extend(deferred);
         }
         let expired_leases = node
             .leased_commands
@@ -1549,6 +1617,7 @@ impl Hub {
             }
         }
         drop(nodes);
+        drop(split_gate);
         // A queued command is leased even before an Agent receives it. Do not
         // silently discard an expired lease while leaving its operation in an
         // active deduplication state: mark it retryable/terminal so the normal
@@ -1586,17 +1655,8 @@ impl Hub {
                 }
             }
         }
-        if !commands.is_empty() {
-            let mut operations = self.operations.write().await;
-            for command in &commands {
-                if let Some(operation) = operations.get_mut(&command.operation_id) {
-                    operation.state = HubOperationState::Dispatched;
-                    operation.dispatched_at_ms = Some(now);
-                }
-            }
-        }
         if let Some(storage) = self.storage.as_ref() {
-            for operation in &expired_operations {
+            for operation in expired_operations.iter().chain(&fenced) {
                 persist_operation(storage, operation)
                     .await
                     .map_err(HubError::from)?;

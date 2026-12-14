@@ -1,17 +1,18 @@
 //! Job reconciliation and node placement: retention, fencing, ranking.
 
-use super::checkpoint::recovery_record_is_compatible;
 use super::command_metrics::CommandMetrics;
 use super::error::HubError;
 use super::operations::{is_durable_job_start, MAX_JOB_OPERATION_RETRIES};
 use super::wire::{AgentOperation, HubOperation, HubOperationState, NodeConnectionState};
 use super::{now_ms, persist_operation, Hub, NodeRecord};
-use crate::agent::recovery_record_is_valid;
 use crate::storage::JobRecord;
 use arkflow_core::control::NodeMaintenanceState;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
+
+pub(super) use super::split_recovery::coordinated_split;
+use super::split_recovery::SplitCohort;
 
 const MAX_JOB_RECONCILIATIONS_PER_TICK: usize = 256;
 /// Fleet-level "node pressuring" judgment: memory used ratio or CPU above
@@ -437,7 +438,7 @@ impl Hub {
         &self,
         spec: &arkflow_core::job::JobSpec,
         assignments: &[arkflow_core::job::TaskAttempt],
-        targets: &[String],
+        targets: &BTreeSet<String>,
         allocations: &NodeAllocations,
     ) -> Result<(), HubError> {
         if !spec.resources.is_declared() {
@@ -445,7 +446,7 @@ impl Hub {
         }
         let now = now_ms();
         let nodes = self.nodes.read().await;
-        for node_id in targets.iter().collect::<BTreeSet<_>>() {
+        for node_id in targets {
             let count = assignments
                 .iter()
                 .filter(|assignment| &assignment.node_id == node_id)
@@ -741,6 +742,41 @@ impl Hub {
             },
             _ => return Ok(0),
         };
+        let coordinated = operation == AgentOperation::JobStart
+            && job.pause_phase.is_none()
+            && coordinated_split(&spec);
+        if coordinated
+            && self
+                .split_runtime_failure_pending(&job.job_id, job.generation)
+                .await
+        {
+            // Retry an interrupted proof/write even if the Agent never
+            // repeats its report. This takes the per-Job lock itself.
+            self.record_uncached_split_runtime_failure(&job.job_id, None, job.generation)
+                .await?;
+        }
+        let auto_split = coordinated && job.node_ids.is_empty();
+        let _split_reconcile = if auto_split {
+            Some(self.split_reconciliations.lock(&job.job_id).await)
+        } else {
+            None
+        };
+        if coordinated
+            && self.job(&job.job_id).await?.is_none_or(|current| {
+                current.generation != job.generation
+                    || current.desired_state != "running"
+                    || current.pause_phase.is_some()
+            })
+        {
+            return Ok(0);
+        }
+        if coordinated
+            && self
+                .split_runtime_failure_pending(&job.job_id, job.generation)
+                .await
+        {
+            return Ok(0);
+        }
         // A durable state directory is not a disposable cache.  Once a Job
         // has successfully run, a restart or a version/generation move must
         // restore a compatible completed checkpoint before any source is
@@ -870,6 +906,18 @@ impl Hub {
         if !evictions.is_empty() {
             targets.retain(|node_id| !evictions.contains(node_id));
         }
+        let saved_split_targets = if auto_split {
+            match self
+                .retain_split_cohort(job, &plan, &targets, &persisted_job_starts)
+                .await?
+            {
+                SplitCohort::Retained(nodes) => Some(nodes),
+                SplitCohort::Waiting => return Ok(0),
+                SplitCohort::New => None,
+            }
+        } else {
+            None
+        };
         let historical_nodes = self
             .operations
             .read()
@@ -899,7 +947,10 @@ impl Hub {
             .filter(|operation_record| {
                 operation_record.resource_id == job.job_id
                     && operation_record.operation == AgentOperation::JobStart
-                    && operation_record.generation <= job.generation
+                    // A full split recovery is a fresh placement. Abandoned
+                    // older owners remain stop targets, not live claimants.
+                    && (operation_record.generation == job.generation
+                        || (!coordinated && operation_record.generation < job.generation))
                     && !matches!(
                         operation_record.state,
                         HubOperationState::Failed
@@ -927,7 +978,9 @@ impl Hub {
             && job.node_ids.is_empty()
             && previous_nodes_all_online
             && evictions.is_empty();
-        let targets = if retention_won {
+        let targets = if let Some(cohort) = saved_split_targets {
+            cohort
+        } else if retention_won {
             // Re-dispatch in the placement's original node order: split
             // round-robin and multi-component co-location are order
             // sensitive, and the mapping for a retained placement must not
@@ -982,7 +1035,6 @@ impl Hub {
         } else {
             targets
         };
-        let target_ids = targets.iter().cloned().collect::<BTreeSet<_>>();
         // Build and validate the assignment BEFORE any fencing: a target set
         // that cannot host the placement (a split side edge across nodes, or
         // a target without the shuffle data plane) must fail the reconcile as
@@ -999,10 +1051,22 @@ impl Hub {
         // side-edge co-location contract.
         plan.validate_side_edge_assignments(&assignments)
             .map_err(|error| HubError::Invalid(error.to_string()))?;
+        // For automatic durable splits, the ordered cohort is placement
+        // input and may include slots without tasks. Keep it intact for
+        // deterministic re-planning, but do not treat those slots as owners,
+        // charge them resources, or send them start/recovery commands.
+        let target_ids = if auto_split {
+            assignments
+                .iter()
+                .map(|assignment| assignment.node_id.clone())
+                .collect::<BTreeSet<_>>()
+        } else {
+            targets.iter().cloned().collect()
+        };
         // Declared resource feasibility: fit (allocated + share) into each
         // target's capacity before any fencing or dispatch, so an overloaded
         // fleet surfaces as a retryable error instead of stacking.
-        self.enforce_resource_feasibility(&spec, &assignments, &targets, &declared_allocations)
+        self.enforce_resource_feasibility(&spec, &assignments, &target_ids, &declared_allocations)
             .await?;
         // Split placement: validate that every target node runs the data
         // plane, then attach the full task→node map and peer data addresses
@@ -1035,7 +1099,10 @@ impl Hub {
         if spec.placement == arkflow_core::job::PlacementStrategy::Split {
             let nodes = self.nodes.read().await;
             let mut node_data_ports = BTreeMap::new();
-            for node_id in &targets {
+            for node_id in targets
+                .iter()
+                .filter(|node_id| target_ids.contains(*node_id))
+            {
                 let Some(record) = nodes.get(node_id) else {
                     return Err(HubError::Invalid(format!(
                         "split placement target node '{node_id}' is not registered"
@@ -1112,8 +1179,12 @@ impl Hub {
                         }
                     }
                 }
+                // The submit path and the periodic reconciler can reach the
+                // same fresh generation together. Provision and persist one
+                // set before either dispatches, otherwise the two endpoints
+                // can be started with different keys for the very same edge.
+                let mut cache = self.job_edge_secrets.write().await;
                 let (stale_generation, needs_persist, secrets_for_gen, persisted_records) = {
-                    let cache = self.job_edge_secrets.read().await;
                     let newer_cached = cache
                         .keys()
                         .any(|(id, gen)| id == &job.job_id && *gen > job.generation);
@@ -1169,13 +1240,6 @@ impl Hub {
                         if !applied {
                             return Ok(0);
                         }
-                    }
-                    let mut cache = self.job_edge_secrets.write().await;
-                    if cache
-                        .keys()
-                        .any(|(id, gen)| id == &job.job_id && *gen > job.generation)
-                    {
-                        return Ok(0);
                     }
                     cache.retain(|(id, gen), _| id != &job.job_id || *gen == job.generation);
                     cache.insert(
@@ -1274,7 +1338,41 @@ impl Hub {
                     .cloned()
                     .collect()
             };
+            let lost_owner = coordinated
+                && abandoned.iter().any(|start| {
+                    start.state == HubOperationState::Succeeded
+                        && (!target_ids.contains(&start.node_id)
+                            || recorded_fingerprints.contains_key(&(
+                                job.job_id.clone(),
+                                start.node_id.clone(),
+                                job.generation,
+                            )))
+                });
             drop(recorded_fingerprints);
+            if coordinated {
+                // A new boot or reported runtime failure invalidates a
+                // successful start even when the endpoint never changed.
+                // Inspect both stores: the in-memory ring can evict evidence.
+                let lost_kernel = self
+                    .operations
+                    .read()
+                    .await
+                    .values()
+                    .chain(persisted_job_starts.iter())
+                    .any(|start| {
+                        start.resource_id == job.job_id
+                            && start.operation == AgentOperation::JobStart
+                            && start.generation == job.generation
+                            && start.failure_class.as_deref() == Some("recovery_required")
+                    });
+                if lost_kernel || lost_owner {
+                    // Do not issue even one replacement on the old graph.
+                    // The next tick rebuilds assignments, edges and commands
+                    // from the durable new generation and its pinned cut.
+                    self.restart_split_from_cut(job, &spec).await?;
+                    return Ok(0);
+                }
+            }
             let mut leased_abandoned_nodes: BTreeSet<String> = BTreeSet::new();
             if !abandoned.is_empty() {
                 // Recheck abandoned starts while holding `nodes -> operations`
@@ -1395,48 +1493,24 @@ impl Hub {
                 return Ok(0);
             }
         }
-        let explicit_recovery_id = job.checkpoint_id.clone();
-        let mut recovery_candidates = self
-            .job_checkpoints(&job.job_id)
-            .await?
-            .into_iter()
-            .filter(|record| record.status == "completed")
-            .filter(|record| match explicit_recovery_id.as_deref() {
-                Some(requested) => {
-                    record.checkpoint_id == requested
-                        && recovery_record_is_compatible(&spec, record)
-                }
-                None => recovery_record_is_compatible(&spec, record),
+        let recovery = self.recovery_for_start(job, &spec).await?.map(|record| {
+            serde_json::json!({
+                "checkpoint_id": record.checkpoint_id,
+                "savepoint": record.kind == "savepoint",
             })
-            .filter(|record| match spec.recovery {
-                arkflow_core::job::RecoveryPolicy::LatestCheckpoint => record.kind == "checkpoint",
-                arkflow_core::job::RecoveryPolicy::LatestSavepoint => record.kind == "savepoint",
-                arkflow_core::job::RecoveryPolicy::Fail => false,
-            })
-            .collect::<Vec<_>>();
-        recovery_candidates.sort_by(|left, right| {
-            right
-                .created_at_ms
-                .cmp(&left.created_at_ms)
-                .then_with(|| right.checkpoint_id.cmp(&left.checkpoint_id))
         });
-        let recovery = recovery_candidates
-            .into_iter()
-            .find(|record| recovery_record_is_valid(&spec, record))
-            .map(|record| {
-                serde_json::json!({
-                    "checkpoint_id": record.checkpoint_id,
-                    "savepoint": record.kind == "savepoint",
-                })
-            });
         if recovery_required && recovery.is_none() {
             return Err(HubError::Invalid(format!(
                 "durable Job '{}' requires recovery, but no compatible completed checkpoint is available",
                 job.job_id
             )));
         }
+        let cohort_payload = auto_split.then(|| serde_json::json!(targets));
         let mut dispatched = 0;
-        for node_id in targets {
+        for node_id in targets
+            .into_iter()
+            .filter(|node_id| target_ids.contains(node_id))
+        {
             // Terminal-state memory: a Succeeded lifecycle operation for THIS
             // (node, job, generation) already satisfies the desired state.
             // Without this skip, every reconcile tick re-enqueued the command
@@ -1505,6 +1579,9 @@ impl Hub {
                 "recovery": recovery,
                 "recovery_required": recovery_required,
             });
+            if let Some(cohort) = &cohort_payload {
+                payload_value["job_start_cohort"] = cohort.clone();
+            }
             if let (Some(base), Some(extra)) = (
                 payload_value.as_object_mut(),
                 split_payload.as_ref().and_then(|extra| extra.as_object()),

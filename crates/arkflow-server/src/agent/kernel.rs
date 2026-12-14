@@ -437,6 +437,19 @@ impl JobRuntime {
         let mut replaced_crash: Option<(u64, String)> = None;
         if let Some(mut existing) = existing {
             let existing_generation = existing.generation;
+            if existing_generation < generation
+                && recovery_id.is_some()
+                && plan.spec.placement == arkflow_core::job::PlacementStrategy::Split
+            {
+                // This execution is fenced. Its upstream will never reconnect:
+                // leaving inbound routes alive until graceful teardown would
+                // block on reconnect grace and exhaust the new generation's
+                // dial budget. Remove only the old session, then join normally
+                // and repeat cleanup in case an in-flight route just finished.
+                if let Some(manager) = &self.data_plane {
+                    manager.remove_job_session(&job_id, existing_generation);
+                }
+            }
             let dedicated = existing.dedicated_runtime.take();
             let outcome = await_previous_teardown(
                 &job_id,

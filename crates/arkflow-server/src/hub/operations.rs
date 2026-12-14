@@ -8,9 +8,9 @@ use super::wire::{
     NodeConnectionState,
 };
 use super::{now_ms, persist_operation, Hub, HUB_SEQUENCE, MAX_COMMANDS_PER_NODE, MAX_OPERATIONS};
-use crate::storage::{AttemptRecord, IntentRecord};
+use crate::storage::{AttemptRecord, IntentRecord, JobRecord};
 use arkflow_core::control::NodeMaintenanceState;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use subtle::ConstantTimeEq;
 
@@ -64,6 +64,7 @@ fn operation_from_intent(intent: IntentRecord) -> HubOperation {
         operation: AgentOperation::Reconcile,
         resource_id: intent.stream_id,
         checkpoint_id: None,
+        job_start_cohort: Vec::new(),
         generation: intent.generation,
         attempt_id: None,
         config_version_id: intent.config_version_id,
@@ -97,6 +98,39 @@ pub(crate) fn is_durable_job_start(operation: &HubOperation) -> bool {
     operation.operation == AgentOperation::JobStart
         && (operation.state == HubOperationState::Succeeded
             || operation.failure_class.as_deref() == Some("recovery_required"))
+}
+
+/// A peer success proves the Job once ran; it cannot clear another
+/// owner's failure fence for the active execution. Keep one such marker
+/// per current generation independently of ordinary operation history.
+pub(super) fn current_job_recovery_failure_ids(
+    operations: &BTreeMap<String, HubOperation>,
+    jobs: &BTreeMap<String, JobRecord>,
+) -> BTreeSet<String> {
+    let mut latest = BTreeMap::<&str, &HubOperation>::new();
+    let key = |op: &HubOperation| {
+        (
+            op.finished_at_ms.unwrap_or(op.created_at_ms),
+            op.created_at_ms,
+        )
+    };
+    for op in operations.values().filter(|op| {
+        op.operation == AgentOperation::JobStart
+            && op.failure_class.as_deref() == Some("recovery_required")
+            && jobs
+                .get(&op.resource_id)
+                .is_some_and(|job| job.generation == op.generation)
+    }) {
+        latest
+            .entry(&op.resource_id)
+            .and_modify(|old| {
+                if (key(op), &op.id) > (key(old), &old.id) {
+                    *old = op;
+                }
+            })
+            .or_insert(op);
+    }
+    latest.into_values().map(|op| op.id.clone()).collect()
 }
 
 impl Hub {
@@ -283,6 +317,27 @@ impl Hub {
         attempt_id: Option<String>,
         actor: &str,
     ) -> Result<(HubOperation, bool), HubError> {
+        let job_start_cohort = if operation == AgentOperation::JobStart {
+            payload
+                .as_ref()
+                .and_then(|payload| payload.get("job_start_cohort"))
+                .map(|cohort| {
+                    serde_json::from_value::<Vec<String>>(cohort.clone()).map_err(|error| {
+                        HubError::Invalid(format!("invalid automatic split cohort: {error}"))
+                    })
+                })
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !job_start_cohort.is_empty()
+            && (job_start_cohort.len() > super::MAX_NODES
+                || !job_start_cohort.contains(&node_id)
+                || job_start_cohort.iter().collect::<BTreeSet<_>>().len() != job_start_cohort.len())
+        {
+            return Err(HubError::Invalid("invalid automatic split cohort".into()));
+        }
         let requested_checkpoint_id = payload
             .as_ref()
             .and_then(|payload| payload.get("checkpoint_id"))
@@ -418,6 +473,19 @@ impl Hub {
             return Err(HubError::Invalid(message));
         }
         let mut operations = self.operations.write().await;
+        if !job_start_cohort.is_empty()
+            && operations.values().any(|existing| {
+                existing.resource_id == resource_id
+                    && existing.operation == AgentOperation::JobStart
+                    && existing.generation == generation
+                    && !existing.job_start_cohort.is_empty()
+                    && existing.job_start_cohort != job_start_cohort
+            })
+        {
+            return Err(HubError::Invalid(format!(
+                "Job '{resource_id}' already has a different split cohort at generation {generation}"
+            )));
+        }
         if let Some(operation_id) = operation_id_override.as_deref() {
             if let Some(existing) = operations.get(operation_id) {
                 if existing.generation == generation {
@@ -517,6 +585,39 @@ impl Hub {
                 "operation {operation} for {resource_id} exhausted its retry budget at generation {generation}"
             )));
         }
+        let eviction = if operations.len() >= MAX_OPERATIONS {
+            let protected = {
+                // Same lock order as the JobStart lease fence.
+                let jobs = self.jobs.read().await;
+                current_job_recovery_failure_ids(&operations, &jobs)
+            };
+            // Preserve the existing oldest-terminal-first policy among
+            // unprotected rows, never evicting the current execution fence.
+            let Some(oldest) = operations
+                .values()
+                .filter(|op| !protected.contains(&op.id))
+                .min_by_key(|op| (!op.state.is_terminal(), op.created_at_ms, op.id.as_str()))
+            else {
+                // All slots contain unresolved Jobs. Reject before queuing
+                // rather than remove the only barrier to a stale lease.
+                drop(nodes);
+                drop(operations);
+                self.reject_enqueue(
+                    &actor,
+                    operation.as_str(),
+                    &resource_id,
+                    &node_id,
+                    correlation_id.as_deref(),
+                    generation,
+                    "capacity",
+                )
+                .await;
+                return Err(HubError::Capacity);
+            };
+            Some(oldest.id.clone())
+        } else {
+            None
+        };
         let operation_record = HubOperation {
             id,
             actor: operation.is_job().then(|| actor.clone()),
@@ -530,6 +631,7 @@ impl Hub {
                 .and_then(|payload| payload.get("checkpoint_id"))
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned),
+            job_start_cohort,
             generation,
             attempt_id: attempt_id.clone(),
             config_version_id: config_version_id.clone(),
@@ -569,29 +671,28 @@ impl Hub {
             payload,
             required_capabilities,
         };
-        node.commands.push_back(command);
-        if operations.len() >= MAX_OPERATIONS {
-            // Evict the oldest TERMINAL operation when one exists; the map is
-            // keyed by id (not insertion order), so lexicographically-first
-            // is not oldest, and evicting an in-flight operation would make
-            // the Agent's eventual command result miss with a 404 — which the
-            // Agent treats as a fatal session error.
-            let terminal = |operation: &HubOperation| operation.state.is_terminal();
-            let eviction = operations
-                .values()
-                .filter(|operation| terminal(operation))
-                .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then(a.id.cmp(&b.id)))
-                .or_else(|| {
-                    operations
-                        .values()
-                        .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then(a.id.cmp(&b.id)))
-                })
-                .map(|operation| operation.id.clone());
-            let evicted_command = eviction.and_then(|oldest| {
-                operations
-                    .remove(&oldest)
-                    .map(|operation| operation.command_id)
+        // For automatic split placement, persist the complete roster before
+        // any Agent can execute this start. Only the first start needs this
+        // ordering; subsequent ones refer to the already-durable cohort.
+        let persist_cohort_first = !operation_record.job_start_cohort.is_empty()
+            && !operations.values().any(|existing| {
+                existing.resource_id == operation_record.resource_id
+                    && existing.operation == AgentOperation::JobStart
+                    && existing.generation == operation_record.generation
+                    && existing.job_start_cohort == operation_record.job_start_cohort
             });
+        if persist_cohort_first {
+            if let Some(storage) = self.storage.as_ref() {
+                persist_operation(storage, &operation_record)
+                    .await
+                    .map_err(HubError::from)?;
+            }
+        }
+        node.commands.push_back(command);
+        if let Some(oldest) = eviction {
+            let evicted_command = operations
+                .remove(&oldest)
+                .map(|operation| operation.command_id);
             if let Some(command_id) = evicted_command {
                 // The settled marker only needs to outlive its operation;
                 // evicting the operation without it leaks one command id per
@@ -616,10 +717,12 @@ impl Hub {
         operations.insert(operation_record.id.clone(), operation_record.clone());
         drop(operations);
         drop(nodes);
-        if let Some(storage) = self.storage.as_ref() {
-            persist_operation(storage, &operation_record)
-                .await
-                .map_err(HubError::from)?;
+        if !persist_cohort_first {
+            if let Some(storage) = self.storage.as_ref() {
+                persist_operation(storage, &operation_record)
+                    .await
+                    .map_err(HubError::from)?;
+            }
         }
         self.command_metrics
             .record_outcome(operation_record.operation.as_str(), "enqueued");

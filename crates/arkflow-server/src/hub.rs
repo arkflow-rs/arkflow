@@ -34,6 +34,7 @@ mod operator;
 mod placement;
 mod rollout;
 mod secret_dispatch;
+mod split_recovery;
 mod webhooks;
 mod wire;
 
@@ -182,6 +183,16 @@ pub struct Hub {
     // One Hub must not dispatch using a rollout snapshot that an operator
     // just paused or cancelled. Storage fences writes across Hub epochs.
     rollout_gate: Arc<RwLock<()>>,
+    /// Keep the split generation CAS and its cache publication indivisible
+    /// with respect to command leases and checkpoint pointer updates.
+    split_recovery_gate: Arc<RwLock<()>>,
+    /// One active generation fence per Job whose runtime failure outlived
+    /// the in-memory successful start. Independent of the history ring.
+    split_runtime_fences: Arc<RwLock<BTreeMap<String, split_recovery::SplitRuntimeFence>>>,
+    /// Per-Job barrier between pinning a restore cut and collecting it.
+    checkpoint_lifecycles: Arc<checkpoint::JobLifecycles>,
+    /// Serialize initial placement for each auto-placed durable split Job.
+    split_reconciliations: Arc<checkpoint::JobLifecycles>,
     /// In-flight and recently-active atomic job upgrades, keyed upgrade id.
     /// Kept in sync with `cp_job_upgrades` on create, every phase transition,
     /// and boot recovery; drives the reconciler fence and the retention pin
@@ -308,6 +319,7 @@ pub struct PeerClientCert {
 #[derive(Debug, Clone, Default)]
 struct HubLifecycle {
     recovered: bool,
+    recovered_at_ms: Option<u64>,
     runs_total: u64,
     failures_total: u64,
     last_success_at_ms: Option<u64>,
@@ -397,6 +409,10 @@ impl Hub {
             operations: Arc::new(RwLock::new(BTreeMap::new())),
             rollouts: Arc::new(RwLock::new(BTreeMap::new())),
             rollout_gate: Arc::new(RwLock::new(())),
+            split_recovery_gate: Arc::new(RwLock::new(())),
+            split_runtime_fences: Arc::default(),
+            checkpoint_lifecycles: Arc::default(),
+            split_reconciliations: Arc::default(),
             job_upgrades: Arc::new(RwLock::new(BTreeMap::new())),
             events: Arc::new(RwLock::new(VecDeque::new())),
             updates,

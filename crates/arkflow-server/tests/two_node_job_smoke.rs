@@ -1215,3 +1215,6 @@ async fn two_node_pause_resume_latest_checkpoint_survives_sqlite_hub_restart() {
 async fn two_node_pause_resume_latest_savepoint_survives_sqlite_hub_restart() {
     exercise_two_node_pause_resume(RecoveryPolicy::LatestSavepoint).await;
 }
+
+#[path = "support/split_recovery.rs"]
+mod split_recovery;

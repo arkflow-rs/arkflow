@@ -968,12 +968,7 @@ impl SqliteBackend {
         max_retained: i64,
     ) -> Result<usize, StorageError> {
         self.immediate_transaction(|transaction| {
-            // Keep the newest durable start fact for each Job.  A successful
-            // start can later be rewritten to NodeUnavailable with the
-            // recovery_required failure class when an Agent process is
-            // replaced; both forms are recovery evidence and must survive
-            // operation-history retention.
-            let protected = "operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND NOT EXISTS (SELECT 1 FROM cp_operations newer WHERE newer.resource_id = cp_operations.resource_id AND newer.operation = 'job_start' AND (newer.state = 'succeeded' OR newer.operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND (newer.updated_at_ms > cp_operations.updated_at_ms OR (newer.updated_at_ms = cp_operations.updated_at_ms AND newer.operation_id > cp_operations.operation_id)))";
+            let protected = super::protected_job_starts_sql();
             let mut deleted = transaction.execute(
                 &format!(
                     "DELETE FROM cp_operations WHERE state NOT IN ('queued', 'dispatched', 'acknowledged', 'running') AND updated_at_ms < ?1 AND NOT ({protected})"
@@ -2296,9 +2291,7 @@ impl SqliteBackend {
         resource_id: &str,
     ) -> Result<Vec<PersistedOperation>, StorageError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') ORDER BY updated_at_ms DESC, operation_id DESC LIMIT 4096",
-            )?;
+            let mut statement = connection.prepare(&super::job_start_history_sql())?;
             let rows = statement.query_map([resource_id], |row| {
                 Ok(PersistedOperation {
                     operation_id: row.get(0)?,
