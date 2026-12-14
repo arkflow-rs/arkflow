@@ -1,4 +1,5 @@
 ---
+title: Manage a fleet
 sidebar_position: 5
 description: Tutorial — stand up a Hub, register agents, and roll out to a labelled fleet.
 ---

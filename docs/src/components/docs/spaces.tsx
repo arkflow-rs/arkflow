@@ -13,6 +13,7 @@
  */
 
 import type {ComponentType} from 'react';
+import {translate} from '@docusaurus/Translate';
 import {
   BookOpen,
   Boxes,
@@ -34,8 +35,8 @@ export interface DocSpace {
   sidebarId: string;
   /** Route of the space home (the tab target). */
   href: string;
-  /** Tab label. Kept in English across locales (SPEC: tab names are brand). */
-  label: string;
+  /** Shared by the space bar, reference links and search filters. */
+  label: () => string;
   icon: ComponentType<{size?: number | string; strokeWidth?: number}>;
 }
 
@@ -44,35 +45,35 @@ export const SPACES: DocSpace[] = [
     id: 'learn',
     sidebarId: 'learn',
     href: '/docs/',
-    label: 'Learn',
+    label: () => translate({id: 'af.palette.chip.learn', message: 'Learn', description: 'Command palette chip: Learn space'}),
     icon: BookOpen,
   },
   {
     id: 'components',
     sidebarId: 'components',
     href: '/docs/components',
-    label: 'Components',
+    label: () => translate({id: 'af.palette.chip.components', message: 'Components', description: 'Command palette chip: Components space'}),
     icon: Boxes,
   },
   {
     id: 'sql',
     sidebarId: 'sql',
     href: '/docs/sql',
-    label: 'SQL',
+    label: () => translate({id: 'af.palette.chip.sql', message: 'SQL', description: 'Command palette chip: SQL space'}),
     icon: Database,
   },
   {
     id: 'operate',
     sidebarId: 'operate',
     href: '/docs/operate/overview',
-    label: 'Operate',
+    label: () => translate({id: 'af.palette.chip.operate', message: 'Operate', description: 'Command palette chip: Operate space'}),
     icon: ServerCog,
   },
   {
     id: 'reference',
     sidebarId: 'reference',
     href: '/docs/reference/cli',
-    label: 'API & CLI',
+    label: () => translate({id: 'af.palette.chip.api', message: 'API & CLI', description: 'Command palette chip: API & CLI space'}),
     icon: TerminalSquare,
   },
 ];

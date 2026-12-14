@@ -58,9 +58,7 @@ the failing stream named — before any data flows.
 
 ## Verify with the four-stage pipeline
 
-The install check is the same four-stage pipeline the
-[quickstart](./2-quickstart.md) teaches: `generate` → `json_to_arrow` → `sql`
-→ `stdout`. Run it once after installing; if it prints filtered rows, your
+The [quickstart](./2-quickstart.md) uses saved readings. This check instead generates a fresh batch every second: `generate` → `json_to_arrow` → `sql` → `stdout`. Run it once after installing; if it prints filtered rows, your
 toolchain, binary, and config loader all work.
 
 ```bash title="config.yaml"
@@ -87,7 +85,7 @@ EOF
 ./target/release/arkflow --config config.yaml
 ```
 
-Continue to the [Quickstart](./2-quickstart.md) for what each stage does.
+Stop with `Ctrl+C`. To compare filtered rows with failed records, follow the [Quickstart](./2-quickstart.md).
 
 ## Production deployment shapes
 

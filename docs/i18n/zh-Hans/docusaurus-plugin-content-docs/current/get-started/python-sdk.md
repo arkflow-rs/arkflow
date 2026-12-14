@@ -1,4 +1,5 @@
 ---
+title: Python SDK 管道
 sidebar_position: 4
 description: 教程——用嵌入式 Python SDK 构建、运行并导出流水线。
 ---
