@@ -2869,6 +2869,24 @@
           "type": "array",
           "required": false,
           "desc": "Temporary tables to register before running the query."
+        },
+        {
+          "name": "pool_size",
+          "type": "integer",
+          "required": false,
+          "desc": "Number of pooled DataFusion session contexts (default 4 — the historical hard-coded value)."
+        },
+        {
+          "name": "memory_limit_bytes",
+          "type": "integer",
+          "required": false,
+          "desc": "DataFusion memory pool cap in bytes, applied per pooled session context"
+        },
+        {
+          "name": "query_timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Per-batch query deadline in milliseconds; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker"
         }
       ],
       "href": "/docs/components/processors/sql"

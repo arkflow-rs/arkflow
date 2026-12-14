@@ -587,12 +587,12 @@
         {
           "type": "object",
           "title": "file",
-          "description": "Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats.",
+          "description": "One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned `file_tail` component.",
           "properties": {
             "type": {
               "type": "string",
               "const": "file",
-              "description": "Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats."
+              "description": "One-shot batch reader over local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats: no acknowledgement offsets, no rotation handling, reconnect/restart re-reads the whole file. Streaming collection with persisted offsets is the planned `file_tail` component."
             },
             "name": {
               "type": "string",
@@ -11043,6 +11043,21 @@
                   "key"
                 ]
               }
+            },
+            "pool_size": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of pooled DataFusion session contexts (default 4 — the historical hard-coded value)."
+            },
+            "memory_limit_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "DataFusion memory pool cap in bytes, applied per pooled session context. Memory-reserving operators (hash joins, CROSS JOIN, sorts, aggregates) fail with a structured resources-exhausted error instead of growing the process unbounded. Default: unlimited."
+            },
+            "query_timeout_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Per-batch query deadline in milliseconds; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker. Default: no timeout."
             }
           },
           "required": [
