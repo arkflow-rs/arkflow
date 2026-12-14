@@ -165,24 +165,23 @@ export function AuroraHero({selectKind}: Props): ReactNode {
               })}
             </p>
             <h1 id="home-hero-title">
-              <span>{translate({id: 'home.hero.aurora.title1', message: 'One config.'})}</span>
+              <span>{translate({id: 'home.hero.aurora.title1', message: 'Real-time streams.'})}</span>
               <br />
               <span className={styles.shine}>
-                {translate({id: 'home.hero.aurora.title2', message: 'Real-time streams.'})}
+                {translate({id: 'home.hero.aurora.title2', message: 'From node to cluster.'})}
               </span>
             </h1>
             <p className={styles.lead}>
               <span>
                 {translate({
                   id: 'home.hero.aurora.foundation',
-                  message: 'ArkFlow runs on Rust and Apache Arrow.',
+                  message: 'Connect sources and sinks with YAML, and transform events with SQL.',
                 })}
               </span>{' '}
               <span>
                 {translate({
                   id: 'home.hero.aurora.action',
-                  message:
-                    'Connect sources with YAML and transform events with SQL. No cluster required.',
+                  message: 'Distributed jobs can run across multiple nodes (preview).',
                 })}
               </span>
             </p>

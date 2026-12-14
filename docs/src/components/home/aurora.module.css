@@ -139,7 +139,9 @@
   font-size: clamp(16px, 1.35vw, 20px);
   line-height: 1.73;
 }
+/* The longer English cluster line needs more width than the Chinese title. */
 :lang(en) .introduction h1 {
+  font-size: clamp(36px, 5vw, 78px);
   line-height: 1.06;
 }
 .actions {
@@ -319,6 +321,9 @@
   .introduction h1 {
     font-size: clamp(39px, 5.19vw, 59px);
   }
+  :lang(en) .introduction h1 {
+    font-size: clamp(36px, 5.19vw, 59px);
+  }
   .heroFooter {
     bottom: 20px;
   }
@@ -375,7 +380,7 @@
     overflow-wrap: anywhere;
   }
   :lang(en) .introduction h1 {
-    font-size: clamp(29px, 9.98vw, 61px);
+    font-size: clamp(28px, 9.05vw, 58px);
   }
   .introduction .lead {
     max-width: 360px;
