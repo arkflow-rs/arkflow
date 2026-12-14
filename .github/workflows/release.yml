@@ -105,6 +105,12 @@ jobs:
           - os: macos-15
             target: x86_64-apple-darwin
             lto: thin
+            # Cross-compile: raw ./configure builds (sasl2-sys's vendored
+            # Cyrus SASL) do not go through the cc crate's target-aware
+            # flags, so without an explicit -arch they compile for the
+            # arm64 host and ld silently skips the wrong-arch objects
+            # ("symbol(s) not found for architecture x86_64" at the link).
+            cflags: "-std=gnu17 -arch x86_64"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -167,6 +173,7 @@ jobs:
       - name: Build release binaries
         env:
           CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
+          CFLAGS: ${{ matrix.cflags || '-std=gnu17' }}
         run: cargo build --release --target ${{ matrix.target }} -p arkflow -p arkflow-server
 
       - name: Package archive
