@@ -395,7 +395,8 @@ export default function PlaygroundInner({
   const [status, setStatus] = useState<RunStatus>('idle');
   const [engine, setEngine] = useState<WasmEngine | null>(null);
   const [heavyEngine, setHeavyEngine] = useState<WasmEngine | null>(null);
-  const [engineError, setEngineError] = useState<string | null>(null);  const [errors, setErrors] = useState<DiagItem[]>([]);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
   const [caps, setCaps] = useState<WasmCapabilities | null>(null);
   const [runResponse, setRunResponse] = useState<WasmRunResponse | null>(null);
@@ -515,19 +516,12 @@ export default function PlaygroundInner({
       setEngineError(null);
       setCaps(active.capabilities());
 
-      const validation = active.parseAndValidate(yamlText);
-      if (!mountedRef.current) {
-        return;
-      }
-      applyDiags(
-        validation.errors
-          .filter((e: WasmValidationError) => e.line != null)
-          .map((e) => ({line: e.line as number, message: e.message})),
-      );
-      if (!validation.ok) {
-        setStatus('failed');
-        return;
-      }
+      // Chunk routing runs FIRST, off the stub-tolerant DAG export: a base
+      // build's deep validation rejects heavy-surface configs outright
+      // (stub codecs fail the validation decode probe), so the heavy-surface
+      // decision must happen before parseAndValidate. exportDag compiles the
+      // spec without constructing component internals, and surfaces syntax
+      // errors with the same line/column shape.
       const dagResponse = active.exportDag(yamlText);
       if (!mountedRef.current) {
         return;
@@ -567,19 +561,6 @@ export default function PlaygroundInner({
         }
         setHeavyEngine(heavy);
         setCaps(heavy.capabilities());
-        const heavyValidation = heavy.parseAndValidate(yamlText);
-        if (!mountedRef.current) {
-          return;
-        }
-        applyDiags(
-          heavyValidation.errors
-            .filter((e) => e.line != null)
-            .map((e) => ({line: e.line as number, message: e.message})),
-        );
-        if (!heavyValidation.ok) {
-          setStatus('failed');
-          return;
-        }
         const heavyDag = heavy.exportDag(yamlText);
         if (!mountedRef.current) {
           return;
@@ -588,6 +569,23 @@ export default function PlaygroundInner({
           setDag(heavyDag.dag ?? null);
         }
         executor = heavy;
+      }
+
+      // Validate on the EXECUTING engine: base validation is stub-honest
+      // (its stub codecs cannot decode), heavy validation constructs real
+      // components.
+      const validation = executor.parseAndValidate(yamlText);
+      if (!mountedRef.current) {
+        return;
+      }
+      applyDiags(
+        validation.errors
+          .filter((e: WasmValidationError) => e.line != null)
+          .map((e) => ({line: e.line as number, message: e.message})),
+      );
+      if (!validation.ok) {
+        setStatus('failed');
+        return;
       }
 
       // L2: when the engine chunk declares execute, replay the pipeline for
