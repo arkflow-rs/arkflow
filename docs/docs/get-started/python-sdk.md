@@ -1,4 +1,5 @@
 ---
+title: Python SDK pipeline
 sidebar_position: 4
 description: Tutorial — build, run, and export a pipeline with the embedded Python SDK.
 ---

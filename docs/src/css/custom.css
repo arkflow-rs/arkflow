@@ -2560,6 +2560,10 @@ button[class*='collapseSidebarButton'] svg {
   border-bottom: 1px solid var(--afh-border);
 }
 
+.af-spacebar__search {
+  display: none;
+}
+
 .af-spacebar__tabs {
   display: flex;
   align-items: stretch;
@@ -2572,9 +2576,9 @@ button[class*='collapseSidebarButton'] svg {
   display: flex;
   align-items: center;
   padding: 0 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--afh-faint);
+  color: var(--afh-muted);
   border-bottom: 2px solid transparent;
   transition: color var(--af-motion-fast) var(--af-motion-ease);
 }
@@ -2594,7 +2598,7 @@ button[class*='collapseSidebarButton'] svg {
   margin-left: auto;
   min-width: 0;
   font-size: 12px;
-  color: var(--afh-faint);
+  color: var(--afh-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2612,6 +2616,18 @@ button[class*='collapseSidebarButton'] svg {
     gap: 8px;
     padding: 0 0 0 8px;
     height: var(--af-spacebar-h);
+  }
+
+  .af-spacebar__search {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    height: 44px;
+    border: 0;
+    border-left: 1px solid var(--afh-border);
+    color: var(--afh-fg);
+    background: transparent;
+    cursor: pointer;
   }
 
   .af-spacebar__tabs {
@@ -2655,6 +2671,42 @@ button[class*='collapseSidebarButton'] svg {
   }
 }
 
+/* On phones use the full row for the five labels and one search target.
+ * At high text zoom the inherited horizontal scroll remains available. */
+@media (max-width: 479.98px) {
+  .af-spacebar {
+    gap: 2px;
+    padding-left: 4px;
+  }
+
+  .af-spacebar__tabs {
+    gap: 2px;
+    padding-right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .af-spacebar__tab {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 0 3px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    font-size: 12px;
+  }
+
+  .af-spacebar__tab:lang(zh-Hans) {
+    font-size: 13px;
+  }
+
+  .af-spacebar__tab--active,
+  .af-spacebar__tab--active:hover {
+    border-bottom-color: var(--afh-accent);
+    background: transparent;
+  }
+}
+
 /* ------------------------------------------------------------
  * L3 space rail: only the active space's subtree renders here
  * (one sidebar per space in sidebars.ts). Typography per SPEC
@@ -2662,12 +2714,11 @@ button[class*='collapseSidebarButton'] svg {
  * (the sidebar remounts because its content is keyed by name).
  * ------------------------------------------------------------ */
 
-.theme-doc-sidebar-container .menu {
-  font-size: 13px;
-}
-
-.menu__list-item-collapsible > .menu__link {
-  font-size: 11px;
+.theme-doc-sidebar-container .menu__list-item-collapsible > .menu__link {
+  color: var(--afh-muted);
+  font: 600 13px/1.5 var(--ifm-font-family-base);
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .theme-doc-sidebar-container .sidebarViewport {
@@ -2697,9 +2748,96 @@ button[class*='collapseSidebarButton'] svg {
  * chrome rows.
  * ------------------------------------------------------------ */
 
+.af-version,
+.af-version > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.af-version {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  margin: 0 auto 8px;
+  padding: 0 12px;
+  background: var(--afh-accent-soft);
+  border-radius: 8px;
+  color: var(--afh-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.af-version > * {
+  min-height: 36px;
+  padding: 6px 0;
+}
+
+.af-version a {
+  color: var(--afh-accent-strong);
+  font-weight: 600;
+}
+
+.af-docitem :is(a, button, summary):focus-visible,
+.af-spacebar :is(a, button):focus-visible {
+  outline: 2px solid var(--afh-accent-strong);
+  outline-offset: -2px;
+}
+
+.af-docitem .theme-doc-breadcrumbs {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding-right: 118px;
+}
+
+.af-docitem .breadcrumbs {
+  margin-bottom: 0;
+}
+
+.af-docitem article .markdown h1 {
+  margin: 0 0 14px;
+  font-size: clamp(28px, 3vw, 36px);
+  line-height: 1.22;
+  letter-spacing: -0.035em;
+  font-weight: 680;
+  text-wrap: balance;
+}
+
+.af-docitem .markdown > p,
+.af-docitem .markdown > :is(ol, ul) {
+  font-size: 16px;
+  line-height: 1.72;
+}
+
+.af-docitem .markdown > :is(p, ol, ul) a[href] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+.af-docitem .markdown > h2 {
+  margin: 2em 0 0.7em;
+  font-size: clamp(20px, 2vw, 23px);
+  letter-spacing: -0.022em;
+  font-weight: 650;
+}
+
+.af-docitem .table-of-contents__link {
+  line-height: 1.5;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.af-docitem[data-layout='reading'] .af-version {
+  max-width: var(--doc-prose);
+}
+
 @media (min-width: 997px) {
   .af-docitem > .row {
-    column-gap: 48px;
+    column-gap: clamp(20px, 3vw, 48px);
+    flex-wrap: nowrap;
   }
 
   .af-docitem > .row > .col {
@@ -2712,14 +2850,22 @@ button[class*='collapseSidebarButton'] svg {
     padding-left: 0;
   }
 
-  .af-docitem article {
+  .af-docitem article,
+  .af-docitem[data-layout='reading'] .pagination-nav {
     max-width: var(--doc-prose);
+    margin-inline: auto;
+  }
+
+  .af-docitem[data-layout='wide']:has(.af-tracks) {
+    max-width: 1056px;
     margin-inline: auto;
   }
 
   .af-docitem .theme-doc-toc-desktop {
     position: sticky;
     top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 16px);
+    max-height: calc(100vh - var(--ifm-navbar-height) - var(--af-spacebar-h) - 32px);
+    overflow: auto;
   }
 }
 
@@ -3547,69 +3693,45 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-tracks {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 24px 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 385px), 1fr));
+  column-gap: 36px;
 }
 
-@media (max-width: 1023.98px) {
-  .af-tracks {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 767.98px) {
-  .af-tracks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.af-track {
-  display: flex;
-  flex-direction: column;
-  padding: 18px;
-  border: 1px solid var(--afh-border);
-  border-radius: 12px;
-  background: var(--afh-surface);
-  color: inherit;
-  text-decoration: none;
-  transition:
-    transform var(--af-motion-fast) var(--af-motion-ease),
-    border-color var(--af-motion-fast) var(--af-motion-ease),
-    box-shadow var(--af-motion-fast) var(--af-motion-ease);
-}
-
-.af-track:hover {
-  transform: translateY(-2px);
-  border-color: var(--afh-border-strong);
-  color: inherit;
+.af-tracks .af-track {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  row-gap: 5px;
+  padding: 18px 2px;
+  border-top: 1px solid var(--afh-border);
   text-decoration: none;
 }
 
-.af-track__title {
-  margin: 0 0 6px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--afh-fg);
-}
-
-.af-track__desc {
+.af-tracks .af-track__title {
   margin: 0;
-  min-height: 38px;
-  font-size: 12.5px;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--afh-fg);
+  line-height: 1.45;
+}
+
+.af-track:hover .af-track__title {
+  color: var(--afh-accent-strong);
+}
+
+.af-tracks .af-track__desc {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--afh-muted);
 }
 
-.af-track__meta {
-  margin: 10px 0 8px;
-  font-family: var(--afh-mono);
-  font-size: 11px;
-  color: var(--afh-faint);
-}
-
 .af-track__bar {
+  grid-column: 1 / -1;
   height: 2px;
+  margin-top: 3px;
   border-radius: 2px;
   background: var(--afh-border);
   overflow: hidden;
@@ -3622,9 +3744,9 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 }
 
 .af-track__cta {
-  margin-top: 8px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.75;
+  font-weight: 600;
   color: var(--afh-accent-strong);
 }
 
@@ -3689,7 +3811,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-aibar {
   position: absolute;
-  top: 44px;
+  top: 2px;
   right: 0;
   z-index: 5;
   display: flex;
@@ -3700,26 +3822,19 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   position: static;
 }
 
-@media (max-width: 996px) {
-  .af-aibar {
-    top: 0;
-  }
-}
-
-@media (max-width: 767.98px) {
-  .af-aibar {
-    position: static;
-    margin: 4px 0 10px;
-    justify-content: flex-start;
-  }
+/* Align actions with the breadcrumb, not the variable-length title.
+ * Some legacy pages omit the breadcrumb. Keep those actions in flow. */
+.af-docitem article:not(:has(.theme-doc-breadcrumbs)) .af-aibar {
+  position: static;
+  margin: 0 0 8px;
 }
 
 .af-aibar__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 36px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -3842,6 +3957,8 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-palette__esc {
   padding: 0 5px;
+  background: transparent;
+  cursor: pointer;
   border: 1px solid var(--afh-border);
   border-radius: 4px;
   font-family: var(--afh-mono);
@@ -3980,6 +4097,78 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-palette__count {
   margin-left: auto;
+}
+
+/* The search dialog is a portal. Scope the document reading controls to
+ * Docusaurus' route class so the landing page keeps its own visual scale. */
+.docs-wrapper .af-palette {
+  --afh-faint: var(--afh-muted);
+}
+
+.docs-wrapper .af-palette__input {
+  min-width: 0;
+  font-size: 16px;
+}
+
+.docs-wrapper .af-palette__esc {
+  min-width: 44px;
+  min-height: 36px;
+  font: 500 13px var(--ifm-font-family-base);
+}
+
+.docs-wrapper .af-palette__chip {
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.docs-wrapper .af-palette__alias {
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+  .docs-wrapper .af-palette {
+    max-height: 100dvh;
+    height: 100dvh;
+  }
+
+  .docs-wrapper .af-palette__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    min-height: 48px;
+    padding: 12px;
+  }
+
+  .docs-wrapper .af-palette__badge {
+    grid-area: 1 / 2;
+  }
+
+  .docs-wrapper .af-palette__row-title {
+    grid-area: 1 / 1;
+    font-size: 15px;
+  }
+
+  .docs-wrapper .af-palette__row-desc {
+    display: -webkit-box;
+    grid-column: 1 / -1;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .docs-wrapper .af-palette__alias {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .docs-wrapper .af-palette__footer > :not(.af-palette__flash, .af-palette__count) {
+    display: none;
+  }
 }
 
 /* The stock search-local input has no affordance since the ⌘K palette
