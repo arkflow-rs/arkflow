@@ -1,5 +1,6 @@
 ---
 sidebar_position: 1
+pagination_next: about/comparison
 description: ArkFlow 是什么、为什么存在，以及适用场景。
 ---
 

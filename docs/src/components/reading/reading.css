@@ -1,0 +1,169 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+.af-docitem {
+  --reading-offset: var(--af-spacebar-h);
+}
+
+/* One quiet outline, not another header band. Keep the original desktop
+ * scroll spy and heading levels; mobile uses a native, no-JS disclosure. */
+:is(.af-docitem, .af-blog-post) .af-reading-outline {
+  position: sticky;
+  top: calc(var(--ifm-navbar-height) + var(--reading-offset, 0px) + 20px);
+  max-height: calc(100dvh - var(--ifm-navbar-height) - var(--reading-offset, 0px) - 40px);
+  overflow: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--afh-border);
+  border-block-start: 2px solid var(--afh-accent);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 11px 9px;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline__heading,
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--afh-fg);
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline__heading {
+  padding: 2px 6px 9px;
+}
+
+:is(.af-docitem, .af-blog-post) :is(.af-reading-outline__heading, .af-reading-disclosure > summary) svg {
+  flex: none;
+  color: var(--afh-accent-strong);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline > .thin-scrollbar {
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline .af-toc__progress,
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure .af-toc__progress {
+  display: none;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline .table-of-contents,
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure .table-of-contents {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+:is(.af-docitem, .af-blog-post) :is(.af-reading-outline, .af-reading-disclosure) .table-of-contents__link {
+  padding: 6px 8px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+
+:is(.af-docitem, .af-blog-post) :is(.af-reading-outline, .af-reading-disclosure) .table-of-contents__link:hover {
+  background: var(--afh-surface-2);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline .table-of-contents__link--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-outline .table-of-contents__link--active::before {
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure {
+  margin: 0 0 18px;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure > summary {
+  min-height: 44px;
+  padding: 6px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure__chevron {
+  margin-inline-start: auto;
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure[open] .af-reading-disclosure__chevron {
+  transform: rotate(180deg);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure nav {
+  padding: 4px 8px 8px;
+  border-top: 1px solid var(--afh-border);
+}
+
+:is(.af-docitem, .af-blog-post) .af-reading-disclosure .table-of-contents__link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.af-docitem[data-layout='reading'] .markdown :is(header > h1, h1:first-child) {
+  margin-bottom: 18px;
+  font-size: clamp(2rem, 3.15vw, 2.625rem);
+  letter-spacing: -0.038em;
+  overflow-wrap: anywhere;
+}
+
+.af-docitem[data-layout='reading'] .markdown:lang(zh-Hans) :is(h1, h2) {
+  letter-spacing: 0;
+}
+
+.af-docitem[data-layout='reading'] .markdown > h2 {
+  border-block-start: 1px solid var(--afh-border);
+  padding-block-start: 1rem;
+}
+
+@media (min-width: 997px) {
+  :is(.af-docitem, .af-blog-post) .af-reading-disclosure {
+    display: none;
+  }
+}
+
+@media (max-width: 996px) {
+  :is(.af-docitem, .af-blog-post) .af-reading-outline {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.af-docitem, .af-blog-post) .af-reading-outline .table-of-contents__link--active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+    text-decoration: underline;
+  }
+}
+
+@media print {
+  :is(.af-docitem, .af-blog-post) :is(.af-reading-outline, .af-reading-disclosure) {
+    display: none;
+  }
+}

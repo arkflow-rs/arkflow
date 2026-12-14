@@ -1,6 +1,7 @@
 ---
 title: Quickstart
 sidebar_position: 2
+pagination_next: get-started/install
 description: Run a pipeline in the browser, diagnose a rejected JSON reading, then filter the repaired data with SQL.
 ---
 
