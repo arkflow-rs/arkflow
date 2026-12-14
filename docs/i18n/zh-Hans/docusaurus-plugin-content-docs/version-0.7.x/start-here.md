@@ -1,5 +1,5 @@
 ---
-title: 文档主页(已迁移)
+title: 文档主页（已迁移）
 description: 本页已迁移到 index。
 ---
 # 文档主页 已迁移

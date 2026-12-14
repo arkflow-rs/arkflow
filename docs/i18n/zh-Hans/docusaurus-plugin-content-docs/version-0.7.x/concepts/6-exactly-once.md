@@ -1,5 +1,5 @@
 ---
-title: Exactly Once(已迁移)
+title: Exactly Once（已迁移）
 description: 本页已迁移到 build/exactly-once。
 ---
 # Exactly Once 已迁移

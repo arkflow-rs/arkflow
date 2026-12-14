@@ -1,5 +1,5 @@
 ---
-title: Http Ingestion(已迁移)
+title: Http Ingestion（已迁移）
 description: 本页已迁移到 build/recipes/http-ingestion。
 ---
 # Http Ingestion 已迁移

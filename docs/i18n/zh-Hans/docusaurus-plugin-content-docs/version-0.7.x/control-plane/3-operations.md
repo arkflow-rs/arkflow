@@ -1,5 +1,5 @@
 ---
-title: Operations(已迁移)
+title: Operations（已迁移）
 description: 本页已迁移到 operate/control-plane/operations。
 ---
 # Operations 已迁移

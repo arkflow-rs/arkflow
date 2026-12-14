@@ -14,9 +14,9 @@ description: 部署、观测、排查并运维 ArkFlow。
 
 ## 控制平面
 
-以机群(fleet)方式运维多个节点:
+以机群（fleet）方式运维多个节点：
 
-- [控制平面概览](./control-plane/overview.md) —— Hub、Agent 与期望状态(desired-state)模型
+- [控制平面概览](./control-plane/overview.md) —— Hub、Agent 与期望状态（desired-state）模型
 - [控制平面部署](./control-plane/deploy.md)
 - [Web 控制台](./control-plane/console.md)
 - [控制平面运维](./control-plane/operations.md)
@@ -30,7 +30,7 @@ description: 部署、观测、排查并运维 ArkFlow。
 
 ## 背景阅读
 
-在调整吞吐或并发之前,请先阅读
+在调整吞吐或并发之前，请先阅读
 [背压与有序投递](/zh-Hans/docs/build/backpressure)、
 [WAL 优化](/zh-Hans/docs/build/wal)与
 [投递语义](/zh-Hans/docs/build/delivery-semantics)。

@@ -1,5 +1,5 @@
 ---
-title: Delivery Semantics(已迁移)
+title: Delivery Semantics（已迁移）
 description: 本页已迁移到 build/delivery-semantics。
 ---
 # Delivery Semantics 已迁移

@@ -1,40 +1,44 @@
 ---
 description: ArkFlow 文档页面。
+toc_max_heading_level: 2
 ---
 
-# 聚合函数(Aggregate Functions)
+# 聚合函数（Aggregate Functions）
 
-聚合函数(aggregate function)对一组值进行运算,从而计算出一个结果。
+聚合函数（aggregate function）对一组值进行运算，从而计算出一个结果。
 
-## 常规函数(General Functions)
+## 常规函数（General Functions）
 
-- [array_agg](#array_agg)
-- [avg](#avg)
-- [bit_and](#bit_and)
-- [bit_or](#bit_or)
-- [bit_xor](#bit_xor)
-- [bool_and](#bool_and)
-- [bool_or](#bool_or)
-- [count](#count)
-- [first_value](#first_value)
-- [grouping](#grouping)
-- [last_value](#last_value)
-- [max](#max)
-- [mean](#mean)
-- [median](#median)
-- [min](#min)
-- [string_agg](#string_agg)
-- [sum](#sum)
-- [var](#var)
-- [var_pop](#var_pop)
-- [var_population](#var_population)
-- [var_samp](#var_samp)
-- [var_sample](#var_sample)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`array_agg`](#array_agg) | `array_agg(expression [ORDER BY expression])` | 返回由表达式元素构成的数组。如果需要排序，元素会按指定的顺序插入。 |
+| [`avg`](#avg) | `avg(expression)` | 返回指定列中数值的平均值。 |
+| [`bit_and`](#bit_and) | `bit_and(expression)` | 计算所有非空输入值的按位与（bitwise AND）。 |
+| [`bit_or`](#bit_or) | `bit_or(expression)` | 计算所有非空输入值的按位或（bitwise OR）。 |
+| [`bit_xor`](#bit_xor) | `bit_xor(expression)` | 计算所有非空输入值的按位异或（bitwise XOR）。 |
+| [`bool_and`](#bool_and) | `bool_and(expression)` | 如果所有非空输入值都为 true，则返回 true，否则返回 false。 |
+| [`bool_or`](#bool_or) | `bool_or(expression)` | 如果任意一个非空输入值为 true，则返回 true，否则返回 false。 |
+| [`count`](#count) | `count(expression)` | 返回指定列中非空值的数量。若要在总数中包含空值，请使用 `count(*)`。 |
+| [`first_value`](#first_value) | `first_value(expression [ORDER BY expression])` | 根据所请求的排序返回聚合组中的第一个元素。如果未给出排序，则返回组中的任意一个元素。 |
+| [`grouping`](#grouping) | `grouping(expression)` | 如果数据按指定列进行了聚合，则返回 1；如果结果集中未按该列聚合，则返回 0。 |
+| [`last_value`](#last_value) | `last_value(expression [ORDER BY expression])` | 根据所请求的排序返回聚合组中的最后一个元素。如果未给出排序，则返回组中的任意一个元素。 |
+| [`max`](#max) | `max(expression)` | 返回指定列中的最大值。 |
+| [`mean`](#mean) | `—` | _[avg](#avg) 的别名。_ |
+| [`median`](#median) | `median(expression)` | 返回指定列中的中位数。 |
+| [`min`](#min) | `min(expression)` | 返回指定列中的最小值。 |
+| [`string_agg`](#string_agg) | `string_agg(expression, delimiter)` | 将字符串表达式的值连接起来，并在它们之间放置分隔符。 |
+| [`sum`](#sum) | `sum(expression)` | 返回指定列中所有值的总和。 |
+| [`var`](#var) | `var(expression)` | 返回一组数值的统计样本方差（sample variance）。 |
+| [`var_pop`](#var_pop) | `var_pop(expression)` | 返回一组数值的统计总体方差（population variance）。 |
+| [`var_population`](#var_population) | `—` | _[var_pop](#var_pop) 的别名。_ |
+| [`var_samp`](#var_samp) | `—` | _[var](#var) 的别名。_ |
+| [`var_sample`](#var_sample) | `—` | _[var](#var) 的别名。_ |
+
 
 ### `array_agg`
 
-返回由表达式元素构成的数组。如果需要排序,元素会按指定的顺序插入。
-仅当排序表达式与参数表达式完全相同时,该聚合函数才能同时使用 DISTINCT 和 ORDER BY。
+返回由表达式元素构成的数组。如果需要排序，元素会按指定的顺序插入。
+仅当排序表达式与参数表达式完全相同时，该聚合函数才能同时使用 DISTINCT 和 ORDER BY。
 
 ```sql
 array_agg(expression [ORDER BY expression])
@@ -42,7 +46,7 @@ array_agg(expression [ORDER BY expression])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -71,7 +75,7 @@ avg(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -90,7 +94,7 @@ avg(expression)
 
 ### `bit_and`
 
-计算所有非空输入值的按位与(bitwise AND)。
+计算所有非空输入值的按位与（bitwise AND）。
 
 ```sql
 bit_and(expression)
@@ -98,11 +102,11 @@ bit_and(expression)
 
 #### 参数
 
-- **expression**: 要操作的整数表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的整数表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `bit_or`
 
-计算所有非空输入值的按位或(bitwise OR)。
+计算所有非空输入值的按位或（bitwise OR）。
 
 ```sql
 bit_or(expression)
@@ -110,11 +114,11 @@ bit_or(expression)
 
 #### 参数
 
-- **expression**: 要操作的整数表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的整数表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `bit_xor`
 
-计算所有非空输入值的按位异或(bitwise XOR)。
+计算所有非空输入值的按位异或（bitwise XOR）。
 
 ```sql
 bit_xor(expression)
@@ -122,11 +126,11 @@ bit_xor(expression)
 
 #### 参数
 
-- **expression**: 要操作的整数表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的整数表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `bool_and`
 
-如果所有非空输入值都为 true,则返回 true,否则返回 false。
+如果所有非空输入值都为 true，则返回 true，否则返回 false。
 
 ```sql
 bool_and(expression)
@@ -134,7 +138,7 @@ bool_and(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -149,15 +153,15 @@ bool_and(expression)
 
 ### `bool_or`
 
-如果任意一个非空输入值为 true,则返回 true,否则返回 false。
+如果任意一个非空输入值为 true，则返回 true，否则返回 false。
 
 ```sql
-bool_and(expression)
+bool_or(expression)
 ```
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -172,7 +176,7 @@ bool_and(expression)
 
 ### `count`
 
-返回指定列中非空值的数量。若要在总数中包含空值,请使用 `count(*)`。
+返回指定列中非空值的数量。若要在总数中包含空值，请使用 `count(*)`。
 
 ```sql
 count(expression)
@@ -180,7 +184,7 @@ count(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -202,7 +206,7 @@ count(expression)
 
 ### `first_value`
 
-根据所请求的排序返回聚合组中的第一个元素。如果未给出排序,则返回组中的任意一个元素。
+根据所请求的排序返回聚合组中的第一个元素。如果未给出排序，则返回组中的任意一个元素。
 
 ```sql
 first_value(expression [ORDER BY expression])
@@ -210,7 +214,7 @@ first_value(expression [ORDER BY expression])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -225,7 +229,7 @@ first_value(expression [ORDER BY expression])
 
 ### `grouping`
 
-如果数据按指定列进行了聚合,则返回 1;如果结果集中未按该列聚合,则返回 0。
+如果数据按指定列进行了聚合，则返回 1；如果结果集中未按该列聚合，则返回 0。
 
 ```sql
 grouping(expression)
@@ -252,7 +256,7 @@ grouping(expression)
 
 ### `last_value`
 
-根据所请求的排序返回聚合组中的最后一个元素。如果未给出排序,则返回组中的任意一个元素。
+根据所请求的排序返回聚合组中的最后一个元素。如果未给出排序，则返回组中的任意一个元素。
 
 ```sql
 last_value(expression [ORDER BY expression])
@@ -260,7 +264,7 @@ last_value(expression [ORDER BY expression])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -283,7 +287,7 @@ max(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -310,7 +314,7 @@ median(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -333,7 +337,7 @@ min(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -348,7 +352,7 @@ min(expression)
 
 ### `string_agg`
 
-将字符串表达式的值连接起来,并在它们之间放置分隔符。
+将字符串表达式的值连接起来，并在它们之间放置分隔符。
 
 ```sql
 string_agg(expression, delimiter)
@@ -381,7 +385,7 @@ sum(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -396,7 +400,7 @@ sum(expression)
 
 ### `var`
 
-返回一组数值的统计样本方差(sample variance)。
+返回一组数值的统计样本方差（sample variance）。
 
 ```sql
 var(expression)
@@ -404,7 +408,7 @@ var(expression)
 
 #### 参数
 
-- **expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 别名
 
@@ -413,7 +417,7 @@ var(expression)
 
 ### `var_pop`
 
-返回一组数值的统计总体方差(population variance)。
+返回一组数值的统计总体方差（population variance）。
 
 ```sql
 var_pop(expression)
@@ -421,7 +425,7 @@ var_pop(expression)
 
 #### 参数
 
-- **expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 别名
 
@@ -439,25 +443,28 @@ _[var](#var) 的别名。_
 
 _[var](#var) 的别名。_
 
-## 统计函数(Statistical Functions)
+## 统计函数（Statistical Functions）
 
-- [corr](#corr)
-- [covar](#covar)
-- [covar_pop](#covar_pop)
-- [covar_samp](#covar_samp)
-- [nth_value](#nth_value)
-- [regr_avgx](#regr_avgx)
-- [regr_avgy](#regr_avgy)
-- [regr_count](#regr_count)
-- [regr_intercept](#regr_intercept)
-- [regr_r2](#regr_r2)
-- [regr_slope](#regr_slope)
-- [regr_sxx](#regr_sxx)
-- [regr_sxy](#regr_sxy)
-- [regr_syy](#regr_syy)
-- [stddev](#stddev)
-- [stddev_pop](#stddev_pop)
-- [stddev_samp](#stddev_samp)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`corr`](#corr) | `corr(expression1, expression2)` | 返回两个数值之间的相关系数。 |
+| [`covar`](#covar) | `—` | _[covar_samp](#covar_samp) 的别名。_ |
+| [`covar_pop`](#covar_pop) | `covar_samp(expression1, expression2)` | 返回一组数字对的总体协方差（population covariance）。 |
+| [`covar_samp`](#covar_samp) | `covar_samp(expression1, expression2)` | 返回一组数字对的样本协方差（sample covariance）。 |
+| [`nth_value`](#nth_value) | `nth_value(expression, n ORDER BY expression)` | 返回一组值中的第 n 个值。 |
+| [`regr_avgx`](#regr_avgx) | `regr_avgx(expression_y, expression_x)` | 对非空的配对数据点计算自变量（输入）expression_x 的平均值。 |
+| [`regr_avgy`](#regr_avgy) | `regr_avgy(expression_y, expression_x)` | 对非空的配对数据点计算因变量（输出）expression_y 的平均值。 |
+| [`regr_count`](#regr_count) | `regr_count(expression_y, expression_x)` | 统计非空配对数据点的数量。 |
+| [`regr_intercept`](#regr_intercept) | `regr_intercept(expression_y, expression_x)` | 计算线性回归直线的 y 截距。对于方程 (y = kx + b)，该函数返回 b。 |
+| [`regr_r2`](#regr_r2) | `regr_r2(expression_y, expression_x)` | 计算自变量与因变量之间相关系数的平方。 |
+| [`regr_slope`](#regr_slope) | `regr_slope(expression_y, expression_x)` | 返回聚合列中非空配对数据点的线性回归直线斜率。给定输入列 Y 和 X:regr_slope(Y, X) 使用最小 RSS 拟合返回斜率（Y = k\*X + b 中的 k）。 |
+| [`regr_sxx`](#regr_sxx) | `regr_sxx(expression_y, expression_x)` | 计算自变量的平方和。 |
+| [`regr_sxy`](#regr_sxy) | `regr_sxy(expression_y, expression_x)` | 计算配对数据点的乘积之和。 |
+| [`regr_syy`](#regr_syy) | `regr_syy(expression_y, expression_x)` | 计算因变量的平方和。 |
+| [`stddev`](#stddev) | `stddev(expression)` | 返回一组数值的标准差。 |
+| [`stddev_pop`](#stddev_pop) | `stddev_pop(expression)` | 返回一组数值的总体标准差（population standard deviation）。 |
+| [`stddev_samp`](#stddev_samp) | `—` | _[stddev](#stddev) 的别名。_ |
+
 
 ### `corr`
 
@@ -469,8 +476,8 @@ corr(expression1, expression2)
 
 #### 参数
 
-- **expression1**: 要操作的第一个表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: 要操作的第二个表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 要操作的第一个表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: 要操作的第二个表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -489,7 +496,7 @@ _[covar_samp](#covar_samp) 的别名。_
 
 ### `covar_pop`
 
-返回一组数字对的总体协方差(population covariance)。
+返回一组数字对的总体协方差（population covariance）。
 
 ```sql
 covar_samp(expression1, expression2)
@@ -497,8 +504,8 @@ covar_samp(expression1, expression2)
 
 #### 参数
 
-- **expression1**: 要操作的第一个表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: 要操作的第二个表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 要操作的第一个表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: 要操作的第二个表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -513,7 +520,7 @@ covar_samp(expression1, expression2)
 
 ### `covar_samp`
 
-返回一组数字对的样本协方差(sample covariance)。
+返回一组数字对的样本协方差（sample covariance）。
 
 ```sql
 covar_samp(expression1, expression2)
@@ -521,8 +528,8 @@ covar_samp(expression1, expression2)
 
 #### 参数
 
-- **expression1**: 要操作的第一个表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: 要操作的第二个表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 要操作的第一个表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: 要操作的第二个表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -550,7 +557,7 @@ nth_value(expression, n ORDER BY expression)
 #### 参数
 
 - **expression**: 要从中获取第 n 个值的列或表达式。
-- **n**: 要获取的值按排序所处的位置(第 n 个)。
+- **n**: 要获取的值按排序所处的位置（第 n 个）。
 
 #### 示例
 
@@ -570,7 +577,7 @@ nth_value(expression, n ORDER BY expression)
 
 ### `regr_avgx`
 
-对非空的配对数据点计算自变量(输入)expression_x 的平均值。
+对非空的配对数据点计算自变量（输入）expression_x 的平均值。
 
 ```sql
 regr_avgx(expression_y, expression_x)
@@ -578,12 +585,12 @@ regr_avgx(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_avgy`
 
-对非空的配对数据点计算因变量(输出)expression_y 的平均值。
+对非空的配对数据点计算因变量（输出）expression_y 的平均值。
 
 ```sql
 regr_avgy(expression_y, expression_x)
@@ -591,8 +598,8 @@ regr_avgy(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_count`
 
@@ -604,12 +611,12 @@ regr_count(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_intercept`
 
-计算线性回归直线的 y 截距。对于方程 (y = kx + b),该函数返回 b。
+计算线性回归直线的 y 截距。对于方程 (y = kx + b)，该函数返回 b。
 
 ```sql
 regr_intercept(expression_y, expression_x)
@@ -617,8 +624,8 @@ regr_intercept(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_r2`
 
@@ -630,12 +637,12 @@ regr_r2(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_slope`
 
-返回聚合列中非空配对数据点的线性回归直线斜率。给定输入列 Y 和 X:regr_slope(Y, X) 使用最小 RSS 拟合返回斜率(Y = k\*X + b 中的 k)。
+返回聚合列中非空配对数据点的线性回归直线斜率。给定输入列 Y 和 X:regr_slope(Y, X) 使用最小 RSS 拟合返回斜率（Y = k\*X + b 中的 k）。
 
 ```sql
 regr_slope(expression_y, expression_x)
@@ -643,8 +650,8 @@ regr_slope(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_sxx`
 
@@ -656,8 +663,8 @@ regr_sxx(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_sxy`
 
@@ -669,8 +676,8 @@ regr_sxy(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `regr_syy`
 
@@ -682,8 +689,8 @@ regr_syy(expression_y, expression_x)
 
 #### 参数
 
-- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_y**: 要操作的因变量表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_x**: 要操作的自变量表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `stddev`
 
@@ -695,7 +702,7 @@ stddev(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -714,7 +721,7 @@ stddev(expression)
 
 ### `stddev_pop`
 
-返回一组数值的总体标准差(population standard deviation)。
+返回一组数值的总体标准差（population standard deviation）。
 
 ```sql
 stddev_pop(expression)
@@ -722,7 +729,7 @@ stddev_pop(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -739,12 +746,15 @@ stddev_pop(expression)
 
 _[stddev](#stddev) 的别名。_
 
-## 近似函数(Approximate Functions)
+## 近似函数（Approximate Functions）
 
-- [approx_distinct](#approx_distinct)
-- [approx_median](#approx_median)
-- [approx_percentile_cont](#approx_percentile_cont)
-- [approx_percentile_cont_with_weight](#approx_percentile_cont_with_weight)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`approx_distinct`](#approx_distinct) | `approx_distinct(expression)` | 返回使用 HyperLogLog 算法计算的去重输入值的近似数量。 |
+| [`approx_median`](#approx_median) | `approx_median(expression)` | 返回输入值的近似中位数（第 50 百分位数）。它是 `approx_percentile_cont(x, 0.5)` 的别名。 |
+| [`approx_percentile_cont`](#approx_percentile_cont) | `approx_percentile_cont(expression, percentile, centroids)` | 使用 t-digest 算法返回输入值的近似百分位数。 |
+| [`approx_percentile_cont_with_weight`](#approx_percentile_cont_with_weight) | `approx_percentile_cont_with_weight(expression, weight, percentile)` | 使用 t-digest 算法返回输入值的加权近似百分位数。 |
+
 
 ### `approx_distinct`
 
@@ -756,7 +766,7 @@ approx_distinct(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -771,7 +781,7 @@ approx_distinct(expression)
 
 ### `approx_median`
 
-返回输入值的近似中位数(第 50 百分位数)。它是 `approx_percentile_cont(x, 0.5)` 的别名。
+返回输入值的近似中位数（第 50 百分位数）。它是 `approx_percentile_cont(x, 0.5)` 的别名。
 
 ```sql
 approx_median(expression)
@@ -779,7 +789,7 @@ approx_median(expression)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -802,9 +812,9 @@ approx_percentile_cont(expression, percentile, centroids)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **percentile**: 要计算的百分位数。必须是 0 到 1 之间(含边界)的浮点值。
-- **centroids**: t-digest 算法使用的质心数量。_默认为 100_。数值越大,近似越精确,但需要更多内存。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **percentile**: 要计算的百分位数。必须是 0 到 1 之间（含边界）的浮点值。
+- **centroids**: t-digest 算法使用的质心数量。_默认为 100_。数值越大，近似越精确，但需要更多内存。
 
 #### 示例
 
@@ -827,9 +837,9 @@ approx_percentile_cont_with_weight(expression, weight, percentile)
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **weight**: 用作权重的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **percentile**: 要计算的百分位数。必须是 0 到 1 之间(含边界)的浮点值。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **weight**: 用作权重的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **percentile**: 要计算的百分位数。必须是 0 到 1 之间（含边界）的浮点值。
 
 #### 示例
 

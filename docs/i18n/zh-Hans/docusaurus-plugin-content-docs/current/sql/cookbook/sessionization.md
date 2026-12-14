@@ -5,12 +5,12 @@ description: 用 lag() 与滑动 gap 求和把事件划分为会话。
 
 # 会话化
 
-**模式。** 把事件划入会话:与上一事件的间隔超过阈值时开启新会话。纯 SQL,
-按批次执行,使用窗口函数。
+**模式。** 把事件划入会话：与上一事件的间隔超过阈值时开启新会话。纯 SQL,
+按批次执行，使用窗口函数。
 
 ## 查询
 
-间隔阈值:3,000 毫秒。
+间隔阈值：3,000 毫秒。
 
 ```sql
 SELECT user, session, min(ts) AS session_start, max(ts) AS session_end, count(*) AS events
@@ -26,7 +26,7 @@ FROM (
 GROUP BY user, session
 ```
 
-工作原理:
+工作原理：
 
 1. `lag(ts)` 计算每个用户与上一事件的间隔。
 2. 「超过间隔」标记的滑动 `sum` 为每个事件赋予单调递增的会话编号。
@@ -34,7 +34,7 @@ GROUP BY user, session
 
 ## 输入与输出
 
-输入(会话间隔 3000 毫秒):
+输入（会话间隔 3000 毫秒）:
 
 | user | action | ts |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ GROUP BY user, session
 | a | click | 1100 |
 | a | buy | 5100 |
 
-输出:
+输出：
 
 | user | session | session_start | session_end | events |
 | --- | --- | --- | --- | --- |
@@ -57,10 +57,10 @@ GROUP BY user, session
 ## 边界
 
 - **批次内有效。** 跨两个批次的会话会变成两个会话。带状态的流式会话请使用
-  声明事件时间的 Job,或 [session window 缓冲](/zh-Hans/docs/components/buffers/session_window)
-  (处理时间)。
-- 这里的时间戳是普通 Int64 毫秒;要改用事件时间窗口,请在 Job source 上声明
-  (参见[事件时间与水位线](/zh-Hans/docs/concepts/event-time-and-watermarks))。
+  声明事件时间的 Job，或 [session window 缓冲](/zh-Hans/docs/components/buffers/session_window)
+  （处理时间）。
+- 这里的时间戳是普通 Int64 毫秒；要改用事件时间窗口，请在 Job source 上声明
+  （参见[事件时间与水位线](/zh-Hans/docs/concepts/event-time-and-watermarks)）。
 
 ## 相关页面
 

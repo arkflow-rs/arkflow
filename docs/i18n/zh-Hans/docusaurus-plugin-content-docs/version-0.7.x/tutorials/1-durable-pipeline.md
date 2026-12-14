@@ -1,5 +1,5 @@
 ---
-title: 持久化流水线(已迁移)
+title: 持久化流水线（已迁移）
 description: 本页已迁移至 get-started/durable-pipeline。
 ---
 # 持久化流水线已迁移
