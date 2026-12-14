@@ -83,18 +83,24 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             lto: thin
-          # Both darwin targets build on the active Apple Silicon runner:
-          # arm64 natively, x86_64 cross-compiled (the Xcode toolchain ships
-          # the universal SDK, so only the Rust target differs). macos-13
-          # retired 2025-12-04 and macos-14 retired 2026-11-02 — replacing
-          # them is what resurrects release assets. Pin an explicit version,
-          # never `macos-latest` (the -latest label migrates to the newest
-          # stable macOS inside GitHub's gradual-migration window, silently
-          # changing the release build environment); `env` context is not
-          # accepted inside the matrix, so the version lives on these two
-          # rows — runner retirement again costs a two-line change. Support
-          # matrix: darwin arm64 native; darwin x86_64 cross-compiled,
-          # smoke-verified (design D1, polish-release-hotpath).
+          # Both darwin targets build NATIVELY on active runners: arm64 on
+          # macos-15 (Apple Silicon), x86_64 on macos-15-intel (Intel).
+          # Design D1 originally planned arm64-native + x86_64 cross-compiled
+          # from the same runner; the drill falsified that: raw ./configure
+          # builds (sasl2-sys's vendored Cyrus SASL) don't go through the cc
+          # crate's target-aware flags and silently compile for the arm64
+          # host ("symbol(s) not found for architecture x86_64" at the
+          # link), while scoping `-arch x86_64` via CFLAGS poisons host-side
+          # cc builds (psm via vrl's proc-macro compiles aarch64 asm for the
+          # host). The Intel runner removes the cross entirely — the
+          # mechanical deviation is recorded here and in design D1.
+          # macos-13 retired 2025-12-04 and macos-14 retired 2026-11-02 —
+          # replacing them is what resurrects release assets. Pin explicit
+          # versions, never `macos-latest` (the -latest label migrates to
+          # the newest stable macOS inside GitHub's gradual-migration
+          # window, silently changing the release build environment); `env`
+          # context is not accepted inside the matrix, so the versions live
+          # on these rows — runner retirement again costs a two-line change.
           # LTO divergence (same documented recipe as the aarch64-linux row
           # and docker/Dockerfile's #1457 fix): the fat-LTO link peak
           # (~25-39Gi) exceeds the macOS runner's RAM, and the drill legs
@@ -102,15 +108,9 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             lto: thin
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             lto: thin
-            # Cross-compile: raw ./configure builds (sasl2-sys's vendored
-            # Cyrus SASL) do not go through the cc crate's target-aware
-            # flags, so without an explicit -arch they compile for the
-            # arm64 host and ld silently skips the wrong-arch objects
-            # ("symbol(s) not found for architecture x86_64" at the link).
-            cflags: "-std=gnu17 -arch x86_64"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -173,7 +173,6 @@ jobs:
       - name: Build release binaries
         env:
           CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
-          CFLAGS: ${{ matrix.cflags || '-std=gnu17' }}
         run: cargo build --release --target ${{ matrix.target }} -p arkflow -p arkflow-server
 
       - name: Package archive

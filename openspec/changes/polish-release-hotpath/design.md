@@ -15,7 +15,7 @@
 
 ### D1：macOS runner 替代矩阵（方案 A，推荐）
 
-- **A（推荐）**：darwin aarch64 与 darwin x86_64 共用 GitHub Actions 现役 Apple Silicon runner `macos-15`（2026-12 实施时官方现役清单核对：macos-26/macos-15 arm64 在役；`macos-13` 已于 2025-12-04 退役、`macos-14` 已于 2026-11-02 退役——原 design 草稿误写 `macos-14` 为现役，实施时核验纠偏）。aarch64-apple-darwin 原生构建；x86_64-apple-darwin 用同一 runner **交叉编译**（Xcode 工具链 universal SDK，rust target 切换）——规避两条退役 runner。支持矩阵显式化：darwin arm64（原生构建实测）+ darwin x86_64（交叉编译，冒烟验证）。runner 版本号落在矩阵两行（`env` 上下文不被 matrix 接受，dispatch 解析即 422 实证），演进再次发生时仅改两行。`macos-latest` 刻意不用：`-latest` 会在官方迁移窗口内静默换 OS，发版矩阵要的是显式固定。
+- **A（推荐）**：darwin aarch64 与 darwin x86_64 共用 GitHub Actions 现役 Apple Silicon runner `macos-15`（2026-12 实施时官方现役清单核对：macos-26/macos-15 arm64 在役；`macos-13` 已于 2025-12-04 退役、`macos-14` 已于 2026-11-02 退役——原 design 草稿误写 `macos-14` 为现役，实施时核验纠偏）。aarch64-apple-darwin 原生构建（macos-15）；x86_64-apple-darwin 原生构建于现役 Intel runner（macos-15-intel）——实施核验纠偏：原设计拟从 arm64 runner 交叉编译，干跑实证两条硬伤（裸 configure 的 vendored SASL 静默按 host 编译致链接 undefined symbols；`-arch` CFLAGS 又毒化 proc-macro 的 host 侧 cc 构建），改为 Intel runner 原生构建，机械偏差记录于 workflow 矩阵注释。此外依 #1457 同款物理证据，aarch64-linux 与 darwin 双腿降 thin LTO（fat-LTO 链接峰值超出 runner RAM，干跑 1h18m/2h 实证）。支持矩阵显式化：darwin arm64（原生构建实测）+ darwin x86_64（交叉编译，冒烟验证）。runner 版本号落在矩阵两行（`env` 上下文不被 matrix 接受，dispatch 解析即 422 实证），演进再次发生时仅改两行。`macos-latest` 刻意不用：`-latest` 会在官方迁移窗口内静默换 OS，发版矩阵要的是显式固定。
 - B：等 GitHub 提供旧架构 runner。发版永卡。
 
 ### D2：PyPI/crates.io 诚实门禁——先收敛文档，发布冲刺并行（方案 A，推荐）
