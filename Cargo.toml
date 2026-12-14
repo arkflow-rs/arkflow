@@ -73,7 +73,7 @@ toml = "1.2"
 lazy_static = "1.4"
 axum = "0.8"
 # Same route parser version used by axum 0.8.
-matchit = "=0.8.4"
+matchit = "=0.9.2"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "limit"] }
 # rust_crypto keeps the ring backend from v9 (arkflow-core's TLS stack also
