@@ -89,6 +89,7 @@ pub fn kernel_job_families(
     let mut dlq_dropped = Vec::new();
     let mut dlq_retry_exhausted = Vec::new();
     let mut circuit_breaker_trips = Vec::new();
+    let mut dlq_sink_retries = Vec::new();
     let mut in_flight = Vec::new();
     let mut mean_latency_us = Vec::new();
     for (chain_id, chain) in &snapshot.chains {
@@ -100,6 +101,7 @@ pub fn kernel_job_families(
         dlq_dropped.push((with_chain(chain_id), chain.dlq_dropped));
         dlq_retry_exhausted.push((with_chain(chain_id), chain.dlq_retry_exhausted));
         circuit_breaker_trips.push((with_chain(chain_id), chain.circuit_breaker_trips));
+        dlq_sink_retries.push((with_chain(chain_id), chain.dlq_sink_retries));
         in_flight.push((with_chain(chain_id), chain.in_flight));
         mean_latency_us.push((with_chain(chain_id), chain.mean_latency_us));
     }
@@ -152,6 +154,12 @@ pub fn kernel_job_families(
         "Consecutive-error circuit-breaker trips in the chain.",
         MetricType::COUNTER,
         circuit_breaker_trips,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_dlq_sink_retries_total",
+        "Error-sink write retries taken under the DLQ retry budget.",
+        MetricType::COUNTER,
+        dlq_sink_retries,
     ));
     families.extend(family(
         "arkflow_job_chain_in_flight",
@@ -484,6 +492,7 @@ mod tests {
             dlq_dropped: 0,
             dlq_retry_exhausted: 0,
             circuit_breaker_trips: 0,
+            dlq_sink_retries: 0,
             batches_in,
             batches_out: batches_in,
             rows: batches_in * 3,
@@ -687,6 +696,7 @@ mod tests {
             watermark_lag_ms: 0,
             late_events: 0,
             wal_flush_failures: 3,
+            dlq_sink_retries: 0,
         };
         let text = encode_families(stream_families("orders", &metrics, &[]));
         assert!(text.contains("arkflow_stream_input_messages{stream_id=\"orders\"} 11"));

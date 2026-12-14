@@ -26,7 +26,10 @@ use arkflow_core::{Error, MessageBatchRef, Resource};
 use crate::DELIVERY_CHANNEL_CAPACITY;
 use async_trait::async_trait;
 use flume::{Receiver, Sender};
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, Publish, QoS};
+use rumqttc::{
+    AsyncClient, Event, MqttOptions, Outgoing, Packet, Publish, QoS, SubscribeFilter,
+    SubscribeReasonCode,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -62,11 +65,102 @@ pub struct MqttInputConfig {
 pub struct MqttInput {
     input_name: Option<String>,
     config: MqttInputConfig,
-    client: Arc<Mutex<Option<AsyncClient>>>,
+    session: Mutex<Option<MqttInputSession>>,
     sender: Sender<Delivery>,
     receiver: Receiver<Delivery>,
     cancellation_token: CancellationToken,
     codec: Option<Arc<dyn Codec>>,
+}
+
+struct MqttInputSession {
+    driver: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for MqttInputSession {
+    fn drop(&mut self) {
+        if let Some(driver) = self.driver.take() {
+            driver.abort();
+        }
+    }
+}
+
+const SUBSCRIBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+async fn await_subscriptions(
+    eventloop: &mut rumqttc::EventLoop,
+    topics: &[String],
+) -> Result<Vec<Publish>, Error> {
+    let mut packet_id = None;
+    let mut early = Vec::new();
+    loop {
+        let event = eventloop.poll().await.map_err(|error| {
+            Error::Connection(format!("MQTT subscription handshake failed: {error}"))
+        })?;
+        match event {
+            Event::Outgoing(Outgoing::Subscribe(id)) => packet_id = Some(id),
+            Event::Incoming(Packet::SubAck(ack)) if packet_id == Some(ack.pkid) => {
+                if ack.return_codes.len() != topics.len() {
+                    return Err(Error::Connection(format!(
+                        "MQTT broker acknowledged {} subscriptions for {} configured topics",
+                        ack.return_codes.len(),
+                        topics.len(),
+                    )));
+                }
+                let rejected: Vec<&str> = topics
+                    .iter()
+                    .zip(ack.return_codes)
+                    .filter_map(|(topic, code)| match code {
+                        SubscribeReasonCode::Failure => Some(topic.as_str()),
+                        SubscribeReasonCode::Success(_) => None,
+                    })
+                    .collect();
+                if !rejected.is_empty() {
+                    return Err(Error::Connection(format!(
+                        "MQTT broker rejected subscriptions: {}",
+                        rejected.join(", "),
+                    )));
+                }
+                return Ok(early);
+            }
+            Event::Incoming(Packet::Publish(publish)) => {
+                // Retained or resumed deliveries may arrive before SUBACK.
+                // Keep them bounded and do not acknowledge or discard them
+                // on the successful startup path.
+                if early.len() >= DELIVERY_CHANNEL_CAPACITY {
+                    return Err(Error::Connection(
+                        "MQTT broker delivered too many messages before confirming subscriptions"
+                            .to_string(),
+                    ));
+                }
+                early.push(publish);
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn queue_delivery(
+    publish: Publish,
+    client: &AsyncClient,
+    codec: &Option<Arc<dyn Codec>>,
+    input_name: &Option<String>,
+    sender: &Sender<Delivery>,
+    cancellation: &CancellationToken,
+) -> bool {
+    tokio::select! {
+        _ = cancellation.cancelled() => false,
+        queued = async {
+            let payload = publish.payload.clone();
+            let delivery = crate::input::codec_helper::decode_delivery(
+                &payload,
+                codec,
+                input_name.clone(),
+                Arc::new(MqttAck { client: client.clone(), publish }),
+            )
+            .await;
+            sender.send_async(delivery).await.is_ok()
+        } => queued,
+    }
 }
 
 // The channel carries finished `Delivery` values: the eventloop task
@@ -81,12 +175,17 @@ impl MqttInput {
         config: MqttInputConfig,
         codec: Option<Arc<dyn Codec>>,
     ) -> Result<Self, Error> {
+        if config.topics.is_empty() {
+            return Err(Error::Config(
+                "MQTT input needs at least one topic".to_string(),
+            ));
+        }
         let (sender, receiver) = flume::bounded::<Delivery>(DELIVERY_CHANNEL_CAPACITY);
         let cancellation_token = CancellationToken::new();
         Ok(Self {
             input_name: name.map(str::to_string),
             config,
-            client: Arc::new(Mutex::new(None)),
+            session: Mutex::new(None),
             sender,
             receiver,
             cancellation_token,
@@ -98,6 +197,13 @@ impl MqttInput {
 #[async_trait]
 impl Input for MqttInput {
     async fn connect(&self) -> Result<(), Error> {
+        let mut session = self.session.lock().await;
+        if let Some(mut old) = session.take() {
+            if let Some(driver) = old.driver.take() {
+                driver.abort();
+                let _ = driver.await;
+            }
+        }
         // Create MQTT options
         let mut mqtt_options =
             MqttOptions::new(&self.config.client_id, &self.config.host, self.config.port);
@@ -128,103 +234,94 @@ impl Input for MqttInput {
             mqtt_options.set_clean_session(clean_session);
         }
 
-        // Create an MQTT client. The request channel must hold EVERY
-        // queued subscription: subscriptions are enqueued BEFORE the
-        // event-loop task below starts polling, so a fixed small capacity
-        // deadlocked startup for topic counts above it (the previous
-        // capacity 10 hung on the 11th topic).
-        let request_capacity = self.config.topics.len().max(10);
-        let (client, mut eventloop) = AsyncClient::new(mqtt_options, request_capacity);
-        // Subscribe to topics
+        let (client, mut eventloop) = AsyncClient::new(mqtt_options, 10);
         let qos_level = match self.config.qos {
             Some(0) => QoS::AtMostOnce,
-            Some(1) => QoS::AtLeastOnce,
             Some(2) => QoS::ExactlyOnce,
-            _ => QoS::AtLeastOnce, // Default is QoS 1
+            _ => QoS::AtLeastOnce,
+        };
+        let topics = &self.config.topics;
+        client
+            .subscribe_many(
+                topics
+                    .iter()
+                    .cloned()
+                    .map(|topic| SubscribeFilter::new(topic, qos_level)),
+            )
+            .await
+            .map_err(|error| {
+                Error::Config(format!("MQTT input has invalid topic filters: {error}"))
+            })?;
+        let early = tokio::select! {
+            _ = self.cancellation_token.cancelled() => return Err(Error::Disconnection),
+            result = tokio::time::timeout(SUBSCRIBE_TIMEOUT, await_subscriptions(&mut eventloop, topics)) => {
+                result.map_err(|_| Error::Connection(format!(
+                    "MQTT subscription handshake timed out after {SUBSCRIBE_TIMEOUT:?}",
+                )))??
+            }
         };
 
-        for topic in &self.config.topics {
-            client.subscribe(topic, qos_level).await.map_err(|e| {
-                Error::Connection(format!(
-                    "Unable to subscribe to MQTT topics {}: {}",
-                    topic, e
-                ))
-            })?;
-        }
+        let sender = self.sender.clone();
+        let codec = self.codec.clone();
+        let input_name = self.input_name.clone();
+        let cancellation = self.cancellation_token.clone();
 
-        let client_arc = Arc::new(&self.client);
-        let mut client_guard = client_arc.lock().await;
-        *client_guard = Some(client);
-
-        let sender_clone = Sender::clone(&self.sender);
-        let codec_clone = self.codec.clone();
-        let input_name_clone = self.input_name.clone();
-        let client_for_ack = Arc::clone(&self.client);
-
-        let cancellation_token = self.cancellation_token.clone();
-
-        tokio::spawn(async move {
+        let driver = tokio::spawn(async move {
+            for publish in early {
+                if !queue_delivery(
+                    publish,
+                    &client,
+                    &codec,
+                    &input_name,
+                    &sender,
+                    &cancellation,
+                )
+                .await
+                {
+                    return;
+                }
+            }
             loop {
-                tokio::select! {
-                    result = eventloop.poll() => {
-                        match result {
-                            Ok(event) => {
-                                if let Event::Incoming(Packet::Publish(publish)) = event {
-                                    // Decode and pair the manual ack BEFORE
-                                    // claiming a channel slot: with
-                                    // set_manual_acks(true) the broker does
-                                    // not redeliver, so a read dropped
-                                    // between claim and ack construction
-                                    // would lose the message forever.
-                                    let payload = publish.payload.to_vec();
-                                    let delivery = crate::input::codec_helper::decode_delivery(
-                                        &payload,
-                                        &codec_clone,
-                                        input_name_clone.clone(),
-                                        Arc::new(MqttAck {
-                                            client: Arc::clone(&client_for_ack),
-                                            publish,
-                                        }),
-                                    )
-                                    .await;
-                                    match sender_clone.send_async(delivery).await {
-                                        Ok(_) => {}
-                                        Err(e) => {
-                                            error!("{}",e)
-                                        }
-                                    };
-                                }
-                            }
-                            Err(e) => {
-                               // Log the error and notify the main loop to trigger reconnection
-                                error!("MQTT event loop error: {}", e);
-                                match sender_clone.send_async(Delivery::Err(Error::Disconnection)).await {
-                                        Ok(_) => {}
-                                        Err(e) => {
-                                            error!("{}",e)
-                                        }
-                                };
-                                // Break the loop to allow reconnection to create a new event loop task
-                                break;
-                            }
+                let result = tokio::select! {
+                    _ = cancellation.cancelled() => return,
+                    result = eventloop.poll() => result,
+                };
+                match result {
+                    Ok(Event::Incoming(Packet::Publish(publish))) => {
+                        if !queue_delivery(
+                            publish,
+                            &client,
+                            &codec,
+                            &input_name,
+                            &sender,
+                            &cancellation,
+                        )
+                        .await
+                        {
+                            return;
                         }
                     }
-                    _ = cancellation_token.cancelled() => {
-                        break;
+                    Ok(_) => {}
+                    Err(error) => {
+                        error!("MQTT input event loop error: {error}");
+                        tokio::select! {
+                            _ = cancellation.cancelled() => {},
+                            _ = sender.send_async(Delivery::Err(Error::Disconnection)) => {},
+                        }
+                        return;
                     }
                 }
             }
         });
-
+        *session = Some(MqttInputSession {
+            driver: Some(driver),
+        });
         Ok(())
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
-        {
-            let client_arc = Arc::clone(&self.client);
-            if client_arc.lock().await.is_none() {
-                return Err(Error::Disconnection);
-            }
+        if self.session.lock().await.is_none() {
+            return Err(Error::Disconnection);
         }
         let cancellation_token = self.cancellation_token.clone();
 
@@ -251,36 +348,32 @@ impl Input for MqttInput {
     }
 
     async fn close(&self) -> Result<(), Error> {
-        // Send a shutdown signal
-        let _ = self.cancellation_token.clone().cancel();
-
-        // Disconnect the MQTT connection
-        let client_arc = Arc::clone(&self.client);
-        let client_guard = client_arc.lock().await;
-        if let Some(client) = &*client_guard {
-            // Try to disconnect, but don't wait for the result
-            let _ = client.disconnect().await;
+        self.cancellation_token.cancel();
+        if let Some(mut session) = self.session.lock().await.take() {
+            if let Some(driver) = session.driver.take() {
+                // The task observes the token at every await (including
+                // delivery backpressure), so shutdown cannot park on a full
+                // MQTT request queue after the eventloop stopped.
+                let _ = driver.await;
+            }
         }
-
         Ok(())
     }
 }
 
 struct MqttAck {
-    client: Arc<Mutex<Option<AsyncClient>>>,
+    // Packet IDs are connection-local. Never send an old generation's ACK
+    // through the shared client of a newer subscription.
+    client: AsyncClient,
     publish: Publish,
 }
 #[async_trait]
 impl Ack for MqttAck {
     async fn ack(&self) -> Result<(), Error> {
-        let mutex_guard = self.client.lock().await;
-        if let Some(client) = &*mutex_guard {
-            client
-                .ack(&self.publish)
-                .await
-                .map_err(|e| Error::Process(format!("Failed to ack MQTT message: {}", e)))?;
-        }
-        Ok(())
+        self.client
+            .ack(&self.publish)
+            .await
+            .map_err(|e| Error::Process(format!("Failed to ack MQTT message: {e}")))
     }
 }
 
@@ -337,7 +430,6 @@ pub fn init() -> Result<(), Error> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use std::time::Duration;
 
     fn test_resource() -> Resource {
         Resource {
@@ -414,10 +506,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dead_broker_surfaces_disconnection_on_read() {
-        // rumqttc queues the subscribe without awaiting the broker, so
-        // connect returns Ok; the eventloop error must then surface as a
-        // Disconnection from read(), not hang.
+    async fn dead_broker_fails_subscription_handshake() {
         let input = MqttInput::new(
             None,
             MqttInputConfig {
@@ -427,17 +516,66 @@ mod tests {
             None,
         )
         .unwrap();
-        input.connect().await.expect("connect queues subscriptions");
-        let outcome = tokio::time::timeout(Duration::from_secs(15), input.read())
+        let error = input
+            .connect()
             .await
-            .expect("read must resolve, not hang");
-        let error = match outcome {
-            Err(error) => error,
-            Ok(_) => panic!("read on a dead broker must fail, not deliver"),
-        };
+            .expect_err("connect requires broker approval");
         assert!(
-            matches!(error, Error::Disconnection),
-            "unexpected error: {error}"
+            error.to_string().contains("subscription handshake"),
+            "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn rejected_subscription_is_a_startup_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (broker_done, keep_connection_open) = tokio::sync::oneshot::channel::<()>();
+        let broker = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut header = [0; 2];
+            socket.read_exact(&mut header).await.unwrap();
+            assert_eq!(header[0], 0x10);
+            let mut connect = vec![0; header[1] as usize];
+            socket.read_exact(&mut connect).await.unwrap();
+            socket.write_all(&[0x20, 2, 0, 0]).await.unwrap();
+
+            socket.read_exact(&mut header).await.unwrap();
+            assert_eq!(header[0], 0x82);
+            let mut subscribe = vec![0; header[1] as usize];
+            socket.read_exact(&mut subscribe).await.unwrap();
+            // SUBACK with one granted topic and one denied topic.
+            socket
+                .write_all(&[0x90, 4, subscribe[0], subscribe[1], 1, 0x80])
+                .await
+                .unwrap();
+            // Keep the socket open until the caller consumes SUBACK, so the
+            // event loop does not report EOF before delivering the packet.
+            let _ = keep_connection_open.await;
+        });
+
+        let input = MqttInput::new(
+            None,
+            MqttInputConfig {
+                port,
+                topics: vec!["sensors/allowed".to_string(), "sensors/denied".to_string()],
+                ..config(Some(1))
+            },
+            None,
+        )
+        .unwrap();
+        let error = input
+            .connect()
+            .await
+            .expect_err("partial rejection must not report ready");
+        let error = error.to_string();
+        assert!(
+            error.contains("rejected subscriptions: sensors/denied"),
+            "{error}"
+        );
+        assert!(matches!(input.read().await, Err(Error::Disconnection)));
+        let _ = broker_done.send(());
+        broker.await.unwrap();
     }
 }

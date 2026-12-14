@@ -13,13 +13,7 @@ other services required.
 
 ## 1. Install the SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop    # builds the wheel from source and installs it (no PyPI package yet)
-cd ../..
-```
+Follow [Install and wheels](/docs/sdk/python/install-and-wheels) to build the SDK from source or install a CI wheel. Run the examples below in the same Python virtual environment.
 
 First import emits an experimental warning — expected.
 

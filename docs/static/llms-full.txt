@@ -327,9 +327,10 @@ wave. Highlights:
 
 Signals you can check today — each links its issue:
 
-- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/docs/get-started/quickstart))
-  already runs a real wasm build of the engine for validation and DAG
-  export; broader wasm execution surface continues from that base
+- **WASM-compiled pipelines** — the in-browser sandbox ([Playground](/playground))
+  checks pipeline structure and replays local sources, JSON/CDC transforms,
+  batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
+  Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
 - **Benchmark disclosure** — the reproducible benchmark suite ships with the
   repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
@@ -726,6 +727,8 @@ error_output:
 dlq:
   max_payload_bytes: 65536
   max_consecutive_errors: 100
+  sink_retry_max_attempts: 30
+  sink_retry_max_backoff_ms: 5000
 ```
 
 ## The `on_error` policy
@@ -830,8 +833,12 @@ When one delivery splits into a main part and a DLQ part, both parts share a
 fan-out acknowledgement: **the source cursor and the WAL position advance only
 after both the main sink and the DLQ sink confirm their writes.** A slow DLQ
 sink backpressures the pipeline through the bounded error edge; a failing one
-is retried with capped backoff (30 attempts) before the job fails — and a
-delivery that never reached the DLQ is never acknowledged.
+is retried with capped backoff before the job fails — and a delivery that
+never reached the DLQ is never acknowledged. The retry budget is
+configurable: `dlq.sink_retry_max_attempts` (default 30) bounds the attempts
+and `dlq.sink_retry_max_backoff_ms` (default 5000) caps the exponential
+backoff (100 ms doubling). Every retry taken increments
+`arkflow_job_chain_dlq_sink_retries_total`.
 
 **When the DLQ retries are exhausted, the job fails (fatal) and the loss
 boundary depends on the source's acknowledgement semantics** — the DLQ is a
@@ -867,9 +874,11 @@ error-level log names the operator and threshold, and the
 
 Each chain exports `arkflow_job_chain_dlq_routed_total`,
 `arkflow_job_chain_dlq_dropped_total`,
-`arkflow_job_chain_dlq_retry_exhausted_total` (DLQ-sink write retries that
-ran out of attempts — the job fails and, for a `NoopAck` source, that
-delivery is really lost) and
+`arkflow_job_chain_dlq_sink_retries_total` (write retries actually taken,
+bounded by the configured budget),
+`arkflow_job_chain_dlq_retry_exhausted_total` (retries that ran out of
+attempts — the job fails and, for a `NoopAck` source, that delivery is
+really lost) and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
 only. See [Observability](/docs/operate/observability).
 
@@ -878,9 +887,9 @@ only. See [Observability](/docs/operate/observability).
 **1. The DLQ sink is down and now the whole stream stalls.**
 The DLQ is on the ack path by design — a dead-letter record that cannot be
 written is not yet disposed of. A failing DLQ sink is retried with capped
-backoff (30 attempts) before the job fails. That is the correct behavior
-(the alternative is silent loss); fix the sink, or route the envelope
-somewhere that stays up.
+backoff (default 30 attempts, `dlq.sink_retry_max_attempts`) before the job
+fails. That is the correct behavior (the alternative is silent loss); fix the
+sink, or route the envelope somewhere that stays up.
 
 **2. `circuit_breaker_trips` fired and the stream failed with no obvious
 poison message.**
@@ -902,8 +911,17 @@ treating truncation as corruption.
 `--validate` rejects: `on_error: dlq` without `error_output`, a `dlq` block
 without `error_output`, a policy other than `fail` on `error_output` itself
 or on an output-side codec, `max_payload_bytes: 0`,
-`max_consecutive_errors: 0`, and `error_column` on a processor that does not
-implement the row-error protocol.
+`max_consecutive_errors: 0`, `sink_retry_max_attempts: 0`,
+`sink_retry_max_backoff_ms: 0`, and `error_column` on a processor that does
+not implement the row-error protocol.
+
+## Payload serialization
+
+The envelope payload carries the failed row as one JSON object. Columns whose
+Arrow type arrow-json cannot encode (exotic types such as `Duration` or
+`Interval` on older Arrow versions) degrade to their Arrow display string, and
+a null cell keeps its column name as JSON `null` — a failure in one row's
+serialization never tears down the envelope or the stream.
 
 ## Rollback
 
@@ -6300,6 +6318,11 @@ channel-based input it follows the engine's cancellation-safety contract:
 dropping a pending read never loses an already-decoded message (see
 [Input Delivery Semantics](../../build/delivery-semantics.md#cancellation-safety)).
 
+Startup waits for the broker to accept every configured topic filter. If
+the broker rejects a filter, ArkFlow reports the rejected filter and does
+not start with a partial subscription. The subscription handshake times
+out after 10 seconds.
+
 ## When to use it (and when not to)
 
 Use MQTT when the producers are constrained devices or an existing broker
@@ -6960,7 +6983,7 @@ The AMQP 0.9 output publishes messages to an AMQP 0.9/0.9.1 exchange such as Rab
 | durable | boolean | no | `true` | Mark the declared exchange as durable |
 | auto_delete | boolean | no | `false` | Auto-delete the declared exchange when unused |
 | persistent | boolean | no | — | Sets AMQP `delivery_mode` to persistent (`2`) when `true` or transient (`1`) when `false` |
-| confirm | boolean | no | `false` | Enable AMQP publisher confirms and return an error if the broker NACKs a message |
+| confirm | boolean | no | `false` | Enable publisher confirms and fail if the broker negatively acknowledges a message or returns it as unroutable |
 | priority | integer | no | — | AMQP message priority (`0`–`255`) |
 | expiration | integer | no | — | Per-message TTL in milliseconds |
 | content_type | string | no | — | MIME content type header (e.g. `application/json`) |
@@ -7810,6 +7833,12 @@ URL: https://arkflow-rs.com/docs/components/outputs/mqtt
 # MQTT
 
 The MQTT output publishes each message to an MQTT broker topic. It supports QoS 0/1/2, clean sessions, keep-alive, retained messages, and optional username/password authentication.
+
+With QoS 1, a write waits for the broker's `PUBACK`; with QoS 2, it waits
+for `PUBCOMP`. With QoS 0, it waits only for the socket write and has no
+broker confirmation. If a confirmation is lost, a retry can redeliver
+a previously accepted message; MQTT QoS 2 is not an end-to-end
+exactly-once guarantee for the ArkFlow pipeline.
 
 ## Configuration
 
@@ -11912,26 +11941,24 @@ URL: https://arkflow-rs.com/docs/get-started/install
 
 # Install
 
-ArkFlow ships as a single static binary. Install it by building from source
-(Cargo, any platform) or by pulling a published container image (amd64 and
-arm64). This page gets you a working binary, verifies it against a real
+ArkFlow runs as a standalone executable. Install it by building from source
+(Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
 pipeline, and covers the deployment shapes production uses.
 
 ## When to use which path
 
 **Build from source** when you want the smallest possible image, a custom
 feature set (see [build profiles](#build-profiles-feature-gating) below), or
-you are developing on the engine. Rust ≥ 1.97 is the only toolchain
-requirement — no protobuf compiler is needed, because Protobuf codec `.proto`
-files compile at runtime through the bundled pure-Rust `protox` compiler (the
-build has no `build.rs` and never shells out to `protoc`).
+you are developing on the engine. Use Rust ≥ 1.97 and the native build
+dependencies for your enabled features. The full Linux build uses a C/C++
+toolchain (including Clang and CMake), `pkg-config`, and development packages
+for OpenSSL, SQLite, Python, and libcurl. See the [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)
+for the exact Debian package list used by the container build.
 
-**Use the container image** when you deploy on Docker or Kubernetes. Release
-tags are published by CI as `ghcr.io/arkflow-rs/arkflow:v<version>` (the `v`
-prefix is part of the tag). Release images are multi-arch (amd64 + arm64,
-the arm64 variant a native build, not an emulation layer) starting with the
-release line that carries the dual-arch build; earlier release tags ship
-amd64 only.
+**Use the container image** for Docker or Kubernetes. A released image uses
+the Git tag including its `v`, for example `ghcr.io/arkflow-rs/arkflow:v0.6.0`.
+That image is Linux amd64 only; on ARM64 use Docker emulation or build the
+native image from source.
 
 Don't overthink a first install: a plain `cargo build --release` gives you the
 full-featured binary. The one habit to avoid is floating `:latest` in
@@ -11946,7 +11973,7 @@ cd arkflow
 cargo build --release          # the binary lands at ./target/release/arkflow
 ```
 
-Point it at any config — even a one-line file — and validate:
+After creating `config.yaml` from the next section, validate it before running:
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -11987,7 +12014,10 @@ streams:
           query: "SELECT * FROM flow WHERE value >= 10"
     output:
       type: stdout
+      codec:
+        type: json
 EOF
+./target/release/arkflow --config config.yaml --validate
 ./target/release/arkflow --config config.yaml
 ```
 
@@ -12045,7 +12075,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 ### Container images
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:v0.6.0    # amd64 and arm64 manifests
+docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
@@ -12121,13 +12151,7 @@ other services required.
 
 ## 1. Install the SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop    # builds the wheel from source and installs it (no PyPI package yet)
-cd ../..
-```
+Follow [Install and wheels](/docs/sdk/python/install-and-wheels) to build the SDK from source or install a CI wheel. Run the examples below in the same Python virtual environment.
 
 First import emits an experimental warning — expected.
 
@@ -12283,33 +12307,40 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 10
+      count: 10
     pipeline:
       thread_num: 4
       processors:
         - type: "json_to_arrow"
         - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value FROM flow WHERE value >= 10"
     output:
       type: "stdout"
+      codec:
+        type: json
     error_output:
       type: "stdout"
 ```
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9, 10]} litNodes={[0]}>
 
-Save this as `config.yaml` — or press **Try in Playground** on the panel to
-open it in the in-browser engine.
+Save this as `config.yaml`, or press **Try in Playground** to run the
+single-table SQL filter in your browser. To see a mix of accepted and
+filtered readings, choose **SQL filter** in the [Playground](/playground).
+You can paste one JSON message per line under **Input data** to replace
+the source without editing YAML. Shared links contain the YAML, not the
+separate input data. Remove secrets first.
 
 What this does:
 
-- `generate` emits one batch of synthetic JSON every second.
+- `generate` emits ten synthetic JSON records. Remove `count` to generate continuously.
 - `json_to_arrow` parses the raw bytes into Arrow columns so SQL can read them.
 - `sql` keeps only rows where `value >= 10`.
 - `stdout` writes each batch to the console; `error_output` captures failures.
 
 </TutorialStep>
 
-<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
+<TutorialStep title="Validate" focusLines={[13, 14, 15, 16]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -12321,14 +12352,14 @@ failing stream named, before any data flows. Success is silent.
 
 </TutorialStep>
 
-<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
+<TutorialStep title="Run" focusLines={[17, 18, 19, 20, 21, 22]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
 ```
 
-Filtered batches stream to the console. Stop with `Ctrl+C`; the pipeline holds
-no state, so a restart simply begins a new run.
+The filtered JSON rows appear on the console. If you removed `count`, stop
+with `Ctrl+C`. The pipeline holds no state, so restarting begins a new run.
 
 </TutorialStep>
 
@@ -12357,7 +12388,7 @@ curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 9.8}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
@@ -12370,10 +12401,10 @@ The four stages, with the data at each:
 | --- | --- | --- |
 | 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
 | 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
-| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 9.8 reading; output order is not guaranteed without `ORDER BY` |
 | 4. Deliver | `stdout` | One JSON line per surviving row |
 
-Stage 4 prints exactly this (captured from a real run):
+Stage 4 prints these rows as JSON lines (order may vary):
 
 ```text
 {"sensor":"temp_1","value":21.5}
@@ -12382,7 +12413,9 @@ Stage 4 prints exactly this (captured from a real run):
 ```
 
 Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
-run the four POSTs again — you have a streaming aggregation. Every component
+run the four POSTs again to compute per-sensor averages within each input batch.
+The SQL processor does not accumulate results across requests; use a stateful
+window for cross-batch aggregation. Every component
 page under [Components](/docs/components) shows the same four-stage walkthrough
 with its own data.
 
@@ -15399,24 +15432,20 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a **released tag** (`v0.6.0` in the examples) or a digest. `:latest`
-moves under your feet: a redeploy can silently pick up a different engine,
-and a rollback becomes guesswork. Release images are multi-arch (amd64 +
-arm64) starting with the release line that carries the dual-arch build — the
-arm64 variant is a native build, not emulation; earlier release tags ship
-amd64 only.
-Build-your-own is for custom feature sets; the release images carry the
-full-featured binary.
+Pin a published image tag (for example `v0.6.0`, including the `v`) or a
+digest. Avoid floating `:latest` in production. The `v0.6.0` image is Linux
+amd64 only. On ARM64, run the commands below with Docker emulation enabled
+or [build a native image from source](#build-your-own-image).
 
 ## Run the engine
 
-The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
+The default image command is `/app/arkflow --config /app/etc/config.yaml`, so mounting
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
   ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
@@ -15445,8 +15474,8 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+docker run --rm --platform linux/amd64 \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
@@ -15479,9 +15508,9 @@ recreated container loses all of it. Mount one volume and point the
 durable paths inside it:
 
 ```diff
- docker run -d --name arkflow \
+ docker run --platform linux/amd64 -d --name arkflow \
    -p 8080:8080 \
-   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
 -  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
 +  ghcr.io/arkflow-rs/arkflow:v0.6.0
@@ -15531,8 +15560,8 @@ compute node configured in Agent mode (`health_check.hub_urls`). See
 
 No. The engine is a Rust binary and runs standalone. Python is optional: the
 `python` processor requires a build with `connectors-python`, and the embedded
-Python SDK installs from source (`maturin develop` — no PyPI package yet). A
-cluster is optional and only needed for the control plane.
+Python SDK is a [separately built wheel](/docs/sdk/python/install-and-wheels). A cluster is optional
+and only needed for the control plane.
 
 ### Why does a config that works in the docs fail with "requires the … feature"?
 
@@ -17552,10 +17581,8 @@ mismatch, or an import error naming a missing shared library.
 1. Confirm the interpreter and platform match the wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` and
    `pip debug --verbose`.
-2. Install a pinned version — the SDK is experimental and may break between
-   releases. There is no PyPI package yet: take the wheel from the engine's
-   [GitHub Release](https://github.com/arkflow-rs/arkflow/releases) assets, or
-   build from source.
+2. [Build or install a matching wheel](/docs/sdk/python/install-and-wheels) and pin the artifact; the SDK is
+   experimental and may break between releases.
 3. In a venv, confirm `pip` and `python` refer to the same environment.
 
 **Fix.** Install a compatible wheel or build from source with `maturin develop`
@@ -17620,7 +17647,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **63 paths, 68 operations** under the versioned prefix `/api/v1`, parsed from the router in `crates/arkflow-server/src/api/mod.rs`. The machine-readable form is [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json); `pnpm docs:check` fails when a route exists in one but not the other. Conditional OIDC login routes appear only when OIDC is configured.
+Generated route inventory: **88 paths, 102 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -17639,37 +17666,59 @@ Generated route inventory: **63 paths, 68 operations** under the versioned prefi
 | `/components` | `GET` | local + hub |
 | `/components/{kind}/{name}` | `GET` | local + hub |
 | `/config` | `GET` | local |
+| `/config-approvals` | `GET` `POST` | hub |
 | `/config-approvals/{id}` | `GET` | hub |
 | `/config-approvals/{id}/decide` | `POST` | hub |
 | `/config/apply` | `POST` | local |
+| `/config/diff` | `GET` | local |
 | `/config/rollback/{id}` | `POST` | local |
 | `/config/validate` | `POST` | local |
 | `/config/versions` | `GET` | local |
 | `/configuration` | `GET` | local |
 | `/configuration/apply` | `POST` | local |
 | `/configuration/diff` | `GET` | local |
+| `/configuration/draft` | `GET` `PUT` | local |
 | `/configuration/rollback/{id}` | `POST` | local |
 | `/configuration/validate` | `POST` | local |
 | `/configuration/versions` | `GET` | local |
+| `/credentials/{credential_id}` | `DELETE` | hub |
+| `/credentials/{credential_id}/rotate` | `POST` | hub |
 | `/events` | `GET` | local + hub |
 | `/events/stream` | `GET` | hub |
 | `/jobs` | `GET` `POST` | hub |
 | `/jobs/{id}` | `GET` | hub |
 | `/jobs/{id}/actions/{action}` | `POST` | hub |
+| `/jobs/{id}/checkpoints` | `GET` `POST` | hub |
 | `/jobs/{id}/desired-state` | `PUT` | hub |
 | `/jobs/{id}/detail` | `GET` | hub |
 | `/jobs/{id}/plan` | `GET` | hub |
+| `/jobs/{id}/savepoints` | `GET` `POST` | hub |
 | `/jobs/{id}/status` | `GET` | hub |
 | `/jobs/{id}/upgrades` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}` | `GET` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/actions` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/rollback` | `POST` | hub |
 | `/jobs/{id}/versions` | `GET` | hub |
 | `/jobs/validate` | `POST` | hub |
 | `/metrics` | `GET` | local + hub |
 | `/node` | `GET` | local |
+| `/node-credentials/{credential_id}` | `DELETE` | hub |
+| `/node-credentials/{credential_id}/rotate` | `POST` | hub |
 | `/nodes` | `GET` | local + hub |
 | `/nodes/{node_id}/configuration` | `GET` | hub |
+| `/nodes/{node_id}/configuration/apply` | `POST` | hub |
+| `/nodes/{node_id}/configuration/diff` | `GET` | hub |
+| `/nodes/{node_id}/configuration/rollback/{version}` | `POST` | hub |
+| `/nodes/{node_id}/configuration/validate` | `POST` | hub |
+| `/nodes/{node_id}/configuration/versions` | `GET` | hub |
+| `/nodes/{node_id}/credentials` | `GET` `POST` | hub |
 | `/nodes/{node_id}/drain` | `POST` | hub |
 | `/nodes/{node_id}/labels` | `PUT` | hub |
+| `/nodes/{node_id}/maintenance` | `POST` `DELETE` | hub |
 | `/nodes/{node_id}/streams/{id}` | `GET` | hub |
+| `/nodes/{node_id}/streams/{id}/{action}` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/actions/restart` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/desired-state` | `PUT` | hub |
 | `/operations` | `GET` | local + hub |
 | `/operations/{id}` | `GET` `DELETE` | local + hub |
 | `/operations/status` | `GET` | hub |
@@ -17685,6 +17734,9 @@ Generated route inventory: **63 paths, 68 operations** under the versioned prefi
 | `/streams/{id}/stop` | `POST` | local |
 | `/system` | `GET` | local + hub |
 | `/users` | `GET` `POST` | hub |
+| `/users/{user_id}` | `GET` `PATCH` `DELETE` | hub |
+| `/users/{user_id}/credentials` | `GET` `POST` | hub |
+| `/users/{user_id}/revoke-tokens` | `POST` | hub |
 | `/webhooks` | `GET` `PUT` | hub |
 | `/webhooks/{webhook_id}/test` | `POST` | hub |
 
@@ -18320,18 +18372,25 @@ URL: https://arkflow-rs.com/docs/reference/cli
 # CLI reference
 
 The `arkflow` binary is a single executable that runs streams and jobs from a
-YAML configuration and ships discovery commands for the component registry.
+YAML configuration and ships discovery, scaffolding, and trial-run commands
+for the component registry.
 
 ```bash
 arkflow [OPTIONS] [COMMAND]
 ```
 
+Errors go to **stderr** and results go to **stdout**, so `2>err.log` captures
+every failure while pipelines into `head`/`jq` behave like any other Unix CLI
+(piping into `head` exits quietly with 141 instead of panicking). Non-TTY
+output (pipes, redirects) automatically drops ANSI colors.
+
 ## Run the engine
 
 | Option | Description |
 |--------|-------------|
-| `-c, --config <FILE>` | Path to the YAML configuration file. Required unless a discovery subcommand is used. |
+| `-c, --config <FILE>` | Path to the YAML configuration file. `-` reads the profile from stdin (YAML). |
 | `-v, --validate` | Validate the configuration and exit without starting the engine. |
+| `--dry-run` | Compile only: print the compiled DAG summary (nodes, edges, component types) without running anything. |
 | `--version` | Print the version and exit. |
 
 ```bash
@@ -18341,13 +18400,19 @@ arkflow [OPTIONS] [COMMAND]
 # Deep-validate a config: parsing, stream ids, declared job graphs,
 # duplicate ids, operator references, and configuration rules
 ./target/release/arkflow --config config.yaml --validate
+
+# Compile-only view of the topology
+./target/release/arkflow --config config.yaml --dry-run
 ```
 
 `--validate` goes beyond deserialization: it checks stream id uniqueness,
 validates every declared Job spec (graph structure and operator references),
-and runs the engine's configuration rule checks. Validation failures print
-`Invalid configuration: ...` and exit with a non-zero status, which makes the
-flag suitable for CI pipelines and admission hooks.
+and runs the engine's configuration rule checks. Success prints
+`OK: config is valid` to stdout; failures print rustc-style diagnostics to
+stderr — the offending line with three lines of context, a `^^^` caret under
+the span, and a `did you mean 'kafka'?` suggestion when a component name is a
+near miss of a registered type. This makes the flag suitable for CI pipelines
+and admission hooks.
 
 ## `components list`
 
@@ -18404,6 +18469,79 @@ Config schema:
 Unknown names fail with the list of valid alternatives, e.g.
 `Unknown input type: kafaka. Available input types: file, generate, http, kafka, ...`.
 
+## `init`
+
+Scaffold a runnable, commented config from a built-in template. Templates are
+kept byte-identical to their governed [examples](https://github.com/arkflow-rs/arkflow/tree/main/examples),
+so what you scaffold is exactly what the documentation describes.
+
+```bash
+arkflow init [TEMPLATE] [--dir DIR]
+```
+
+| Argument | Description |
+|----------|-------------|
+| `[TEMPLATE]` | `quickstart`, `cdc`, `iot-window`, or `dlq`. Omit to print the catalog. |
+| `--dir <DIR>` | Target directory (default: the current directory). Existing files are never overwritten. |
+
+```bash
+$ arkflow init quickstart --dir demo
+Created demo/quickstart.yaml
+Next steps:
+  arkflow --config demo/quickstart.yaml --validate
+  arkflow --config demo/quickstart.yaml
+```
+
+Templates that need external services say so in the next-steps output (for
+example `cdc` requires Kafka + Debezium); `quickstart` and `iot-window` are
+zero-dependency and run immediately.
+
+## `test`
+
+Trial-run one stream in memory — no Kafka, no database, no sockets:
+
+```bash
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+```
+
+| Option | Description |
+|--------|-------------|
+| `-c, --config <FILE>` | Single-stream config to compile and run (`-` reads stdin). |
+| `--input <FILE>` | JSONL sample that replaces the stream's source. Without it, a local source component (`generate`, `memory`) drives the flow. |
+| `--max-rows <N>` | Cap on captured output rows (default 20). |
+
+The runner compiles the stream through the engine's own compiler, feeds rows
+through the real processors, and reports captured output rows plus any
+dead-lettered rows (the same seven-column DLQ envelope the engine uses).
+Components that need external services are **honestly skipped and named**
+(`test skipped: requires external service (kafka, source)`) — they are never
+fake-executed. A kafka source combined with `--input` runs the pipeline over
+the sample while stating the skip.
+
+```bash
+$ arkflow test -c trial.yaml --input sample.jsonl
+stream trial: 3 row(s) in, 2 out, 0 dead-lettered
+  out: {"value":3}
+  out: {"value":5}
+```
+
+## `completions`
+
+Print a shell completion script covering subcommands and flags:
+
+```bash
+# zsh: place in your fpath and let compinit pick it up
+arkflow completions zsh > ~/.zfunc/_arkflow
+
+# bash
+arkflow completions bash > /etc/bash_completion.d/arkflow
+
+# fish
+arkflow completions fish > ~/.config/fish/completions/arkflow.fish
+```
+
+Supported shells: `zsh`, `bash`, `fish`.
+
 ## `schema`
 
 Print the JSON Schema (draft 2020-12) for the whole engine configuration.
@@ -18418,10 +18556,18 @@ arkflow schema > arkflow.schema.json
 
 | Invocation | Behavior |
 |------------|----------|
-| `components ...`, `schema` | Prints results and exits immediately; no config file is read. |
-| `--validate` | Validates the config, logs `The config is validated.`, exits without starting the engine. |
-| `--config <FILE>` (default) | Validates the config, then starts the engine and blocks until shutdown. |
-| Missing `--config` without a subcommand | Error: `missing --config <FILE> (or run a subcommand: components, schema)`. |
+| `components ...`, `schema`, `init ...`, `test ...`, `completions ...` | Prints results and exits immediately; no engine starts. |
+| `--validate` | Validates the config, prints `OK: config is valid` on stdout (failures on stderr with source diagnostics), exits without starting the engine. |
+| `--dry-run` | Validates and compiles, prints the DAG summary, exits without running. |
+| `--config <FILE>` (default) | Validates the config, then starts the engine and blocks until shutdown. Ctrl+C/SIGTERM stops gracefully and prints one summary line of real counters: `summary: processed N messages, dlq M, elapsed Ts`. |
+| Missing `--config` without a subcommand | Error on stderr: `missing --config <FILE> (or run a subcommand: components, schema, init, test, completions)`. |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Success. |
+| `1` | Configuration load/validation failure or a runtime error. |
+| `2` | Usage error (unknown flag/argument, clap parsing). |
+| `141` | Exit by `SIGPIPE` — a downstream pipe (`\| head`, `\| jq -e`) closed early. Quiet by design; not a panic. |
 
 ## `arkflow-server`
 
@@ -19752,8 +19898,8 @@ is the complete record; these pages are the task-oriented summary.
 
 | Version | What's new | Documentation snapshot |
 | --- | --- | --- |
-| [0.7.0](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
-| 0.6.x | Current released line before 0.7 | [0.6.x](/docs/0.6.x/) |
+| [0.7.0 preview](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
+| 0.6.x | Current stable release line | [0.6.x](/docs/0.6.x/) |
 | 0.5.x | Historical | 0.5.x |
 | 0.3.x | Historical | 0.3.x |
 | 0.2.x | Historical | 0.2.x |
@@ -20015,40 +20161,17 @@ Pin your version and read the changelog before upgrading.
 
 :::
 
-## Install
+## Install a wheel
 
-There is **no `arkflow` package on PyPI yet**. Two real install paths exist:
-build from source (works today), or take the wheel attached to an engine
-GitHub Release (each release carries Linux wheels built by CI).
-
-### From source
+The SDK is not published on PyPI yet. Install a wheel from a trusted ArkFlow
+CI artifact, or build one from source below. Activate a virtual environment
+with the Python version used to build the wheel, then run:
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop          # build + install into the active venv
-pytest tests/            # run the SDK test suite
+python -m pip install ./path/to/arkflow-wheel.whl
 ```
 
-`maturin develop` links against the workspace engine, so the full local feature
-set is available in dev builds. Use `maturin build --out dist` to produce a
-wheel.
-
-### From a GitHub Release
-
-Engine releases attach Linux wheels to the
-[release assets](https://github.com/arkflow-rs/arkflow/releases):
-
-```bash
-pip install ./arkflow-<version>-cp312-manylinux*.whl
-```
-
-Download the wheel matching your interpreter (wheels are built against one
-interpreter version — use the matching one). This page will name the PyPI
-package once it is published.
-
-The wheel ships a native module: no JVM, no cluster, no separate engine
-process. `pyarrow` is **not** a dependency — batches implement the Arrow
+The native wheel needs no JVM, cluster, or separate engine process. `pyarrow` is **not** a dependency — batches implement the Arrow
 PyCapsule interface directly.
 
 ## Supported platforms and Python
@@ -20080,12 +20203,26 @@ Injected Python callables (`run_yaml(..., python_processors=...)`) always work �
 they do not need the `connectors-python` feature. A `python` processor entry in
 YAML without an injected callable does.
 
+## Build from source
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install maturin
+cd crates/arkflow-py
+maturin develop          # build + install into the active venv
+pytest tests/            # run the SDK test suite
+```
+
+`maturin develop` links against the workspace engine, so the full local feature
+set is available in dev builds. Use `maturin build --out dist` to produce a
+wheel.
+
 ## Version pinning
 
 Because the SDK is experimental, always pin:
 
-- `requirements.txt`: `arkflow==0.6.0` (exact pin, no `~=` or `>=`) — applies
-  to the distribution installed from a release wheel or a source build.
+- Record the source tag or commit and pin the resulting wheel artifact.
 - Read the changelog entry for every upgrade before re-pinning.
 
 ## Verification
@@ -20171,9 +20308,7 @@ changelog before upgrading.
 
 :::
 
-Install the SDK from source (`maturin develop`; there is no `arkflow` package
-on PyPI yet — release wheels ship with each GitHub Release) to embed the
-ArkFlow engine in your Python process: stream
+The [embedded SDK](/docs/sdk/python/install-and-wheels) runs the ArkFlow engine in your Python process: stream
 execution on the Tokio + Arrow kernel, zero-copy Arrow PyCapsule interchange
 with Polars/DuckDB/PyArrow, optional durable state, and a graduation path to
 `arkflow-server` via YAML export.

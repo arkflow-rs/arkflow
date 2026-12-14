@@ -3861,7 +3861,23 @@ async fn process_chain(
             // none on the main path) so a DLQ blip cannot tear down a
             // healthy main pipeline.
             if chain.is_error_sink {
-                for attempt in 0..super::dlq::DLQ_SINK_RETRY_MAX_ATTEMPTS {
+                // The retry budget is configurable per stream (`dlq.` block);
+                // the defaults keep the historical 30 attempts / 5 s cap.
+                let (max_attempts, backoff_cap_ms) = chain
+                    .dlq
+                    .as_ref()
+                    .map(|context| {
+                        let settings = context.settings();
+                        (
+                            settings.sink_retry_max_attempts,
+                            settings.sink_retry_max_backoff_ms,
+                        )
+                    })
+                    .unwrap_or((
+                        super::dlq::DLQ_SINK_RETRY_MAX_ATTEMPTS,
+                        super::dlq::DLQ_SINK_RETRY_MAX_MS,
+                    ));
+                for attempt in 0..max_attempts {
                     let retryable = match &write {
                         Err((error, kernel_timed_out)) => {
                             super::dlq::dlq_sink_retryable(error, *kernel_timed_out)
@@ -3871,15 +3887,26 @@ async fn process_chain(
                     if !retryable {
                         break;
                     }
+                    // Real retry attempts surface in the metrics so a flapping
+                    // error sink is observable (P2-7). The chain counter is
+                    // the single write site; the stream snapshot sums it.
+                    if let Some(chain_metrics) = &chain_metrics {
+                        chain_metrics
+                            .dlq_sink_retries
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     tracing::warn!(
                         attempt,
-                        total = super::dlq::DLQ_SINK_RETRY_MAX_ATTEMPTS,
+                        total = max_attempts,
                         "dlq sink write failed; retrying after backoff"
                     );
                     let sleep = if cfg!(test) {
                         super::dlq::dlq_retry_sleep(attempt)
                     } else {
-                        std::time::Duration::from_millis(super::dlq::dlq_retry_backoff_ms(attempt))
+                        std::time::Duration::from_millis(super::dlq::dlq_retry_backoff_ms_capped(
+                            attempt,
+                            backoff_cap_ms,
+                        ))
                     };
                     tokio::time::sleep(sleep).await;
                     write = tokio::time::timeout(sink_timeout, sink.write_batch(&output_batches))

@@ -349,6 +349,7 @@ impl StorageBackend for PostgresBackend {
                UNION ALL SELECT regexp_replace(attempt_id, '^[^-]*-', '') FROM cp_attempts WHERE attempt_id LIKE 'attempt-%' \
                UNION ALL SELECT regexp_replace(command_id, '^[^-]*-', '') FROM cp_attempts WHERE command_id LIKE 'cmd-%' \
                UNION ALL SELECT regexp_replace(operation_id, '^hop-', '') FROM cp_operations WHERE operation_id LIKE 'hop-%' \
+               UNION ALL SELECT substring(operation_json FROM '\"command_id\"[[:space:]]*:[[:space:]]*\"cmd-([0-9]+)\"') FROM cp_operations \
                UNION ALL SELECT regexp_replace(rollout_id, '^rollout-', '') FROM cp_rollouts WHERE rollout_id LIKE 'rollout-%' \
                UNION ALL SELECT regexp_replace(request_id, '^approval-', '') FROM cp_config_approval_requests WHERE request_id LIKE 'approval-%' \
                UNION ALL SELECT regexp_replace(upgrade_id, '^job-upgrade-', '') FROM cp_job_upgrades WHERE upgrade_id LIKE 'job-upgrade-%'\
@@ -1619,6 +1620,50 @@ impl StorageBackend for PostgresBackend {
     }
 
 
+    async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError> {
+        let mut transaction = self.begin().await?;
+        let changed = transaction
+            .execute(super::RESUME_ROLLOUT_PARENT, binds![rollout_id, now_ms])
+            .await? > 0;
+        if changed {
+            transaction
+                .execute(super::RESUME_ROLLOUT_TARGETS, binds![rollout_id, now_ms])
+                .await?;
+        }
+        transaction.commit().await?;
+        Ok(changed)
+    }
+
+
+    async fn cancel_rollout(
+        &self,
+        rollout_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        let mut transaction = self.begin().await?;
+        if transaction
+            .execute(super::CANCEL_ROLLOUT_PARENT, binds![rollout_id, now_ms])
+            .await? == 0
+        {
+            transaction.commit().await?;
+            return Ok(None);
+        }
+        let ids = transaction
+            .query_all(super::ROLLOUT_ATTEMPT_IDS, binds![rollout_id], |row| row.get(0))
+            .await?;
+        for sql in [
+            super::CANCEL_ROLLOUT_OUTBOX,
+            super::CANCEL_ROLLOUT_ATTEMPTS,
+            super::CANCEL_ROLLOUT_INTENTS,
+            super::CANCEL_ROLLOUT_TARGETS,
+        ] {
+            transaction.execute(sql, binds![rollout_id, now_ms]).await?;
+        }
+        transaction.commit().await?;
+        Ok(Some(ids))
+    }
+
+
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
         {
             let mut transaction = self.begin().await?;
@@ -2084,8 +2129,8 @@ impl StorageBackend for PostgresBackend {
         {
             let mut transaction = self.begin().await?;
             let __ret = async {
-            transaction.execute(
-                "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(operation_id) DO UPDATE SET state = excluded.state, updated_at_ms = excluded.updated_at_ms, operation_json = excluded.operation_json",
+            let changed = transaction.execute(
+                super::UPSERT_OPERATION,
                 binds![
                     operation.operation_id,
                     operation.node_id,
@@ -2097,6 +2142,9 @@ impl StorageBackend for PostgresBackend {
                     operation.operation_json,
                 ],
             ).await?;
+            if changed == 0 {
+                return Err(StorageError::OperationIdCollision(operation.operation_id));
+            }
             Ok(())
             }.await;
             transaction.commit().await?;

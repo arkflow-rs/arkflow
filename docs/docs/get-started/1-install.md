@@ -1,4 +1,5 @@
 ---
+title: Install
 sidebar_position: 1
 ---
 
@@ -6,26 +7,24 @@ sidebar_position: 1
 
 # Install
 
-ArkFlow ships as a single static binary. Install it by building from source
-(Cargo, any platform) or by pulling a published container image (amd64 and
-arm64). This page gets you a working binary, verifies it against a real
+ArkFlow runs as a standalone executable. Install it by building from source
+(Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
 pipeline, and covers the deployment shapes production uses.
 
 ## When to use which path
 
 **Build from source** when you want the smallest possible image, a custom
 feature set (see [build profiles](#build-profiles-feature-gating) below), or
-you are developing on the engine. Rust ≥ 1.97 is the only toolchain
-requirement — no protobuf compiler is needed, because Protobuf codec `.proto`
-files compile at runtime through the bundled pure-Rust `protox` compiler (the
-build has no `build.rs` and never shells out to `protoc`).
+you are developing on the engine. Use Rust ≥ 1.97 and the native build
+dependencies for your enabled features. The full Linux build uses a C/C++
+toolchain (including Clang and CMake), `pkg-config`, and development packages
+for OpenSSL, SQLite, Python, and libcurl. See the [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)
+for the exact Debian package list used by the container build.
 
-**Use the container image** when you deploy on Docker or Kubernetes. Release
-tags are published by CI as `ghcr.io/arkflow-rs/arkflow:v<version>` (the `v`
-prefix is part of the tag). Release images are multi-arch (amd64 + arm64,
-the arm64 variant a native build, not an emulation layer) starting with the
-release line that carries the dual-arch build; earlier release tags ship
-amd64 only.
+**Use the container image** for Docker or Kubernetes. A released image uses
+the Git tag including its `v`, for example `ghcr.io/arkflow-rs/arkflow:v0.6.0`.
+That image is Linux amd64 only; on ARM64 use Docker emulation or build the
+native image from source.
 
 Don't overthink a first install: a plain `cargo build --release` gives you the
 full-featured binary. The one habit to avoid is floating `:latest` in
@@ -40,7 +39,7 @@ cd arkflow
 cargo build --release          # the binary lands at ./target/release/arkflow
 ```
 
-Point it at any config — even a one-line file — and validate:
+After creating `config.yaml` from the next section, validate it before running:
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -81,7 +80,10 @@ streams:
           query: "SELECT * FROM flow WHERE value >= 10"
     output:
       type: stdout
+      codec:
+        type: json
 EOF
+./target/release/arkflow --config config.yaml --validate
 ./target/release/arkflow --config config.yaml
 ```
 
@@ -139,7 +141,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 ### Container images
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:v0.6.0    # amd64 and arm64 manifests
+docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,

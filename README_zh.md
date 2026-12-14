@@ -42,7 +42,7 @@ ArkFlow 已收录在 [CNCF Cloud Native 云原生技术全景图](https://landsc
 预构建镜像发布在 GHCR(入口点为 `arkflow --config /app/etc/config.yaml`):
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   ghcr.io/arkflow-rs/arkflow:v0.6.0

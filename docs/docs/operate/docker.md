@@ -12,24 +12,20 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a **released tag** (`v0.6.0` in the examples) or a digest. `:latest`
-moves under your feet: a redeploy can silently pick up a different engine,
-and a rollback becomes guesswork. Release images are multi-arch (amd64 +
-arm64) starting with the release line that carries the dual-arch build — the
-arm64 variant is a native build, not emulation; earlier release tags ship
-amd64 only.
-Build-your-own is for custom feature sets; the release images carry the
-full-featured binary.
+Pin a published image tag (for example `v0.6.0`, including the `v`) or a
+digest. Avoid floating `:latest` in production. The `v0.6.0` image is Linux
+amd64 only. On ARM64, run the commands below with Docker emulation enabled
+or [build a native image from source](#build-your-own-image).
 
 ## Run the engine
 
-The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
+The default image command is `/app/arkflow --config /app/etc/config.yaml`, so mounting
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
   ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
@@ -58,8 +54,8 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+docker run --rm --platform linux/amd64 \
+  -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
@@ -92,9 +88,9 @@ recreated container loses all of it. Mount one volume and point the
 durable paths inside it:
 
 ```diff
- docker run -d --name arkflow \
+ docker run --platform linux/amd64 -d --name arkflow \
    -p 8080:8080 \
-   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
+   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
 -  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
 +  ghcr.io/arkflow-rs/arkflow:v0.6.0

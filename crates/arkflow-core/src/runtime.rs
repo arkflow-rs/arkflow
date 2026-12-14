@@ -298,6 +298,13 @@ impl RuntimeMetrics {
             .map(|metrics| metrics.mean_latency_us)
             .max()
             .unwrap_or_default();
+        // Error-sink retries surface at the stream level as the sum over the
+        // Job's chains (the chain counters are the single write site).
+        let dlq_sink_retries = kernel
+            .chains
+            .values()
+            .map(|metrics| metrics.dlq_sink_retries)
+            .sum();
         StreamMetricsSnapshot {
             input_batches: load(&self.input_batches),
             input_messages: load(&self.input_messages),
@@ -316,6 +323,7 @@ impl RuntimeMetrics {
             watermark_lag_ms: kernel.watermark_lag_ms,
             late_events: kernel.late_events,
             wal_flush_failures: kernel.wal_flush_failures,
+            dlq_sink_retries,
         }
     }
 }

@@ -1,4 +1,5 @@
 ---
+title: Quickstart
 sidebar_position: 2
 ---
 
@@ -39,33 +40,40 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 10
+      count: 10
     pipeline:
       thread_num: 4
       processors:
         - type: "json_to_arrow"
         - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value FROM flow WHERE value >= 10"
     output:
       type: "stdout"
+      codec:
+        type: json
     error_output:
       type: "stdout"
 ```
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9, 10]} litNodes={[0]}>
 
-Save this as `config.yaml` — or press **Try in Playground** on the panel to
-open it in the in-browser engine.
+Save this as `config.yaml`, or press **Try in Playground** to run the
+single-table SQL filter in your browser. To see a mix of accepted and
+filtered readings, choose **SQL filter** in the [Playground](/playground).
+You can paste one JSON message per line under **Input data** to replace
+the source without editing YAML. Shared links contain the YAML, not the
+separate input data. Remove secrets first.
 
 What this does:
 
-- `generate` emits one batch of synthetic JSON every second.
+- `generate` emits ten synthetic JSON records. Remove `count` to generate continuously.
 - `json_to_arrow` parses the raw bytes into Arrow columns so SQL can read them.
 - `sql` keeps only rows where `value >= 10`.
 - `stdout` writes each batch to the console; `error_output` captures failures.
 
 </TutorialStep>
 
-<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
+<TutorialStep title="Validate" focusLines={[13, 14, 15, 16]} litNodes={[1, 2]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml --validate
@@ -77,14 +85,14 @@ failing stream named, before any data flows. Success is silent.
 
 </TutorialStep>
 
-<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
+<TutorialStep title="Run" focusLines={[17, 18, 19, 20, 21, 22]} litNodes={[3]}>
 
 ```bash
 ./target/release/arkflow --config config.yaml
 ```
 
-Filtered batches stream to the console. Stop with `Ctrl+C`; the pipeline holds
-no state, so a restart simply begins a new run.
+The filtered JSON rows appear on the console. If you removed `count`, stop
+with `Ctrl+C`. The pipeline holds no state, so restarting begins a new run.
 
 </TutorialStep>
 
@@ -113,7 +121,7 @@ curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
+  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 9.8}' \
   http://127.0.0.1:8080/data
 curl -X POST -H 'Content-Type: application/json' \
   -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
@@ -126,10 +134,10 @@ The four stages, with the data at each:
 | --- | --- | --- |
 | 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
 | 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
-| 3. Filter | `sql` | `WHERE value >= 10` drops the 19.8 reading; `ORDER BY`-free output keeps batch order |
+| 3. Filter | `sql` | `WHERE value >= 10` drops the 9.8 reading; output order is not guaranteed without `ORDER BY` |
 | 4. Deliver | `stdout` | One JSON line per surviving row |
 
-Stage 4 prints exactly this (captured from a real run):
+Stage 4 prints these rows as JSON lines (order may vary):
 
 ```text
 {"sensor":"temp_1","value":21.5}
@@ -138,7 +146,9 @@ Stage 4 prints exactly this (captured from a real run):
 ```
 
 Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
-run the four POSTs again — you have a streaming aggregation. Every component
+run the four POSTs again to compute per-sensor averages within each input batch.
+The SQL processor does not accumulate results across requests; use a stateful
+window for cross-batch aggregation. Every component
 page under [Components](/docs/components) shows the same four-stage walkthrough
 with its own data.
 

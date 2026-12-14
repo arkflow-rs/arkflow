@@ -17,6 +17,28 @@ mod tests;
 pub(crate) use firing::{WindowKind, WindowOperatorConfig, WindowTrigger};
 pub(crate) use operator::ColumnarWindowOperator;
 
+/// Build a compiled Stream window for bounded, process-local playback.
+/// The regular operator performs assignment, buffering, firing and draining;
+/// no persistence or recovery is implied by this entry point.
+pub fn replay_window(
+    config: &serde_json::Value,
+    format_version: u32,
+) -> Result<std::sync::Arc<dyn crate::processor::Processor>, crate::Error> {
+    let config: WindowOperatorConfig = serde_json::from_value(config.clone())?;
+    config.validate()?;
+    if !config.legacy_payload || config.trigger != WindowTrigger::ProcessingTime {
+        return Err(crate::Error::Config(
+            "replay requires a processing-time Stream buffer".into(),
+        ));
+    }
+    let backend = crate::state::InMemoryStateBackend::new(format_version)?;
+    Ok(std::sync::Arc::new(ColumnarWindowOperator::new(
+        config,
+        std::sync::Arc::new(backend),
+        "replay",
+    )))
+}
+
 // Names below exist for the extracted `tests` module (and the test modules
 // nested inside it), reached through `use super::*` /
 // `use crate::executor::window::*`; they are compiled out of the non-test

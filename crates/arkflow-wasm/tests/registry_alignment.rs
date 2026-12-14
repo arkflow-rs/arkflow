@@ -49,6 +49,11 @@ fn whitelist_matches_the_component_inventory() {
             .find(|component| component["kind"] == kind && component["name"] == name)
     };
 
+    let streamed = components
+        .iter()
+        .filter(|component| component["kind"] != "temporary")
+        .count();
+    assert_eq!(streamed, PLAYGROUND_COMPONENTS.len());
     for entry in PLAYGROUND_COMPONENTS {
         let kind = serde_json::to_value(entry.kind)
             .ok()
@@ -66,6 +71,22 @@ fn whitelist_matches_the_component_inventory() {
     // Nothing hidden: the advertised list must be the full whitelist.
     let advertised = advertised_components();
     assert_eq!(advertised.len(), PLAYGROUND_COMPONENTS.len());
+    let by_kind = |kind: &str, name: &str| {
+        advertised
+            .iter()
+            .find(|item| item["kind"] == kind && item["name"] == name)
+            .unwrap()["support"]
+            .clone()
+    };
+    assert_eq!(by_kind("input", "memory"), "execute");
+    assert_eq!(by_kind("buffer", "memory"), "execute");
+    assert_eq!(by_kind("codec", "debezium_json"), "execute");
+    assert_eq!(by_kind("processor", "batch"), "execute");
+    assert_eq!(by_kind("processor", "sql"), "subset");
+    assert_eq!(by_kind("input", "sql"), "structure");
+    assert_eq!(by_kind("output", "sql"), "structure");
+    assert_eq!(by_kind("buffer", "sliding_window"), "rejected");
+    assert_eq!(by_kind("input", "kafka"), "structure");
 }
 
 #[test]

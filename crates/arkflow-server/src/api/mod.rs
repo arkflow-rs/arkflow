@@ -24,11 +24,24 @@ mod mtls_tests;
 #[cfg(test)]
 mod node_labels_api_tests;
 mod nodes;
+// The OpenAPI registry only feeds the reconciliation test that renders and
+// pins `docs/reference/openapi.json`; gating it keeps the shipped binary
+// free of documentation data and satisfies dead-code lint in the
+// feature-matrix lib builds.
+#[cfg(test)]
+mod openapi_registry;
+#[cfg(test)]
+mod openapi_registry_hub;
+#[cfg(test)]
+mod openapi_schemas;
 mod operations;
 #[cfg(test)]
 mod principal_echo_api_tests;
 pub(crate) mod rate_limit;
+#[cfg(test)]
+mod reconciliation_tests;
 mod rollouts;
+mod routes;
 mod streams;
 mod users;
 mod webhooks;
@@ -41,53 +54,15 @@ mod tests;
 pub use crate::hub::AiCopilotConfig;
 
 // Crate-root re-exports: `lib.rs` forwards these so `crate::X` paths (used by
-// `oidc` tests and `hub::job_orchestration`) keep resolving.
-pub(crate) use diagnostics::{hub_oidc_callback, hub_oidc_login, hub_oidc_logout, hub_oidc_status};
+// `oidc` tests and `hub::job_orchestration`) keep resolving; the route tables
+// consume the same bindings.
+pub(crate) use diagnostics::{hub_oidc_callback, hub_oidc_login, hub_oidc_status};
 pub(crate) use jobs::deep_validate_job;
 
 // Handler imports used by the router builders below.
-use agent_endpoints::{
-    agent_command_result, agent_commands, agent_heartbeat, agent_job_observation, agent_register,
-    agent_report,
-};
-use ai::hub_ai_chat;
-use config_approvals::{decide_approval, get_approval, list_approvals, submit_approval};
-use configuration::{
-    apply_configuration, configuration, configuration_diff, configuration_draft,
-    configuration_versions, hub_apply_configuration, hub_configuration, hub_configuration_diff,
-    hub_configuration_versions, hub_rollback_configuration, hub_validate_configuration,
-    rollback_configuration, save_configuration_draft, validate_configuration,
-};
 use diagnostics::{
-    component, components, health, hub_health, hub_liveness, hub_metrics, hub_operational_status,
-    hub_readiness, live, liveness, metrics, node, nodes, readiness, ready, schema, status, system,
+    health, hub_health, hub_liveness, hub_readiness, live, liveness, metrics, readiness, ready,
 };
-use events::{events, hub_audit, hub_event_stream, hub_events};
-use jobs::{
-    hub_create_job, hub_job, hub_job_action, hub_job_checkpoint, hub_job_checkpoints,
-    hub_job_desired_state, hub_job_detail, hub_job_plan, hub_job_savepoint, hub_job_upgrade,
-    hub_job_upgrade_action, hub_job_upgrade_rollback, hub_job_upgrade_status, hub_job_versions,
-    hub_jobs, hub_validate_job,
-};
-use nodes::{
-    hub_create_node_credential, hub_drain_node, hub_maintain_node, hub_node_credentials, hub_nodes,
-    hub_replace_node_labels, hub_resume_node, hub_revoke_node_credential,
-    hub_rotate_node_credential, hub_status, hub_system,
-};
-use operations::{
-    cancel_operation, hub_cancel_operation, hub_operation, hub_operations, operation, operations,
-};
-use rollouts::{create_rollout, hub_rollout, hub_rollouts, rollout_action};
-use streams::{
-    hub_desired_state, hub_restart_action, hub_stream, hub_streams, hub_targeted_command,
-    restart_stream, start_stream, stop_stream, stream, streams,
-};
-use users::{
-    hub_create_credential, hub_create_user, hub_delete_user, hub_revoke_credential,
-    hub_revoke_user_tokens, hub_rotate_credential, hub_update_user, hub_user, hub_user_credentials,
-    hub_users,
-};
-use webhooks::{hub_replace_webhooks, hub_test_webhook, hub_webhooks};
 
 // Helpers referenced only by the moved test module.
 #[cfg(test)]
@@ -112,7 +87,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -500,39 +475,14 @@ pub fn router(control_plane: ControlPlane, config: &ServerConfig) -> Router {
         &config.rate_limit,
         control_plane.credential_enforced(),
     );
-    let api = Router::new()
-        .route("/system", get(system))
-        .route("/status", get(status))
-        .route("/nodes", get(nodes))
-        .route("/node", get(node))
-        .route("/streams", get(streams))
-        .route("/streams/{id}", get(stream))
-        .route("/streams/{id}/start", post(start_stream))
-        .route("/streams/{id}/stop", post(stop_stream))
-        .route("/streams/{id}/restart", post(restart_stream))
-        .route("/operations", get(operations))
-        .route("/operations/{id}", get(operation))
-        .route("/operations/{id}", delete(cancel_operation))
-        .route("/events", get(events))
-        .route("/configuration", get(configuration))
-        .route("/configuration/validate", post(validate_configuration))
-        .route(
-            "/configuration/draft",
-            get(configuration_draft).put(save_configuration_draft),
-        )
-        .route("/configuration/diff", get(configuration_diff))
-        .route("/configuration/versions", get(configuration_versions))
-        .route("/configuration/apply", post(apply_configuration))
-        .route("/configuration/rollback/{id}", post(rollback_configuration))
-        .route("/config", get(configuration))
-        .route("/config/validate", post(validate_configuration))
-        .route("/config/versions", get(configuration_versions))
-        .route("/config/apply", post(apply_configuration))
-        .route("/config/rollback/{id}", post(rollback_configuration))
-        .route("/components", get(components))
-        .route("/components/{kind}/{name}", get(component))
-        .route("/schema", get(schema))
-        .route("/metrics", get(metrics))
+    // The versioned routes come from the `routes` tables — the same tables
+    // the OpenAPI reconciliation test reads — so a route cannot exist in
+    // one without the other.
+    let api = routes::local_routes()
+        .into_iter()
+        .fold(Router::<ControlPlane>::new(), |router, (path, handler)| {
+            router.route(path, handler)
+        })
         .with_state(control_plane.clone())
         // Default-deny authentication for the whole nested API: read and
         // write endpoints are protected identically (the old per-handler
@@ -728,169 +678,35 @@ pub fn hub_router(hub: hub::Hub, config: &ServerConfig) -> Router {
         format!("{prefix}/metrics"),
     ]
     .into();
-    let api = Router::new()
-        .route("/system", get(hub_system))
-        .route("/status", get(hub_status))
-        .route("/nodes", get(hub_nodes))
-        .route("/streams", get(hub_streams))
-        .route("/jobs", get(hub_jobs).post(hub_create_job))
-        .route("/jobs/validate", post(hub_validate_job))
-        .route("/jobs/{id}", get(hub_job))
-        .route("/jobs/{id}/detail", get(hub_job_detail))
-        .route("/jobs/{id}/versions", get(hub_job_versions))
-        .route("/jobs/{id}/upgrades", post(hub_job_upgrade))
-        .route(
-            "/jobs/{id}/upgrades/{upgrade_id}",
-            get(hub_job_upgrade_status),
-        )
-        .route(
-            "/jobs/{id}/upgrades/{upgrade_id}/actions",
-            post(hub_job_upgrade_action),
-        )
-        .route(
-            "/jobs/{id}/upgrades/{upgrade_id}/rollback",
-            post(hub_job_upgrade_rollback),
-        )
-        .route("/jobs/{id}/plan", get(hub_job_plan))
-        .route("/jobs/{id}/status", get(hub_job))
-        .route(
-            "/jobs/{id}/checkpoints",
-            get(hub_job_checkpoints).post(hub_job_checkpoint),
-        )
-        .route(
-            "/jobs/{id}/savepoints",
-            get(hub_job_checkpoints).post(hub_job_savepoint),
-        )
-        .route("/jobs/{id}/desired-state", put(hub_job_desired_state))
-        .route("/jobs/{id}/actions/{action}", post(hub_job_action))
-        .route("/users", get(hub_users).post(hub_create_user))
-        .route(
-            "/users/{user_id}",
-            get(hub_user).patch(hub_update_user).delete(hub_delete_user),
-        )
-        .route(
-            "/users/{user_id}/credentials",
-            get(hub_user_credentials).post(hub_create_credential),
-        )
-        .route(
-            "/users/{user_id}/revoke-tokens",
-            post(hub_revoke_user_tokens),
-        )
-        .route(
-            "/credentials/{credential_id}",
-            delete(hub_revoke_credential),
-        )
-        .route(
-            "/credentials/{credential_id}/rotate",
-            post(hub_rotate_credential),
-        )
-        .route("/nodes/{node_id}/streams/{id}", get(hub_stream))
-        .route("/nodes/{node_id}/configuration", get(hub_configuration))
-        .route(
-            "/nodes/{node_id}/configuration/versions",
-            get(hub_configuration_versions),
-        )
-        .route(
-            "/nodes/{node_id}/configuration/validate",
-            post(hub_validate_configuration),
-        )
-        .route(
-            "/nodes/{node_id}/configuration/diff",
-            get(hub_configuration_diff),
-        )
-        .route(
-            "/nodes/{node_id}/configuration/apply",
-            post(hub_apply_configuration),
-        )
-        .route(
-            "/nodes/{node_id}/configuration/rollback/{version}",
-            post(hub_rollback_configuration),
-        )
-        .route(
-            "/nodes/{node_id}/streams/{id}/{action}",
-            post(hub_targeted_command),
-        )
-        .route(
-            "/nodes/{node_id}/streams/{id}/desired-state",
-            put(hub_desired_state),
-        )
-        .route(
-            "/nodes/{node_id}/streams/{id}/actions/restart",
-            post(hub_restart_action),
-        )
-        .route("/operations", get(hub_operations))
-        .route("/operations/{id}", get(hub_operation))
-        .route("/operations/{id}", delete(hub_cancel_operation))
-        .route("/events", get(hub_events))
-        .route("/events/stream", get(hub_event_stream))
-        .route("/webhooks", get(hub_webhooks).put(hub_replace_webhooks))
-        .route("/webhooks/{webhook_id}/test", post(hub_test_webhook))
-        .route("/components", get(components))
-        .route("/components/{kind}/{name}", get(component))
-        .route("/schema", get(schema))
-        .route("/audit", get(hub_audit))
-        .route("/rollouts", get(hub_rollouts).post(create_rollout))
-        .route("/rollouts/{id}", get(hub_rollout))
-        .route("/rollouts/{id}/actions", post(rollout_action))
-        .route(
-            "/config-approvals",
-            get(list_approvals).post(submit_approval),
-        )
-        .route("/config-approvals/{id}", get(get_approval))
-        .route("/config-approvals/{id}/decide", post(decide_approval))
-        .route("/operations/status", get(hub_operational_status))
-        .route("/nodes/{node_id}/drain", post(hub_drain_node))
-        .route(
-            "/nodes/{node_id}/maintenance",
-            post(hub_maintain_node).delete(hub_resume_node),
-        )
-        .route("/nodes/{node_id}/labels", put(hub_replace_node_labels))
-        .route(
-            "/nodes/{node_id}/credentials",
-            get(hub_node_credentials).post(hub_create_node_credential),
-        )
-        .route(
-            "/node-credentials/{credential_id}/rotate",
-            post(hub_rotate_node_credential),
-        )
-        .route(
-            "/node-credentials/{credential_id}",
-            delete(hub_revoke_node_credential),
-        )
-        .route("/metrics", get(hub_metrics))
-        .route("/ai/chat", post(hub_ai_chat))
-        .route("/agent/register", post(agent_register))
-        .route("/agent/heartbeat", post(agent_heartbeat))
-        .route("/agent/report", post(agent_report))
-        .route("/agent/job-observations", post(agent_job_observation))
-        .route("/agent/commands", get(agent_commands))
-        .route("/agent/commands/{id}/result", post(agent_command_result))
-        .route("/auth/oidc/status", get(hub_oidc_status));
-    let api = if hub.oidc_login().is_some() {
-        api.route("/auth/oidc/login", get(hub_oidc_login))
-            .route("/auth/oidc/callback", get(hub_oidc_callback))
-            .route("/auth/oidc/logout", get(hub_oidc_logout))
-    } else {
-        api
+    // Same route tables as the reconciliation test reads (see `routes`):
+    // conditional OIDC login routes join the table only when configured.
+    let mut hub_table = routes::hub_routes();
+    if hub.oidc_login().is_some() {
+        hub_table.extend(routes::hub_oidc_routes());
     }
-    .with_state(hub.clone())
-    .layer(axum::Extension(ai_service))
-    // Layer order is reverse-addition: operator authentication (added last)
-    // runs first, then rate limiting, then the handler. The limiter switches
-    // to the agent key space by path prefix, covering the auth-exempt agent
-    // routes with per-node buckets.
-    .layer(middleware::from_fn_with_state(
-        rate_limit::RateLimiter::new(
-            rate_limit::Plane::Hub,
-            &config.rate_limit,
-            hub.operator_credential_enforced(),
-        ),
-        rate_limit::rate_limit_middleware,
-    ))
-    .layer(axum::middleware::from_fn_with_state(
-        auth_hub,
-        operator_auth_middleware,
-    ));
+    let api = hub_table
+        .into_iter()
+        .fold(Router::<hub::Hub>::new(), |router, (path, handler)| {
+            router.route(path, handler)
+        })
+        .with_state(hub.clone())
+        .layer(axum::Extension(ai_service))
+        // Layer order is reverse-addition: operator authentication (added last)
+        // runs first, then rate limiting, then the handler. The limiter switches
+        // to the agent key space by path prefix, covering the auth-exempt agent
+        // routes with per-node buckets.
+        .layer(middleware::from_fn_with_state(
+            rate_limit::RateLimiter::new(
+                rate_limit::Plane::Hub,
+                &config.rate_limit,
+                hub.operator_credential_enforced(),
+            ),
+            rate_limit::rate_limit_middleware,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            auth_hub,
+            operator_auth_middleware,
+        ));
     let app = Router::new()
         .route(&config.health_path, get(hub_health))
         .route(&config.readiness_path, get(hub_readiness))
@@ -1698,6 +1514,51 @@ fn problem(status: StatusCode, code: &str, message: String) -> Response {
     problem_with_details(status, code, message, None)
 }
 
+/// Internal error-chain prefixes — the `arkflow_core::Error` (and version
+/// store) Display wrappers — that must never reach an API consumer. The
+/// wrapper names leak engine internals while the tail usually carries the
+/// useful plain-English cause.
+const INTERNAL_ERROR_PREFIXES: &[&str] = &[
+    "Configuration error: ",
+    "IO error: ",
+    "Serialization error: ",
+    "Read error: ",
+    "Process errors: ",
+    "Connection error: ",
+    "Unknown error: ",
+    "Authentication error: ",
+    "Rate limit exceeded: ",
+];
+
+/// Strip chained internal error-enum Display prefixes
+/// (`Configuration error: IO error: No such file or directory`) and the
+/// trailing ` (os error N)` detail so an API error message exposes the
+/// plain-English cause, never the internal error structure. Hand-written
+/// messages without those markers pass through untouched.
+pub(crate) fn strip_error_prefix(message: &str) -> String {
+    let mut message = message.trim().to_owned();
+    loop {
+        // io::Error Display ends with " (os error N)" — an internal detail.
+        if let Some(start) = message.rfind(" (os error ") {
+            let tail = &message[start + " (os error ".len()..];
+            if let Some(digits) = tail.strip_suffix(')') {
+                if digits.parse::<i32>().is_ok() {
+                    message = message[..start].trim_end().to_owned();
+                    continue;
+                }
+            }
+        }
+        let Some(stripped) = INTERNAL_ERROR_PREFIXES
+            .iter()
+            .find_map(|prefix| message.strip_prefix(prefix))
+        else {
+            break;
+        };
+        message = stripped.trim_start().to_owned();
+    }
+    message
+}
+
 fn problem_with_details(
     status: StatusCode,
     code: &str,
@@ -1708,7 +1569,7 @@ fn problem_with_details(
         status,
         Json(ApiError {
             code: code.into(),
-            message,
+            message: strip_error_prefix(&message),
             field: None,
             stream_id: None,
             correlation_id: None,
@@ -1785,8 +1646,29 @@ async fn correlation_middleware(mut request: Request<Body>, next: Next) -> Respo
         }
         Err(_) if parts.status == StatusCode::BAD_REQUEST => {
             replacement = serde_json::to_vec(&ApiError {
-                code: "invalid_query".into(),
+                code: "invalid_request".into(),
                 message: "Request query or body is invalid".into(),
+                field: None,
+                stream_id: None,
+                correlation_id: Some(correlation_id.clone()),
+                details: None,
+            })
+            .ok();
+        }
+        // Axum extractor rejections (Json/Query/Path decode failures) answer
+        // with a bare `text/plain` 422. Funnel them into the same JSON
+        // envelope as every other error so the response shape is uniform;
+        // the rejection text carries the serde field positioning, which is
+        // preserved verbatim as the message.
+        Err(_) if parts.status == StatusCode::UNPROCESSABLE_ENTITY => {
+            let message = String::from_utf8_lossy(&body_bytes).trim().to_owned();
+            replacement = serde_json::to_vec(&ApiError {
+                code: "invalid_request".into(),
+                message: if message.is_empty() {
+                    "Request body is invalid".to_owned()
+                } else {
+                    message
+                },
                 field: None,
                 stream_id: None,
                 correlation_id: Some(correlation_id.clone()),

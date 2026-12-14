@@ -21,9 +21,6 @@
   "af.apiwb.jump": {
     "message": "跳转到端点…"
   },
-  "af.apiwb.pathParam": {
-    "message": "路由 {path} 的路径参数。"
-  },
   "af.apiwb.required": {
     "message": "必填"
   },
@@ -31,7 +28,7 @@
     "message": "SCHEMAS"
   },
   "af.apiwb.staticNote": {
-    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
+    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应 Schema 与示例已从 openapi.json 内联渲染于上方。"
   },
   "af.blog.back": {
     "description": "Blog post back link",
@@ -247,6 +244,9 @@
     "description": "Command palette dialog label",
     "message": "搜索文档"
   },
+  "af.playground.canRun": {
+    "message": "可在浏览器回放"
+  },
   "af.playground.copied": {
     "message": "已复制 ✓"
   },
@@ -275,13 +275,16 @@
     "message": "浏览器引擎不可用"
   },
   "af.playground.deprecated": {
-    "message": "已弃用"
+    "message": "已废弃，不支持"
   },
   "af.playground.dlqCode": {
     "message": "错误码"
   },
   "af.playground.dlqEmpty": {
-    "message": "无死信——每一行都完整流过了管道。"
+    "message": "没有死信。"
+  },
+  "af.playground.dlqLimit": {
+    "message": "仅显示前 1,000 条死信。"
   },
   "af.playground.dlqMessage": {
     "message": "错误信息"
@@ -299,34 +302,40 @@
     "message": "管道配置编辑器"
   },
   "af.playground.engineFailed": {
-    "message": "浏览器引擎加载失败"
+    "message": "浏览器引擎不可用"
   },
-  "af.playground.engineL1": {
-    "message": "L1（仅校验与 DAG）"
-  },
-  "af.playground.engineL2": {
-    "message": "L2（浏览器真执行）"
+  "af.playground.examples": {
+    "message": "选择示例流水线"
   },
   "af.playground.export": {
     "message": "导出 YAML"
   },
+  "af.playground.inputHint": {
+    "message": "每行一条消息，替换单一输入源的数据。留空则使用 YAML 中的输入。分享链接不含这里的数据。"
+  },
+  "af.playground.inputLimit": {
+    "message": " · 已达到输入限制"
+  },
   "af.playground.invalid": {
     "message": "配置被引擎拒绝"
   },
-  "af.playground.l2Body": {
-    "message": "当前沙盒为 L1：在浏览器内提供真实配置校验与真实 DAG 拓扑编译。数据面执行（输出 / DLQ 行）规划于 L2——在此之前本站绝不伪造执行结果。可在本地原样运行下面的配置："
-  },
-  "af.playground.l2DlqTitle": {
-    "message": "DLQ 行将在 L2 开放"
-  },
-  "af.playground.l2OutputTitle": {
-    "message": "输出预览将在 L2 开放"
+  "af.playground.jsonl": {
+    "message": "输入数据 · JSON Lines（可选）"
   },
   "af.playground.load": {
     "message": "加载 Playground"
   },
   "af.playground.moreErrors": {
     "message": "…另有 {count} 条"
+  },
+  "af.playground.native": {
+    "message": "本次未执行数据处理。请先导出 YAML，用本地 ArkFlow 校验后再运行。"
+  },
+  "af.playground.noOutput": {
+    "message": "运行有效的流水线后，可查看输出和死信。"
+  },
+  "af.playground.outputBatches": {
+    "message": " · 批次：{count}"
   },
   "af.playground.outputCounted": {
     "message": " · 仅计数（该 sink 会丢弃行）"
@@ -337,20 +346,35 @@
   "af.playground.outputTruncated": {
     "message": " · 已采集前 {captured} 行"
   },
+  "af.playground.override": {
+    "message": "已启用替换"
+  },
   "af.playground.pageChip": {
-    "message": "L2 · 校验 + DAG + 真执行"
+    "message": "WebAssembly · 本地回放"
   },
   "af.playground.pageDesc": {
-    "message": "校验 ArkFlow 配置、查看编译后的 DAG 拓扑，并在浏览器里真实运行——真引擎，数据不离页面。"
+    "message": "在浏览器中校验 ArkFlow 配置、查看执行拓扑、回放本地数据。"
   },
   "af.playground.pageLead": {
-    "message": "真引擎，就在你的浏览器里：校验配置、查看编译后的 DAG，并在真实数据行上运行——脏行进死信，好行继续流动。一切真实，数据不离页面。"
+    "message": "选择示例或粘贴 YAML，查看编译后的拓扑、输出和死信。数据只在浏览器中处理。"
   },
   "af.playground.pageNote": {
-    "message": "L2 沙箱：白名单子集（generate/memory → json_to_arrow/arrow_to_json → stdout/drop，线性管道）真实执行；窗口缓冲、vrl 与网络类组件一期不参与，将以结构化原因拒绝。"
+    "message": "回放不等待生成器定时器，批处理和窗口在输入结束时排空。SQL 按批执行，可过滤、按一列分组，或对同一批数据做自连接。跨表关联和外部服务需使用原生 ArkFlow。"
   },
   "af.playground.pageTitle": {
     "message": "Playground"
+  },
+  "af.playground.preset.batch.desc": {
+    "message": "5 行数据，每 2 行合为一批。输入结束时，剩下的 1 行也会输出，共 3 批。"
+  },
+  "af.playground.preset.batch.label": {
+    "message": "批处理与排空"
+  },
+  "af.playground.preset.cdc.desc": {
+    "message": "对比更新与删除两条记录。编解码器会展开字段并保留操作类型等元数据。"
+  },
+  "af.playground.preset.cdc.label": {
+    "message": "Debezium 变更数据"
   },
   "af.playground.preset.columnar.desc": {
     "message": "JSON 字节 → 类型化 Arrow 列 → JSON"
@@ -364,20 +388,56 @@
   "af.playground.preset.error.label": {
     "message": "错误输出"
   },
+  "af.playground.preset.groups.desc": {
+    "message": "将 3 条读数合成一批，按设备分组，查看组内计数、均值与总和。"
+  },
+  "af.playground.preset.groups.label": {
+    "message": "SQL 分组"
+  },
   "af.playground.preset.hello.desc": {
-    "message": "generate → stdout：每秒一条 JSON 读数"
+    "message": "立即回放 12 条读数，不等待原生定时器。"
   },
   "af.playground.preset.hello.label": {
     "message": "Hello 管道"
   },
+  "af.playground.preset.join.desc": {
+    "message": "按编号匹配设备和父节点。两个别名读取同一个有界批次。"
+  },
+  "af.playground.preset.join.label": {
+    "message": "SQL 自连接"
+  },
+  "af.playground.preset.multi.desc": {
+    "message": "交替回放两个本地输入源。每个输入源独立解码，分别结束。"
+  },
+  "af.playground.preset.multi.label": {
+    "message": "多个输入源"
+  },
+  "af.playground.preset.native.desc": {
+    "message": "COUNT(DISTINCT …) 需要原生 ArkFlow。可选择「SQL 分组」在本地执行批内聚合。"
+  },
+  "af.playground.preset.native.label": {
+    "message": "去重计数 · 仅检查结构"
+  },
+  "af.playground.preset.session.desc": {
+    "message": "会话在回放结束时排空，不必等待真实时间间隔。"
+  },
+  "af.playground.preset.session.label": {
+    "message": "会话窗口"
+  },
+  "af.playground.preset.sql.desc": {
+    "message": "选出两列，只保留读数不低于 10 的记录。west 传感器的 9.8 会被过滤掉。"
+  },
+  "af.playground.preset.sql.label": {
+    "message": "SQL 过滤"
+  },
   "af.playground.preset.window.desc": {
-    "message": "10 s 窗口缓冲整批释放"
+    "message": "所有输入到达后立即排空 10 秒处理时间窗口，3 行数据合并为 1 批。"
   },
   "af.playground.preset.window.label": {
     "message": "滚动窗口"
   },
   "af.playground.privacy": {
-    "message": "Runs in your browser via WebAssembly — nothing leaves this page."
+    "message": "数据只在当前浏览器中处理，不会上传。"
   },
   "af.playground.reset": {
     "message": "重置"
@@ -397,6 +457,15 @@
   "af.playground.segResult": {
     "message": "结果"
   },
+  "af.playground.sqlBlocker": {
+    "message": "此 SQL 需要原生 ArkFlow。可尝试「SQL 过滤」「SQL 分组」或「SQL 自连接」示例。"
+  },
+  "af.playground.sqlSubset": {
+    "message": "批内 SQL · 过滤、聚合或自连接"
+  },
+  "af.playground.structureOnly": {
+    "message": "仅检查结构"
+  },
   "af.playground.tabDag": {
     "message": "DAG 拓扑"
   },
@@ -406,8 +475,11 @@
   "af.playground.tabOutput": {
     "message": "输出"
   },
+  "af.playground.wasmChip": {
+    "message": "Wasm · 本地回放"
+  },
   "af.playground.whitelist": {
-    "message": "沙盒白名单（{count} 个组件）"
+    "message": "组件支持范围（{count}）"
   },
   "af.scope.backpressure.cap1": {
     "message": "快速上游把事件推向有界缓冲。"
@@ -680,7 +752,7 @@
   },
   "home.capabilities.python.body": {
     "description": "Python card body",
-    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核（用 {maturinDevelop} 从源码构建）。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
+    "message": "{arkflowPy} 在你的 Python 进程内运行 Tokio + Arrow 内核。Arrow PyCapsule 为 Polars 和 DuckDB 提供零拷贝批次；基于连接器的流水线可用 {toYaml} 导出，在二进制或 Hub 中运行。"
   },
   "home.capabilities.python.codeLabel": {
     "description": "Aria label of the PyCapsule mini code block",
@@ -826,6 +898,9 @@
     "description": "Code section heading",
     "message": "所有说法都在配置里。"
   },
+  "home.components.allDocs": {
+    "message": "浏览全部组件文档"
+  },
   "home.components.boundaries": {
     "description": "Boundary note under the component catalog",
     "message": "AI/RAG 处理器调用 OpenAI 兼容的 HTTP API——引擎不内嵌模型权重。Iceberg 输出只写已有表。Python SDK 状态：{experimental}。"
@@ -842,28 +917,30 @@
     "description": "Tooltip of the deprecated chip migration link",
     "message": "迁移说明"
   },
+  "home.components.empty": {
+    "message": "没有匹配的组件。"
+  },
   "home.components.filter.clear": {
     "description": "Aria label of the filter clear button",
-    "message": "清除过滤"
+    "message": "清除搜索"
   },
   "home.components.filter.groups": {
-    "description": "Aria label of the kind/scenario filter chip rows",
-    "message": "按类型与场景筛选"
+    "message": "组件类型"
   },
   "home.components.filter.label": {
-    "description": "Label of the component filter input",
-    "message": "过滤组件"
+    "message": "搜索全部组件"
   },
   "home.components.filter.placeholder": {
-    "description": "Placeholder of the component filter input (mentions alias search)",
-    "message": "筛选组件或搜索 卡夫卡、向量…"
+    "message": "搜索 {count} 个组件"
   },
   "home.components.kicker": {
     "description": "Components section kicker",
-    "message": "生态"
+    "message": "组件目录"
+  },
+  "home.components.matches": {
+    "message": "找到 {count} 个组件"
   },
   "home.components.sub": {
-    "description": "Components section lead",
     "message": "下面的每个 ID 都已在引擎中注册并有文档。先过滤目录，再打开任意组件的参考页。"
   },
   "home.components.temporaryNote": {
@@ -872,7 +949,7 @@
   },
   "home.components.title": {
     "description": "Components section heading; count comes from the generated inventory data",
-    "message": "{count} 个组件，六类，一份配置。"
+    "message": "连接现有的数据栈"
   },
   "home.copy.failed": {
     "description": "Receipt shown when copying to the clipboard fails",
@@ -886,17 +963,44 @@
     "description": "CTA note: no account required",
     "message": "无需账号"
   },
+  "home.cta.playground": {
+    "message": "在线试用"
+  },
   "home.cta.sub": {
     "description": "CTA lead",
-    "message": "本地运行一条流水线，校验配置；等机群真的出现时，再加 Hub。"
+    "message": "在浏览器里试用，或按快速入门在本地运行。"
   },
   "home.cta.title": {
     "description": "CTA heading",
-    "message": "从一个二进制开始。"
+    "message": "跑通第一条数据流"
   },
   "home.eos.icebergRequirements": {
     "description": "Link text: the Iceberg output's documented exactly-once requirements",
     "message": "文档所述条件"
+  },
+  "home.flow.compute": {
+    "message": "Arrow 与 SQL"
+  },
+  "home.flow.deliver": {
+    "message": "输出"
+  },
+  "home.flow.ingest": {
+    "message": "接入"
+  },
+  "home.flow.pause": {
+    "message": "暂停动画"
+  },
+  "home.flow.play": {
+    "message": "播放动画"
+  },
+  "home.flow.process": {
+    "message": "处理"
+  },
+  "home.flow.sources": {
+    "message": "消息、文件与 API"
+  },
+  "home.flow.targets": {
+    "message": "数据库与队列"
   },
   "home.footer.backToTop": {
     "description": "Footer: back to top link",
@@ -990,6 +1094,9 @@
     "description": "Footer docs column",
     "message": "快速开始"
   },
+  "home.hero.config": {
+    "message": "一份配置"
+  },
   "home.hero.cta.getStarted": {
     "description": "Hero primary call to action",
     "message": "快速开始"
@@ -1001,6 +1108,9 @@
   "home.hero.dockerGuide": {
     "description": "Link text to the Docker operations guide",
     "message": "Docker 指南"
+  },
+  "home.hero.example": {
+    "message": "查看配置示例"
   },
   "home.hero.fact.components": {
     "description": "Hero fact: component count",
@@ -1022,17 +1132,19 @@
     "description": "Aria label of the hero facts list",
     "message": "ArkFlow 一览"
   },
+  "home.hero.mobile": {
+    "message": "ArkFlow 是开源流处理引擎，{lineBreak}基于 Rust 和 Apache Arrow 构建。{lineBreak}用 YAML 和 SQL 定义管道，无需集群。"
+  },
   "home.hero.sub": {
     "description": "Hero subtitle",
-    "message": "用 YAML 或 Python 定义流水线。同一个 Rust 引擎在 Apache Arrow 与 DataFusion 内核上运行——起步无需集群，扩展时即可成机群。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。{lineBreak}用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
   },
   "home.hero.title.1": {
     "description": "Hero title line 1",
-    "message": "流处理，"
+    "message": "实时流处理"
   },
   "home.hero.title.2": {
-    "description": "Hero title line 2 (gradient)",
-    "message": "构建于 Arrow。"
+    "message": "从{config}开始"
   },
   "home.hub.approvalGate": {
     "description": "Link text to the configuration approval-gate docs",
@@ -1090,33 +1202,29 @@
     "description": "Link text to the TLS matrix doc",
     "message": "TLS 矩阵"
   },
-  "home.install.binaryHint": {
-    "description": "Install tab hint: binary one-liner (what the example does)",
-    "message": "generate_example.yaml 会打印 10 行示例数据后退出——无需任何服务，无需配置文件。"
-  },
-  "home.install.binaryLabel": {
-    "description": "Install tab label: prebuilt binary",
-    "message": "二进制"
-  },
-  "home.install.cargoHint": {
-    "description": "Install tab hint: cargo install (toolchain requirement)",
-    "message": "从已发布的 crate 构建——需要 Rust 1.97+ 工具链。"
-  },
   "home.install.copyLabel": {
     "description": "Aria label of the install-tab copy button",
     "message": "复制 {method} 安装命令"
   },
   "home.install.dockerHint": {
     "description": "Install tab hint: Docker (the image expects a mounted config)",
-    "message": "镜像读取 /app/etc/config.yaml——挂载已提供。完整步骤见{guide}。"
+    "message": "用 Linux amd64 发行镜像运行示例（ARM64 需启用 Docker 模拟）。参见{guide}。"
   },
   "home.install.pythonHint": {
-    "description": "Install tab hint: Python SDK (experimental status, source build)",
-    "message": "内嵌 Python SDK——Experimental (Alpha)，API 可能变化。从源码构建。{sdk}。"
+    "description": "Install tab hint: Python SDK (experimental status)",
+    "message": "从源码构建实验性 SDK，目前尚未发布到 PyPI。参见{sdk}。"
   },
   "home.install.sdkLink": {
     "description": "Link text to the Python SDK docs",
     "message": "SDK 文档"
+  },
+  "home.install.sourceHint": {
+    "description": "Install tab hint: source build",
+    "message": "从匹配的发行标签构建引擎。构建环境要求见安装指南。"
+  },
+  "home.install.sourceLabel": {
+    "description": "Install tab label: build from source",
+    "message": "源码构建"
   },
   "home.install.tabsLabel": {
     "description": "Aria label of the install method tabs",
@@ -1150,17 +1258,26 @@
     "description": "Component kind label: temporary stores",
     "message": "临时存储"
   },
+  "home.links.control": {
+    "message": "控制面"
+  },
+  "home.links.label": {
+    "message": "页脚导航"
+  },
+  "home.links.releases": {
+    "message": "版本发布"
+  },
   "home.meta.description": {
     "description": "Homepage meta description",
-    "message": "ArkFlow 是基于 Apache Arrow 与 DataFusion 的 Rust 流处理引擎：53 个组件、可选开启的 exactly-once、可选的 Hub 控制平面，以及内嵌 Python SDK。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
   },
   "home.meta.title": {
     "description": "Homepage browser tab title",
-    "message": "流处理，构建于 Arrow。"
+    "message": "实时流处理，从一份配置开始"
   },
   "home.nav.benchmarks": {
     "description": "Homepage nav link: benchmarks",
-    "message": "基准测试"
+    "message": "性能测试"
   },
   "home.nav.blog": {
     "description": "Homepage nav link: blog",
@@ -1189,6 +1306,9 @@
   "home.nav.openMenu": {
     "description": "Aria label of the closed mobile menu button",
     "message": "打开导航菜单"
+  },
+  "home.nav.playground": {
+    "message": "在线试用"
   },
   "home.nav.primary": {
     "description": "Aria label of the homepage nav",
@@ -1245,6 +1365,45 @@
   "home.receipt.prefix": {
     "description": "Receipt prefix before the copied payload",
     "message": "已复制："
+  },
+  "home.sample.body": {
+    "message": "这条管道接收 HTTP 请求，将 JSON 转成 Arrow 列，再把筛选后的读数写到终端。调一下阈值，看看哪些行会留下。"
+  },
+  "home.sample.copied": {
+    "message": "已复制"
+  },
+  "home.sample.copy": {
+    "message": "复制"
+  },
+  "home.sample.copyConfig": {
+    "message": "复制完整配置"
+  },
+  "home.sample.count": {
+    "message": "{count} / {total} 条通过"
+  },
+  "home.sample.drop": {
+    "message": "过滤"
+  },
+  "home.sample.keep": {
+    "message": "保留"
+  },
+  "home.sample.kicker": {
+    "message": "配置示例"
+  },
+  "home.sample.output": {
+    "message": "模拟输出"
+  },
+  "home.sample.threshold": {
+    "message": "筛选阈值"
+  },
+  "home.sample.title": {
+    "message": "用 SQL 筛选实时数据"
+  },
+  "home.sample.tutorial": {
+    "message": "查看完整教程"
+  },
+  "home.sample.yaml": {
+    "message": "YAML 配置"
   },
   "home.scenario.ai": {
     "description": "Scenario tag: AI",

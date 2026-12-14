@@ -30,15 +30,7 @@ type InstallMethod = {
   hint: ReactNode;
 };
 
-/**
- * The hero install tabs: Docker / Binary / Cargo / Python. Every command is
- * runnable against published artifacts (the GHCR image built by
- * .github/workflows/docker.yml with the workspace version — release images
- * carry the `v`-prefixed tag —, the crates.io crate, and the Python SDK from
- * source). The Binary tab's pipeline downloads a real repository example
- * (generate → stdout, exits on its own after 10 rows), so "get a running
- * pipeline" is honest without a config detour.
- */
+/** Install paths for published images and source builds. */
 export function InstallTabs(): ReactNode {
   const [active, setActive] = useState(0);
   const {receipt, show} = useReceipt();
@@ -49,13 +41,14 @@ export function InstallTabs(): ReactNode {
     description: 'Receipt prefix before the copied payload',
   });
 
-  const dockerCommand = `docker run -d --name arkflow -p 8080:8080 -v "$PWD/config.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:v${ARKFLOW_VERSION}`;
+  const downloadExample = `curl -fLsS https://raw.githubusercontent.com/arkflow-rs/arkflow/v${ARKFLOW_VERSION}/examples/generate_example.yaml -o generate_example.yaml`;
+  const dockerCommand = `docker run --rm --platform linux/amd64 -v "$PWD/generate_example.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:v${ARKFLOW_VERSION}`;
 
   const tabs: InstallMethod[] = [
     {
       id: 'docker',
       label: 'Docker',
-      commands: [dockerCommand],
+      commands: [`${downloadExample} &&`, dockerCommand],
       hint: (
         <Translate
           id="home.install.dockerHint"
@@ -71,64 +64,49 @@ export function InstallTabs(): ReactNode {
             ),
           }}
           description="Install tab hint: Docker (the image expects a mounted config)">
-          {'The image reads /app/etc/config.yaml — the mount provides it. Steps in the {guide}.'}
+          {'Runs a sample on the released Linux amd64 image (ARM64 needs Docker emulation). See the {guide}.'}
         </Translate>
       ),
     },
     {
-      id: 'binary',
+      id: 'source',
       label: translate({
-        id: 'home.install.binaryLabel',
-        message: 'Binary',
-        description: 'Install tab label: prebuilt binary',
+        id: 'home.install.sourceLabel',
+        message: 'Source',
+        description: 'Install tab label: build from source',
       }),
-      // Download-then-run: published binaries load the profile from a file
-      // path (stdin support ships with the release that carries it), so a
-      // piped `arkflow -c -` would fail on today's releases.
       commands: [
-        '# Releases: https://github.com/arkflow-rs/arkflow/releases',
-        'curl -sL https://raw.githubusercontent.com/arkflow-rs/arkflow/main/examples/generate_example.yaml -o generate_example.yaml',
-        'arkflow --config generate_example.yaml',
+        `git clone --branch v${ARKFLOW_VERSION} https://github.com/arkflow-rs/arkflow.git`,
+        'cd arkflow',
+        'cargo build --release --locked -p arkflow',
+        './target/release/arkflow --version',
       ],
       hint: (
         <Translate
-          id="home.install.binaryHint"
-          description="Install tab hint: binary download-and-run (what the example does)">
-          {
-            'generate_example.yaml prints 10 sample rows and exits — no services, no config of your own.'
-          }
-        </Translate>
-      ),
-    },
-    {
-      id: 'cargo',
-      label: 'Cargo',
-      commands: ['cargo install arkflow', 'arkflow --version'],
-      hint: (
-        <Translate
-          id="home.install.cargoHint"
-          description="Install tab hint: cargo install (toolchain requirement)">
-          {'Builds from the published crate — Rust 1.97+ toolchain.'}
+          id="home.install.sourceHint"
+          description="Install tab hint: source build">
+          {'Builds the engine from the matching release tag. See the install guide for build prerequisites.'}
         </Translate>
       ),
     },
     {
       id: 'python',
       label: 'Python',
-      // No PyPI package exists yet — the honesty gate (docs/scripts/
-      // check-install-claims.mjs) rejects the bare PyPI claim. The
-      // source build is the real install path; the SDK docs carry it.
       commands: [
-        'pip install maturin',
         'git clone https://github.com/arkflow-rs/arkflow.git',
-        'cd arkflow/crates/arkflow-py && maturin develop',
+        'cd arkflow',
+        'python3 -m venv .venv',
+        'source .venv/bin/activate',
+        'python -m pip install maturin',
+        'cd crates/arkflow-py',
+        'maturin develop',
       ],
       hint: (
         <Translate
           id="home.install.pythonHint"
           values={{
             sdk: (
-              <Link className={styles.inlineLink} to="/docs/sdk/python/overview">
+              <Link className={styles.inlineLink} to="/docs/sdk/python/install-and-wheels">
                 <Translate
                   id="home.install.sdkLink"
                   description="Link text to the Python SDK docs">
@@ -137,8 +115,8 @@ export function InstallTabs(): ReactNode {
               </Link>
             ),
           }}
-          description="Install tab hint: Python SDK (experimental status, source build)">
-          {'Embedded Python SDK — Experimental (Alpha); API may change. Built from source. {sdk}.'}
+          description="Install tab hint: Python SDK (experimental status)">
+          {'Builds the experimental SDK from source; it is not on PyPI. {sdk}.'}
         </Translate>
       ),
     },

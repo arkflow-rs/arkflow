@@ -16,6 +16,7 @@ import {createElement, useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import useBaseUrl from '@docusaurus/useBaseUrl';
+import Link from '@docusaurus/Link';
 import {translate} from '@docusaurus/Translate';
 import {useLocation} from '@docusaurus/router';
 
@@ -26,13 +27,6 @@ import {TRACKS, trackProgressKey, type Track} from '@site/src/data/tracks';
 // card shows the honest meta line (minutes · steps · runnable configs) and
 // a real reading-progress bar driven by <TrackMark> visits recorded in
 // localStorage — unstarted tracks show only the CTA, per spec.
-
-function useLocalizedPath(path: string): string {
-  const {i18n} = useDocusaurusContext();
-  const base = useBaseUrl('/');
-  const prefix = i18n.currentLocale === 'en' ? '' : `/${i18n.currentLocale}`;
-  return `${base.replace(/\/$/, '')}${prefix}${path}`;
-}
 
 function readProgress(track: Track): Set<string> {
   if (typeof window === 'undefined') {
@@ -49,12 +43,13 @@ function readProgress(track: Track): Set<string> {
 
 function TrackCard({track}: {track: Track}): ReactNode {
   const {i18n} = useDocusaurusContext();
-  const [visited, setVisited] = useState<Set<string>>(() => readProgress(track));
-  const firstHref = useLocalizedPath(track.pages[0].path);
+  // Keep the first client render identical to SSR; read persisted progress after hydration.
+  const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const zh = i18n.currentLocale === 'zh-Hans';
 
   useEffect(() => {
     const onStorage = () => setVisited(readProgress(track));
+    onStorage();
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [track]);
@@ -81,7 +76,7 @@ function TrackCard({track}: {track: Track}): ReactNode {
   const stepsLabel = zh ? `${total} 步` : `${total} steps`;
 
   return (
-    <a className="af-track" href={firstHref} data-testid={`af-track-${track.id}`}>
+    <Link className="af-track" to={track.pages[0].path} data-testid={`af-track-${track.id}`}>
       <h3 className="af-track__title">{title}</h3>
       <p className="af-track__desc">{description}</p>
       <div className="af-track__meta">
@@ -98,7 +93,7 @@ function TrackCard({track}: {track: Track}): ReactNode {
         </div>
       )}
       <span className="af-track__cta">{cta}</span>
-    </a>
+    </Link>
   );
 }
 
@@ -119,16 +114,16 @@ export default function TrackGrid(): ReactNode {
 // write happens on mount (honest per-page signal — no scroll heuristics).
 export function TrackMark({track}: {track: string}): ReactNode {
   const {pathname} = useLocation();
+  const base = useBaseUrl('/');
   useEffect(() => {
     const trackDef = TRACKS.find((candidate) => candidate.id === track);
     if (!trackDef) {
       return;
     }
-    // Strip the locale prefix before matching member paths.
-    const normalized = pathname.replace(/^\/(?:zh-Hans)\//, '/');
-    const page = trackDef.pages.find((candidate) =>
-      normalized.endsWith(candidate.path.replace(/\/$/, '')),
-    );
+    // Docusaurus base already contains the locale, when present.
+    const path = pathname.startsWith(base) ? `/${pathname.slice(base.length)}` : pathname;
+    const normalized = path.replace(/\/$/, '');
+    const page = trackDef.pages.find((candidate) => normalized === candidate.path.replace(/\/$/, ''));
     if (!page) {
       return;
     }
@@ -143,6 +138,6 @@ export function TrackMark({track}: {track: string}): ReactNode {
     } catch {
       // Private-mode storage failures just mean no progress tracking.
     }
-  }, [track, pathname]);
+  }, [track, pathname, base]);
   return null;
 }

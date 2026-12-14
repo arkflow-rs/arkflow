@@ -33,6 +33,8 @@ error_output:
 dlq:
   max_payload_bytes: 65536
   max_consecutive_errors: 100
+  sink_retry_max_attempts: 30
+  sink_retry_max_backoff_ms: 5000
 ```
 
 ## `on_error` 策略
@@ -109,7 +111,7 @@ streams:
 
 ## 投递保证
 
-一次投递拆成主路与 DLQ 两路时，两路共享扇出确认：**只有主 sink 与 DLQ sink 都确认写入后，源位点与 WAL 游标才前进。** 慢的 DLQ sink 通过有界错误边对流水线背压；失败的 DLQ sink 以有界退避重试（30 次）后才让作业失败——从未抵达 DLQ 的投递永远不会被确认。
+一次投递拆成主路与 DLQ 两路时，两路共享扇出确认：**只有主 sink 与 DLQ sink 都确认写入后，源位点与 WAL 游标才前进。** 慢的 DLQ sink 通过有界错误边对流水线背压；失败的 DLQ sink 以有界退避重试后才让作业失败——从未抵达 DLQ 的投递永远不会被确认。重试预算可配置：`dlq.sink_retry_max_attempts`（默认 30）限制尝试次数，`dlq.sink_retry_max_backoff_ms`（默认 5000）封顶指数退避（100 ms 翻倍）；每次实际重试都会累加 `arkflow_job_chain_dlq_sink_retries_total`。
 
 **DLQ 重试耗尽时作业失败（致命熔断），丢失边界取决于源的确认语义**——DLQ 是投递辅助，不是零丢失保证：
 
@@ -126,12 +128,12 @@ streams:
 
 ## 指标
 
-每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_retry_exhausted_total`（DLQ sink 写入重试耗尽——作业失败,对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
+每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_sink_retries_total`（实际执行的重试次数,受配置预算约束）、`arkflow_job_chain_dlq_retry_exhausted_total`（重试耗尽——作业失败,对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
 
 ## 三个 DLQ 事故与修复
 
 **一、DLQ 输出端挂了，整条流跟着停摆。**
-DLQ 按设计就在确认路径上——写不出去的死信记录不算处置完毕。失败的 DLQ 输出端会以封顶退避重试（30 次），之后作业失败。这是正确的行为（另一种选择是静默丢失）；修好输出端，或者把信封路由到一个不会挂的地方。
+DLQ 按设计就在确认路径上——写不出去的死信记录不算处置完毕。失败的 DLQ 输出端会以封顶退避重试（默认 30 次，`dlq.sink_retry_max_attempts`），之后作业失败。这是正确的行为（另一种选择是静默丢失）；修好输出端，或者把信封路由到一个不会挂的地方。
 
 **二、`circuit_breaker_trips` 触发了，流失败，却找不到明显的毒消息。**
 熔断器数的是**连续**被处置的记录（改道或丢弃都算）；任何一条成功记录都会清零，交错出现的失败永远攒不成连击。触发意味着出现了不间断的 `max_consecutive_errors` 条坏记录——典型成因是生产端回归，不是一次性事故。错误日志会指名算子；DLQ 里已有的信封行会告诉你什么变了。
@@ -141,7 +143,7 @@ DLQ 按设计就在确认路径上——写不出去的死信记录不算处置�
 
 ## 校验
 
-`--validate` 拒绝：无 `error_output` 时声明 `on_error: dlq`、无 `error_output` 时声明 `dlq` 块、`error_output` 自身或输出侧 codec 声明非 `fail` 策略、`max_payload_bytes: 0`、`max_consecutive_errors: 0`，以及未实现行错误协议的处理器声明 `error_column`。
+`--validate` 拒绝：无 `error_output` 时声明 `on_error: dlq`、无 `error_output` 时声明 `dlq` 块、`error_output` 自身或输出侧 codec 声明非 `fail` 策略、`max_payload_bytes: 0`、`max_consecutive_errors: 0`、`sink_retry_max_attempts: 0`、`sink_retry_max_backoff_ms: 0`，以及未实现行错误协议的处理器声明 `error_column`。
 
 ## 回滚
 
