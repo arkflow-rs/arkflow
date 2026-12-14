@@ -438,7 +438,7 @@ impl Hub {
         &self,
         spec: &arkflow_core::job::JobSpec,
         assignments: &[arkflow_core::job::TaskAttempt],
-        targets: &[String],
+        targets: &BTreeSet<String>,
         allocations: &NodeAllocations,
     ) -> Result<(), HubError> {
         if !spec.resources.is_declared() {
@@ -446,7 +446,7 @@ impl Hub {
         }
         let now = now_ms();
         let nodes = self.nodes.read().await;
-        for node_id in targets.iter().collect::<BTreeSet<_>>() {
+        for node_id in targets {
             let count = assignments
                 .iter()
                 .filter(|assignment| &assignment.node_id == node_id)
@@ -1018,7 +1018,6 @@ impl Hub {
         } else {
             targets
         };
-        let target_ids = targets.iter().cloned().collect::<BTreeSet<_>>();
         // Build and validate the assignment BEFORE any fencing: a target set
         // that cannot host the placement (a split side edge across nodes, or
         // a target without the shuffle data plane) must fail the reconcile as
@@ -1035,10 +1034,22 @@ impl Hub {
         // side-edge co-location contract.
         plan.validate_side_edge_assignments(&assignments)
             .map_err(|error| HubError::Invalid(error.to_string()))?;
+        // For automatic durable splits, the ordered cohort is placement
+        // input and may include slots without tasks. Keep it intact for
+        // deterministic re-planning, but do not treat those slots as owners,
+        // charge them resources, or send them start/recovery commands.
+        let target_ids = if auto_split {
+            assignments
+                .iter()
+                .map(|assignment| assignment.node_id.clone())
+                .collect::<BTreeSet<_>>()
+        } else {
+            targets.iter().cloned().collect()
+        };
         // Declared resource feasibility: fit (allocated + share) into each
         // target's capacity before any fencing or dispatch, so an overloaded
         // fleet surfaces as a retryable error instead of stacking.
-        self.enforce_resource_feasibility(&spec, &assignments, &targets, &declared_allocations)
+        self.enforce_resource_feasibility(&spec, &assignments, &target_ids, &declared_allocations)
             .await?;
         // Split placement: validate that every target node runs the data
         // plane, then attach the full task→node map and peer data addresses
@@ -1071,10 +1082,10 @@ impl Hub {
         if spec.placement == arkflow_core::job::PlacementStrategy::Split {
             let nodes = self.nodes.read().await;
             let mut node_data_ports = BTreeMap::new();
-            for node_id in &targets {
-                if auto_split && !assignments.iter().any(|task| task.node_id == *node_id) {
-                    continue;
-                }
+            for node_id in targets
+                .iter()
+                .filter(|node_id| target_ids.contains(*node_id))
+            {
                 let Some(record) = nodes.get(node_id) else {
                     return Err(HubError::Invalid(format!(
                         "split placement target node '{node_id}' is not registered"
@@ -1479,7 +1490,10 @@ impl Hub {
         }
         let cohort_payload = auto_split.then(|| serde_json::json!(targets));
         let mut dispatched = 0;
-        for node_id in targets {
+        for node_id in targets
+            .into_iter()
+            .filter(|node_id| target_ids.contains(node_id))
+        {
             // Terminal-state memory: a Succeeded lifecycle operation for THIS
             // (node, job, generation) already satisfies the desired state.
             // Without this skip, every reconcile tick re-enqueued the command

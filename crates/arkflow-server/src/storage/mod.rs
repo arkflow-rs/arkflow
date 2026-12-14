@@ -24,15 +24,36 @@ fn current_split_cohort_sql(alias: &str) -> String {
     )
 }
 
-/// Keep one current-generation roster independently of the existing newest
-/// successful-start protection. A timed-out first start can be the only row
-/// containing the placement after the old Hub's in-memory queue is gone.
-fn protected_split_cohort_sql() -> String {
-    let current = current_split_cohort_sql("cp_operations");
-    let newer = current_split_cohort_sql("cohort_newer");
+/// Select each independent preservation winner once per delete statement,
+/// rather than running a correlated anti-join for every terminal row.
+/// Both the predicate and timestamp column are internal SQL fragments.
+fn latest_job_starts_sql(predicate: &str, timestamp_column: &str) -> String {
     format!(
-        "({current}) AND NOT EXISTS (SELECT 1 FROM cp_operations AS cohort_newer WHERE cohort_newer.resource_id = cp_operations.resource_id AND ({newer}) AND (cohort_newer.created_at_ms > cp_operations.created_at_ms OR (cohort_newer.created_at_ms = cp_operations.created_at_ms AND cohort_newer.operation_id > cp_operations.operation_id)))"
+        "cp_operations.operation_id IN (
+            SELECT operation_id
+            FROM (
+                SELECT candidate.operation_id, ROW_NUMBER() OVER (
+                    PARTITION BY candidate.resource_id
+                    ORDER BY candidate.{timestamp_column} DESC, candidate.operation_id DESC
+                ) AS preservation_rank
+                FROM cp_operations AS candidate
+                WHERE candidate.operation = 'job_start' AND ({predicate})
+            ) AS ranked_starts
+            WHERE preservation_rank = 1
+        )"
     )
+}
+
+/// Preserve the most recently updated durable start fact, even if a
+/// reboot rewrote it as recovery_required, and independently the newest
+/// created roster for the current generation, even before its first success.
+fn protected_job_starts_sql() -> String {
+    let durable = latest_job_starts_sql(
+        "candidate.state = 'succeeded' OR candidate.operation_json LIKE '%\"failure_class\":\"recovery_required\"%'",
+        "updated_at_ms",
+    );
+    let cohort = latest_job_starts_sql(&current_split_cohort_sql("candidate"), "created_at_ms");
+    format!("({durable}) OR ({cohort})")
 }
 
 #[derive(Debug, Clone, Default)]

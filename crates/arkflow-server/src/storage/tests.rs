@@ -2900,6 +2900,79 @@ async fn pruning_keeps_current_split_cohort_even_before_one_success() {
     );
 }
 
+#[tokio::test]
+async fn count_pruning_protects_only_the_latest_current_split_cohort_for_each_job() {
+    let store = ControlPlaneStore::contract("count_pruning_split_cohorts").await;
+    let mut generations = BTreeMap::new();
+    for (id, generation) in [("split-a", 12), ("split-b", 21), ("without-cohort", 30)] {
+        let job = serde_json::from_value(serde_json::json!({
+            "job_id": id, "version": 1, "spec_json": "{}",
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": generation, "node_ids": [],
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        generations.insert(id, store.upsert_job(job).await.unwrap().generation);
+    }
+    let a = generations["split-a"];
+    // A timestamp tie on created_at is broken by operation_id, not by
+    // updated_at. Previous generations and Jobs without a roster must not
+    // protect unrelated terminal rows when the history count is exceeded.
+    for (id, job_id, generation, created, updated, state, cohort) in [
+        ("a-older-tie", "split-a", a, 10, 100, "timed_out", true),
+        ("a-roster", "split-a", a, 10, 10, "timed_out", true),
+        ("a-prior-start", "split-a", a - 1, 3, 11, "succeeded", true),
+        ("a-old-roster", "split-a", a - 1, 99, 101, "timed_out", true),
+        ("a-future", "split-a", a + 1, 100, 102, "timed_out", true),
+        (
+            "b-roster",
+            "split-b",
+            generations["split-b"],
+            15,
+            15,
+            "timed_out",
+            true,
+        ),
+        (
+            "not-a-roster",
+            "without-cohort",
+            generations["without-cohort"],
+            8,
+            22,
+            "timed_out",
+            false,
+        ),
+    ] {
+        let mut operation = serde_json::json!({"generation": generation, "state": state});
+        if cohort {
+            operation["job_start_cohort"] = serde_json::json!(["node-b", "node-a"]);
+        }
+        store
+            .upsert_operation(PersistedOperation {
+                operation_id: id.into(),
+                node_id: "node-a".into(),
+                resource_id: job_id.into(),
+                operation: "job_start".into(),
+                state: state.into(),
+                created_at_ms: created,
+                updated_at_ms: updated,
+                operation_json: operation.to_string(),
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(store.prune_operation_history(0, 0).await.unwrap(), 4);
+    let mut retained = store
+        .list_operations(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|op| op.operation_id)
+        .collect::<Vec<_>>();
+    retained.sort_unstable();
+    assert_eq!(retained, ["a-prior-start", "a-roster", "b-roster"]);
+}
+
 /// The status surface reports every counter family: node and maintenance
 /// states, intent/attempt/convergence groupings, failure classes, the
 /// outbox queue, and the pending age.

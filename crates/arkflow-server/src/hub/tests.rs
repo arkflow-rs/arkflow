@@ -6560,7 +6560,13 @@ mod split_recovery_tests {
                 boot_id: Some(format!("boot-{node}")),
                 data_address: Some(format!(
                     "127.0.0.1:{}",
-                    if node == "node-a" { 10001 } else { 10002 }
+                    match node {
+                        "node-a" => 10001,
+                        "node-b" => 10002,
+                        "node-c" => 10003,
+                        "node-d" => 10004,
+                        _ => panic!("unknown split test node"),
+                    }
                 )),
                 data_plane_max_connections: None,
             })
@@ -6856,6 +6862,113 @@ mod split_recovery_tests {
         let next = hub.job(JOB).await.unwrap().unwrap();
         assert_eq!(next.generation, 3);
         assert_eq!(next.checkpoint_id.as_deref(), Some("checkpoint-good"));
+    }
+
+    #[tokio::test]
+    async fn automatic_split_recovers_when_an_unused_cohort_member_is_at_capacity() {
+        let root = tempfile::tempdir().unwrap();
+        let hub = Hub::new(HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        });
+        let order = ["node-a", "node-b", "node-c", "node-d"];
+        let a = register(&hub, order[0]).await;
+        let b = register(&hub, order[1]).await;
+        let c = register(&hub, order[2]).await;
+        let spare = register(&hub, order[3]).await;
+        let record = |id: &str, spec: serde_json::Value, nodes: &[&str]| -> JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "version": 1, "spec_json": spec.to_string(),
+                "desired_state": "running", "observed_state": "validated",
+                "convergence": "pending", "generation": 1, "node_ids": nodes,
+                "updated_at_ms": 0
+            }))
+            .unwrap()
+        };
+
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        spec["resources"] = serde_json::json!({"cpu_millicores": 250});
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        hub.upsert_job(record(JOB, spec, &[])).await.unwrap();
+        for member in [&a, &b, &c] {
+            assert_eq!(succeed_all_starts(&hub, member).await, 1);
+        }
+        assert!(hub.commands(spare.clone()).await.unwrap().is_empty());
+        assert_eq!(
+            hub.recorded_split_cohort(JOB, 1, &[])
+                .await
+                .unwrap()
+                .unwrap(),
+            order
+        );
+        complete_artifact(&hub, JOB, "checkpoint-before-spare-load", "checkpoint").await;
+
+        // A second Job uses all of the spare's one declared core. The
+        // three-task split layout still assigns no work to that fourth slot.
+        let mut occupant: serde_json::Value =
+            serde_json::from_str(&job_spec_json("occupant")).unwrap();
+        occupant["resources"] = serde_json::json!({"cpu_millicores": 500});
+        hub.upsert_job(record("occupant", occupant, &["node-d"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &spare).await, 1);
+        hub.report(NodeReport {
+            auth: spare.clone(),
+            version: "test".into(),
+            state: "online".into(),
+            capabilities: vec![
+                "job_runtime".into(),
+                "state_backend".into(),
+                "network_shuffle".into(),
+            ],
+            streams: vec![],
+            operations: vec![],
+            events: vec![],
+            metrics: BTreeMap::from([("node_cpu_cores".into(), 1.0)]),
+            jobs: BTreeMap::new(),
+            configuration: None,
+            configuration_version: None,
+            boot_id: Some("boot-node-d".into()),
+            connected_hub: None,
+            report_seq: 1,
+            config_versions: Vec::new(),
+            job_tasks: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(hub.declared_node_allocations(JOB).await["node-d"].0, 1_000);
+
+        fail(&hub, &a, 1).await;
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(hub.reconcile_job(&failed).await.unwrap(), 0);
+        let restoring = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restoring.generation, 2);
+        assert_eq!(hub.reconcile_job(&restoring).await.unwrap(), 3);
+        for member in [a, b, c] {
+            let start = hub
+                .commands(member.clone())
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 2);
+            let payload = start.payload.unwrap();
+            assert_eq!(
+                payload["recovery"]["checkpoint_id"],
+                "checkpoint-before-spare-load"
+            );
+            assert_eq!(payload["job_start_cohort"], serde_json::json!(order));
+            assert_eq!(payload["assignments"].as_array().unwrap().len(), 1);
+            assert_eq!(payload["assignments"][0]["node_id"], member.node_id);
+            assert!(payload["node_data_ports"].get("node-d").is_none());
+        }
+        assert!(hub.commands(spare).await.unwrap().is_empty());
     }
 
     #[tokio::test]
