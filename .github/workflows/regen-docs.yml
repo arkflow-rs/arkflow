@@ -6,6 +6,14 @@ name: Regenerate docs artifacts
 
 on:
   workflow_dispatch:
+  # PR trigger: workflow_dispatch requires the file to exist on the default
+  # branch, so a new branch cannot dispatch it directly. The PR run makes
+  # the regenerated artifacts downloadable while the workflow is still
+  # review-only (the PR gate itself runs the same regeneration as a test).
+  pull_request:
+    paths:
+      - ".github/workflows/regen-docs.yml"
+      - "crates/arkflow-plugin/**"
 
 permissions:
   contents: read
