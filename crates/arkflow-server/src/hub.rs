@@ -34,6 +34,7 @@ mod operator;
 mod placement;
 mod rollout;
 mod secret_dispatch;
+mod split_recovery;
 mod webhooks;
 mod wire;
 
