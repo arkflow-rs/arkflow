@@ -15,12 +15,12 @@
 /* Landing artwork stays dark in both themes. Only this band and the homepage
    masthead use these colors; the selected theme still governs all other UI. */
 .introduction {
-  --hero-bg: #040812;
+  --hero-bg: var(--aurora-bg);
   --hero-fg: #f4f7ff;
   --hero-muted: #acb9cf;
   color: var(--hero-fg);
   background: var(--hero-bg);
-  padding-bottom: clamp(26px, 4.2vw, 62px);
+  padding-bottom: var(--aurora-tail);
 }
 .frame {
   width: min(1336px, 100% - 2 * clamp(20px, 7.15vw, 140px));
@@ -344,9 +344,6 @@
 @media (max-width: 700px) {
   .frame {
     width: calc(100% - 2 * clamp(18px, 6vw, 38px));
-  }
-  .introduction {
-    padding-bottom: 38px;
   }
   .hero {
     display: flex;

@@ -23,6 +23,8 @@
   --light: #758096;
   --blue: #3455ef;
   --line: #e3e7f0;
+  --aurora-bg: #040812;
+  --aurora-tail: clamp(26px, 4.2vw, 62px);
   --font:
     'Inter Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC',
     'Microsoft Yahei', sans-serif;
@@ -263,6 +265,31 @@
   background: linear-gradient(110deg, #f8fafe, #f4f5fe);
   border-top: 1px solid #e5e9f5;
   border-bottom: 1px solid #e5e9f5;
+}
+[data-theme='light'] .sample {
+  position: relative;
+  border-top-color: transparent;
+}
+[data-theme='light'] .sample::before {
+  /* A single fade spans the padding after the stage rail and the empty
+     top of this section, so there is no line at a fractional boundary. */
+  content: '';
+  position: absolute;
+  top: calc(-1px - var(--aurora-tail));
+  inset-inline: 0;
+  height: calc(var(--aurora-tail) + clamp(44px, 5.2vw, 76px));
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    var(--aurora-bg) 0%,
+    #081122 18%,
+    #192944 38%,
+    #415371 53%,
+    #8597b4 68%,
+    #cbd6eb 84%,
+    #eef2fbcc 95%,
+    transparent 100%
+  );
 }
 .demoLayout {
   display: grid;
@@ -764,8 +791,10 @@
   height: 19px;
 }
 .page .right .locale {
+  flex-shrink: 0;
   gap: 6px;
   height: 42px;
+  white-space: nowrap;
 }
 .brand svg {
   flex-shrink: 0;
@@ -1525,8 +1554,15 @@
   .page .nav .navlinks > a {border-color: #ffffff1c}
 }
 @media (max-width: 700px) {
+  .page {
+    --aurora-tail: 38px;
+  }
   .nav .bar {width: calc(100% - 2 * clamp(18px, 6vw, 38px)); height: 63px; gap: 13px}
 }
 @media (max-width: 370px) {
-  .nav .bar {gap: 8px; height: 59px}
+  .nav .bar {
+    width: min(calc(100% - 20px), max(298px, 88%));
+    gap: 8px;
+    height: 59px;
+  }
 }
