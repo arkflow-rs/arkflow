@@ -95,10 +95,16 @@ jobs:
           # rows — runner retirement again costs a two-line change. Support
           # matrix: darwin arm64 native; darwin x86_64 cross-compiled,
           # smoke-verified (design D1, polish-release-hotpath).
+          # LTO divergence (same documented recipe as the aarch64-linux row
+          # and docker/Dockerfile's #1457 fix): the fat-LTO link peak
+          # (~25-39Gi) exceeds the macOS runner's RAM, and the drill legs
+          # thrashed past 2h without completing — darwin ships thin LTO.
           - os: macos-15
             target: aarch64-apple-darwin
+            lto: thin
           - os: macos-15
             target: x86_64-apple-darwin
+            lto: thin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
