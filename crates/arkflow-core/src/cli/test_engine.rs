@@ -41,8 +41,19 @@ use crate::job::{JobComponentAdapter, JobSpec, OperatorKind, SinkSpec};
 use crate::processor::Processor;
 use crate::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource};
 
-use futures::executor::block_on;
 use std::sync::Arc;
+
+/// Drives one await-free component future. Inside a tokio runtime (the
+/// binary's) the wait is handed to the runtime itself: DataFusion's query
+/// execution spawns subtasks onto the reactor, and polling them under a
+/// plain executor busy-loops. Outside any runtime (unit tests, embedders)
+/// the plain executor takes over — the zero-dependency subset never parks.
+fn wait<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
+        Err(_) => futures::executor::block_on(future),
+    }
+}
 
 /// Sources the executor may drive itself (no external service).
 const LOCAL_INPUT_TYPES: &[&str] = &["generate", "memory"];
@@ -462,7 +473,7 @@ impl CaptureSink {
             return Ok(());
         }
         if let Some(codec) = &self.codec {
-            for payload in block_on(codec.encode(batch.clone()))? {
+            for payload in wait(codec.encode(batch.clone()))? {
                 if self.outputs.len() >= self.max_rows {
                     return Ok(());
                 }
@@ -614,7 +625,7 @@ fn run_jsonl_source(
     for line in input.lines().filter(|line| !line.is_empty()) {
         let raw = line.as_bytes().to_vec();
         let batch = match &codec {
-            Some(codec) => match block_on(codec.decode(vec![raw])) {
+            Some(codec) => match wait(codec.decode(vec![raw])) {
                 Ok(batch) => batch,
                 Err(error) => match policy {
                     Some(crate::codec::CodecOnError::Dlq) => {
@@ -688,7 +699,7 @@ fn run_component_source(
 ) -> Result<(), Error> {
     let source = &spec.sources[0];
     let input = adapter.build_input(source, resource)?;
-    block_on(input.connect())?;
+    wait(input.connect())?;
     // The input component applies the source codec internally; an isolating
     // decoder emits marker rows beside the survivors, split here like the
     // native source loop does.
@@ -709,7 +720,7 @@ fn run_component_source(
     );
 
     loop {
-        match block_on(input.read()) {
+        match wait(input.read()) {
             Ok((batch, _ack)) => {
                 // Apply the remaining source-row budget BEFORE processing:
                 // excess rows are cut, counted honestly, never executed.
@@ -819,7 +830,7 @@ fn run_through_stages(
 ) -> Result<(), Error> {
     let mut current = batch;
     for (index, stage) in stages.iter().enumerate() {
-        let next = match block_on(stage.processor.process(Arc::new(current.clone()))) {
+        let next = match wait(stage.processor.process(Arc::new(current.clone()))) {
             Ok(ProcessResult::Single(next)) => (*next).clone(),
             Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
                 (*batches.remove(0)).clone()
@@ -851,7 +862,7 @@ fn run_through_stages(
                         // continue through the remaining stages.
                         let rows = split_rows(&current)?;
                         for row in rows {
-                            match block_on(stage.processor.process(Arc::new(row.clone()))) {
+                            match wait(stage.processor.process(Arc::new(row.clone()))) {
                                 Ok(ProcessResult::Single(next)) => {
                                     run_through_stages(
                                         (*next).clone(),
