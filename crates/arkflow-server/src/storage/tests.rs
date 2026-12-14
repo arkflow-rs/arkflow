@@ -2833,6 +2833,73 @@ async fn operations_round_trip_and_filter_by_node() {
     assert_eq!(starts[0].operation_id, "start-1");
 }
 
+#[tokio::test]
+async fn pruning_keeps_current_split_cohort_even_before_one_success() {
+    let store =
+        ControlPlaneStore::contract("pruning_keeps_current_split_cohort_even_before_one_success")
+            .await;
+    let job: JobRecord = serde_json::from_value(serde_json::json!({
+        "job_id": "cohort", "version": 1, "spec_json": "{}",
+        "desired_state": "running", "observed_state": "validated",
+        "convergence": "pending", "generation": 12, "node_ids": [], "updated_at_ms": 0
+    }))
+    .unwrap();
+    let job = store.upsert_job(job).await.unwrap();
+    let add = |id: &str, generation, updated, state: &str, cohort: Vec<&str>| PersistedOperation {
+        operation_id: id.into(),
+        node_id: "node-b".into(),
+        resource_id: "cohort".into(),
+        operation: "job_start".into(),
+        state: state.into(),
+        created_at_ms: updated,
+        updated_at_ms: updated,
+        operation_json: serde_json::json!({
+            "generation": generation,
+            "state": state,
+            "job_start_cohort": cohort
+        })
+        .to_string(),
+    };
+    for operation in [
+        add(
+            "current-partial",
+            job.generation,
+            10,
+            "timed_out",
+            vec!["node-b", "node-a"],
+        ),
+        add(
+            "stale-partial",
+            job.generation - 1,
+            20,
+            "timed_out",
+            vec!["node-a", "node-b"],
+        ),
+        add(
+            "durable-prior",
+            job.generation - 1,
+            30,
+            "succeeded",
+            vec!["node-a", "node-b"],
+        ),
+    ] {
+        store.upsert_operation(operation).await.unwrap();
+    }
+    store.prune_operation_history(i64::MAX, 0).await.unwrap();
+    let ids = store
+        .list_job_start_operations("cohort")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|op| op.operation_id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ids,
+        vec!["current-partial", "durable-prior"],
+        "keep the current cohort before the latest prior durable fact"
+    );
+}
+
 /// The status surface reports every counter family: node and maintenance
 /// states, intent/attempt/convergence groupings, failure classes, the
 /// outbox queue, and the pending age.

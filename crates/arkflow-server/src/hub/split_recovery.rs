@@ -2,10 +2,11 @@
 
 use super::checkpoint::recovery_record_is_compatible;
 use super::error::HubError;
+use super::wire::{AgentOperation, HubOperation};
 use super::{now_ms, Hub};
 use crate::agent::recovery_record_is_valid;
 use crate::storage::{JobCheckpointRecord, JobPauseUpdate, JobRecord, StorageError};
-use arkflow_core::job::{JobSpec, PlacementStrategy, RecoveryPolicy, StateDurability};
+use arkflow_core::job::{JobPlan, JobSpec, PlacementStrategy, RecoveryPolicy, StateDurability};
 
 /// The checkpoint, not the TCP receipt session, is the common recovery
 /// boundary for a pipelined split Job with durable operator state.
@@ -19,7 +20,111 @@ pub(super) fn coordinated_split(spec: &JobSpec) -> bool {
             .is_some_and(|state| state.durability == StateDurability::Durable)
 }
 
+pub(super) enum SplitCohort {
+    New,
+    Retained(Vec<String>),
+    Waiting,
+}
+
 impl Hub {
+    pub(super) async fn recorded_split_cohort(
+        &self,
+        job_id: &str,
+        generation: u64,
+        persisted: &[HubOperation],
+    ) -> Result<Option<Vec<String>>, HubError> {
+        let collect = |cohort: &mut Option<Vec<String>>, op: &HubOperation| {
+            if op.resource_id == job_id
+                && op.operation == AgentOperation::JobStart
+                && op.generation == generation
+                && !op.job_start_cohort.is_empty()
+            {
+                if let Some(existing) = cohort {
+                    if existing.as_slice() != op.job_start_cohort.as_slice() {
+                        return Err(HubError::Invalid(format!(
+                            "Job '{job_id}' has conflicting split cohorts at generation {generation}"
+                        )));
+                    }
+                } else {
+                    *cohort = Some(op.job_start_cohort.clone());
+                }
+            }
+            Ok(())
+        };
+        let mut cohort = None;
+        for op in self
+            .operations
+            .read()
+            .await
+            .values()
+            .chain(persisted.iter())
+        {
+            collect(&mut cohort, op)?;
+        }
+        if cohort.is_none() && persisted.is_empty() {
+            if let Some(storage) = &self.storage {
+                for operation in storage
+                    .list_job_start_operations(job_id.to_owned())
+                    .await
+                    .map_err(HubError::from)?
+                {
+                    if let Ok(op) = serde_json::from_str::<HubOperation>(&operation.operation_json)
+                    {
+                        collect(&mut cohort, &op)?;
+                    }
+                }
+            }
+        }
+        Ok(cohort)
+    }
+
+    pub(super) async fn retain_split_cohort(
+        &self,
+        job: &JobRecord,
+        plan: &JobPlan,
+        eligible: &[String],
+        persisted: &[HubOperation],
+    ) -> Result<SplitCohort, HubError> {
+        let Some(cohort) = self
+            .recorded_split_cohort(&job.job_id, job.generation, persisted)
+            .await?
+        else {
+            return Ok(SplitCohort::New);
+        };
+        let assignments = plan
+            .assignments_for_nodes(&cohort, job.generation)
+            .map_err(|error| HubError::Invalid(error.to_string()))?;
+        let missing = assignments
+            .iter()
+            .filter(|task| !eligible.contains(&task.node_id))
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            return Ok(SplitCohort::Retained(cohort));
+        }
+        // A cold Hub has its durable layout before Agents have rejoined.
+        // Absence from a newly populated registry alone is not node loss.
+        let within_rejoin_window = self
+            .lifecycle
+            .read()
+            .await
+            .recovered_at_ms
+            .is_some_and(|at| now_ms().saturating_sub(at) < self.config.lease_ttl_ms);
+        if within_rejoin_window {
+            let nodes = self.nodes.read().await;
+            if missing
+                .iter()
+                .any(|task| !nodes.contains_key(&task.node_id))
+            {
+                return Ok(SplitCohort::Waiting);
+            }
+        }
+        // Assignment members are never silently dropped from this execution
+        // when only some of their starts exist. A new layout needs a new
+        // generation and its shared cut; without that cut, wait/fail closed.
+        self.restart_split_from_cut(job, &plan.spec).await?;
+        Ok(SplitCohort::Waiting)
+    }
+
     pub(super) async fn recovery_for_start(
         &self,
         job: &JobRecord,
@@ -77,6 +182,9 @@ impl Hub {
         job: &JobRecord,
         spec: &JobSpec,
     ) -> Result<(), HubError> {
+        // Keep the selected artifact live from validation through the
+        // generation CAS without holding the fleet-wide gate over I/O.
+        let _lifecycle = self.checkpoint_lifecycles.lock(&job.job_id).await;
         let Some(cut) = self.recovery_for_start(job, spec).await? else {
             return Err(HubError::Invalid(format!(
                 "durable split Job '{}' requires recovery, but no compatible completed checkpoint is available",

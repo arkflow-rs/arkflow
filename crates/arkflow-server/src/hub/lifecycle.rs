@@ -294,17 +294,39 @@ impl Hub {
                 .await
                 .map_err(HubError::from)?;
             let mut operations = self.operations.write().await;
+            let mut retryable_split_starts = Vec::new();
             for persisted in recovered_operations {
-                let operation = serde_json::from_str::<HubOperation>(&persisted.operation_json)
+                let mut operation = serde_json::from_str::<HubOperation>(&persisted.operation_json)
                     .map_err(|error| {
                         HubError::Invalid(format!(
                             "invalid persisted operation '{}': {error}",
                             persisted.operation_id
                         ))
                     })?;
+                // The old Hub's command queue is gone. Do not let an
+                // incomplete persisted start mask a retry of that same
+                // immutable cohort, especially a Running lease which the
+                // ordinary queued/dispatched expiry scan never settles.
+                if operation.operation == AgentOperation::JobStart
+                    && !operation.job_start_cohort.is_empty()
+                    && !operation.state.is_terminal()
+                    && !operations.contains_key(&operation.id)
+                {
+                    let now = now_ms();
+                    operation.state = HubOperationState::TimedOut;
+                    operation.finished_at_ms = Some(now);
+                    operation.next_retry_at_ms = Some(now);
+                    operation.error = Some("Hub restarted before split start completed".into());
+                    retryable_split_starts.push(operation.clone());
+                }
                 operations.insert(operation.id.clone(), operation);
             }
             drop(operations);
+            for operation in &retryable_split_starts {
+                persist_operation(storage, operation)
+                    .await
+                    .map_err(HubError::from)?;
+            }
             let recovered = storage.recover_rollouts().await.map_err(HubError::from)?;
             let mut rollouts = self.rollouts.write().await;
             for rollout in recovered {
@@ -332,7 +354,9 @@ impl Hub {
                     .insert((row.src_node, row.dst_node), row.secret_hex);
             }
         }
-        self.lifecycle.write().await.recovered = true;
+        let mut lifecycle = self.lifecycle.write().await;
+        lifecycle.recovered = true;
+        lifecycle.recovered_at_ms = Some(now_ms());
         Ok(())
     }
 

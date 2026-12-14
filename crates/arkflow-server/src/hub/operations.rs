@@ -64,6 +64,7 @@ fn operation_from_intent(intent: IntentRecord) -> HubOperation {
         operation: AgentOperation::Reconcile,
         resource_id: intent.stream_id,
         checkpoint_id: None,
+        job_start_cohort: Vec::new(),
         generation: intent.generation,
         attempt_id: None,
         config_version_id: intent.config_version_id,
@@ -283,6 +284,27 @@ impl Hub {
         attempt_id: Option<String>,
         actor: &str,
     ) -> Result<(HubOperation, bool), HubError> {
+        let job_start_cohort = if operation == AgentOperation::JobStart {
+            payload
+                .as_ref()
+                .and_then(|payload| payload.get("job_start_cohort"))
+                .map(|cohort| {
+                    serde_json::from_value::<Vec<String>>(cohort.clone()).map_err(|error| {
+                        HubError::Invalid(format!("invalid automatic split cohort: {error}"))
+                    })
+                })
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !job_start_cohort.is_empty()
+            && (job_start_cohort.len() > super::MAX_NODES
+                || !job_start_cohort.contains(&node_id)
+                || job_start_cohort.iter().collect::<BTreeSet<_>>().len() != job_start_cohort.len())
+        {
+            return Err(HubError::Invalid("invalid automatic split cohort".into()));
+        }
         let requested_checkpoint_id = payload
             .as_ref()
             .and_then(|payload| payload.get("checkpoint_id"))
@@ -418,6 +440,19 @@ impl Hub {
             return Err(HubError::Invalid(message));
         }
         let mut operations = self.operations.write().await;
+        if !job_start_cohort.is_empty()
+            && operations.values().any(|existing| {
+                existing.resource_id == resource_id
+                    && existing.operation == AgentOperation::JobStart
+                    && existing.generation == generation
+                    && !existing.job_start_cohort.is_empty()
+                    && existing.job_start_cohort != job_start_cohort
+            })
+        {
+            return Err(HubError::Invalid(format!(
+                "Job '{resource_id}' already has a different split cohort at generation {generation}"
+            )));
+        }
         if let Some(operation_id) = operation_id_override.as_deref() {
             if let Some(existing) = operations.get(operation_id) {
                 if existing.generation == generation {
@@ -530,6 +565,7 @@ impl Hub {
                 .and_then(|payload| payload.get("checkpoint_id"))
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned),
+            job_start_cohort,
             generation,
             attempt_id: attempt_id.clone(),
             config_version_id: config_version_id.clone(),
@@ -569,6 +605,23 @@ impl Hub {
             payload,
             required_capabilities,
         };
+        // For automatic split placement, persist the complete roster before
+        // any Agent can execute this start. Only the first start needs this
+        // ordering; subsequent ones refer to the already-durable cohort.
+        let persist_cohort_first = !operation_record.job_start_cohort.is_empty()
+            && !operations.values().any(|existing| {
+                existing.resource_id == operation_record.resource_id
+                    && existing.operation == AgentOperation::JobStart
+                    && existing.generation == operation_record.generation
+                    && existing.job_start_cohort == operation_record.job_start_cohort
+            });
+        if persist_cohort_first {
+            if let Some(storage) = self.storage.as_ref() {
+                persist_operation(storage, &operation_record)
+                    .await
+                    .map_err(HubError::from)?;
+            }
+        }
         node.commands.push_back(command);
         if operations.len() >= MAX_OPERATIONS {
             // Evict the oldest TERMINAL operation when one exists; the map is
@@ -616,10 +669,12 @@ impl Hub {
         operations.insert(operation_record.id.clone(), operation_record.clone());
         drop(operations);
         drop(nodes);
-        if let Some(storage) = self.storage.as_ref() {
-            persist_operation(storage, &operation_record)
-                .await
-                .map_err(HubError::from)?;
+        if !persist_cohort_first {
+            if let Some(storage) = self.storage.as_ref() {
+                persist_operation(storage, &operation_record)
+                    .await
+                    .map_err(HubError::from)?;
+            }
         }
         self.command_metrics
             .record_outcome(operation_record.operation.as_str(), "enqueued");

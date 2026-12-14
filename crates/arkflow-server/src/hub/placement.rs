@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::collections::VecDeque;
 
 pub(super) use super::split_recovery::coordinated_split;
+use super::split_recovery::SplitCohort;
 
 const MAX_JOB_RECONCILIATIONS_PER_TICK: usize = 256;
 /// Fleet-level "node pressuring" judgment: memory used ratio or CPU above
@@ -744,6 +745,12 @@ impl Hub {
         let coordinated = operation == AgentOperation::JobStart
             && job.pause_phase.is_none()
             && coordinated_split(&spec);
+        let auto_split = coordinated && job.node_ids.is_empty();
+        let _split_reconcile = if auto_split {
+            Some(self.split_reconciliations.lock(&job.job_id).await)
+        } else {
+            None
+        };
         if coordinated
             && self.job(&job.job_id).await?.is_none_or(|current| {
                 current.generation != job.generation
@@ -882,6 +889,18 @@ impl Hub {
         if !evictions.is_empty() {
             targets.retain(|node_id| !evictions.contains(node_id));
         }
+        let saved_split_targets = if auto_split {
+            match self
+                .retain_split_cohort(job, &plan, &targets, &persisted_job_starts)
+                .await?
+            {
+                SplitCohort::Retained(nodes) => Some(nodes),
+                SplitCohort::Waiting => return Ok(0),
+                SplitCohort::New => None,
+            }
+        } else {
+            None
+        };
         let historical_nodes = self
             .operations
             .read()
@@ -942,7 +961,9 @@ impl Hub {
             && job.node_ids.is_empty()
             && previous_nodes_all_online
             && evictions.is_empty();
-        let targets = if retention_won {
+        let targets = if let Some(cohort) = saved_split_targets {
+            cohort
+        } else if retention_won {
             // Re-dispatch in the placement's original node order: split
             // round-robin and multi-component co-location are order
             // sensitive, and the mapping for a retained placement must not
@@ -1051,6 +1072,9 @@ impl Hub {
             let nodes = self.nodes.read().await;
             let mut node_data_ports = BTreeMap::new();
             for node_id in &targets {
+                if auto_split && !assignments.iter().any(|task| task.node_id == *node_id) {
+                    continue;
+                }
                 let Some(record) = nodes.get(node_id) else {
                     return Err(HubError::Invalid(format!(
                         "split placement target node '{node_id}' is not registered"
@@ -1453,6 +1477,7 @@ impl Hub {
                 job.job_id
             )));
         }
+        let cohort_payload = auto_split.then(|| serde_json::json!(targets));
         let mut dispatched = 0;
         for node_id in targets {
             // Terminal-state memory: a Succeeded lifecycle operation for THIS
@@ -1523,6 +1548,9 @@ impl Hub {
                 "recovery": recovery,
                 "recovery_required": recovery_required,
             });
+            if let Some(cohort) = &cohort_payload {
+                payload_value["job_start_cohort"] = cohort.clone();
+            }
             if let (Some(base), Some(extra)) = (
                 payload_value.as_object_mut(),
                 split_payload.as_ref().and_then(|extra| extra.as_object()),

@@ -15,6 +15,26 @@ use tokio::sync::{mpsc, oneshot};
 
 pub use sqlite::SqliteBackend;
 
+/// These aliases are internal SQL identifiers, never request data. Match
+/// the compact JSON written by the Hub without a backend-specific migration
+/// or requiring JSON functions on existing SQLite installs.
+fn current_split_cohort_sql(alias: &str) -> String {
+    format!(
+        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"job_start_cohort\":[%' AND EXISTS (SELECT 1 FROM cp_jobs AS cohort_job WHERE cohort_job.job_id = {alias}.resource_id AND {alias}.operation_json LIKE ('%\"generation\":' || CAST(cohort_job.generation AS TEXT) || ',%'))"
+    )
+}
+
+/// Keep one current-generation roster independently of the existing newest
+/// successful-start protection. A timed-out first start can be the only row
+/// containing the placement after the old Hub's in-memory queue is gone.
+fn protected_split_cohort_sql() -> String {
+    let current = current_split_cohort_sql("cp_operations");
+    let newer = current_split_cohort_sql("cohort_newer");
+    format!(
+        "({current}) AND NOT EXISTS (SELECT 1 FROM cp_operations AS cohort_newer WHERE cohort_newer.resource_id = cp_operations.resource_id AND ({newer}) AND (cohort_newer.created_at_ms > cp_operations.created_at_ms OR (cohort_newer.created_at_ms = cp_operations.created_at_ms AND cohort_newer.operation_id > cp_operations.operation_id)))"
+    )
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DesiredMutation {
     pub node_id: String,

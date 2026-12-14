@@ -779,6 +779,7 @@ async fn current_generation_recovery_required_failure_overrides_running_observat
             operation: AgentOperation::parse("job_start"),
             resource_id: job.job_id.clone(),
             checkpoint_id: None,
+            job_start_cohort: Vec::new(),
             generation: job.generation,
             attempt_id: None,
             config_version_id: None,
@@ -1108,6 +1109,7 @@ async fn stale_operation_and_checkpoint_records_are_reclaimed() {
         operation: AgentOperation::parse("job_stop"),
         resource_id: "orders".into(),
         checkpoint_id: None,
+        job_start_cohort: Vec::new(),
         generation: 1,
         expires_at_ms: None,
         attempt_id: None,
@@ -6774,7 +6776,7 @@ mod split_recovery_tests {
             &late_id,
         );
         let uri = format!("file://{}/{}", root.path().display(), key);
-        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri))
+        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri.clone()))
             .await
             .unwrap();
         assert!(hub
@@ -6832,6 +6834,242 @@ mod split_recovery_tests {
         fail(&hub, &b, 1).await;
         assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
         assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 2);
+
+        // A late result can arrive after the last Agent's start succeeds.
+        // It did not move the referenced recovery pointer. A second failure
+        // must still be able to restore that exact cut rather than fail closed
+        // because retention deleted the referenced artifact.
+        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri))
+            .await
+            .unwrap();
+        assert!(
+            hub.job_checkpoints(JOB)
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.checkpoint_id == "checkpoint-good"),
+            "retention collected the still-referenced recovery cut after convergence"
+        );
+        fail(&hub, &a, 2).await;
+        let current = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(hub.reconcile_job(&current).await.unwrap(), 0);
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 3);
+        assert_eq!(next.checkpoint_id.as_deref(), Some("checkpoint-good"));
+    }
+
+    #[tokio::test]
+    async fn automatic_split_waits_for_the_persisted_cohort_after_a_partial_dispatch() {
+        async fn open_hub(path: &std::path::Path) -> Hub {
+            let store = crate::storage::ControlPlaneStore::open(path.to_str().unwrap())
+                .await
+                .unwrap();
+            Hub::with_storage(
+                HubConfig {
+                    lease_ttl_ms: 60_000,
+                    node_token: None,
+                    insecure_local: true,
+                    ..config()
+                },
+                StorageActor::start(store, 16),
+            )
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("hub.sqlite");
+        let hub = open_hub(&path).await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        spec["placement"] = serde_json::json!("split");
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": [],
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.storage
+            .as_ref()
+            .unwrap()
+            .upsert_job_attributed(job.clone(), None)
+            .await
+            .unwrap();
+        hub.cache_job(&job).await;
+
+        // One real command lease and terminal result, before the second
+        // planned enqueue was persisted. Use non-lexical placement order.
+        let ordered = ["node-b", "node-a"];
+        hub.enqueue_with_metadata(
+            b.node_id.clone(),
+            AgentOperation::JobStart,
+            JOB.into(),
+            None,
+            Some(serde_json::json!({"job_start_cohort": ordered})),
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        assert_ne!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "converged",
+            "one successful lease cannot satisfy a two-node plan"
+        );
+        drop(hub);
+
+        let restarted = open_hub(&path).await;
+        restarted.recover_persisted_state().await.unwrap();
+        let b = register(&restarted, "node-b").await;
+        let pending = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restarted.reconcile_job(&pending).await.unwrap(), 0);
+        assert!(restarted.commands(b.clone()).await.unwrap().is_empty());
+        assert_eq!(restarted.job(JOB).await.unwrap().unwrap().generation, 1);
+        let a = register(&restarted, "node-a").await;
+        restarted.reconcile_job(&pending).await.unwrap();
+        let ca = restarted
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        let cb = restarted
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        for cmd in [&ca, &cb] {
+            assert_eq!(cmd.generation, 1);
+            let payload = cmd.payload.as_ref().unwrap();
+            assert_eq!(payload["job_start_cohort"], serde_json::json!(ordered));
+            assert_eq!(payload["task_nodes"]["source-0"], "node-b");
+        }
+        let succeed = |cmd: &AgentCommand| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id, "operation_id": cmd.operation_id,
+                "generation": cmd.generation, "observed_generation": cmd.generation,
+                "state": "succeeded", "progress": 100
+            }))
+            .unwrap()
+        };
+        restarted.command_result(b, succeed(&cb)).await.unwrap();
+        assert_ne!(
+            restarted.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+        restarted.command_result(a, succeed(&ca)).await.unwrap();
+        assert_eq!(
+            restarted.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+    }
+
+    #[tokio::test]
+    async fn incomplete_split_cohort_start_is_retried_after_hub_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::storage::ControlPlaneStore::open(
+            root.path().join("hub.sqlite").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let storage = StorageActor::start(store, 16);
+        let new_hub = || {
+            Hub::with_storage(
+                HubConfig {
+                    lease_ttl_ms: 60_000,
+                    node_token: None,
+                    insecure_local: true,
+                    ..config()
+                },
+                storage.clone(),
+            )
+        };
+        let hub = new_hub();
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": [], "updated_at_ms": 0
+        }))
+        .unwrap();
+        storage
+            .upsert_job_attributed(job.clone(), None)
+            .await
+            .unwrap();
+        hub.cache_job(&job).await;
+        let ordered = ["node-b", "node-a"];
+        let first = hub
+            .enqueue_with_metadata(
+                b.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                None,
+                Some(serde_json::json!({"job_start_cohort":ordered})),
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let command = hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let running = serde_json::from_value(serde_json::json!({
+            "command_id": command.id, "operation_id": command.operation_id,
+            "generation": 1, "observed_generation": 1, "state":"running", "progress": 1
+        }))
+        .unwrap();
+        hub.command_result(b, running).await.unwrap();
+        drop(hub);
+
+        let restarted = new_hub();
+        restarted.recover_persisted_state().await.unwrap();
+        assert_eq!(
+            restarted.operations.read().await[&first.id].state,
+            HubOperationState::TimedOut,
+            "a Running start on a dead Hub command queue must become retryable"
+        );
+        storage.prune_operation_history(i64::MAX, 0).await.unwrap();
+        restarted.operations.write().await.clear();
+        let b = register(&restarted, "node-b").await;
+        let pending = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restarted.reconcile_job(&pending).await.unwrap(), 0);
+        assert!(restarted.commands(b.clone()).await.unwrap().is_empty());
+        let a = register(&restarted, "node-a").await;
+        restarted.reconcile_job(&pending).await.unwrap();
+        for auth in [b, a] {
+            let start = restarted
+                .commands(auth)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 1);
+            assert_eq!(
+                start.payload.as_ref().unwrap()["job_start_cohort"],
+                serde_json::json!(ordered)
+            );
+        }
     }
 
     #[tokio::test]

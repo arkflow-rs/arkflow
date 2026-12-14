@@ -974,6 +974,7 @@ impl SqliteBackend {
             // replaced; both forms are recovery evidence and must survive
             // operation-history retention.
             let protected = "operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND NOT EXISTS (SELECT 1 FROM cp_operations newer WHERE newer.resource_id = cp_operations.resource_id AND newer.operation = 'job_start' AND (newer.state = 'succeeded' OR newer.operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND (newer.updated_at_ms > cp_operations.updated_at_ms OR (newer.updated_at_ms = cp_operations.updated_at_ms AND newer.operation_id > cp_operations.operation_id)))";
+            let protected = format!("({protected}) OR ({})", super::protected_split_cohort_sql());
             let mut deleted = transaction.execute(
                 &format!(
                     "DELETE FROM cp_operations WHERE state NOT IN ('queued', 'dispatched', 'acknowledged', 'running') AND updated_at_ms < ?1 AND NOT ({protected})"
@@ -2296,9 +2297,10 @@ impl SqliteBackend {
         resource_id: &str,
     ) -> Result<Vec<PersistedOperation>, StorageError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') ORDER BY updated_at_ms DESC, operation_id DESC LIMIT 4096",
-            )?;
+            let mut statement = connection.prepare(&format!(
+                "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%' OR operation_json LIKE '%\"job_start_cohort\":[%') ORDER BY CASE WHEN ({}) THEN 0 ELSE 1 END, updated_at_ms DESC, operation_id DESC LIMIT 4096",
+                super::current_split_cohort_sql("cp_operations"),
+            ))?;
             let rows = statement.query_map([resource_id], |row| {
                 Ok(PersistedOperation {
                     operation_id: row.get(0)?,

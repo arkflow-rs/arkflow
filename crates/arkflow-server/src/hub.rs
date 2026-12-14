@@ -186,6 +186,10 @@ pub struct Hub {
     /// Keep the split generation CAS and its cache publication indivisible
     /// with respect to command leases and checkpoint pointer updates.
     split_recovery_gate: Arc<RwLock<()>>,
+    /// Per-Job barrier between pinning a restore cut and collecting it.
+    checkpoint_lifecycles: Arc<checkpoint::JobLifecycles>,
+    /// Serialize initial placement for each auto-placed durable split Job.
+    split_reconciliations: Arc<checkpoint::JobLifecycles>,
     /// In-flight and recently-active atomic job upgrades, keyed upgrade id.
     /// Kept in sync with `cp_job_upgrades` on create, every phase transition,
     /// and boot recovery; drives the reconciler fence and the retention pin
@@ -312,6 +316,7 @@ pub struct PeerClientCert {
 #[derive(Debug, Clone, Default)]
 struct HubLifecycle {
     recovered: bool,
+    recovered_at_ms: Option<u64>,
     runs_total: u64,
     failures_total: u64,
     last_success_at_ms: Option<u64>,
@@ -402,6 +407,8 @@ impl Hub {
             rollouts: Arc::new(RwLock::new(BTreeMap::new())),
             rollout_gate: Arc::new(RwLock::new(())),
             split_recovery_gate: Arc::new(RwLock::new(())),
+            checkpoint_lifecycles: Arc::default(),
+            split_reconciliations: Arc::default(),
             job_upgrades: Arc::new(RwLock::new(BTreeMap::new())),
             events: Arc::new(RwLock::new(VecDeque::new())),
             updates,

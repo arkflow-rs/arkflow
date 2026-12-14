@@ -387,6 +387,10 @@ pub struct HubOperation {
     pub resource_id: String,
     #[serde(default)]
     pub checkpoint_id: Option<String>,
+    /// Ordered target roster of an automatically placed durable split start.
+    /// Stored with the first operation before its command can be leased.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub job_start_cohort: Vec<String>,
     #[serde(default)]
     pub generation: u64,
     #[serde(default)]
