@@ -75,8 +75,14 @@ jobs:
           # (PyO3/protoc/native deps), swap to a cross/QEMU setup only if this
           # runner tier becomes unavailable. Arm64 docker image builds run
           # 40+ min on this tier without reclaims (docker.yml evidence).
+          # LTO divergence (documented like docker/Dockerfile's #1457 recipe):
+          # fat-LTO's aarch64 link peak (~39Gi) cannot complete even with the
+          # 24G swap on a 16GiB runner — the drill leg died at the link after
+          # 1h18m of thrash — so this leg ships thin LTO exactly like the
+          # arm64 docker image already does.
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            lto: thin
           # Both darwin targets build on the active Apple Silicon runner:
           # arm64 natively, x86_64 cross-compiled (the Xcode toolchain ships
           # the universal SDK, so only the Rust target differs). macos-13
@@ -150,7 +156,11 @@ jobs:
 
       # Release profile is LTO + codegen-units=1 (slow but that is what ships);
       # build every binary the archive carries: the engine and the Hub server.
+      # Legs carrying `lto: thin` in the matrix override the profile (see the
+      # aarch64-linux row: fat-LTO's link peak cannot fit that runner).
       - name: Build release binaries
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
         run: cargo build --release --target ${{ matrix.target }} -p arkflow -p arkflow-server
 
       - name: Package archive
