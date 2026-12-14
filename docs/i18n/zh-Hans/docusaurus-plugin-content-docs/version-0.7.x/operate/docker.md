@@ -7,16 +7,19 @@ description: 以 Docker 容器方式运行 ArkFlow。
 仓库自带多阶段 [`docker/Dockerfile`](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile):
 用 `cargo-chef` 分层缓存构建 release 二进制,运行于 `debian:bookworm-slim` 之上。带 release 标签的构建由 CI 发布为容器镜像;下文介绍引擎的运行、状态持久化与自行构建镜像。
 
+
+镜像 `v0.6.0` 仅支持 Linux amd64。ARM64 需启用 Docker 模拟或从源码构建。
+
 ## 运行引擎
 
 镜像入口为 `arkflow --config /app/etc/config.yaml`,因此把配置挂载到该路径即可满足单节点部署的全部需要:
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
 ```
 
 - **`-p 8080:8080`** 暴露 HTTP 健康服务(`/health`、`/readiness`、`/liveness`——见[运维概览](/zh-Hans/docs/operate/overview)),供容器健康检查使用。
@@ -31,9 +34,9 @@ docker run -d --name arkflow \
 镜像携带完整二进制,错误配置可以在进入编排之前被发现:
 
 ```bash
-docker run --rm \
+docker run --rm --platform linux/amd64 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 

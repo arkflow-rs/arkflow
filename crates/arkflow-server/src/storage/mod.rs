@@ -674,6 +674,8 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
     #[error("storage mutex poisoned")]
     Poisoned,
+    #[error("operation id {0} already belongs to a different operation")]
+    OperationIdCollision(String),
     #[error("storage actor is closed")]
     ActorClosed,
     #[error("desired state generation conflict: expected {expected}, current {current}")]
@@ -736,6 +738,23 @@ pub(crate) fn session_principal_matches_subject(principal_json: &str, oidc_subje
 /// into the database during initialization and refuses to start when the
 /// stored stamp is newer (an older binary must not operate a newer schema).
 pub const SCHEMA_VERSION: u32 = 7;
+
+// A hop id is a freshly minted operation. Intent-backed operations may be
+// re-dispatched under the same id, but cannot change their resource identity.
+const UPSERT_OPERATION: &str = "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(operation_id) DO UPDATE SET state = excluded.state, updated_at_ms = excluded.updated_at_ms, operation_json = excluded.operation_json WHERE cp_operations.node_id = excluded.node_id AND cp_operations.resource_id = excluded.resource_id AND cp_operations.operation = excluded.operation AND (cp_operations.operation_id NOT LIKE 'hop-%' OR cp_operations.created_at_ms = excluded.created_at_ms)";
+
+const RESUME_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'applying', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state = 'paused'";
+const RESUME_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET state = 'pending', error = NULL, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('paused', 'failed')";
+const CANCEL_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'cancelled', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state NOT IN ('converged', 'cancelled', 'rolled_back')";
+// Both the original apply key ("<rollout>:<node>") and a resumed target's
+// per-failure key start with the same rollout id and separator. Use the key
+// rather than cp_rollout_targets.attempt_id: a process can die after creating
+// its durable intent but before storing the link on the target.
+const ROLLOUT_ATTEMPT_IDS: &str = "SELECT a.attempt_id FROM cp_attempts a JOIN cp_intents i ON a.intent_id = i.intent_id WHERE i.intent_type = 'apply_configuration' AND substr(i.idempotency_key, 1, length(?1) + 1) = ?1 || ':'";
+const CANCEL_ROLLOUT_OUTBOX: &str = "UPDATE cp_outbox SET processed_at_ms = ?2 WHERE processed_at_ms IS NULL AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
+const CANCEL_ROLLOUT_ATTEMPTS: &str = "UPDATE cp_attempts SET state = 'cancelled', failure_class = 'rollout_cancelled', finished_at_ms = ?2 WHERE state = 'queued' AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
+const CANCEL_ROLLOUT_INTENTS: &str = "UPDATE cp_intents SET state = 'cancelled', convergence_state = 'degraded', next_retry_at_ms = NULL, last_failure_class = 'rollout_cancelled', updated_at_ms = ?2 WHERE state IN ('accepted', 'converging', 'retrying') AND intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':'";
+const CANCEL_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET state = 'cancelled', error = 'rollout cancelled by operator', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'paused', 'applying')";
 
 /// Outcome of `begin_write_fence`: a lock held until `end_write_fence`
 /// (`Held`) or a verified passthrough with nothing to release.
@@ -1210,6 +1229,8 @@ storage_ops! {
         mutation: NodeMaintenanceMutation as v,
         now_ms: u64 as v,
     },
+    ("id_sequence_floor", IdSequenceFloor, id_sequence_floor) plain u64 {},
+    ("intent_counter_floor", IntentCounterFloor, intent_counter_floor) plain u64 {},
     ("get_node_maintenance", GetNodeMaintenance, get_node_maintenance) plain Option<String> {
         node_id: String as s,
     },
@@ -1272,6 +1293,14 @@ storage_ops! {
         state: String as s,
         current_batch: u32 as v,
         updated_at_ms: u64 as v,
+    },
+    ("resume_rollout", ResumeRollout, resume_rollout) fenced bool {
+        rollout_id: String as s,
+        now_ms: u64 as v,
+    },
+    ("cancel_rollout", CancelRollout, cancel_rollout) fenced Option<Vec<String>> {
+        rollout_id: String as s,
+        now_ms: u64 as v,
     },
     ("update_rollout_target", UpdateRolloutTarget, update_rollout_target) fenced () {
         update: RolloutTargetUpdate as v,
@@ -1514,7 +1543,7 @@ pub trait StorageBackend: Send + Sync + 'static {
         now_ms: u64,
     ) -> Result<bool, StorageError>;
     async fn get_node_maintenance(&self, node_id: &str) -> Result<Option<String>, StorageError>;
-    /// The highest numeric suffix ever persisted in the shared control-plane
+    /// The highest retained numeric suffix in the shared control-plane
     /// id namespaces (`hop-N` operations, `cmd-N` commands, `attempt-N`
     /// attempts). A restarting process seeds its id sequence above this
     /// floor — reusing a durable primary key either fails the insert or
@@ -1651,6 +1680,14 @@ pub trait StorageBackend: Send + Sync + 'static {
         current_batch: u32,
         updated_at_ms: u64,
     ) -> Result<(), StorageError>;
+    async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError>;
+    /// Atomically retire the rollout and unsent work. Return its attempt ids
+    /// so the Hub can also discard any commands buffered in memory.
+    async fn cancel_rollout(
+        &self,
+        rollout_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError>;
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError>;
     async fn get_config_version_content(
         &self,
@@ -2563,6 +2600,30 @@ impl StorageBackend for ControlPlaneStore {
                     updated_at_ms,
                 )
                 .await
+            }
+        }
+    }
+    async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::resume_rollout(backend, rollout_id, now_ms).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::resume_rollout(backend, rollout_id, now_ms).await
+            }
+        }
+    }
+    async fn cancel_rollout(
+        &self,
+        rollout_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::cancel_rollout(backend, rollout_id, now_ms).await
             }
         }
     }

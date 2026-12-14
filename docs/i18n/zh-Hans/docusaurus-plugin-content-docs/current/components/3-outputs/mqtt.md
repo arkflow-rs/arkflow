@@ -7,6 +7,8 @@ description: ArkFlow 文档页面。
 
 MQTT 输出(Output)将每条消息(Message)发布到 MQTT 代理(Broker)的主题(Topic)。它支持 QoS 0/1/2、干净会话、保活(keep-alive)、保留消息,以及可选的用户名/密码认证。
 
+QoS 1 等待代理返回 `PUBACK`，QoS 2 等待 `PUBCOMP`，收到后才报告写入成功。QoS 0 只等待数据写入套接字，没有代理确认。如果确认报文丢失，重试可能重复投递代理已接收的消息；MQTT QoS 2 不等于 ArkFlow 管道端到端恰好一次。
+
 ## 配置
 
 | Field | Type | Required | Default | 描述 |

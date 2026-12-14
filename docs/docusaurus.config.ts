@@ -127,6 +127,7 @@ const config: Config = {
           // docs/DOCUMENTATION.md.
           lastVersion: 'current',
           versions: {
+            '0.7.x': {label: '0.7.x (preview)'},
             current: {
               label: 'Next',
               // Surfaced by the swizzled DocVersionBanner with an
@@ -311,6 +312,9 @@ const config: Config = {
         indexDocs: true,
         indexBlog: true,
         indexPages: false,
+        // Keep the full-text plugin from overwriting the command palette's
+        // plain JSON fallback when DecompressionStream is unavailable.
+        hashed: 'filename',
         highlightSearchTermsOnTargetPage: true,
         // English + Chinese tokenization; each locale build gets its own
         // index over its rendered content.

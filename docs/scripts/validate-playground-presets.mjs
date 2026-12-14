@@ -13,124 +13,182 @@
  * limitations under the License.
  */
 
-// Validate the Playground sample presets through the REAL wasm engine (L1
-// contract from PR #1456 + L2 execute from PR #1464/#1469): every preset
-// must parse_and_validate ok, export_dag ok, and EXECUTE ok through the
-// chunk that owns its surface — configs referencing only base operators
-// run on the base chunk; configs with heavy-surface components (sql,
-// protobuf, windows, fan-in) run on the heavy chunk. Samples are
-// engine-true or the docs build fails — the Playground never ships (or
-// fakes) a sample the engine rejects.
+// Validate the Playground sample presets against the real wasm engine
+// (contract from PR #1456 + L2 execute from PR #1464/#1471 + phase-2 heavy
+// chunk): every preset must parse_and_validate ok, export_dag ok, and
+// EXECUTE ok — with exact expected row/batch/sample outcomes — through the
+// chunk that owns its surface. Routing mirrors the Playground's rule:
+// configs referencing only base operators run on the base chunk; configs
+// with heavy-surface components (real-DataFusion SQL presets, protobuf,
+// event-time windows) run on the heavy chunk. Samples are engine-true or
+// the docs build fails — the Playground never ships (or fakes) a sample
+// the engine rejects.
 //
-// Usage: node validate-playground-presets.mjs <pkgNodeDir> <presets.json>
+// Usage:
+//   node validate-playground-presets.mjs <pkgNodeDir> <presets.json> [--web]
+//
 //   <pkgNodeDir>  directory with nodejs-target glue for BOTH chunks
-//                 (arkflow_wasm.js + arkflow_wasm_heavy.js)
+//                 (arkflow_wasm.js + arkflow_wasm_heavy.js); with --web,
+//                 a web-target glue + module pair for the base chunk
+//                 (arkflow_wasm.mjs + arkflow_wasm_bg.wasm).
 
-import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {join} from 'node:path';
-
-const [, , glueDir, presetsPath] = process.argv;
-if (!glueDir || !presetsPath) {
-  console.error('usage: validate-playground-presets.mjs <pkgNodeDir> <presets.json>');
-  process.exit(2);
-}
+import {readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
 
 const require = createRequire(import.meta.url);
-const baseEngine = require(join(glueDir, 'arkflow_wasm.js'));
-const heavyEngine = require(join(glueDir, 'arkflow_wasm_heavy.js'));
-
-const presets = JSON.parse(readFileSync(presetsPath, 'utf8'));
-if (!Array.isArray(presets) || presets.length === 0) {
-  console.error('presets file must be a non-empty array');
+const [, , glueDir, presetsFile, flag] = process.argv;
+const web = flag === '--web';
+if (!glueDir || !presetsFile) {
+  console.error('usage: node validate-playground-presets.mjs <pkgNodeDir> <presets.json> [--web]');
   process.exit(2);
 }
 
-const baseOps = new Set(JSON.parse(baseEngine.capabilities()).execute_caps?.operators ?? []);
+// The heavy engine always loads through node glue; the base engine honors
+// --web (the docs site's own module, exercised exactly as browsers load it).
+const heavyEngine = require(join(glueDir, 'arkflow_wasm_heavy.js'));
+const baseEngine = web
+  ? await (async () => {
+      const engine = await import(pathToFileURL(resolve(glueDir, 'arkflow_wasm.mjs')).href);
+      await engine.default({module_or_path: readFileSync(resolve(glueDir, 'arkflow_wasm_bg.wasm'))});
+      return engine;
+    })()
+  : require(join(glueDir, 'arkflow_wasm.js'));
+
+const presets = JSON.parse(readFileSync(presetsFile, 'utf8'));
+
+// Components the BASE chunk can execute — straight from its own
+// capabilities(), so the routing cannot drift from the artifact.
+const baseOps = new Set(
+  JSON.parse(baseEngine.capabilities()).execute_caps?.operators ?? [],
+);
+
+// A successful graph alone is not proof of execution. In particular a
+// missing EOS drain will lose the final row of the batch demo. Base-chunk
+// expectations were calibrated by #1471; heavy-chunk expectations exercise
+// the phase-2 surface (real DataFusion, event-time windows, protobuf).
+const expected = new Map([
+  ['hello-generate', {chunk: 'base', rows: 12}],
+  ['arrow-columnar', {chunk: 'base', rows: 20}],
+  ['batch', {chunk: 'base', rows: 5, batches: 3}],
+  ['debezium-cdc', {chunk: 'base', rows: 2}],
+  ['multiple-inputs', {chunk: 'base', rows: 3}],
+  ['tumbling-window', {chunk: 'base', rows: 3, batches: 1}],
+  ['session-window', {chunk: 'base', rows: 3, batches: 1}],
+  ['error-output', {chunk: 'base', rows: 1, dlq: 1}],
+  ['sql-groups', {chunk: 'base', rows: 2, batches: 1, sample: [
+    {device: 'hub', events: 1, mean: 20, total: 20},
+    {device: 'sensor', events: 2, mean: 12, total: 24},
+  ]}],
+  ['sql-self-join', {chunk: 'base', rows: 2, batches: 1, sample: [
+    {id: 2, child: 'sensor', parent: 'hub'},
+    {id: 3, child: 'sensor', parent: 'hub'},
+  ]}],
+  ['sql-select', {chunk: 'base', rows: 2, sample: [{sensor: 'north', reading: 21.5}, {sensor: 'south', reading: 14.2}]}],
+  ['native-sql', {chunk: 'base', mode: 'structure'}],
+  // Phase-2 heavy surface.
+  ['sql-filter', {chunk: 'heavy', rows: 30}],
+  ['tumbling-window-event-time', {chunk: 'heavy', rows: 5}],
+  ['protobuf-roundtrip', {chunk: 'heavy', rows: 2}],
+]);
+
 let failed = 0;
 let executed = 0;
+
 for (const preset of presets) {
-  const name = `${preset.id} (${preset.labelKey ?? '?'})`;
-  if (typeof preset.yaml !== 'string' || !preset.yaml.trim()) {
-    console.error(`FAIL ${name}: missing yaml`);
-    failed += 1;
-    continue;
-  }
-  const dag = JSON.parse(baseEngine.export_dag(preset.yaml));
-  if (!dag.ok || !dag.dag || !dag.dag.nodes?.length) {
-    console.error(`FAIL ${name}: export_dag did not produce a DAG`);
-    failed += 1;
-    continue;
-  }
-  // Chunk routing, exactly the Playground's rule: a config referencing any
+  const name = preset.id;
+
+  // Chunk routing, exactly the Playground's rule: an explicit per-preset
+  // `chunk` wins (the preset author declares which surface it demos);
+  // otherwise the referenced components — from a structure DAG export on
+  // the base engine, which admits any whitelisted shape — decide: any
   // component outside the base execute surface runs on the heavy chunk.
+  // A window buffer carrying time_field / aggregate_fields likewise wants
+  // the event-time (heavy) window semantics; the same component without
+  // them plays back processing-time on base.
+  const shapeDag = JSON.parse(baseEngine.export_dag(preset.yaml));
   const referenced = new Set(
-    dag.dag.nodes.flatMap((node) => [node.component, node.meta?.codec].filter(Boolean)),
+    (shapeDag.dag?.nodes ?? [])
+      .flatMap((node) => [node.component, node.meta?.codec])
+      .filter(Boolean),
   );
-  const needsHeavy = [...referenced].some((component) => !baseOps.has(component));
-  const engine = needsHeavy ? heavyEngine : baseEngine;
-  const chunk = needsHeavy ? 'heavy' : 'base';
+  const wantsHeavy =
+    preset.chunk === 'heavy' ||
+    /time_field|aggregate_fields/.test(preset.yaml) ||
+    [...referenced].some((component) => !baseOps.has(component));
+  const engine = wantsHeavy ? heavyEngine : baseEngine;
+  const chunk = wantsHeavy ? 'heavy' : 'base';
+
+  const goal = expected.get(name);
+  if (!goal) {
+    console.error(`FAIL ${name}: no expected outcome registered — add it to the expected map`);
+    failed += 1;
+    continue;
+  }
+  if (goal.chunk !== chunk) {
+    console.error(`FAIL ${name}: routes to the ${chunk} chunk but its expectation says ${goal.chunk}`);
+    failed += 1;
+    continue;
+  }
 
   const validated = JSON.parse(engine.parse_and_validate(preset.yaml));
   if (!validated.ok) {
-    console.error(
-      `FAIL ${name}: validation rejected on the ${chunk} chunk:\n${validated.errors.map((e) => `  - ${e.message}`).join('\n')}`,
-    );
+    console.error(`FAIL ${name}: validation rejected on the ${chunk} chunk:\n${validated.errors.map((e) => `  - ${e.message}`).join('\n')}`);
     failed += 1;
     continue;
   }
+  const dag = JSON.parse(engine.export_dag(preset.yaml));
+  if (!dag.ok) {
+    console.error(`FAIL ${name}: DAG export rejected: ${JSON.stringify(dag.error)}`);
+    failed += 1;
+    continue;
+  }
+
   const run = JSON.parse(engine.run_pipeline(preset.yaml, ''));
-  if (run.status !== 'ok') {
-    console.error(
-      `FAIL ${name}: execution rejected on the ${chunk} chunk: ${JSON.stringify(run.error)}`,
-    );
+  if (preset.mode === 'structure' || goal.mode === 'structure') {
+    if (!validated.execution_blocker || run.error?.code !== 'UNSUPPORTED_OPERATOR' || run.outputs != null) {
+      console.error('FAIL', name, 'must be structure-only', run.error);
+      failed += 1;
+    } else {
+      console.log('PASS', name, 'structure-only');
+    }
+    continue;
+  }
+
+  const output = run.outputs?.[dag.dag.id];
+  const dlq = run.dlq ?? [];
+  if (validated.execution_blocker || run.status !== 'ok' || !output ||
+      output.rows !== goal.rows || (goal.batches != null && output.batches !== goal.batches) ||
+      (goal.sample && !isDeepStrictEqual(output.sample, goal.sample)) ||
+      !Array.isArray(dlq) || dlq.length !== (goal.dlq ?? 0) || run.input_truncated) {
+    console.error('FAIL', name, 'unexpected replay', run.error ?? {rows: output?.rows, batches: output?.batches, dlq: dlq.length});
     failed += 1;
     continue;
   }
   executed += 1;
-  const rows = Object.values(run.outputs ?? {}).reduce((sum, out) => sum + (out?.rows ?? 0), 0);
-  console.log(
-    `PASS ${name} — ${chunk} chunk, ${validated.summary.streams} stream(s), ${dag.dag.nodes.length} DAG nodes, ${rows} output row(s)${run.dlq?.length ? `, ${run.dlq.length} dead letter(s)` : ''}`,
-  );
+  console.log('PASS', name, `(${chunk} chunk) rows:`, output.rows, 'batches:', output.batches, 'DLQ:', dlq.length);
 }
 
-// l2-execute-contract.md §1: an L2 build declares execute:true REQUIRES
-// execute_caps (the frontend treats the pair as a drift signal); a
-// degraded build would declare execute:false + degrade_reason instead.
-for (const [label, engine, minOperators] of [
-  ['base', baseEngine, 8],
-  ['heavy', heavyEngine, 17],
-]) {
-  const caps = JSON.parse(engine.capabilities());
-  const limits = caps.execute_caps?.limits ?? {};
-  const capsOk =
-    caps.execute === true &&
-    caps.validate === true &&
-    caps.dag === true &&
-    caps.execute_caps != null &&
-    caps.execute_caps.operators.length >= minOperators &&
-    limits.max_input_rows === 10000 &&
-    limits.max_input_rows_hard === 100000 &&
-    limits.max_payload_bytes === 8 * 1024 * 1024 &&
-    limits.timeout_ms === 5000 &&
-    limits.wasm_linear_memory_bytes === 256 * 1024 * 1024 &&
-    limits.capture_rows === 1000;
-  if (!capsOk) {
-    console.error(`FAIL ${label} chunk capabilities contract drifted: ${JSON.stringify(caps)}`);
-    failed += 1;
-  } else {
-    console.log(
-      `PASS ${label} chunk capabilities — engine ${caps.version}, ${caps.execute_caps.operators.length} executable operators, ${caps.components.length} whitelisted components`,
-    );
-  }
+// Capabilities honesty on the base engine: execute:true requires
+// execute_caps, and every preset that shipped as runnable must be admissible.
+const caps = JSON.parse(baseEngine.capabilities());
+const limits = caps.execute_caps?.limits ?? {};
+const capsOk =
+  caps.execute === true &&
+  caps.execute_caps != null &&
+  limits.max_input_rows_hard === 100000 &&
+  limits.timeout_ms === 5000 &&
+  limits.capture_rows === 1000;
+if (!capsOk) {
+  console.error('FAIL capabilities honesty:', JSON.stringify(caps).slice(0, 200));
+  failed += 1;
 }
 
+const total = presets.length;
 if (failed > 0) {
-  console.error(`${failed} preset(s) failed — fix the samples or the engine; the Playground must stay honest.`);
+  console.error(`${failed}/${total} preset(s) failed — samples are engine-true or they do not ship.`);
   process.exit(1);
 }
-if (executed === 0) {
-  console.error('no preset executed — the presets must exercise the engine, not just validate.');
-  process.exit(1);
-}
-console.log('PRESETS OK');
+console.log(`OK — ${total}/${total} presets validated (${executed} executed, ${total - executed} structure-only) against the real engine.`);

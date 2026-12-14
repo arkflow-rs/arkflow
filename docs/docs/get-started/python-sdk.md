@@ -1,4 +1,5 @@
 ---
+title: Python SDK pipeline
 sidebar_position: 4
 description: Tutorial — build, run, and export a pipeline with the embedded Python SDK.
 ---
@@ -13,10 +14,7 @@ other services required.
 
 ## 1. Install the SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install arkflow
-```
+Follow [Install and wheels](/docs/sdk/python/install-and-wheels) to build the SDK from source or install a CI wheel. Run the examples below in the same Python virtual environment.
 
 First import emits an experimental warning — expected.
 

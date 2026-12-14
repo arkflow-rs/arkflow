@@ -1,4 +1,5 @@
 ---
+title: 管理节点集群
 sidebar_position: 5
 description: 教程——搭建 Hub、注册 Agent,并按标签向舰队发布。
 ---

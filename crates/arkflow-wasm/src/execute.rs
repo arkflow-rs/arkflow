@@ -23,28 +23,34 @@
 //! kernel's own envelope builder — the main flow never stops on them.
 //!
 //! This is deliberately NOT the tokio kernel: `std` clocks panic on
-//! wasm32-unknown-unknown and there is no async runtime in the sandbox, so
-//! the executor polls the await-free component futures with a plain
-//! executor and enforces the six contract limits itself (row/byte bounds
-//! before execution, timeout + linear-memory guards per row, capture
-//! truncation at the sink).
+//! wasm32-unknown-unknown. Component construction runs outside any async
+//! runtime (the memory input's eager codec decode rejects one); the drive
+//! itself runs on a fresh current-thread runtime — the real DataFusion SQL
+//! engine's execution runtime (datafusion-common-runtime JoinSet) requires a
+//! tokio context, and neither a time nor an io driver is enabled, so no
+//! drive future can park. The executor enforces the six contract limits
+//! itself (row/byte bounds before execution, timeout + linear-memory guards
+//! per row, capture truncation at the sink).
 
 // The `RunResponse` envelope doubles as this module's error variant: it is
 // the structured payload the sandbox returns, not an exception path, so the
 // large-Err lint is noise here (boxing it would not change any hot path).
 #![allow(clippy::result_large_err)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use arkflow_core::codec::CodecConfig;
+use arkflow_core::codec::{Codec, CodecConfig, CodecOnError};
 use arkflow_core::config::EngineConfig;
 use arkflow_core::executor::dlq::{build_envelope_batch, dlq_error_kind, DlqStage};
 use arkflow_core::executor::stream_compiler;
 use arkflow_core::executor::StreamJobAdapter;
-use arkflow_core::job::{JobComponentAdapter, JobSpec, OperatorKind, OperatorSpec, SinkSpec, SourceSpec};
+use arkflow_core::input::{Input, InputConfig};
+#[cfg(feature = "phase2")]
+use arkflow_core::job::OperatorSpec;
+use arkflow_core::job::{JobComponentAdapter, JobSpec, OperatorKind, SinkSpec, SourceSpec};
 use arkflow_core::processor::Processor;
 use arkflow_core::{configuration, Error, MessageBatch, ProcessResult, Resource};
 
@@ -73,75 +79,18 @@ pub const WASM_LINEAR_MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 /// Rows captured per output stream before `truncated: true`.
 pub const CAPTURE_ROWS: usize = 1_000;
 
-/// Whether this build carries the phase-2 heavy execute surface. The base
-/// build (no features) executes the phase-1 subset only and rejects the
-/// phase-2 shapes with structured `UNSUPPORTED_OPERATOR` errors; the heavy
-/// build registers and drives all of them (l2-execute-contract.md §6).
-pub(crate) const PHASE2: bool = cfg!(feature = "phase2");
-
-/// Operators the sandbox executes. `__dlq_file`/`__dlq_stream` are the
-/// contract's names for the dead-letter routing capability: rows a stage
-/// rejects flow into the response's `dlq` array instead of stopping the run.
-#[cfg(not(feature = "phase2"))]
-pub const EXECUTE_OPERATORS: &[&str] = &[
-    "generate",
-    "memory",
-    "json_to_arrow",
-    "arrow_to_json",
-    "stdout",
-    "drop",
-    "__dlq_file",
-    "__dlq_stream",
-];
-
-#[cfg(feature = "phase2")]
-pub const EXECUTE_OPERATORS: &[&str] = &[
-    // Phase 1 subset.
-    "generate",
-    "memory",
-    "json_to_arrow",
-    "arrow_to_json",
-    "stdout",
-    "drop",
-    "__dlq_file",
-    "__dlq_stream",
-    // Phase 2: the full browser-executable surface. `memory` names both the
-    // memory input and the memory buffer (a stream with a memory buffer
-    // compiles to the same graph — the kernel's bounded channels already
-    // buffer); window buffers execute as event-time windows.
-    "batch",
-    "debezium_json",
-    "tumbling_window",
-    "session_window",
-    "multiple_inputs",
-    "sql",
-    "protobuf",
-    "protobuf_to_arrow",
-    "arrow_to_protobuf",
-];
-
-/// Processor types the sandbox drives through the chain.
-#[cfg(not(feature = "phase2"))]
-const EXECUTABLE_PROCESSORS: &[&str] = &["json_to_arrow", "arrow_to_json"];
-
-#[cfg(feature = "phase2")]
-const EXECUTABLE_PROCESSORS: &[&str] = &[
-    "json_to_arrow",
-    "arrow_to_json",
-    "batch",
-    "sql",
-    "protobuf_to_arrow",
-    "arrow_to_protobuf",
-];
-
-/// Source input types the sandbox drives. `multiple_inputs` fans in
-/// generate/memory children (phase 2); the sandbox drives the children
-/// round-robin instead of spawning the component's tokio reader tasks.
-#[cfg(not(feature = "phase2"))]
-const EXECUTABLE_INPUTS: &[&str] = &["generate", "memory"];
-
-#[cfg(feature = "phase2")]
-const EXECUTABLE_INPUTS: &[&str] = &["generate", "memory", "multiple_inputs"];
+/// The legacy flat list is derived from the typed capability table, so
+/// two component kinds sharing a name cannot widen admission by accident.
+pub fn execute_operators() -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for entry in crate::registry::PLAYGROUND_COMPONENTS {
+        if crate::registry::executable(entry.kind, entry.name) && !names.contains(&entry.name) {
+            names.push(entry.name);
+        }
+    }
+    names.extend(["__dlq_file", "__dlq_stream"]);
+    names
+}
 
 // ---------------------------------------------------------------------------
 // RunResponse envelope (contract §3; mirrors the frontend wasmClient types)
@@ -160,6 +109,7 @@ pub struct RunError {
 #[derive(Debug, serde::Serialize)]
 pub struct OutputSample {
     pub rows: usize,
+    pub batches: usize,
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample: Option<Vec<serde_json::Value>>,
@@ -371,23 +321,19 @@ fn located_error(code: &'static str, error: &Error) -> RunResponse {
 
 struct PlannedProcessor {
     label: String,
+    buffers: bool,
+    /// Event-time watermark field for phase-2 window stages: after each
+    /// delivery accumulates, the replay advances the operator's watermark to
+    /// the batch's latest event timestamp and forwards every fired window.
+    /// `None` for stateless processors and the base build's processing-time
+    /// window playback.
+    event_time_field: Option<String>,
     processor: Arc<dyn Processor>,
-}
-
-/// The stream's window buffer, compiled to a Window operator and built as
-/// the kernel's own columnar window operator — event-time driven. The replay
-/// advances the watermark from each row's event timestamp (deterministic
-/// monotonic max) and drains open windows at EOS; the wall-clock cadence the
-/// legacy buffer uses on a native host has no deterministic meaning here.
-struct WindowStage {
-    label: String,
-    operator: Arc<dyn Processor>,
-    timestamp_field: String,
 }
 
 struct RunPlan {
     source_codec: Option<CodecConfig>,
-    window: Option<WindowStage>,
+    sink_codec: Option<Arc<dyn Codec>>,
     processors: Vec<PlannedProcessor>,
     /// `stdout` captures sample rows; `drop` counts without capturing.
     sink_captures: bool,
@@ -431,14 +377,6 @@ fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
         )));
     }
     let source = &spec.sources[0];
-    if !EXECUTABLE_INPUTS.contains(&source.input_type.as_str()) {
-        return Err(unsupported(format!(
-            "input type '{}' is not executable in the sandbox (supported: {})",
-            source.input_type,
-            EXECUTABLE_INPUTS.join(", ")
-        )));
-    }
-
     let main_sinks: Vec<&SinkSpec> = spec
         .sinks
         .iter()
@@ -476,7 +414,6 @@ fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
     let resource = sandbox_resource();
 
     let mut processors = Vec::new();
-    let mut window: Option<WindowStage> = None;
     let mut current = source.operator_id.clone();
     let mut visited = vec![current.clone()];
     loop {
@@ -516,27 +453,21 @@ fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
                         // themselves be executable — reject any other type
                         // here, where the rejection can name it.
                         let source_inputs = if source.input_type == "multiple_inputs" {
-                            if !PHASE2 {
-                                return Err(unsupported(
-                                    "multiple_inputs requires the heavy execute chunk; this \
-                                     build executes the phase-1 subset only"
-                                        .to_string(),
-                                ));
-                            }
                             let children = fan_in_child_configs(source, &resource)?;
                             SourceInputs::FanIn(children)
                         } else {
-                            SourceInputs::Single(
-                                adapter
-                                    .build_input(source, &resource)
-                                    .map_err(|error| {
-                                        RunResponse::fatal("INTERNAL", error.to_string())
-                                    })?,
-                            )
+                            SourceInputs::Single(adapter.build_input(source, &resource).map_err(
+                                |error| RunResponse::fatal("INTERNAL", error.to_string()),
+                            )?)
                         };
                         return Ok(RunPlan {
                             source_codec: source.codec.clone(),
-                            window,
+                            sink_codec: sink
+                                .codec
+                                .as_ref()
+                                .map(|codec| codec.build(&resource))
+                                .transpose()
+                                .map_err(|e| RunResponse::fatal("CONFIG_ERROR", e.to_string()))?,
                             processors,
                             sink_captures: sink.output_type == "stdout",
                             dlq_max_payload_bytes: error_sink
@@ -550,14 +481,30 @@ fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
                         });
                     }
                     OperatorKind::Window => {
-                        if !PHASE2 {
-                            return Err(unsupported(
-                                "window buffers require the heavy execute chunk; this build \
-                                 executes the phase-1 subset only"
-                                    .to_string(),
-                            ));
+                        #[cfg(not(feature = "phase2"))]
+                        {
+                            // Base build: bounded, deterministic playback of
+                            // a legacy processing-time Stream buffer (#1471's
+                            // extend-playground-replay contract).
+                            let processor = arkflow_core::executor::window::replay_window(
+                                &operator.config,
+                                spec.state.as_ref().map_or(1, |state| state.format_version),
+                            )
+                            .map_err(|e| RunResponse::fatal("CONFIG_ERROR", e.to_string()))?;
+                            processors.push(PlannedProcessor {
+                                label: format!(
+                                    "buffer:{}_window",
+                                    operator.config["kind"].as_str().unwrap_or("unknown")
+                                ),
+                                buffers: true,
+                                event_time_field: None,
+                                processor,
+                            });
                         }
-                        window = Some(build_window_stage(spec, operator)?);
+                        #[cfg(feature = "phase2")]
+                        {
+                            processors.push(build_window_processor(spec, operator)?);
+                        }
                         visited.push(next.to_string());
                         current = next.to_string();
                     }
@@ -572,18 +519,13 @@ fn preflight(spec: &JobSpec) -> Result<RunPlan, RunResponse> {
                                      config"
                                 ))
                             })?;
-                        if !EXECUTABLE_PROCESSORS.contains(&processor_type) {
-                            return Err(unsupported(format!(
-                                "processor '{processor_type}' is not executable in this \
-                                 sandbox build (supported: {})",
-                                EXECUTABLE_PROCESSORS.join(", ")
-                            )));
-                        }
                         let processor = adapter
                             .build_processor(operator, &resource)
                             .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
                         processors.push(PlannedProcessor {
                             label: format!("processor:{processor_type}"),
+                            buffers: processor_type == "batch",
+                            event_time_field: None,
                             processor,
                         });
                         visited.push(next.to_string());
@@ -616,7 +558,11 @@ fn fan_in_child_configs(
     source: &SourceSpec,
     resource: &Resource,
 ) -> Result<Vec<Arc<dyn arkflow_core::input::Input>>, RunResponse> {
-    let Some(children) = source.config.get("inputs").and_then(|inputs| inputs.as_array()) else {
+    let Some(children) = source
+        .config
+        .get("inputs")
+        .and_then(|inputs| inputs.as_array())
+    else {
         return Err(unsupported(
             "multiple_inputs compiled without an inputs array; the sandbox cannot drive this \
              source"
@@ -636,8 +582,8 @@ fn fan_in_child_configs(
                      (supported: generate, memory)"
                 )));
             }
-            let config: arkflow_core::input::InputConfig =
-                serde_json::from_value(child.clone()).map_err(|error| {
+            let config: arkflow_core::input::InputConfig = serde_json::from_value(child.clone())
+                .map_err(|error| {
                     RunResponse::fatal(
                         "INTERNAL",
                         format!("multiple_inputs child config invalid: {error}"),
@@ -654,16 +600,17 @@ fn fan_in_child_configs(
 }
 
 /// Build the stream's window buffer as the kernel's own columnar window
-/// operator. The compiled config triggers on the processing-time cadence
-/// (the legacy buffer contract); the replay flips it to the watermark
-/// trigger and advances the watermark from the rows' event timestamps, so
-/// window assignment and firing are fully deterministic — the same
-/// watermark-triggered behavior a Job DAG window runs, on the in-memory
+/// operator (phase-2 heavy build). The compiled config triggers on the
+/// processing-time cadence (the legacy buffer contract); the replay flips it
+/// to the watermark trigger and advances the watermark from the rows' event
+/// timestamps, so window assignment and firing are fully deterministic — the
+/// same watermark-triggered behavior a Job DAG window runs, on the in-memory
 /// state backend (the replay has no durable state surface).
-fn build_window_stage(
+#[cfg(feature = "phase2")]
+fn build_window_processor(
     spec: &JobSpec,
     operator: &OperatorSpec,
-) -> Result<WindowStage, RunResponse> {
+) -> Result<PlannedProcessor, RunResponse> {
     let mut config = operator.config.clone();
     let object = config.as_object_mut().ok_or_else(|| {
         unsupported("window operator compiled without a config object".to_string())
@@ -702,21 +649,25 @@ fn build_window_stage(
         ));
     }
 
-    let backend = Arc::new(arkflow_core::state::InMemoryStateBackend::new(1).map_err(
-        |error| RunResponse::fatal("INTERNAL", format!("sandbox state backend: {error}")),
-    )?);
+    let backend = Arc::new(
+        arkflow_core::state::InMemoryStateBackend::new(1).map_err(|error| {
+            RunResponse::fatal("INTERNAL", format!("sandbox state backend: {error}"))
+        })?,
+    );
     let window_operator = stream_compiler_window_operator(&config, backend, spec.id.as_str())
         .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
 
-    Ok(WindowStage {
+    Ok(PlannedProcessor {
         label: label.to_string(),
-        operator: window_operator,
-        timestamp_field,
+        buffers: true,
+        event_time_field: Some(timestamp_field),
+        processor: window_operator,
     })
 }
 
 /// The kernel's public replay-window constructor (executor::window): the
 /// same parsing/validation the graph builder runs.
+#[cfg(feature = "phase2")]
 fn stream_compiler_window_operator(
     config: &serde_json::Value,
     backend: Arc<dyn arkflow_core::state::StateBackend>,
@@ -735,6 +686,7 @@ fn stream_compiler_window_operator(
 
 struct CaptureSink {
     captures: bool,
+    batches: usize,
     rows: usize,
     sample: Vec<serde_json::Value>,
 }
@@ -743,6 +695,7 @@ impl CaptureSink {
     fn new(captures: bool) -> Self {
         Self {
             captures,
+            batches: 0,
             rows: 0,
             sample: Vec::new(),
         }
@@ -751,10 +704,24 @@ impl CaptureSink {
     /// Capture one delivered batch. Binary payloads keep their original
     /// text; arrow batches serialize row by row through arrow-json (the
     /// same display serializer the DLQ envelope uses).
-    fn write(&mut self, batch: &MessageBatch) -> Result<(), Error> {
+    async fn write(
+        &mut self,
+        batch: &MessageBatch,
+        codec: Option<&Arc<dyn Codec>>,
+    ) -> Result<(), Error> {
         let rows = batch.num_rows();
+        self.batches += 1;
         self.rows += rows;
         if !self.captures {
+            return Ok(());
+        }
+        if let Some(codec) = codec {
+            for payload in wait(codec.encode(batch.clone())).await? {
+                if self.sample.len() >= CAPTURE_ROWS {
+                    break;
+                }
+                self.sample.push(sample_entry(&payload));
+            }
             return Ok(());
         }
         match batch.to_binary(DEFAULT_BINARY_VALUE_FIELD) {
@@ -779,14 +746,34 @@ impl CaptureSink {
         Ok(())
     }
 
-    fn finish(self) -> OutputSample {
+    fn finish(mut self) -> OutputSample {
+        // JS JSON.parse rounds integers beyond ±(2^53 - 1). Only change
+        // the display sample, never the Arrow data passed to another stage.
+        self.sample.iter_mut().for_each(preserve_wide_integers);
         OutputSample {
             rows: self.rows,
+            batches: self.batches,
             // Counting sinks never truncate; capture sinks truncate when
             // rows beyond the cap were dropped from the sample.
             truncated: self.captures && self.rows > self.sample.len(),
             sample: self.captures.then_some(self.sample),
         }
+    }
+}
+
+fn preserve_wide_integers(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    const MAX_SAFE: u64 = (1 << 53) - 1;
+    match value {
+        Value::Number(n)
+            if n.as_i64().is_some_and(|v| v.unsigned_abs() > MAX_SAFE)
+                || n.as_u64().is_some_and(|v| v > MAX_SAFE) =>
+        {
+            *value = Value::String(n.to_string());
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(preserve_wide_integers),
+        Value::Object(fields) => fields.values_mut().for_each(preserve_wide_integers),
+        _ => {}
     }
 }
 
@@ -914,6 +901,14 @@ impl DlqCollector {
 // Row transport
 // ---------------------------------------------------------------------------
 
+/// Await one component future on the drive's current-thread runtime. Every
+/// base-build component completes without ever parking (await-free futures);
+/// phase-2 components (the real DataFusion SQL processor) may spawn onto the
+/// runtime, which the awaited context provides.
+async fn wait<F: std::future::Future>(future: F) -> F::Output {
+    future.await
+}
+
 /// A codec-isolation marker row: `Some((reason, raw payload))` when the
 /// decoded row carries the engine's `__arkflow_row_error` /
 /// `__arkflow_row_payload` columns (see `codec::dlq`), `None` for a normal
@@ -949,253 +944,15 @@ fn row_error_marker(row: &MessageBatch) -> Result<Option<(String, Vec<u8>)>, Err
     Ok(Some((reason, payload)))
 }
 
-/// The source codec's split policy (contract §source-codec): non-`fail`
-/// policies run the engine's isolating decoder, whose marker rows are
-/// split off before the graph — `dlq` dead-letters with
-/// `code: parse_error`, `drop` skips silently. Both source paths (user
-/// JSONL and component own-source) apply the identical split, same
-/// semantics as the native source loop.
-fn codec_split_policy(plan: &RunPlan) -> (Option<arkflow_core::codec::CodecOnError>, bool, String) {
-    let policy = plan
-        .source_codec
-        .as_ref()
-        .and_then(|config| config.on_error);
-    let isolating = matches!(
-        policy,
-        Some(arkflow_core::codec::CodecOnError::Drop)
-            | Some(arkflow_core::codec::CodecOnError::Dlq)
-    );
-    let label = format!(
-        "codec:{}",
-        plan.source_codec
-            .as_ref()
-            .map(|config| config.name.as_deref().unwrap_or(config.codec_type.as_str()))
-            .unwrap_or("unknown")
-    );
-    (policy, isolating, label)
+/// Slice only the row about to be processed. Materializing a Vec of
+/// 100,000 one-row RecordBatches up front would defeat the resource guard.
+fn one_row(batch: &MessageBatch, index: usize) -> MessageBatch {
+    let mut row = MessageBatch::new_arrow(batch.record_batch().slice(index, 1));
+    row.set_input_name(batch.get_input_name());
+    row
 }
 
-/// Divert one source delivery's codec marker rows (isolating policy):
-/// `dlq` dead-letters them with `code: parse_error`, `drop` skips silently.
-/// Returns the surviving rows rebuilt WHOLE (the replay's delivery unit),
-/// or `None` when every row was a marker. Non-isolating policies return
-/// the batch unchanged — component inputs only emit markers under those
-/// policies (the engine's isolating decoder wraps the codec).
-fn divert_codec_markers(
-    batch: MessageBatch,
-    first_row_ref: u64,
-    policy: Option<arkflow_core::codec::CodecOnError>,
-    label: &str,
-    dlq: &mut DlqCollector,
-) -> Result<Option<MessageBatch>, RunResponse> {
-    let isolating = matches!(
-        policy,
-        Some(arkflow_core::codec::CodecOnError::Drop)
-            | Some(arkflow_core::codec::CodecOnError::Dlq)
-    );
-    if !isolating {
-        return Ok(Some(batch));
-    }
-    let rows =
-        split_rows(&batch).map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-    let mut survivors: Vec<datafusion::arrow::array::RecordBatch> = Vec::new();
-    let mut marker_rows = 0u64;
-    for (index, row) in rows.iter().enumerate() {
-        if let Some(marker) = row_error_marker(row)
-            .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?
-        {
-            if policy == Some(arkflow_core::codec::CodecOnError::Dlq) {
-                let (reason, payload) = marker;
-                dlq.record(
-                    DlqStage::Codec,
-                    label,
-                    &Error::Process(reason),
-                    Some(first_row_ref + index as u64),
-                    None,
-                    Some(&payload),
-                )
-                .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-            }
-            marker_rows += 1;
-        } else {
-            survivors.push(row.record_batch().clone());
-        }
-    }
-    if survivors.is_empty() {
-        return Ok(None);
-    }
-    if marker_rows == 0 {
-        return Ok(Some(batch));
-    }
-    let schema = survivors[0].schema();
-    let merged = datafusion::arrow::compute::concat_batches(&schema, &survivors)
-        .map_err(|e| RunResponse::fatal("INTERNAL", format!("marker split failed: {e}")))?;
-    let mut out = MessageBatch::new_arrow(merged);
-    out.set_input_name(batch.get_input_name());
-    Ok(Some(out))
-}
-
-/// Split one delivered batch into one-row batches so a single bad row can
-/// be dead-lettered without losing its neighbours.
-fn split_rows(batch: &MessageBatch) -> Result<Vec<MessageBatch>, Error> {
-    let rows = batch.num_rows();
-    let mut out = Vec::with_capacity(rows);
-    for index in 0..rows {
-        let one = datafusion::arrow::compute::take_record_batch(
-            batch.record_batch(),
-            &datafusion::arrow::array::UInt32Array::from(vec![index as u32]),
-        )
-        .map_err(|error| Error::Process(format!("row split failed: {error}")))?;
-        let mut row = MessageBatch::new_arrow(one);
-        row.set_input_name(batch.get_input_name());
-        out.push(row);
-    }
-    Ok(out)
-}
-
-// ---------------------------------------------------------------------------
-// The pipeline
-// ---------------------------------------------------------------------------
-
-/// How a source run ended.
-enum RunFlow {
-    /// The source drained (or hit the input cap); every row either flowed
-    /// through or was dead-lettered.
-    Complete {
-        input_truncated: bool,
-        capture: CaptureSink,
-        dlq: DlqCollector,
-    },
-    /// A structured resource error fired mid-run; partial state is kept.
-    Partial {
-        code: &'static str,
-        message: String,
-        input_truncated: bool,
-        capture: CaptureSink,
-        dlq: DlqCollector,
-    },
-}
-
-fn run_pipeline_impl(content: &str, input_jsonl: &str) -> RunResponse {
-    register_once();
-
-    // 1. Parse + deep-validate + compile: the identical L1 path.
-    let config = match EngineConfig::from_yaml_str(content) {
-        Ok(config) => config,
-        Err(error) => return located_error("PARSE_ERROR", &error),
-    };
-    let report = configuration::validate_config(&config);
-    if !report.valid {
-        let message = report
-            .errors
-            .first()
-            .map(|issue| issue.message.clone())
-            .unwrap_or_else(|| "config failed validation".to_string());
-        let (line, column) = extract_line_column(&message)
-            .map(|(line, column)| (Some(line), Some(column)))
-            .unwrap_or((None, None));
-        return RunResponse {
-            status: "error",
-            input_truncated: false,
-            outputs: None,
-            dlq: None,
-            error: Some(RunError {
-                code: "CONFIG_ERROR",
-                message,
-                line,
-                col: column,
-            }),
-        };
-    }
-    let specs = match stream_compiler::compile_engine_streams(&config) {
-        Ok(specs) => specs,
-        Err(error) => return located_error("CONFIG_ERROR", &error),
-    };
-    if specs.len() != 1 {
-        return RunResponse::fatal(
-            "UNSUPPORTED_OPERATOR",
-            format!(
-                "run_pipeline executes a single-stream document; this document declares {} \
-                 streams",
-                specs.len()
-            ),
-        );
-    }
-    let spec = &specs[0];
-    let plan = match preflight(spec) {
-        Ok(plan) => plan,
-        Err(response) => return response,
-    };
-
-    // 2. Input bounds — checked before anything executes.
-    let payload_bytes = input_jsonl.len() as u64;
-    if payload_bytes > MAX_PAYLOAD_BYTES {
-        return RunResponse::fatal(
-            "INPUT_LIMIT",
-            format!(
-                "input payload {} bytes exceeds the {} byte sandbox limit",
-                payload_bytes, MAX_PAYLOAD_BYTES
-            ),
-        );
-    }
-
-    // 3. Drive the source on the execution runtime. Everything above
-    // (construction) ran outside any runtime on purpose: component build
-    // paths decode eagerly (memory input codec) and reject a current-thread
-    // runtime context. The deadline starts inside, at the first await.
-    let runtime = match tokio::runtime::Builder::new_current_thread().build() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            return RunResponse::fatal("INTERNAL", format!("execution runtime: {error}"));
-        }
-    };
-    let flow = runtime.block_on(async {
-            let deadline_ms = now_ms().saturating_add(timeout_budget_ms());
-            if input_jsonl.is_empty() {
-                match &plan.source_inputs {
-                    SourceInputs::FanIn(_) => {
-                        run_fan_in_source(spec, &plan, deadline_ms).await
-                    }
-                    SourceInputs::Single(_) => {
-                        run_component_source(spec, &plan, deadline_ms).await
-                    }
-                }
-            } else {
-                let resource = sandbox_resource();
-                run_jsonl_source(spec, &plan, input_jsonl, &resource, deadline_ms).await
-            }
-        });
-
-    match flow {
-        Ok(RunFlow::Complete {
-            input_truncated,
-            capture,
-            dlq,
-        }) => RunResponse::ok(
-            spec.id.as_str(),
-            input_truncated,
-            capture.finish(),
-            dlq.entries,
-        ),
-        Ok(RunFlow::Partial {
-            code,
-            message,
-            input_truncated,
-            capture,
-            dlq,
-        }) => RunResponse::fatal_with_partial(
-            code,
-            message,
-            spec.id.as_str(),
-            input_truncated,
-            capture.finish(),
-            dlq.entries,
-        ),
-        Err(response) => response,
-    }
-}
-
-/// The batch's latest event-time in milliseconds, read from the window
+/// The batch's latest event-time in milliseconds, read from a phase-2 window
 /// stage's `timestamp_field` column. Mirrors the window operator's own
 /// coercion (Int64 / Arrow Timestamp / Int32 / UInt32 / Date32 / Date64) so
 /// the replay's watermark advances on exactly the values the operator
@@ -1239,7 +996,9 @@ fn row_event_time_ms(batch: &MessageBatch, field: &str) -> Result<Option<i64>, E
         DataType::Timestamp(unit, _) => {
             let casted = cast(column, &DataType::Int64)
                 .map_err(|error| Error::Process(format!("window timestamp cast: {error}")))?;
-            max_of(casted)?.map(|value| scale_ms(unit, value)).transpose()
+            max_of(casted)?
+                .map(|value| scale_ms(unit, value))
+                .transpose()
         }
         DataType::Int32 | DataType::UInt32 | DataType::Date64 => {
             let casted = cast(column, &DataType::Int64)
@@ -1263,609 +1022,106 @@ fn row_event_time_ms(batch: &MessageBatch, field: &str) -> Result<Option<i64>, E
     }
 }
 
-/// The per-source-row driver: rows enter the window stage (when the stream
-/// has a window buffer) or the processor chain directly; window emissions
-/// (fired windows) and chain outputs flow forward, rows a stage rejects are
-/// dead-lettered and the main flow continues.
-struct PipelineDrive<'a> {
-    plan: &'a RunPlan,
-    capture: &'a mut CaptureSink,
-    dlq: &'a mut DlqCollector,
-}
+fn run_pipeline_inner(content: &str, input_jsonl: &str) -> Result<RunResponse, RunResponse> {
+    register_once();
 
-impl PipelineDrive<'_> {
-    /// Deliver one source delivery WHOLE (the native kernel's unit: a
-    /// generate batch of N rows reaches the chain as one batch). `row_ref`
-    /// is the delivery's first 1-based input row number for DLQ entries.
-    /// `Ok(())` means the delivery is settled (flowed, buffered, or
-    /// dead-lettered); `Err` is a fatal run error.
-    async fn deliver_batch(
-        &mut self,
-        batch: MessageBatch,
-        row_ref: u64,
-    ) -> Result<(), RunResponse> {
-        match &self.plan.window {
-            Some(stage) => self.through_window(stage, batch, row_ref).await,
-            None => self.through_chain(batch, row_ref).await,
-        }
-    }
-
-    /// Feed one delivery through the window stage: accumulate, advance the
-    /// watermark to the batch's latest event time, and push every fired
-    /// window through the rest of the chain. The triggering rows are NOT
-    /// forwarded — they are buffered inside a window or part of a fired one.
-    async fn through_window(
-        &mut self,
-        stage: &WindowStage,
-        batch: MessageBatch,
-        row_ref: u64,
-    ) -> Result<(), RunResponse> {
-        let mut emissions = Vec::new();
-        match stage.operator.process(Arc::new(batch.clone())).await {
-            Ok(ProcessResult::Single(next)) => emissions.push((*next).clone()),
-            Ok(ProcessResult::SingleWithAck(next, _ack)) => emissions.push((*next).clone()),
-            Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
-                emissions.push((*batches.remove(0)).clone());
-            }
-            Ok(ProcessResult::None | ProcessResult::Deferred) => {}
-            Ok(_) => {
-                return Err(unsupported(
-                    "a window produced a fan-out result; the sandbox executes linear pipelines \
-                     only"
-                        .to_string(),
-                ));
-            }
-            Err(error) => {
-                self.dlq
-                    .record(
-                        DlqStage::Processor,
-                        &stage.label,
-                        &error,
-                        Some(row_ref),
-                        Some(&batch),
-                        None,
-                    )
-                    .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-                return Ok(());
-            }
-        }
-        // Deterministic watermark: monotonic max of the event timestamps seen
-        // so far (the kernel's Monotonous strategy). Completed windows fire
-        // here and flow through the chain.
-        match row_event_time_ms(&batch, &stage.timestamp_field) {
-            Ok(Some(event_time_ms)) => {
-                match stage.operator.on_watermark(event_time_ms).await {
-                    Ok(ProcessResult::Single(next)) => emissions.push((*next).clone()),
-                    Ok(ProcessResult::SingleWithAck(next, _ack)) => {
-                        emissions.push((*next).clone())
-                    }
-                    Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
-                        emissions.push((*batches.remove(0)).clone());
-                    }
-                    Ok(ProcessResult::None | ProcessResult::Deferred) => {}
-                    Ok(_) => {
-                        return Err(unsupported(
-                            "a window produced a fan-out result; the sandbox executes linear \
-                             pipelines only"
-                                .to_string(),
-                        ));
-                    }
-                    Err(error) => {
-                        self.dlq
-                            .record(
-                                DlqStage::Processor,
-                                &stage.label,
-                                &error,
-                                Some(row_ref),
-                                Some(&batch),
-                                None,
-                            )
-                            .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-                        return Ok(());
-                    }
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.dlq
-                    .record(
-                        DlqStage::Processor,
-                        &stage.label,
-                        &error,
-                        Some(row_ref),
-                        Some(&batch),
-                        None,
-                    )
-                    .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-                return Ok(());
-            }
-        }
-        for emission in emissions {
-            self.through_chain(emission, row_ref).await?;
-        }
-        Ok(())
-    }
-
-    /// Feed one batch through the processor chain into the capture sink.
-    /// `ProcessResult::None`/`Deferred` mean the batch was consumed or
-    /// filtered downstream of that stage (a buffering processor holds it for
-    /// a later flush or the EOS drain), so feeding stops here.
-    async fn through_chain(&mut self, batch: MessageBatch, row_ref: u64) -> Result<(), RunResponse> {
-        let Some(current) = self.through_stages(batch, 0, row_ref).await? else {
-            return Ok(());
-        };
-        self.capture
-            .write(&current)
-            .map_err(|e| RunResponse::fatal("INTERNAL", format!("capture failed: {e}")))
-    }
-
-    /// Run a batch through `plan.processors[from..]`; returns the final
-    /// batch, or None when a stage consumed/filtered/dead-lettered it.
-    async fn through_stages(
-        &mut self,
-        mut batch: MessageBatch,
-        from: usize,
-        row_ref: u64,
-    ) -> Result<Option<MessageBatch>, RunResponse> {
-        for stage in &self.plan.processors[from..] {
-            match stage.processor.process(Arc::new(batch.clone())).await {
-                Ok(ProcessResult::Single(next)) => batch = (*next).clone(),
-                Ok(ProcessResult::SingleWithAck(next, _ack)) => batch = (*next).clone(),
-                Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
-                    batch = (*batches.remove(0)).clone();
-                }
-                Ok(ProcessResult::None | ProcessResult::Deferred) => return Ok(None),
-                Ok(_) => {
-                    return Err(unsupported(
-                        "a processor produced a fan-out result; the sandbox executes linear \
-                         pipelines only"
-                            .to_string(),
-                    ));
-                }
-                Err(error) => {
-                    self.dlq
-                        .record(
-                            DlqStage::Processor,
-                            &stage.label,
-                            &error,
-                            Some(row_ref),
-                            Some(&batch),
-                            None,
-                        )
-                        .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-                    return Ok(None);
-                }
-            }
-        }
-        Ok(Some(batch))
-    }
-
-    /// EOS: drain stateful stages — the window fires its open windows, then
-    /// each buffering processor flushes what it still holds. Emissions flow
-    /// through the remaining stages in chain order, so a window emission
-    /// buffered by a later batching processor is still drained by that
-    /// processor's own finish pass.
-    async fn finish(&mut self) -> Result<(), RunResponse> {
-        if let Some(stage) = &self.plan.window {
-            if let Some(emission) = self.stage_finish_output(stage.operator.as_ref()).await? {
-                self.through_chain(emission, 0).await?;
-            }
-        }
-        for index in 0..self.plan.processors.len() {
-            let Some(emission) = self
-                .stage_finish_output(self.plan.processors[index].processor.as_ref())
-                .await?
-            else {
-                continue;
-            };
-            if let Some(batch) = self.through_stages(emission, index + 1, 0).await? {
-                self.capture
-                    .write(&batch)
-                    .map_err(|e| RunResponse::fatal("INTERNAL", format!("capture failed: {e}")))?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn stage_finish_output(&self, processor: &dyn Processor) -> Result<Option<MessageBatch>, RunResponse> {
-        match processor.finish().await {
-            Ok(ProcessResult::Single(next)) => Ok(Some((*next).clone())),
-            Ok(ProcessResult::SingleWithAck(next, _ack)) => Ok(Some((*next).clone())),
-            Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
-                Ok(Some((*batches.remove(0)).clone()))
-            }
-            Ok(_) => Ok(None),
-            Err(error) => Err(RunResponse::fatal(
-                "INTERNAL",
-                format!("processor finish failed: {error}"),
-            )),
-        }
-    }
-}
-
-/// Config-driven source (generate/memory): the REAL component built by the
-/// kernel's adapter, driven to EOF or the input cap.
-async fn run_component_source(
-    spec: &JobSpec,
-    plan: &RunPlan,
-    deadline_ms: u64,
-) -> Result<RunFlow, RunResponse> {
-    let source = &spec.sources[0];
-    let SourceInputs::Single(input) = &plan.source_inputs else {
-        return Err(RunResponse::fatal(
-            "INTERNAL",
-            "component source driver received a fan-in plan".to_string(),
-        ));
-    };
-    input
-        .connect()
-        .await
-        .map_err(|error| RunResponse::fatal("INTERNAL", error.to_string()))?;
-
-    let mut capture = CaptureSink::new(plan.sink_captures);
-    let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
-    let mut delivered_rows: u64 = 0;
-    let mut input_truncated = false;
-    // The input component applies the source codec internally (its
-    // isolating decoder emits marker rows beside the survivors), so the
-    // marker split happens here — the same policy the JSONL path applies.
-    let (codec_policy, _isolating, codec_label) = codec_split_policy(plan);
-
-    loop {
-        if let Err((code, message)) = resource_guard(deadline_ms) {
-            return Ok(RunFlow::Partial {
-                code,
-                message,
-                input_truncated,
-                capture,
-                dlq,
-            });
-        }
-        match input.read().await {
-            Ok((batch, _ack)) => {
-                let delivery_rows = batch.num_rows() as u64;
-                let first_row_ref = delivered_rows + 1;
-                delivered_rows += delivery_rows;
-                let survivors = divert_codec_markers(
-                    (*batch).clone(),
-                    first_row_ref,
-                    codec_policy,
-                    &codec_label,
-                    &mut dlq,
-                )?;
-                if let Some(batch) = survivors {
-                    let mut drive = PipelineDrive {
-                        plan,
-                        capture: &mut capture,
-                        dlq: &mut dlq,
-                    };
-                    if let Err(response) = drive.deliver_batch(batch, first_row_ref).await {
-                        let (code, message) = response
-                            .error
-                            .map(|error| (error.code, error.message))
-                            .unwrap_or(("INTERNAL", "execution failed".to_string()));
-                        return Ok(RunFlow::Partial {
-                            code,
-                            message,
-                            input_truncated,
-                            capture,
-                            dlq,
-                        });
-                    }
-                }
-                if delivered_rows as usize >= MAX_INPUT_ROWS_HARD {
-                    eos_drain(plan, &mut capture, &mut dlq).await?;
-                    return Ok(RunFlow::Complete {
-                        input_truncated: true,
-                        capture,
-                        dlq,
-                    });
-                }
-            }
-            Err(Error::EOF) => {
-                // Soft bound honesty: an input that delivered more rows
-                // than the soft bound ran truncated even when it finished
-                // on its own.
-                input_truncated |= delivered_rows as usize > MAX_INPUT_ROWS;
-                eos_drain(plan, &mut capture, &mut dlq).await?;
-                return Ok(RunFlow::Complete {
-                    input_truncated,
-                    capture,
-                    dlq,
-                });
-            }
-            Err(error) => {
-                return Err(RunResponse::fatal(
-                    "SOURCE_ERROR",
-                    format!("source '{}' failed: {error}", source.input_type),
-                ));
-            }
-        }
-    }
-}
-
-/// `multiple_inputs` source: the sandbox drives the (generate/memory)
-/// children itself, round-robin in child order — the component's own
-/// reader tasks need a tokio runtime and spawn wall-clock timers the
-/// sandbox has neither of. Batches interleave one per child per round; the
-/// final child to reach EOF ends the aggregate, exactly like the real
-/// component's fan-in.
-async fn run_fan_in_source(
-    spec: &JobSpec,
-    plan: &RunPlan,
-    deadline_ms: u64,
-) -> Result<RunFlow, RunResponse> {
-    let SourceInputs::FanIn(children) = &plan.source_inputs else {
-        return Err(RunResponse::fatal(
-            "INTERNAL",
-            "fan-in driver received a single-source plan".to_string(),
-        ));
-    };
-
-    for (index, child) in children.iter().enumerate() {
-        child.connect().await.map_err(|error| {
-            RunResponse::fatal(
-                "INTERNAL",
-                format!("multiple_inputs child {index} connect failed: {error}"),
-            )
-        })?;
-    }
-
-    let mut capture = CaptureSink::new(plan.sink_captures);
-    let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
-    let mut delivered_rows: u64 = 0;
-    let mut input_truncated = false;
-    let mut drained = vec![false; children.len()];
-    // Fan-in children apply their own codecs internally; the same codec
-    // split policy the single-source path applies diverts their markers.
-    let (codec_policy, _isolating, codec_label) = codec_split_policy(plan);
-
-    'rounds: loop {
-        if drained.iter().all(|drained| *drained) {
-            break;
-        }
-        for (index, child) in children.iter().enumerate() {
-            if drained[index] {
-                continue;
-            }
-            if let Err((code, message)) = resource_guard(deadline_ms) {
-                return Ok(RunFlow::Partial {
-                    code,
-                    message,
-                    input_truncated,
-                    capture,
-                    dlq,
-                });
-            }
-            match child.read().await {
-                Ok((batch, _ack)) => {
-                    let delivery_rows = batch.num_rows() as u64;
-                    let first_row_ref = delivered_rows + 1;
-                    delivered_rows += delivery_rows;
-                    // Fan-in children apply their own codecs internally;
-                    // marker rows divert exactly like the single-source path.
-                    let survivors = divert_codec_markers(
-                        (*batch).clone(),
-                        first_row_ref,
-                        codec_policy,
-                        &codec_label,
-                        &mut dlq,
-                    )?;
-                    if let Some(batch) = survivors {
-                        let mut drive = PipelineDrive {
-                            plan,
-                            capture: &mut capture,
-                            dlq: &mut dlq,
-                        };
-                        if let Err(response) =
-                            drive.deliver_batch(batch, first_row_ref).await
-                        {
-                            let (code, message) = response
-                                .error
-                                .map(|error| (error.code, error.message))
-                                .unwrap_or(("INTERNAL", "execution failed".to_string()));
-                            return Ok(RunFlow::Partial {
-                                code,
-                                message,
-                                input_truncated,
-                                capture,
-                                dlq,
-                            });
-                        }
-                    }
-                    if delivered_rows as usize >= MAX_INPUT_ROWS_HARD {
-                        break 'rounds;
-                    }
-                }
-                Err(Error::EOF) => drained[index] = true,
-                Err(error) => {
-                    return Err(RunResponse::fatal(
-                        "SOURCE_ERROR",
-                        format!("multiple_inputs child {index} failed: {error}"),
-                    ));
-                }
-            }
-        }
-    }
-    input_truncated |= delivered_rows as usize > MAX_INPUT_ROWS;
-    eos_drain(plan, &mut capture, &mut dlq).await?;
-    Ok(RunFlow::Complete {
-        input_truncated,
-        capture,
-        dlq,
-    })
-}
-
-/// EOS drain shared by every source runner: the window fires its open
-/// windows and buffering processors flush what they still hold.
-async fn eos_drain(
-    plan: &RunPlan,
-    capture: &mut CaptureSink,
-    dlq: &mut DlqCollector,
-) -> Result<(), RunResponse> {
-    let mut drive = PipelineDrive { plan, capture, dlq };
-    drive.finish().await
-}
-
-/// User-data source: every JSONL line is one input row, fed through the
-/// source codec (when the config declares one) before the window stage and
-/// the processor chain.
-async fn run_jsonl_source(
-    spec: &JobSpec,
-    plan: &RunPlan,
-    input_jsonl: &str,
-    resource: &Resource,
-    deadline_ms: u64,
-) -> Result<RunFlow, RunResponse> {
-    let lines: Vec<&str> = input_jsonl
-        .lines()
-        .filter(|line| !line.is_empty())
-        .collect();
-    if lines.len() > MAX_INPUT_ROWS_HARD {
+    if content.len() as u64 > MAX_PAYLOAD_BYTES || input_jsonl.len() as u64 > MAX_PAYLOAD_BYTES {
         return Err(RunResponse::fatal(
             "INPUT_LIMIT",
-            format!(
-                "input has {} rows; the sandbox hard limit is {MAX_INPUT_ROWS_HARD}",
-                lines.len()
-            ),
+            format!("config or input exceeds {MAX_PAYLOAD_BYTES} bytes"),
         ));
     }
-    let input_truncated = lines.len() > MAX_INPUT_ROWS;
 
-    let codec = match &plan.source_codec {
-        Some(config) => Some(config.build(resource).map_err(|error| {
-            RunResponse::fatal("INTERNAL", format!("source codec build failed: {error}"))
-        })?),
-        None => None,
+    // 1. Parse + deep-validate + compile: the identical L1 path.
+    let config = match EngineConfig::from_yaml_str(content) {
+        Ok(config) => config,
+        Err(error) => return Err(located_error("PARSE_ERROR", &error)),
     };
-    // Non-fail codec policies wrap the codec in the engine's isolating
-    // decoder: bad messages come back as marker rows (ROW_PAYLOAD /
-    // ROW_ERROR columns) beside the survivors. The executor splits them
-    // off before the graph, exactly like the native source loop.
-    let (codec_policy, codec_isolating, codec_label) = codec_split_policy(plan);
-
-    let mut capture = CaptureSink::new(plan.sink_captures);
-    let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
-
-    for (index, line) in lines.iter().enumerate() {
-        let row_ref = (index + 1) as u64;
-        if let Err((code, message)) = resource_guard(deadline_ms) {
-            return Ok(RunFlow::Partial {
-                code,
+    let report = configuration::validate_config(&config);
+    if !report.valid {
+        let message = report
+            .errors
+            .first()
+            .map(|issue| issue.message.clone())
+            .unwrap_or_else(|| "config failed validation".to_string());
+        let (line, column) = extract_line_column(&message)
+            .map(|(line, column)| (Some(line), Some(column)))
+            .unwrap_or((None, None));
+        return Err(RunResponse {
+            status: "error",
+            input_truncated: false,
+            outputs: None,
+            dlq: None,
+            error: Some(RunError {
+                code: "CONFIG_ERROR",
                 message,
-                input_truncated,
-                capture,
-                dlq,
-            });
-        }
-        let row = match &codec {
-            Some(codec) => match codec.decode(vec![line.as_bytes().to_vec()]).await {
-                Ok(batch) => batch,
-                Err(error) => {
-                    return Err(RunResponse::fatal(
-                        "SOURCE_ERROR",
-                        format!("source codec rejected row {row_ref}: {error}"),
-                    ));
-                }
-            },
-            None => MessageBatch::new_binary(vec![line.as_bytes().to_vec()])
-                .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?,
-        };
-        // One line = one delivery. With an isolating codec policy the
-        // decoded batch is split so marker rows (ROW_PAYLOAD / ROW_ERROR
-        // columns) dead-letter or drop per row while survivors flow.
-        if codec_isolating {
-            let rows =
-                split_rows(&row).map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-            for row in rows {
-                // Codec marker rows dead-letter (dlq policy) or drop (drop
-                // policy) without touching the main flow.
-                if let Some(marker) = row_error_marker(&row)
-                    .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?
-                {
-                    if codec_policy == Some(arkflow_core::codec::CodecOnError::Dlq) {
-                        let (reason, payload) = marker;
-                        dlq.record(
-                            DlqStage::Codec,
-                            &codec_label,
-                            &Error::Process(reason),
-                            Some(row_ref),
-                            None,
-                            Some(&payload),
-                        )
-                        .map_err(|e| RunResponse::fatal("INTERNAL", e.to_string()))?;
-                    }
-                    continue;
-                }
-                let mut drive = PipelineDrive {
-                    plan,
-                    capture: &mut capture,
-                    dlq: &mut dlq,
-                };
-                if let Err(response) = drive.deliver_batch(row.clone(), row_ref).await {
-                    let (code, message) = response
-                        .error
-                        .map(|error| (error.code, error.message))
-                        .unwrap_or(("INTERNAL", "execution failed".to_string()));
-                    return Ok(RunFlow::Partial {
-                        code,
-                        message,
-                        input_truncated,
-                        capture,
-                        dlq,
-                    });
-                }
-            }
+                line,
+                col: column,
+            }),
+        });
+    }
+    crate::support::check(&config).map_err(unsupported)?;
+    let specs = match stream_compiler::compile_engine_streams(&config) {
+        Ok(specs) => specs,
+        Err(error) => return Err(located_error("CONFIG_ERROR", &error)),
+    };
+    let spec = &specs[0]; // support::check admitted exactly one Stream
+    let plan = preflight(spec)?;
+    // Everything above ran OUTSIDE any execution runtime on purpose:
+    // component build paths decode eagerly (the memory input's codec decode
+    // rejects a current-thread runtime context). DataFusion's execution
+    // runtime (`datafusion-common-runtime::JoinSet`) requires a tokio
+    // context, so the drive below runs on a fresh current-thread runtime.
+    // The runtime carries neither a time nor an io driver: wasm32 has no
+    // clock syscalls, the sandbox has no network, and no drive future parks
+    // on either.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .map_err(|error| RunResponse::fatal("INTERNAL", format!("execution runtime: {error}")))?;
+    runtime.block_on(async {
+        let mut replay = Replay::new(&plan, spec.id.as_str());
+        let input = &config.streams[0].input;
+        let mut result = if input_jsonl.is_empty() {
+            replay.components(spec, input).await
         } else {
-            let mut drive = PipelineDrive {
-                plan,
-                capture: &mut capture,
-                dlq: &mut dlq,
-            };
-            if let Err(response) = drive.deliver_batch(row, row_ref).await {
-                let (code, message) = response
-                    .error
-                    .map(|error| (error.code, error.message))
-                    .unwrap_or(("INTERNAL", "execution failed".to_string()));
-                return Ok(RunFlow::Partial {
-                    code,
-                    message,
-                    input_truncated,
-                    capture,
-                    dlq,
-                });
+            replay.jsonl(input, input_jsonl).await
+        };
+        if result.is_ok() {
+            result = replay.drain().await;
+        }
+        let id = spec.id.as_str();
+        match result {
+            Ok(()) => Ok(RunResponse::ok(
+                id,
+                replay.truncated,
+                replay.capture.finish(),
+                replay.dlq.entries,
+            )),
+            Err(response) => {
+                if let Some(error) = response.error.as_ref() {
+                    if matches!(error.code, "TIMEOUT" | "OOM") {
+                        return Ok(RunResponse::fatal_with_partial(
+                            error.code,
+                            error.message.clone(),
+                            id,
+                            replay.truncated,
+                            replay.capture.finish(),
+                            replay.dlq.entries,
+                        ));
+                    }
+                }
+                Err(response)
             }
         }
-    }
-
-    // EOS: drain the window's open windows and every buffering processor.
-    {
-        let mut drive = PipelineDrive {
-            plan,
-            capture: &mut capture,
-            dlq: &mut dlq,
-        };
-        if let Err(response) = drive.finish().await {
-            let (code, message) = response
-                .error
-                .map(|error| (error.code, error.message))
-                .unwrap_or(("INTERNAL", "execution failed".to_string()));
-            return Ok(RunFlow::Partial {
-                code,
-                message,
-                input_truncated,
-                capture,
-                dlq,
-            });
-        }
-    }
-
-    Ok(RunFlow::Complete {
-        input_truncated,
-        capture,
-        dlq,
     })
 }
+
+fn run_pipeline_impl(content: &str, input_jsonl: &str) -> RunResponse {
+    run_pipeline_inner(content, input_jsonl).unwrap_or_else(|response| response)
+}
+
+mod replay;
+use replay::Replay;
 
 // ---------------------------------------------------------------------------
 // wasm_bindgen export
@@ -1941,7 +1197,7 @@ mod tests {
         .unwrap();
         let mut batch = batch;
         batch.set_input_name(Some("src".to_string()));
-        let rows = split_rows(&batch).unwrap();
+        let rows: Vec<_> = (0..batch.num_rows()).map(|i| one_row(&batch, i)).collect();
         assert_eq!(rows.len(), 3);
         for (index, row) in rows.iter().enumerate() {
             assert_eq!(row.num_rows(), 1);

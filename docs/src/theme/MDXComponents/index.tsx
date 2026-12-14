@@ -31,6 +31,7 @@ import {
   WorkbenchMain,
   WorkbenchPanel,
 } from '@site/src/components/mdx/Workbench';
+import FirstPipeline from '@site/src/components/docs/FirstPipeline';
 import TrackGrid, {
   TrackMark,
 } from '@site/src/components/docs/Tracks';
@@ -66,6 +67,7 @@ const MDXComponents = {
   Workbench,
   WorkbenchMain,
   WorkbenchPanel,
+  FirstPipeline,
   TrackGrid,
   TrackMark,
   HomeSpaceRow,

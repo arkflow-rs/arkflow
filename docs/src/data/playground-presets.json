@@ -3,25 +3,57 @@
     "id": "hello-generate",
     "labelKey": "af.playground.preset.hello.label",
     "descKey": "af.playground.preset.hello.desc",
-    "yaml": "logging:\n  level: info\n\nstreams:\n  - id: hello\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 1\n      count: 100\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true\n",
+    "yaml": "logging:\n  level: info\n\nstreams:\n  - id: hello\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 1\n      count: 12\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true\n",
     "label": "Hello pipeline",
-    "desc": "generate → stdout: one JSON reading per second"
+    "desc": "Replay 12 readings immediately, without waiting for the native timer."
   },
   {
     "id": "arrow-columnar",
     "labelKey": "af.playground.preset.columnar.label",
     "descKey": "af.playground.preset.columnar.desc",
-    "yaml": "# The Arrow kernel: raw JSON bytes become typed columns\n# (json_to_arrow) and are rendered back to JSON (arrow_to_json).\nstreams:\n  - id: columnar\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 10\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true\n",
+    "yaml": "# The Arrow kernel: raw JSON bytes become typed columns\n# (json_to_arrow) and are rendered back to JSON (arrow_to_json).\nstreams:\n  - id: columnar\n    input:\n      type: generate\n      context: '{ \"sensor\": \"temp_1\", \"value\": 21.5, \"ts\": 1757000000000 }'\n      interval: 1s\n      batch_size: 10\n      count: 20\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true\n",
     "label": "Arrow columnar",
     "desc": "JSON bytes → typed Arrow columns → JSON"
+  },
+  {
+    "id": "batch",
+    "labelKey": "af.playground.preset.batch.label",
+    "descKey": "af.playground.preset.batch.desc",
+    "yaml": "streams:\n  - id: grouped\n    input:\n      type: memory\n      messages: ['{\"n\":1}', '{\"n\":2}', '{\"n\":3}', '{\"n\":4}', '{\"n\":5}']\n    pipeline:\n      processors:\n        - type: json_to_arrow\n        - type: batch\n          count: 2\n          timeout_ms: 1000\n        - type: arrow_to_json\n    output:\n      type: stdout\n",
+    "label": "Batch & flush",
+    "desc": "Five rows, a batch size of two: see three deliveries, including the last partial batch."
+  },
+  {
+    "id": "debezium-cdc",
+    "labelKey": "af.playground.preset.cdc.label",
+    "descKey": "af.playground.preset.cdc.desc",
+    "yaml": "streams:\n  - id: changes\n    input:\n      type: memory\n      codec: {type: debezium_json}\n      messages:\n        - '{\"op\":\"u\",\"before\":{\"id\":7,\"qty\":2},\"after\":{\"id\":7,\"qty\":3},\"source\":{\"table\":\"orders\"}}'\n        - '{\"op\":\"d\",\"before\":{\"id\":8,\"qty\":6},\"after\":null,\"source\":{\"table\":\"orders\"}}'\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      codec: {type: json}\n",
+    "label": "Debezium CDC",
+    "desc": "Compare a change and a delete. The codec flattens the records and keeps operation metadata."
+  },
+  {
+    "id": "multiple-inputs",
+    "labelKey": "af.playground.preset.multi.label",
+    "descKey": "af.playground.preset.multi.desc",
+    "yaml": "streams:\n  - id: combined\n    input:\n      type: multiple_inputs\n      inputs:\n        - type: memory\n          name: indoor\n          codec: {type: json}\n          messages: ['{\"room\":\"A\",\"temp\":20}', '{\"room\":\"A\",\"temp\":22}']\n        - type: generate\n          name: outdoor\n          codec: {type: json}\n          context: '{\"room\":\"B\",\"temp\":12}'\n          interval: 1s\n          count: 1\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n",
+    "label": "Multiple inputs",
+    "desc": "Play back two local sources in turn. Each applies its own codec and finishes independently."
   },
   {
     "id": "tumbling-window",
     "labelKey": "af.playground.preset.window.label",
     "descKey": "af.playground.preset.window.desc",
-    "yaml": "# Tumbling window: rows carry event timestamps; the browser sandbox\n# advances the watermark from those timestamps (deterministic, no wall\n# clock) and fires each window as an aggregate row (window_start /\n# window_end / key / count / sum) when it closes.\nstreams:\n  - id: windowed\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000, \"sensor\": \"temp_1\", \"value\": 1.5}'\n        - '{\"ts\": 3000, \"sensor\": \"temp_1\", \"value\": 2.5}'\n        - '{\"ts\": 4000, \"sensor\": \"temp_2\", \"value\": 3.0}'\n        - '{\"ts\": 7000, \"sensor\": \"temp_1\", \"value\": 4.0}'\n        - '{\"ts\": 8000, \"sensor\": \"temp_2\", \"value\": 5.5}'\n        - '{\"ts\": 12000, \"sensor\": \"temp_1\", \"value\": 6.0}'\n      codec:\n        type: json\n    buffer:\n      type: tumbling_window\n      interval: 5s\n      time_field: ts\n      key_field: sensor\n      aggregate_fields:\n        - value\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true",
+    "yaml": "streams:\n  - id: windowed\n    input:\n      type: memory\n      messages:\n        - '{\"device\":\"A\",\"value\":21}'\n        - '{\"device\":\"A\",\"value\":23}'\n        - '{\"device\":\"B\",\"value\":18}'\n      codec: {type: json}\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n",
     "label": "Tumbling window",
-    "desc": "10 s window buffer releases one batch"
+    "desc": "At end of input the 10 s processing-time window drains three rows as one batch."
+  },
+  {
+    "id": "session-window",
+    "labelKey": "af.playground.preset.session.label",
+    "descKey": "af.playground.preset.session.desc",
+    "yaml": "streams:\n  - id: session\n    input:\n      type: memory\n      messages:\n        - '{\"device\":\"A\",\"value\":21}'\n        - '{\"device\":\"A\",\"value\":23}'\n        - '{\"device\":\"B\",\"value\":18}'\n      codec: {type: json}\n    buffer:\n      type: session_window\n      gap: 2s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n",
+    "label": "Session window",
+    "desc": "The session flushes when replay ends, without waiting for a real-time gap."
   },
   {
     "id": "error-output",
@@ -32,35 +64,62 @@
     "desc": "Unparseable rows divert to the error sink"
   },
   {
+    "id": "sql-select",
+    "labelKey": "af.playground.preset.sql.label",
+    "descKey": "af.playground.preset.sql.desc",
+    "yaml": "streams:\n  - id: selected\n    input:\n      type: memory\n      codec: {type: json}\n      messages:\n        - '{\"sensor\":\"north\",\"value\":21.5}'\n        - '{\"sensor\":\"west\",\"value\":9.8}'\n        - '{\"sensor\":\"south\",\"value\":14.2}'\n    pipeline:\n      processors:\n        - type: sql\n          query: SELECT sensor, value AS reading FROM flow WHERE value >= 10\n    output:\n      type: stdout\n      codec: {type: json}\n",
+    "label": "SQL filter",
+    "desc": "Project two columns and keep readings at or above 10. The west sensor is filtered out."
+  },
+  {
+    "id": "sql-groups",
+    "labelKey": "af.playground.preset.groups.label",
+    "descKey": "af.playground.preset.groups.desc",
+    "yaml": "streams:\n  - id: metrics\n    input:\n      type: memory\n      codec: {type: json}\n      messages:\n        - '{\"id\":1,\"parent\":0,\"device\":\"hub\",\"value\":20}'\n        - '{\"id\":2,\"parent\":1,\"device\":\"sensor\",\"value\":10}'\n        - '{\"id\":3,\"parent\":1,\"device\":\"sensor\",\"value\":14}'\n    pipeline:\n      processors:\n        - {type: batch, count: 3, timeout_ms: 1000}\n        - type: sql\n          query: >-\n            SELECT device, COUNT(*) AS events, AVG(value) AS mean, SUM(value) AS total\n            FROM flow GROUP BY device\n    output:\n      type: stdout\n      codec: {type: json}\n",
+    "label": "SQL groups",
+    "desc": "One input batch, two devices. Compare COUNT, AVG and SUM within each group."
+  },
+  {
+    "id": "sql-self-join",
+    "labelKey": "af.playground.preset.join.label",
+    "descKey": "af.playground.preset.join.desc",
+    "yaml": "streams:\n  - id: metrics\n    input:\n      type: memory\n      codec: {type: json}\n      messages:\n        - '{\"id\":1,\"parent\":0,\"device\":\"hub\",\"value\":20}'\n        - '{\"id\":2,\"parent\":1,\"device\":\"sensor\",\"value\":10}'\n        - '{\"id\":3,\"parent\":1,\"device\":\"sensor\",\"value\":14}'\n    pipeline:\n      processors:\n        - {type: batch, count: 3, timeout_ms: 1000}\n        - type: sql\n          query: >-\n            SELECT a.id AS id, a.device AS child, b.device AS parent\n            FROM flow AS a INNER JOIN flow AS b ON a.parent = b.id\n    output:\n      type: stdout\n      codec: {type: json}\n",
+    "label": "SQL self-join",
+    "desc": "Match each device to its parent by ID. Both aliases read the same bounded batch."
+  },
+  {
+    "id": "native-sql",
+    "labelKey": "af.playground.preset.native.label",
+    "descKey": "af.playground.preset.native.desc",
+    "yaml": "streams:\n  - id: selected\n    input:\n      type: memory\n      codec: {type: json}\n      messages:\n        - '{\"sensor\":\"north\",\"value\":21.5}'\n        - '{\"sensor\":\"west\",\"value\":9.8}'\n        - '{\"sensor\":\"south\",\"value\":14.2}'\n    pipeline:\n      processors:\n        - type: sql\n          query: SELECT COUNT(DISTINCT sensor) AS devices FROM flow\n    output:\n      type: stdout\n      codec: {type: json}\n",
+    "label": "Distinct count · structure only",
+    "desc": "COUNT(DISTINCT …) needs native ArkFlow. Select SQL groups to run a batch aggregate here.",
+    "mode": "structure"
+  },
+  {
+    "id": "tumbling-window-event-time",
+    "labelKey": "af.playground.preset.windowEventTime.label",
+    "descKey": "af.playground.preset.windowEventTime.desc",
+    "yaml": "# Event-time tumbling window (heavy chunk): the watermark advances\n# from the rows' own ts column — deterministic, no wall clock — and each\n# window fires as aggregate rows (window_start / window_end / key /\n# count / sum) when it closes.\nstreams:\n  - id: windowed\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000, \"sensor\": \"temp_1\", \"value\": 1.5}'\n        - '{\"ts\": 3000, \"sensor\": \"temp_1\", \"value\": 2.5}'\n        - '{\"ts\": 4000, \"sensor\": \"temp_2\", \"value\": 3.0}'\n        - '{\"ts\": 7000, \"sensor\": \"temp_1\", \"value\": 4.0}'\n        - '{\"ts\": 8000, \"sensor\": \"temp_2\", \"value\": 5.5}'\n        - '{\"ts\": 12000, \"sensor\": \"temp_1\", \"value\": 6.0}'\n      codec:\n        type: json\n    buffer:\n      type: tumbling_window\n      interval: 5s\n      time_field: ts\n      key_field: sensor\n      aggregate_fields:\n        - value\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true",
+    "chunk": "heavy",
+    "label": "Tumbling window · event time",
+    "desc": "Watermark from the ts column fires keyed aggregates; loads the heavy engine chunk."
+  },
+  {
     "id": "sql-filter",
     "labelKey": "af.playground.preset.sqlFilter.label",
-    "yaml": "# The docs Quickstart pipeline, running entirely in your browser:\n# synthetic readings become Arrow columns, then DataFusion SQL keeps\n# only the warm ones. The heavy engine chunk loads on demand for this\n# preset.\nstreams:\n  - id: quickstart\n    input:\n      type: generate\n      context: '{ \"timestamp\": 1625000000000, \"value\": 10, \"sensor\": \"temp_1\" }'\n      interval: 1s\n      batch_size: 10\n      count: 30\n    pipeline:\n      thread_num: 4\n      processors:\n        - type: json_to_arrow\n        - type: sql\n          query: \"SELECT * FROM flow WHERE value >= 10\"\n    output:\n      type: stdout\n    error_output:\n      type: stdout\n",
     "descKey": "af.playground.preset.sqlFilter.desc",
+    "yaml": "# The docs Quickstart pipeline, running entirely in your browser:\n# synthetic readings become Arrow columns, then DataFusion SQL keeps\n# only the warm ones. The heavy engine chunk loads on demand for this\n# preset.\nstreams:\n  - id: quickstart\n    input:\n      type: generate\n      context: '{ \"timestamp\": 1625000000000, \"value\": 10, \"sensor\": \"temp_1\" }'\n      interval: 1s\n      batch_size: 10\n      count: 30\n    pipeline:\n      thread_num: 4\n      processors:\n        - type: json_to_arrow\n        - type: sql\n          query: \"SELECT * FROM flow WHERE value >= 10\"\n    output:\n      type: stdout\n    error_output:\n      type: stdout",
+    "chunk": "heavy",
     "label": "SQL filter (Quickstart)",
     "desc": "generate → json_to_arrow → sql WHERE: the docs Quickstart, live in your browser"
   },
   {
     "id": "protobuf-roundtrip",
     "labelKey": "af.playground.preset.protobuf.label",
-    "yaml": "# Protobuf with an INLINE schema (no local files — the browser's only\n# possible schema entry): rows encode to real protobuf wire-format bytes\n# and decode back, proving the binary path end to end.\nstreams:\n  - id: pb\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1625000000000, \"sensor\": \"temp_1\", \"value\": 21.5}'\n        - '{\"ts\": 1625000001000, \"sensor\": \"temp_2\", \"value\": 19.8}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: arrow_to_protobuf\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: protobuf_to_arrow\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true\n",
     "descKey": "af.playground.preset.protobuf.desc",
+    "yaml": "# Protobuf with an INLINE schema (no local files — the browser's only\n# possible schema entry): rows encode to real protobuf wire-format bytes\n# and decode back, proving the binary path end to end.\nstreams:\n  - id: pb\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1625000000000, \"sensor\": \"temp_1\", \"value\": 21.5}'\n        - '{\"ts\": 1625000001000, \"sensor\": \"temp_2\", \"value\": 19.8}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: arrow_to_protobuf\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: protobuf_to_arrow\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true",
     "label": "Protobuf round trip",
     "desc": "inline .proto schema: arrow → wire bytes → arrow → JSON"
-  },
-  {
-    "id": "debezium-cdc",
-    "labelKey": "af.playground.preset.debezium.label",
-    "yaml": "# Debezium CDC envelopes decode into columnar rows: the `after` payload\n# flattens to top-level columns beside the envelope metadata, ready for\n# SQL routing by `op`.\nstreams:\n  - id: cdc\n    input:\n      type: memory\n      messages:\n        - '{\"before\": null, \"after\": {\"id\": 1, \"name\": \"ada\", \"amount\": 12.5}, \"op\": \"c\", \"ts_ms\": 1700000000000, \"source\": {\"db\": \"shop\", \"table\": \"users\"}}'\n        - '{\"before\": {\"id\": 2, \"name\": \"grace\", \"amount\": 8.0}, \"after\": null, \"op\": \"d\", \"ts_ms\": 1700000001000, \"source\": {\"db\": \"shop\", \"table\": \"users\"}}'\n      codec:\n        type: debezium_json\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n      append_newline: true\n",
-    "descKey": "af.playground.preset.debezium.desc",
-    "label": "Debezium CDC",
-    "desc": "envelope JSON decodes into columnar change rows"
-  },
-  {
-    "id": "multi-input",
-    "labelKey": "af.playground.preset.multiInput.label",
-    "yaml": "# multiple_inputs fans two sources into one stream: a generate feed and\n# a memory feed interleave, each row keeping its own source name.\nstreams:\n  - id: multi\n    input:\n      type: multiple_inputs\n      inputs:\n        - type: generate\n          name: gen-a\n          context: '{ \"src\": \"gen\", \"v\": 1 }'\n          interval: 1s\n          count: 3\n        - type: memory\n          name: mem-b\n          messages:\n            - '{\"src\": \"mem\", \"v\": 10}'\n            - '{\"src\": \"mem\", \"v\": 20}'\n    pipeline:\n      processors:\n        - type: json_to_arrow\n    output:\n      type: stdout\n      append_newline: true\n",
-    "descKey": "af.playground.preset.multiInput.desc",
-    "label": "Multi-source fan-in",
-    "desc": "generate + memory interleave through multiple_inputs"
   }
 ]

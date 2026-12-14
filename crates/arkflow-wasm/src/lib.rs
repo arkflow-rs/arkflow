@@ -31,6 +31,8 @@
 
 pub mod execute;
 pub mod registry;
+mod sql;
+mod support;
 
 use arkflow_core::config::EngineConfig;
 use arkflow_core::executor::stream_compiler;
@@ -40,8 +42,8 @@ use serde::Serialize;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use execute::{
-    CAPTURE_ROWS, EXECUTE_OPERATORS, MAX_INPUT_ROWS, MAX_INPUT_ROWS_HARD, MAX_PAYLOAD_BYTES,
-    TIMEOUT_MS, WASM_LINEAR_MEMORY_BYTES,
+    CAPTURE_ROWS, MAX_INPUT_ROWS, MAX_INPUT_ROWS_HARD, MAX_PAYLOAD_BYTES, TIMEOUT_MS,
+    WASM_LINEAR_MEMORY_BYTES,
 };
 
 #[cfg(test)]
@@ -114,6 +116,9 @@ pub struct ValidationResponse {
     pub errors: Vec<ValidationError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<ValidationSummary>,
+    /// A structural check is not permission to run a native-only connector.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_blocker: Option<String>,
 }
 
 /// What a validated document contains.
@@ -246,6 +251,7 @@ pub fn parse_and_validate(content: &str) -> String {
                 ok: false,
                 errors: vec![ValidationError::from_error(&error)],
                 summary: None,
+                execution_blocker: None,
             })
             .expect("validation response serializes");
         }
@@ -263,6 +269,7 @@ pub fn parse_and_validate(content: &str) -> String {
             .map(ValidationError::from_issue)
             .collect(),
         summary: Some(summary),
+        execution_blocker: support::check(&config).err(),
     };
     serde_json::to_string(&response).expect("validation response serializes")
 }
@@ -337,6 +344,11 @@ fn dag_from_spec(spec: &JobSpec) -> Dag {
             let component = match operator.kind {
                 OperatorKind::Source => source_type(&operator.id),
                 OperatorKind::Sink => sink_type(&operator.id),
+                OperatorKind::Window => operator
+                    .config
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|kind| format!("{kind}_window")),
                 _ => operator
                     .config
                     .get("type")
@@ -426,7 +438,7 @@ pub fn capabilities() -> String {
         version: env!("CARGO_PKG_VERSION"),
         components: registry::advertised_components(),
         execute_caps: Some(ExecuteCaps {
-            operators: EXECUTE_OPERATORS.to_vec(),
+            operators: execute::execute_operators(),
             limits: ExecuteLimits {
                 max_input_rows: MAX_INPUT_ROWS,
                 max_input_rows_hard: MAX_INPUT_ROWS_HARD,

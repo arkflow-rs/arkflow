@@ -9,6 +9,7 @@ import {
   type AuthChallenge,
 } from '../api'
 import { useT } from '../i18n'
+import { Note } from './workbench'
 
 /**
  * Inline shell prompt shown after a 401 when the Hub offers no OIDC browser
@@ -113,12 +114,12 @@ export function RuntimeCredentialPanel({ onError }: { onError?: (message: string
   }
 
   return (
-    <section className="panel">
-      <div className="panel-title">
+    <section className="panel work-pane settings-credential">
+      <div className="panel-title pane-title">
         <h3>{t('settings.credentials.title')}</h3>
         <span>{t('settings.credentials.subtitle')}</span>
       </div>
-      <p>
+      <p className="token-source">
         <small>{t('settings.credentials.source')}</small>
         <strong>{sourceLabel}</strong>
       </p>
@@ -144,7 +145,7 @@ export function RuntimeCredentialPanel({ onError }: { onError?: (message: string
           {t('settings.credentials.clear')}
         </button>
       </form>
-      <small>{t('settings.credentials.storageNote')}</small>
+      <Note icon="lock">{t('settings.credentials.storageNote')}</Note>
       {notice ? <p className="muted">{notice}</p> : null}
     </section>
   )

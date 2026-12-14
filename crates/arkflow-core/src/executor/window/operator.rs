@@ -141,7 +141,7 @@ pub(crate) struct ColumnarWindowOperator {
     /// Throttled observability for `max_buffered_keys` evictions: the first
     /// eviction warns immediately, later lines are rate-limited and carry the
     /// suppressed count (mirrors the join operator's `EvictionThrottle`).
-    pub(crate) eviction_log: Mutex<(Option<std::time::Instant>, u64)>,
+    pub(crate) eviction_log: Mutex<(Option<web_time::Instant>, u64)>,
 }
 
 impl ColumnarWindowOperator {
@@ -259,8 +259,7 @@ impl ColumnarWindowOperator {
         })
     }
 
-    #[cfg(test)]
-    pub fn new(
+    pub(super) fn new(
         config: WindowOperatorConfig,
         backend: Arc<dyn StateBackend>,
         namespace: impl Into<String>,
@@ -470,7 +469,7 @@ impl ColumnarWindowOperator {
         self.stale_scan_pending.store(true, AtomicOrdering::SeqCst);
         let mut log = self.eviction_log.lock().unwrap();
         let suppressed = log.1 + evicted_keys.len() as u64;
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if log
             .0
             .is_none_or(|last| now.duration_since(last) >= WINDOW_EVICTION_LOG_INTERVAL)

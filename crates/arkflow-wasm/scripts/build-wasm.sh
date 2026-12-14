@@ -3,14 +3,14 @@
 # real-WASM smoke tests.
 #
 # One entry point for both the CI wasm job and the docs site build (S2-B):
-#   scripts/build-wasm.sh [--skip-smoke]
+#   scripts/build-wasm.sh [--skip-smoke|--raw-only]
 #
 # Two artifacts from the same crate (l2-execute-contract.md §6):
 #   base  (default features)  — L1 + phase-1 execute surface, ≤2.0 MB gz
-#   heavy (--features phase2) — full 17-component + __dlq_* surface (DataFusion
-#                               SQL / Protobuf / windows / fan-in); gzip size
-#                               recorded, loaded by the docs Playground only
-#                               on demand.
+#   heavy (--features phase2) — the full browser-executable surface (real
+#                               DataFusion SQL / protobuf trio / event-time
+#                               windows / fan-in); gzip size recorded, loaded
+#                               by the docs Playground only on demand.
 #
 # Steps per artifact: wasm32 build (wasm-release profile) -> wasm-bindgen glue
 # -> wasm-opt -Oz -> gzip size check -> Node smoke (base states / base+heavy
@@ -47,6 +47,8 @@ BASE_BUDGET_BYTES=$((2 * 1024 * 1024)) # 2.0 MB gzip budget for the BASE chunk
 
 SKIP_SMOKE=false
 [ "${1:-}" = "--skip-smoke" ] && SKIP_SMOKE=true
+RAW_ONLY=false
+[ "${1:-}" = "--raw-only" ] && RAW_ONLY=true
 
 cd "$CRATE_DIR"
 command -v wasm-bindgen >/dev/null || { echo "error: wasm-bindgen-cli is not installed" >&2; exit 1; }
@@ -73,8 +75,18 @@ build_one() {
   else
     cargo build --locked -p arkflow-wasm --target wasm32-unknown-unknown --profile wasm-release
   fi
-
   local RAW="$CRATE_DIR/target/wasm32-unknown-unknown/wasm-release/arkflow_wasm.wasm"
+
+  # The docs build requests only the raw, up-to-date modules; it makes the
+  # web-target glue itself and performs its own size and preset gates.
+  if [ "$RAW_ONLY" = true ]; then
+    if [ "$smoke_flag" = "" ]; then
+      cp "$RAW" "$OUT_DIR/arkflow_wasm.wasm"
+    else
+      cp "$RAW" "$OUT_DIR/arkflow_wasm_heavy.wasm"
+    fi
+    return 0
+  fi
 
   echo "==> wasm-bindgen glue (bundler for the docs site, nodejs for the smoke run)"
   rm -rf "$OUT_DIR/$pkg" "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}"
@@ -84,10 +96,9 @@ build_one() {
   local OPTIMIZED="$OUT_DIR/$pkg/arkflow_wasm_bg.wasm"
 
   echo "==> wasm-opt -Oz"
-  # --all-features is required: the Rust toolchain emits post-MVP wasm
-  # (and `strip = true` drops the target_features section, so wasm-opt
-  # cannot detect them itself) — see docs/research/arkflow-wasm-spike.md §2.4.
-  wasm-opt -Oz --all-features "$OPTIMIZED" -o "$OPTIMIZED"
+  # See scripts/optimize-wasm.sh: explicit post-MVP features matching the
+  # rustc emission (Binaryen 122 + Node 20 compatibility).
+  bash "$CRATE_DIR/scripts/optimize-wasm.sh" "$OPTIMIZED"
 
   echo "==> gzip size record"
   gzip -9 -kf "$OPTIMIZED"
@@ -102,21 +113,20 @@ build_one() {
   # pipeline, which re-runs bindgen itself (web target + preset validation).
   if [ "$smoke_flag" = "" ]; then
     cp "$RAW" "$OUT_DIR/arkflow_wasm.wasm"
-  else
-    cp "$RAW" "$OUT_DIR/arkflow_wasm_heavy.wasm"
-  fi
-
-  if [ "$smoke_flag" = "" ]; then
     if [ "$GZ_SIZE" -gt "$BASE_BUDGET_BYTES" ]; then
       echo "error: base wasm chunk exceeds the gzip budget (${GZ_SIZE} > ${BASE_BUDGET_BYTES})." >&2
       echo "       The budget is the mainline regression alarm from docs/research/arkflow-wasm-spike.md." >&2
       exit 1
     fi
   else
+    cp "$RAW" "$OUT_DIR/arkflow_wasm_heavy.wasm"
     echo "    (heavy chunk size recorded; loaded by the docs Playground on demand only)"
   fi
 
   if [ "$SKIP_SMOKE" = false ]; then
+    # Compile the actual optimized bundler artifact too, without requiring
+    # its JS imports.
+    node -e 'new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]))' "$OPTIMIZED"
     echo "==> Node smoke (${smoke_flag:+heavy + base contract states}${smoke_flag:-base contract states} on the real WASM module)"
     node "$CRATE_DIR/ci/smoke.mjs" "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}" ${smoke_flag:+--$smoke_flag}
   fi
@@ -125,4 +135,8 @@ build_one() {
 build_one "" "pkg" "arkflow_wasm_bg.wasm.gz" ""
 build_one "phase2" "pkg-heavy" "arkflow_wasm_heavy_bg.wasm.gz" "heavy"
 
-echo "==> OK — artifacts under $OUT_DIR (pkg/ + pkg-heavy/ for bundlers, *.wasm.gz for the size records)"
+if [ "$RAW_ONLY" = true ]; then
+  echo "==> OK — raw modules under $OUT_DIR (arkflow_wasm.wasm + arkflow_wasm_heavy.wasm)"
+else
+  echo "==> OK — artifacts under $OUT_DIR (pkg/ + pkg-heavy/ for bundlers, *.wasm.gz for the size records)"
+fi

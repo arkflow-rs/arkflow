@@ -2221,8 +2221,8 @@ impl SqliteBackend {
 
     pub fn upsert_operation(&self, operation: PersistedOperation) -> Result<(), StorageError> {
         self.immediate_transaction(|transaction| {
-            transaction.execute(
-                "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(operation_id) DO UPDATE SET state = excluded.state, updated_at_ms = excluded.updated_at_ms, operation_json = excluded.operation_json",
+            let changed = transaction.execute(
+                super::UPSERT_OPERATION,
                 rusqlite::params![
                     operation.operation_id,
                     operation.node_id,
@@ -2234,6 +2234,9 @@ impl SqliteBackend {
                     operation.operation_json,
                 ],
             )?;
+            if changed == 0 {
+                return Err(StorageError::OperationIdCollision(operation.operation_id));
+            }
             Ok(())
         })
     }
@@ -4029,6 +4032,10 @@ impl StorageBackend for SqliteBackend {
                 "hop-",
             ),
             (
+                "SELECT CASE WHEN json_valid(operation_json) THEN json_extract(operation_json, '$.command_id') END FROM cp_operations WHERE CASE WHEN json_valid(operation_json) THEN json_extract(operation_json, '$.command_id') END LIKE 'cmd-%'",
+                "cmd-",
+            ),
+            (
                 "SELECT rollout_id FROM cp_rollouts WHERE rollout_id LIKE 'rollout-%'",
                 "rollout-",
             ),
@@ -4251,6 +4258,44 @@ impl StorageBackend for SqliteBackend {
     ) -> Result<(), StorageError> {
         self.update_rollout(rollout_id, state, current_batch, updated_at_ms)
     }
+    async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError> {
+        self.immediate_transaction(|transaction| {
+            let args = rusqlite::params![rollout_id, now_ms];
+            if transaction.execute(super::RESUME_ROLLOUT_PARENT, args)? == 0 {
+                return Ok(false);
+            }
+            transaction.execute(super::RESUME_ROLLOUT_TARGETS, args)?;
+            Ok(true)
+        })
+    }
+
+    async fn cancel_rollout(
+        &self,
+        rollout_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.immediate_transaction(|transaction| {
+            let args = rusqlite::params![rollout_id, now_ms];
+            if transaction.execute(super::CANCEL_ROLLOUT_PARENT, args)? == 0 {
+                return Ok(None);
+            }
+            let ids = {
+                let mut statement = transaction.prepare(super::ROLLOUT_ATTEMPT_IDS)?;
+                let rows = statement.query_map([rollout_id], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<String>>>()?
+            };
+            for sql in [
+                super::CANCEL_ROLLOUT_OUTBOX,
+                super::CANCEL_ROLLOUT_ATTEMPTS,
+                super::CANCEL_ROLLOUT_INTENTS,
+                super::CANCEL_ROLLOUT_TARGETS,
+            ] {
+                transaction.execute(sql, rusqlite::params![rollout_id, now_ms])?;
+            }
+            Ok(Some(ids))
+        })
+    }
+
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
         self.update_rollout_target(update)
     }

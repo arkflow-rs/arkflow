@@ -30,12 +30,39 @@ import data from '@site/src/data/api-workbench.generated.json';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+// Reshaped from openapi.json by generate-api-workbench-data.mjs: each
+// operation carries its real request/response schemas and examples from the
+// Rust registry ($refs are pre-resolved one level).
+interface ParameterDoc {
+  name: string;
+  in: string;
+  required: boolean;
+  schema: Record<string, unknown> | null;
+  example: unknown;
+}
+
+interface RequestBodyDoc {
+  schema: Record<string, unknown> | null;
+  example: unknown;
+}
+
+interface ResponseDoc {
+  status: string;
+  description: string;
+  contentType: string;
+  schema: Record<string, unknown> | null;
+  example: unknown;
+}
+
 interface Endpoint {
   id: string;
   method: Method;
   path: string;
   summary: string;
   params: string[];
+  parameters: ParameterDoc[];
+  request: RequestBodyDoc | null;
+  responses: ResponseDoc[];
 }
 
 interface Group {
@@ -261,30 +288,67 @@ export default function ApiWorkbench(): ReactNode {
                   </code>
                 </div>
                 <p className="af-apiwb__epsummary">{endpoint.summary}</p>
-                {endpoint.params.length > 0 && (
+                {(endpoint.parameters.length > 0 || endpoint.request) && (
                   <div className="af-apiwb__params">
-                    {endpoint.params.map((param) => (
-                      <div key={param} className="af-param">
+                    {endpoint.parameters.map((param) => (
+                      <div key={`${param.in}-${param.name}`} className="af-param">
                         <div className="af-param__row">
                           <div className="af-param__name">
-                            <code>{param}</code>
-                            <span className="af-param__type">string (path)</span>
+                            <code>{param.name}</code>
+                            <span className="af-param__type">
+                              {param.schema?.type as string | undefined ?? 'string'} ({param.in})
+                            </span>
                           </div>
                           <div className="af-param__detail">
-                            <span className="af-param__badge af-param__badge--required">
-                              {translate({id: 'af.apiwb.required', message: 'required', description: 'Path parameter required badge'})}
-                            </span>
-                            {translate(
-                              {
-                                id: 'af.apiwb.pathParam',
-                                message: 'Path parameter of the {path} route.',
-                                description: 'Generic path parameter description',
-                              },
-                              {path: endpoint.path},
+                            {param.required && (
+                              <span className="af-param__badge af-param__badge--required">
+                                {translate({id: 'af.apiwb.required', message: 'required', description: 'Path parameter required badge'})}
+                              </span>
+                            )}
+                            {param.example !== null && param.example !== undefined && (
+                              <span className="af-param__badge">example: {JSON.stringify(param.example)}</span>
                             )}
                           </div>
                         </div>
                       </div>
+                    ))}
+                    {endpoint.request && (
+                      <details className="af-apiwb__schema" open>
+                        <summary>Request body (application/json)</summary>
+                        {endpoint.request.schema && (
+                          <pre className="af-apiwb__cmd">{JSON.stringify(endpoint.request.schema, null, 2)}</pre>
+                        )}
+                        {endpoint.request.example !== null && endpoint.request.example !== undefined && (
+                          <>
+                            <div className="af-param__detail">Example request:</div>
+                            <pre className="af-apiwb__cmd">{JSON.stringify(endpoint.request.example, null, 2)}</pre>
+                          </>
+                        )}
+                      </details>
+                    )}
+                  </div>
+                )}
+                {endpoint.responses.length > 0 && (
+                  <div className="af-apiwb__params">
+                    {endpoint.responses.map((response) => (
+                      <details key={response.status} className="af-apiwb__schema">
+                        <summary>
+                          {response.status === 'default' ? 'Error (default)' : `Response ${response.status}`} — {response.description}
+                        </summary>
+                        {response.schema && (
+                          <pre className="af-apiwb__cmd">{JSON.stringify(response.schema, null, 2)}</pre>
+                        )}
+                        {response.example !== null && response.example !== undefined && (
+                          <>
+                            <div className="af-param__detail">Example response ({response.contentType}):</div>
+                            <pre className="af-apiwb__cmd">
+                              {typeof response.example === 'string' && response.contentType !== 'application/json'
+                                ? response.example
+                                : JSON.stringify(response.example, null, 2)}
+                            </pre>
+                          </>
+                        )}
+                      </details>
                     ))}
                   </div>
                 )}
@@ -301,7 +365,7 @@ export default function ApiWorkbench(): ReactNode {
                 <div className="af-apiwb__staticnote">
                   {translate({
                     id: 'af.apiwb.staticNote',
-                    message: 'Static reference — live execution opens when the console connects to the control plane (S3). Request/response shapes: see the sections below.',
+                    message: 'Static reference — live execution opens when the console connects to the control plane (S3). Request/response schemas and examples render inline above, straight from openapi.json.',
                     description: 'Honest S2 static-example note on the API workbench',
                   })}
                 </div>

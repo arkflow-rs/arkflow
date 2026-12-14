@@ -66,12 +66,16 @@ export function CopyButton({
   onCopied,
   onFailed,
   ariaLabel,
+  label,
+  copiedLabel,
   className,
 }: {
   text: string;
   onCopied?: () => void;
   onFailed?: () => void;
   ariaLabel: string;
+  label?: string;
+  copiedLabel?: string;
   className?: string;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
@@ -99,6 +103,7 @@ export function CopyButton({
       onClick={handleCopy}>
       <IconCopy className={styles.iconCopy} />
       <IconCheck className={styles.iconCheck} />
+      {label && <span role="status">{copied ? copiedLabel ?? label : label}</span>}
     </button>
   );
 }

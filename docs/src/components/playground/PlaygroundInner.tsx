@@ -32,16 +32,16 @@ import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/
 import {HighlightStyle, syntaxHighlighting} from '@codemirror/language';
 import {tags as hlTags} from '@lezer/highlight';
 import {yaml} from '@codemirror/lang-yaml';
-import {loadWasmEngine} from './wasmClient';
+import {runInWorker} from './wasmClient';
+import type {WasmChunkVariant} from './wasmClient';
 import type {
   WasmCapabilities,
   WasmDag,
-  WasmDagNode,
   WasmDlqEntry,
-  WasmEngine,
+  WasmOutputSample,
   WasmRunResponse,
-  WasmValidationError,
 } from './wasmClient';
+import {attachOverflowFade} from '@site/src/components/overflowFade';
 import DagView from './DagView';
 
 export interface PresetEntry {
@@ -51,6 +51,11 @@ export interface PresetEntry {
   label: string;
   desc: string;
   yaml: string;
+  /** Declared engine chunk for heavy-surface presets (§6); routing
+   * heuristics cover the rest. */
+  chunk?: 'base' | 'heavy';
+  /** Structure-only presets: validate + DAG, never execute. */
+  mode?: 'structure';
 }
 
 export interface PlaygroundInnerProps {
@@ -70,7 +75,7 @@ type RunStatus = 'idle' | 'running' | 'succeeded' | 'failed';
 // --- diagnostics plumbing (hand-rolled: line wash + gutter dot) -----------
 
 interface DiagItem {
-  line: number; // 1-based engine line number
+  line?: number; // semantic diagnostics can have a path but no line
   message: string;
 }
 
@@ -83,7 +88,7 @@ const diagnosticsField = StateField.define<{items: DiagItem[]; decos: Decoration
     if (effect) {
       const decos: any[] = [];
       for (const item of effect.value) {
-        if (item.line >= 1 && item.line <= tr.state.doc.lines) {
+        if (item.line != null && item.line >= 1 && item.line <= tr.state.doc.lines) {
           const info = tr.state.doc.line(item.line);
           decos.push(Decoration.line({class: 'af-pg-errline'}).range(info.from));
         }
@@ -112,7 +117,7 @@ const errorGutter = gutter({
     const {items} = view.state.field(diagnosticsField);
     const markers: any[] = [];
     for (const item of items) {
-      if (item.line >= 1 && item.line <= view.state.doc.lines) {
+      if (item.line != null && item.line >= 1 && item.line <= view.state.doc.lines) {
         markers.push(errorMarker.range(view.state.doc.line(item.line).from));
       }
     }
@@ -219,9 +224,40 @@ function formatCell(value: unknown): string {
   return String(value);
 }
 
+// Epoch-ms columns render as ISO-8601 instead of a bare 13-digit number
+// (D4); the raw value stays available as the cell's title attribute.
+const TS_COLUMN_RE = /^(ts|time|timestamp)$|_(ts|time|timestamp|at)$/;
+const TS_VALUE_MIN = 1e12; // 2001-09-09 in ms — below this it's not an epoch ms column
+const TS_VALUE_MAX = 1e14; // well beyond plausible timestamps
+
+function isEpochMillis(column: string, value: unknown): value is number {
+  return (
+    TS_COLUMN_RE.test(column) &&
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= TS_VALUE_MIN &&
+    value <= TS_VALUE_MAX
+  );
+}
+
+function formatEpoch(value: number): string {
+  return new Date(value).toISOString().replace('T', ' ').replace('Z', ' UTC');
+}
+
 function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
   const outputs = response.outputs ?? {};
   const streamIds = Object.keys(outputs);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  // Edge fades on the sample table (D4): the wrapper carries data-overflow
+  // flags so custom.css only paints gradients when content actually
+  // continues beyond the visible box.
+  useEffect(() => {
+    const el = tableWrapRef.current;
+    if (!el) {
+      return undefined;
+    }
+    return attachOverflowFade(el);
+  }, [streamIds.join(',')]);
   // Structured errors render even without partial outputs (pre-flight
   // rejections carry none).
   const errorView = response.error ? (
@@ -256,6 +292,11 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
                 message: 'rows',
                 description: 'Playground output tab: row count unit',
               })}
+              {output.batches != null && translate(
+                {id: 'af.playground.outputBatches', message: ' · batches: {count}'},
+                {count: output.batches},
+              )}
+              {response.input_truncated && translate({id: 'af.playground.inputLimit', message: ' · input limit reached'})}
               {output.sample == null
                 ? translate({
                     id: 'af.playground.outputCounted',
@@ -274,26 +315,54 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
                   : ''}
             </p>
             {sample.length > 0 && (
-              <div className="af-playground__tablewrap">
-                <table className="af-playground__table">
-                  <thead>
-                    <tr>
-                      {columns.map((column) => (
-                        <th key={column}>{column}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sample.map((row, index) => (
-                      <tr key={index}>
-                        {columns.map((column) => (
-                          <td key={column}>{formatCell(row[column])}</td>
+              <>
+                <div className="af-playground__tablefade">
+                  <div className="af-playground__tablewrap" ref={tableWrapRef}>
+                    <table className="af-playground__table">
+                      <thead>
+                        <tr>
+                          {columns.map((column) => (
+                            <th key={column}>{column}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sample.map((row, index) => (
+                          <tr key={index}>
+                            {columns.map((column) => {
+                              const value = row[column];
+                              const epoch = isEpochMillis(column, value);
+                              return (
+                                <td
+                                  key={column}
+                                  title={epoch ? String(value) : undefined}>
+                                  {epoch
+                                    ? formatEpoch(value as number)
+                                    : formatCell(value)}
+                                </td>
+                              );
+                            })}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                {output.truncated && (
+                  <p className="af-playground__tablefoot">
+                    {translate(
+                      {
+                        id: 'af.playground.tableFoot',
+                        message:
+                          'Showing the first {shown} of {total} rows — scroll the table for more.',
+                        description:
+                          'Playground output tab: table footnote when the sample is truncated',
+                      },
+                      {shown: sample.length, total: output.rows},
+                    )}
+                  </p>
+                )}
+              </>
             )}
           </div>
         );
@@ -318,13 +387,13 @@ function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
       <p className="af-playground__panelnote">
         {translate({
           id: 'af.playground.dlqEmpty',
-          message: 'No dead letters — every row flowed through the pipeline.',
+          message: 'No dead letters.',
           description: 'Playground DLQ tab when the run produced no dead letters',
         })}
       </p>
     );
   }
-  const rows = dlq.map((entry: WasmDlqEntry, index) => (
+  const rows = dlq.slice(0, 1000).map((entry: WasmDlqEntry, index) => (
     <tr key={index}>
       <td>{new Date(entry.ts).toLocaleTimeString()}</td>
       <td>
@@ -347,6 +416,11 @@ function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
         <div className="af-playground__runerror" role="alert">
           <strong>{response.error.code}</strong> {response.error.message}
         </div>
+      )}
+      {dlq.length > 1000 && (
+        <p className="af-playground__panelnote">
+          {translate({id: 'af.playground.dlqLimit', message: 'Showing the first 1,000 dead letters.'})}
+        </p>
       )}
       <div className="af-playground__tablewrap">
         <table className="af-playground__table">
@@ -393,8 +467,9 @@ export default function PlaygroundInner({
   const changeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const [status, setStatus] = useState<RunStatus>('idle');
-  const [engine, setEngine] = useState<WasmEngine | null>(null);
-  const [heavyEngine, setHeavyEngine] = useState<WasmEngine | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [blocker, setBlocker] = useState<string | null>(null);
+  const [jsonl, setJsonl] = useState('');
   const [engineError, setEngineError] = useState<string | null>(null);
   const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
@@ -403,18 +478,36 @@ export default function PlaygroundInner({
   const [resultTab, setResultTab] = useState<'dag' | 'output' | 'dlq'>('dag');
   const [mobilePane, setMobilePane] = useState<'editor' | 'result'>('editor');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [activePreset, setActivePreset] = useState(0);
+  const [activePreset, setActivePreset] = useState(() => presets?.findIndex((p) => p.yaml === initialConfig) ?? -1);
+  // D9: runSeq re-keys the DAG panel so each success replays the subtle
+  // pop-in transition.
+  const [runSeq, setRunSeq] = useState(0);
+
+  const clearResult = useCallback(() => {
+    controller.current?.abort();
+    setDag(null);
+    setRunResponse(null);
+    setBlocker(null);
+    setEngineError(null);
+    setErrors([]);
+    setStatus('idle');
+    setResultTab('dag');
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      controller.current?.abort();
       clearTimeout(changeTimer.current);
     };
   }, []);
 
   // Create the editor once. This component only mounts after the lazy
   // chunk loads, so this is the exact point CodeMirror 6 enters the page.
+  // Mod-Enter runs the pipeline (D5); the closure reads the latest run
+  // through a ref so the one-shot extension stays current.
+  const runRef = useRef<() => void>((): void => {});
   useEffect(() => {
     if (!editorHostRef.current || viewRef.current) {
       return;
@@ -425,12 +518,29 @@ export default function PlaygroundInner({
         extensions: [
           lineNumbers(),
           history(),
+          keymap.of([
+            {
+              key: 'Mod-Enter',
+              run: () => {
+                runRef.current();
+                return true;
+              },
+            },
+          ]),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           yaml(),
           diagnosticsField,
           errorGutter,
           syntaxHighlighting(yamlHighlight),
           editorTheme,
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return;
+            clearResult();
+            if (fullscreen && onConfigChange) {
+              clearTimeout(changeTimer.current);
+              changeTimer.current = setTimeout(() => onConfigChange(update.state.doc.toString()), 400);
+            }
+          }),
           EditorView.contentAttributes.of({
             'aria-label': label ?? 'Pipeline configuration editor',
           }),
@@ -466,25 +576,6 @@ export default function PlaygroundInner({
     }
   }, []);
 
-  // Debounced hash serialization (fullscreen only).
-  const notifyChange = useCallback(() => {
-    if (!fullscreen || !onConfigChange) {
-      return;
-    }
-    clearTimeout(changeTimer.current);
-    changeTimer.current = setTimeout(() => onConfigChange(currentDoc()), 400);
-  }, [fullscreen, onConfigChange, currentDoc]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    if (!view) {
-      return;
-    }
-    const listener = () => notifyChange();
-    view.dom.addEventListener('input', listener);
-    return () => view.dom.removeEventListener('input', listener);
-  }, [notifyChange]);
-
   const jumpToLine = useCallback((line: number) => {
     const view = viewRef.current;
     if (!view || line < 1 || line > view.state.doc.lines) {
@@ -499,141 +590,75 @@ export default function PlaygroundInner({
   }, []);
 
   const run = useCallback(async () => {
+    clearResult();
+    const current = new AbortController();
+    controller.current = current;
     setStatus('running');
-    const yamlText = currentDoc();
+    // Chunk routing (l2-execute-contract.md §6): the preset's own `chunk`
+    // declaration wins; a window buffer carrying time_field /
+    // aggregate_fields wants the heavy chunk's event-time semantics; and a
+    // base-chunk refusal whose validation flagged an execution blocker (the
+    // bounded SQL subset, or a component outside the base execute set)
+    // escalates to the heavy chunk once before surfacing the error.
+    const text = currentDoc();
+    const activePresetEntry = presets?.find((preset) => preset.yaml === text);
+    let variant: WasmChunkVariant =
+      activePresetEntry?.chunk === 'heavy' || /time_field|aggregate_fields/.test(text)
+        ? 'heavy'
+        : 'base';
     try {
-      if (!wasmManifest.available) {
-        // Honest static knowledge: this deployment shipped without a chunk.
-        throw new Error(
-          'the wasm engine chunk was not built into this deployment (build-time manifest says unavailable)',
-        );
+      if (!wasmManifest.available) throw new Error('This deployment has no WebAssembly bundle.');
+      let result = await runInWorker(baseUrl, text, jsonl.trim() ? jsonl : '', current.signal, variant);
+      if (
+        variant === 'base' &&
+        result.validation.ok &&
+        result.validation.execution_blocker &&
+        wasmManifest.heavy
+      ) {
+        // The base chunk admits the structure but refuses execution; the
+        // heavy chunk may own the surface (bounded-SQL refusals, protobuf,
+        // fan-in children). One escalation, then the result stands.
+        variant = 'heavy';
+        result = await runInWorker(baseUrl, text, jsonl.trim() ? jsonl : '', current.signal, variant);
       }
-      const active = engine ?? (await loadWasmEngine(baseUrl));
-      if (!mountedRef.current) {
-        return;
-      }
-      setEngine(active);
-      setEngineError(null);
-      setCaps(active.capabilities());
-
-      // Chunk routing runs FIRST, off the stub-tolerant DAG export: a base
-      // build's deep validation rejects heavy-surface configs outright
-      // (stub codecs fail the validation decode probe), so the heavy-surface
-      // decision must happen before parseAndValidate. exportDag compiles the
-      // spec without constructing component internals, and surfaces syntax
-      // errors with the same line/column shape.
-      const dagResponse = active.exportDag(yamlText);
-      if (!mountedRef.current) {
-        return;
-      }
-      if (!dagResponse.ok) {
-        applyDiags(
-          (dagResponse.errors ?? [])
-            .filter((e) => e.line != null)
-            .map((e) => ({line: e.line as number, message: e.message})),
-        );
+      const {caps, validation, topology, run} = result;
+      if (!mountedRef.current || current.signal.aborted) return;
+      setCaps(caps);
+      const issues = validation.ok ? topology?.errors : validation.errors;
+      applyDiags((issues ?? []).map((issue) => ({
+        line: issue.line ?? undefined,
+        message: issue.path ? issue.path + ': ' + issue.message : issue.message,
+      })));
+      if (!validation.ok || !topology?.ok) {
         setStatus('failed');
         return;
       }
-      setDag(dagResponse.dag ?? null);
-
-      // Heavy-chunk routing (l2-execute-contract.md §6): a config that
-      // references any component outside the base execute surface needs the
-      // heavy chunk (DataFusion SQL, Protobuf, event-time windows, fan-in).
-      // The whole flow re-runs through the heavy engine so every result
-      // surface — validation, DAG, output — comes from the engine that
-      // actually executed the config. The load is lazy and cached; a
-      // failure renders the honest error card, never a fake result.
-      const baseOps = new Set(active.capabilities().execute_caps?.operators ?? []);
-      // Source codecs (debezium_json/protobuf/...) never appear as DAG
-      // nodes; they ride the source node's meta (see dag_from_spec).
-      const referenced = new Set(
-        (dagResponse.dag?.nodes ?? []).flatMap((node: WasmDagNode) =>
-          [node.component, (node.meta?.codec as string | undefined) ?? null].filter(Boolean),
-        ),
-      );
-      const needsHeavy = [...referenced].some((component) => !baseOps.has(component));
-      let executor = active;
-      if (needsHeavy) {
-        const heavy = heavyEngine ?? (await loadWasmEngine(baseUrl, 'heavy'));
-        if (!mountedRef.current) {
-          return;
-        }
-        setHeavyEngine(heavy);
-        setCaps(heavy.capabilities());
-        const heavyDag = heavy.exportDag(yamlText);
-        if (!mountedRef.current) {
-          return;
-        }
-        if (heavyDag.ok) {
-          setDag(heavyDag.dag ?? null);
-        }
-        executor = heavy;
-      }
-
-      // Validate on the EXECUTING engine: base validation is stub-honest
-      // (its stub codecs cannot decode), heavy validation constructs real
-      // components.
-      const validation = executor.parseAndValidate(yamlText);
-      if (!mountedRef.current) {
-        return;
-      }
-      applyDiags(
-        validation.errors
-          .filter((e: WasmValidationError) => e.line != null)
-          .map((e) => ({line: e.line as number, message: e.message})),
-      );
-      if (!validation.ok) {
-        setStatus('failed');
-        return;
-      }
-
-      // L2: when the engine chunk declares execute, replay the pipeline for
-      // real. An empty input_jsonl means the config's own generate/memory
-      // source provides the data (every shipped preset is self-contained).
-      // An L1 or degraded build has no runPipeline — the Output/DLQ tabs
-      // keep their honest capability cards.
-      setRunResponse(executor.runPipeline ? executor.runPipeline(yamlText, '') : null);
-      setStatus('succeeded');
-      setResultTab('dag');
+      setDag(topology.dag ?? null);
+      setBlocker(validation.execution_blocker ?? caps.degrade_reason ?? null);
+      setRunResponse(run ?? null);
+      setStatus(run?.status === 'error' ? 'failed' : 'succeeded');
+      setResultTab(run ? 'output' : 'dag');
+      setMobilePane('result');
+      // D9: re-key the DAG panel so each success replays the pop-in.
+      setRunSeq((value) => value + 1);
     } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
+      if (!mountedRef.current || current.signal.aborted) return;
       setEngineError(error instanceof Error ? error.message : String(error));
       setStatus('failed');
     }
-  }, [engine, heavyEngine, baseUrl, currentDoc, applyDiags]);
+  }, [baseUrl, currentDoc, jsonl, presets, clearResult, applyDiags]);
+  runRef.current = run;
 
-  const reset = useCallback(() => {
-    const doc = presets?.[activePreset]?.yaml ?? initialConfig;
-    applyDoc(doc);
+  const selectPreset = useCallback((index: number) => {
+    setActivePreset(index);
+    applyDoc(presets?.[index]?.yaml ?? initialConfig);
     applyDiags([]);
-    setDag(null);
-    setRunResponse(null);
-    setEngineError(null);
-    setStatus('idle');
-    setResultTab('dag');
-    if (fullscreen && onConfigChange) {
-      onConfigChange(doc);
-    }
-  }, [applyDoc, applyDiags, presets, activePreset, initialConfig, fullscreen, onConfigChange]);
+    clearResult();
+    setJsonl('');
+    setMobilePane('editor');
+  }, [presets, applyDoc, applyDiags, clearResult, initialConfig]);
 
-  const selectPreset = useCallback(
-    (index: number) => {
-      const doc = presets?.[index]?.yaml ?? initialConfig;
-      setActivePreset(index);
-      applyDoc(doc);
-      applyDiags([]);
-      setDag(null);
-      setEngineError(null);
-      setStatus('idle');
-      if (fullscreen && onConfigChange) {
-        onConfigChange(doc);
-      }
-    },
-    [presets, applyDoc, applyDiags, initialConfig, fullscreen, onConfigChange],
-  );
+  const reset = useCallback(() => selectPreset(activePreset), [selectPreset, activePreset]);
 
   const exportYaml = useCallback(() => {
     const blob = new Blob([currentDoc()], {type: 'application/yaml'});
@@ -653,9 +678,17 @@ export default function PlaygroundInner({
   }, [currentDoc]);
 
   const busy = status === 'running';
-  const gz = wasmManifest.available
-    ? `${(wasmManifest.base.gzipBytes / 1024 / 1024).toFixed(2)} MB gz + heavy ${(wasmManifest.heavy.gzipBytes / 1024 / 1024).toFixed(1)} MB on demand`
+  const baseChunk = (wasmManifest as typeof wasmManifest & {
+    base?: {gzipBytes: number};
+    gzipBytes?: number;
+  });
+  const gzBytes = baseChunk.base?.gzipBytes ?? baseChunk.gzipBytes;
+  const gz = wasmManifest.available && gzBytes
+    ? `${(gzBytes / 1024 / 1024).toFixed(2)} MB gz`
     : null;
+  // ⌘⏎ on Apple keyboards, Ctrl+⏎ elsewhere (D5 button affordance).
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 
   const runLabel =
     busy
@@ -669,20 +702,21 @@ export default function PlaygroundInner({
         className="af-playground__pane af-playground__pane--editor"
         data-mobile-active={mobilePane === 'editor' || undefined}>
         <div className="af-playground__head">
-          <span className="af-playground__fname">config.yaml</span>
-          {presets && presets.length > 0 && (
-            <span className="af-playground__presetchips" role="group" aria-label="Sample presets">
+          {presets?.length ? (
+            <select
+              className="af-playground__preset"
+              aria-label={translate({id: 'af.playground.examples', message: 'Sample pipeline'})}
+              value={activePreset}
+              onChange={(event) => selectPreset(Number(event.target.value))}>
+              {activePreset === -1 && <option value="-1">config.yaml</option>}
               {presets.map((preset, i) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  title={preset.desc}
-                  className={clsx('af-playground__presetchip', i === activePreset && 'af-playground__presetchip--active')}
-                  onClick={() => selectPreset(i)}>
+                <option key={preset.id} value={i}>
                   {translate({id: preset.labelKey, message: preset.label, description: 'Playground sample preset name'})}
-                </button>
+                </option>
               ))}
-            </span>
+            </select>
+          ) : (
+            <span className="af-playground__fname">config.yaml</span>
           )}
           <span className="af-playground__headgrow" />
           {fullscreen && (
@@ -702,17 +736,49 @@ export default function PlaygroundInner({
             className="af-playground__runbtn"
             data-status={status}
             onClick={run}
-            disabled={busy}>
+            disabled={busy}
+            title={translate({
+              id: 'af.playground.runHint',
+              message: 'Run the pipeline ({shortcut})',
+              description: 'Playground Run button tooltip with the keyboard shortcut',
+            }, {shortcut: isMac ? '⌘⏎' : 'Ctrl+⏎'})}>
             {busy && <span className="af-playground__spinner" aria-hidden="true" />}
             {runLabel}
+            <kbd className="af-playground__runkbd">{isMac ? '⌘⏎' : 'Ctrl ⏎'}</kbd>
           </button>
         </div>
+        {presets?.[activePreset] && (
+          <p className="af-playground__presetdesc">
+            {translate({id: presets[activePreset].descKey, message: presets[activePreset].desc})}
+          </p>
+        )}
         <div
           className="af-playground__editor"
           style={{height}}
           data-status={status}
           ref={editorHostRef}
         />
+        {fullscreen && (
+          <details className="af-playground__jsonl">
+            <summary>
+              {translate({id: 'af.playground.jsonl', message: 'Input data · JSON Lines (optional)'})}
+              {jsonl.trim() && ' · ' + translate({id: 'af.playground.override', message: 'Override active'})}
+            </summary>
+            <label>
+              {translate({id: 'af.playground.inputHint', message: 'One message per line replaces a single source. Leave blank to use YAML. Input rows are not included in the share link.'})}
+              <textarea
+                rows={4}
+                spellCheck={false}
+                value={jsonl}
+                placeholder={'{"sensor":"A","value":21}\n{"sensor":"B","value":23}'}
+                onChange={(event) => {
+                  clearResult();
+                  setJsonl(event.target.value);
+                }}
+              />
+            </label>
+          </details>
+        )}
         {status === 'failed' && errors.length > 0 && (
           <div className="af-playground__errbar" role="alert">
             <span className="af-playground__errbar-title">
@@ -724,7 +790,7 @@ export default function PlaygroundInner({
                   <button
                     type="button"
                     className="af-playground__errline-jump"
-                    onClick={() => jumpToLine(item.line)}>
+                    onClick={() => jumpToLine(item.line!)}>
                     :{item.line}
                   </button>
                 )}
@@ -746,7 +812,7 @@ export default function PlaygroundInner({
         {status === 'failed' && engineError && (
           <div className="af-playground__errbar af-playground__errbar--engine" role="alert">
             <span className="af-playground__errbar-title">
-              {translate({id: 'af.playground.engineFailed', message: 'Browser engine failed to load', description: 'Playground engine load failure title'})}
+              {translate({id: 'af.playground.engineFailed', message: 'Browser engine unavailable', description: 'Playground engine load failure title'})}
             </span>
             <span className="af-playground__errbar-msg">{engineError}</span>
           </div>
@@ -763,7 +829,7 @@ export default function PlaygroundInner({
           </span>
           <span className="af-playground__headgrow" />
           <span className="af-playground__wasmchip">
-            wasm · in-browser{gz ? ` · ${gz}` : ''}
+            {translate({id: 'af.playground.wasmChip', message: 'Wasm · in-browser'})}{gz ? ` · ${gz}` : ''}
           </span>
         </div>
         <div className="af-playground__rstabs" role="tablist" aria-label="Result views">
@@ -782,10 +848,20 @@ export default function PlaygroundInner({
               className={clsx('af-playground__rstab', resultTab === tab && 'af-playground__rstab--active')}
               onClick={() => setResultTab(tab)}>
               {translate(t)}
+              {tab === 'dlq' && runResponse?.dlq && ' (' + runResponse.dlq.length + ')'}
             </button>
           ))}
         </div>
 
+        {blocker && (
+          <div className="af-playground__scope" role="status">
+            <strong>{translate({id: 'af.playground.structureOnly', message: 'Structure only'})}</strong>
+            {' · '}{blocker.startsWith('sql:') ? translate({
+              id: 'af.playground.sqlBlocker',
+              message: 'This SQL query needs native ArkFlow. Try the SQL filter, group or same-batch self-join examples.',
+            }) : blocker}
+          </div>
+        )}
         {engineError ? (
           <div className="af-playground__degrade" role="note">
             <p className="af-playground__degrade-title">
@@ -814,9 +890,31 @@ export default function PlaygroundInner({
             </div>
           </div>
         ) : resultTab === 'dag' ? (
-          <div className="af-playground__panel" role="tabpanel">
-            {status === 'succeeded' && dag ? (
-              <DagView dag={dag} />
+          <div
+            className="af-playground__panel"
+            role="tabpanel"
+            key={dag ? `dag-${runSeq}` : 'dag-static'}>
+            {dag ? (
+              <>
+                <DagView dag={dag} response={runResponse} />
+                {runResponse && !runResponse.error && runResponse.outputs && (
+                  <p className="af-playground__dagstat">
+                    {translate(
+                      {
+                        id: 'af.playground.dagstat',
+                        message: 'Run complete — {rows} rows captured, {dlq} dead letters.',
+                        description: 'Playground DAG tab: honest run summary line under the topology',
+                      },
+                      {
+                        rows: Object.values(
+                          runResponse.outputs as Record<string, WasmOutputSample>,
+                        ).reduce((sum, output) => sum + output.rows, 0),
+                        dlq: runResponse.dlq?.length ?? 0,
+                      },
+                    )}
+                  </p>
+                )}
+              </>
             ) : status === 'failed' ? (
               <p className="af-playground__panelnote">
                 {translate({
@@ -843,26 +941,17 @@ export default function PlaygroundInner({
               <RunDlqView response={runResponse} />
             )}
           </div>
+        ) : !dag ? (
+          <div className="af-playground__panel" role="tabpanel">
+            <p className="af-playground__panelnote">
+              {translate({id: 'af.playground.noOutput', message: 'Run a valid pipeline to inspect output and dead letters.'})}
+            </p>
+          </div>
         ) : (
           <div className="af-playground__panel" role="tabpanel">
             <div className="af-playground__l2card">
-              <p className="af-playground__l2title">
-                {resultTab === 'output'
-                  ? translate({id: 'af.playground.l2OutputTitle', message: 'Output preview ships with L2', description: 'Honest L2 card title for the Output tab'})
-                  : translate({id: 'af.playground.l2DlqTitle', message: 'DLQ rows ship with L2', description: 'Honest L2 card title for the DLQ tab'})}
-              </p>
-              {caps?.degrade_reason && (
-                <p className="af-playground__l2body">
-                  <span className="af-playground__enginelabel">{caps.degrade_reason}</span>
-                </p>
-              )}
               <p className="af-playground__l2body">
-                {translate({
-                  id: 'af.playground.l2Body',
-                  message:
-                    'This sandbox is L1: real config validation and real compiled-DAG export, in your browser. Data-plane execution (output / DLQ rows) is planned for L2 — until then this site will not fabricate execution results. Run the exact config below locally:',
-                  description: 'Honest L2 card body explaining the capability boundary',
-                })}
+                {translate({id: 'af.playground.native', message: 'No rows were run. Save the YAML and validate it with native ArkFlow before running locally.'})}
               </p>
               <pre className="af-playground__cmd">{buildLocalCommand(currentDoc())}</pre>
               <div className="af-playground__l2row">
@@ -871,22 +960,6 @@ export default function PlaygroundInner({
                     ? translate({id: 'af.playground.copied', message: 'Copied ✓', description: 'Label after copying the local run command'})
                     : translate({id: 'af.playground.copyCommand', message: 'Copy local run command', description: 'Copy the arkflow -c - command'})}
                 </button>
-                {caps && (
-                  <span className="af-playground__enginelabel">
-                    arkflow {caps.version} ·{' '}
-                    {caps.execute
-                      ? translate({
-                          id: 'af.playground.engineL2',
-                          message: 'L2 (real in-browser execution)',
-                          description: 'Engine label when the build executes pipelines',
-                        })
-                      : translate({
-                          id: 'af.playground.engineL1',
-                          message: 'L1 (validation + DAG only)',
-                          description: 'Engine label when the build cannot execute',
-                        })}
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -907,22 +980,33 @@ export default function PlaygroundInner({
           <details className="af-playground__wl">
             <summary>
               {translate(
-                {id: 'af.playground.whitelist', message: 'Sandbox whitelist ({count} components)', description: 'Playground sandbox component whitelist disclosure'},
+                {id: 'af.playground.whitelist', message: 'Component support ({count})'},
                 {count: caps.components.length},
               )}
             </summary>
-            <div className="af-playground__wlchips">
-              {caps.components.map((component) => (
-                <span
-                  key={`${component.kind}/${component.name}`}
-                  className={clsx('af-playground__wlchip', component.deprecated && 'af-playground__wlchip--deprecated')}>
-                  {component.kind}/{component.name}
-                  {component.deprecated && (
-                    <em>{translate({id: 'af.playground.deprecated', message: 'rejected', description: 'Flag for deprecated sandbox components'})}</em>
-                  )}
-                </span>
-              ))}
-            </div>
+            {(['execute', 'subset', 'structure', 'rejected'] as const).map((mode) => {
+              const components = caps.components.filter((component) => {
+                if (component.deprecated) return mode === 'rejected';
+                return (caps.execute ? component.support ?? 'structure' : 'structure') === mode;
+              });
+              if (!components.length) return null;
+              const labels = {
+                execute: translate({id: 'af.playground.canRun', message: 'Browser replay'}),
+                subset: translate({id: 'af.playground.sqlSubset', message: 'Batch SQL · filter, aggregate or self-join'}),
+                structure: translate({id: 'af.playground.structureOnly', message: 'Structure only'}),
+                rejected: translate({id: 'af.playground.deprecated', message: 'Rejected'}),
+              };
+              return (
+                <div key={mode} className="af-playground__support">
+                  <strong>{labels[mode]} · {components.length}</strong>
+                  <div className="af-playground__wlchips">
+                    {components.map(({kind, name}) => (
+                      <span key={kind + '/' + name} className="af-playground__wlchip">{kind}/{name}</span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </details>
         )}
       </div>

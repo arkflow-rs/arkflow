@@ -291,7 +291,7 @@ mismatch, or an import error naming a missing shared library.
 1. Confirm the interpreter and platform match the wheel:
    `python -c "import sys; print(sys.platform, sys.version)"` and
    `pip debug --verbose`.
-2. Install with `pip install arkflow==<version>` and pin the version; the SDK is
+2. [Build or install a matching wheel](/docs/sdk/python/install-and-wheels) and pin the artifact; the SDK is
    experimental and may break between releases.
 3. In a venv, confirm `pip` and `python` refer to the same environment.
 

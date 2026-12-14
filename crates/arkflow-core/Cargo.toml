@@ -9,6 +9,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
+web-time = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 tracing-opentelemetry = { workspace = true }
@@ -27,6 +28,7 @@ tracing-subscriber = { workspace = true }
 arrow-json = { workspace = true }
 lazy_static = { workspace = true }
 clap = { workspace = true }
+clap_complete = { workspace = true }
 flume = { workspace = true }
 subtle = { workspace = true }
 hmac = { workspace = true }
@@ -36,6 +38,10 @@ bytes = { workspace = true }
 rand = { workspace = true }
 redb = { workspace = true }
 num_cpus = "1.17.0"
+
+# SIGPIPE disposition control for the CLI (unix only).
+[target.'cfg(all(unix, not(target_family = "wasm")))'.dependencies]
+libc = { workspace = true }
 
 # --- WASM divergence (see docs/research/arkflow-wasm-spike.md)
 # The native build is byte-identical to mainline: the not(wasm) table re-arms

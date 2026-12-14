@@ -5,14 +5,19 @@
 // exercises the contract states the CI wasm job guards — the same states
 // crates/arkflow-wasm/tests/host_contract.rs and tests/execute.rs cover
 // natively:
-//   1-5. L1: valid YAML / line-column errors / unknown + deprecated
-//        components / DAG export shape
-//   6. capabilities: execute:true + execute_caps (l2-execute-contract.md)
-//   7-10. L2 base: real row execution, dead-letter routing, input_jsonl
-//        data, INPUT_LIMIT + UNSUPPORTED_OPERATOR structured errors.
-//   11-16. L2 phase 2 (--heavy): Quickstart SQL, event-time windows,
-//        multiple_inputs fan-in, protobuf inline-schema round trip, the
-//        protobuf codec, debezium_json, batch — the heavy chunk surface.
+//   1-9. Shared contract: L1 parse/validate/DAG states, capabilities, real
+//        row execution, dead-letter routing (processor + own-source codec),
+//        input_jsonl, INPUT_LIMIT.
+//   10. Both builds reject an unbounded window replay (finite input or an
+//       explicit JSONL override is required) and the deprecated buffer.
+//   Base build (no --heavy): the extend-playground-replay contract —
+//        processing-time window drains, the multiple_inputs fan-in with
+//        Debezium + partial batch, the bounded sandbox SQL subset (filter,
+//        grouped wide integers, batch self-join, pair-expansion guard) and
+//        the native-only refusal path.
+//   Heavy build (--heavy): the phase-2 surface — Quickstart SQL, event-time
+//        tumbling/session windows, multiple_inputs fan-in, protobuf inline
+//        schema round trip, the protobuf codec, debezium_json, batch.
 //
 // Usage: node ci/smoke.mjs <pkg-node-dir> [--heavy]
 import { createRequire } from 'node:module';
@@ -80,6 +85,8 @@ const CODEC_DLQ_FIXTURE = `streams:
       type: stdout
     error_output:
       type: drop
+    dlq:
+      max_payload_bytes: 65536
 `;
 
 const BROKEN = 'streams:\n\t- id: broken\n';
@@ -186,15 +193,13 @@ check(
 
 // 6. Capabilities declare the L2 surface: execute:true REQUIRES
 // execute_caps (l2-execute-contract.md §1 — the frontend treats the pair
-// as a drift signal). operators: 8 names on the base build, 17 on heavy.
+// as a drift signal).
 const caps = parseJson(capabilities());
 const limits = caps.execute_caps?.limits ?? {};
-const expectedOperators = HEAVY ? 17 : 8;
 check(
   'capabilities (execute:true + execute_caps)',
   caps.execute === true && caps.validate === true && caps.dag === true &&
     caps.execute_caps != null &&
-    caps.execute_caps.operators.length === expectedOperators &&
     limits.max_input_rows === 10000 &&
     limits.max_input_rows_hard === 100000 &&
     limits.max_payload_bytes === 8 * 1024 * 1024 &&
@@ -267,10 +272,10 @@ check(
   JSON.stringify(limitRun).slice(0, 300),
 );
 
-// 10. Out-of-phase-1 shapes fail with structured UNSUPPORTED_OPERATOR.
-const windowRun = parseJson(run_pipeline(DEPRECATED, ''));
-// (sliding_window is deprecated → validation rejects it first; use the
-// window fixture through the L2 preflight instead)
+// 10. Window replay needs a finite input in BOTH builds (the base build
+// plays a legacy processing-time buffer back; the heavy build runs it as an
+// event-time window — neither has a wall clock to wait on). Sliding window
+// stays rejected.
 const WINDOW_FIXTURE = `streams:
   - id: win
     input:
@@ -289,26 +294,97 @@ const WINDOW_FIXTURE = `streams:
       type: stdout
 `;
 const windowShapeRun = parseJson(run_pipeline(WINDOW_FIXTURE, ''));
-if (HEAVY) {
-  // The heavy chunk EXECUTES the window fixture; the base build rejects it.
-  check(
-    'heavy build executes window buffers (not UNSUPPORTED_OPERATOR)',
-    windowShapeRun.status === 'ok',
-    JSON.stringify(windowShapeRun).slice(0, 300),
-  );
-} else {
-  check(
-    'run_pipeline rejects out-of-phase-1 shapes (UNSUPPORTED_OPERATOR)',
-    windowShapeRun.status === 'error' &&
-      windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
-      windowShapeRun.outputs == null,
-    JSON.stringify(windowShapeRun).slice(0, 300),
-  );
-}
-void windowRun;
+check(
+  'an unbounded window needs a finite input',
+  windowShapeRun.status === 'error' &&
+    windowShapeRun.error?.code === 'UNSUPPORTED_OPERATOR' &&
+    windowShapeRun.outputs == null,
+  JSON.stringify(windowShapeRun).slice(0, 300),
+);
+const windowRun = parseJson(run_pipeline(DEPRECATED, ''));
+check('sliding_window stays rejected', windowRun.status === 'error');
 
-// 11-16. Phase 2 heavy-chunk states (l2-execute-contract.md §6).
+if (!HEAVY) {
+  // Base build: the extend-playground-replay contract states.
+  for (const [type, duration] of [['tumbling_window', 'interval'], ['session_window', 'gap']]) {
+    const yaml = WINDOW_FIXTURE.replace('interval: 1s', 'interval: 1s\n      count: 3')
+      .replace('tumbling_window', type).replace('interval: 10s', duration + ': 10s');
+    const replay = parseJson(run_pipeline(yaml, ''));
+    check(type + ' drains the real kernel at EOF', replay.status === 'ok' &&
+      replay.outputs.win.rows === 3 && replay.outputs.win.batches === 1, JSON.stringify(replay));
+  }
+
+  const LOCAL = `streams:
+  - id: local
+    input:
+      type: multiple_inputs
+      inputs:
+        - type: memory
+          name: inserts
+          messages: ['{"op":"c","after":{"id":1}}', '{"op":"c","after":{"id":3}}']
+          codec: {type: debezium_json}
+        - type: memory
+          name: deletes
+          messages: ['{"op":"d","before":{"id":2},"after":null}']
+          codec: {type: debezium_json}
+    pipeline:
+      processors:
+        - {type: batch, count: 2, timeout_ms: 1000}
+        - type: arrow_to_json
+    output: {type: stdout}
+`;
+  const replay = parseJson(run_pipeline(LOCAL, ''));
+  check('multiple_inputs + Debezium + partial batch', replay.status === 'ok' &&
+    replay.outputs.local.rows === 3 && replay.outputs.local.batches === 2 &&
+    replay.outputs.local.sample[1].id === 2 && replay.outputs.local.sample[1].op === 'd' &&
+    replay.outputs.local.sample[2].id === 3, JSON.stringify(replay));
+
+  const selected = LOCAL.replace('type: batch, count: 2, timeout_ms: 1000', 'type: sql, query: SELECT id AS event FROM flow WHERE id >= 2');
+  const filtered = parseJson(run_pipeline(selected, ''));
+  check('bounded SQL filters and projects real Arrow columns', filtered.status === 'ok' &&
+    !filtered.dlq?.length && filtered.outputs.local.rows === 2 &&
+    JSON.stringify(filtered.outputs.local.sample) === '[{"event":2},{"event":3}]', JSON.stringify(filtered));
+  const sqlStream = (query, count = 5, size = 2) => `streams:
+  - id: sql_check
+    input:
+      type: generate
+      interval: 1s
+      count: ${count}
+      batch_size: ${size}
+      context: '{"k":1,"n":4503599627370497}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: ${query}
+    output: {type: stdout, codec: {type: json}}
+`;
+  const grouped = parseJson(run_pipeline(sqlStream('SELECT k, COUNT(*) AS events, SUM(n) AS total FROM flow GROUP BY k'), ''));
+  const totals = grouped.outputs?.sql_check?.sample ?? [];
+  check('SQL groups honor batch boundaries and preserve wide integers', grouped.status === 'ok' &&
+    totals.map(row => row.events).join(',') === '2,2,1' &&
+    totals[0].total === '9007199254740994' && totals[2].total === 4503599627370497, JSON.stringify(grouped));
+  const join = 'SELECT a.k AS lhs, b.k AS rhs FROM flow AS a INNER JOIN flow AS b ON a.k = b.k';
+  const joined = parseJson(run_pipeline(sqlStream(join, 3, 3), ''));
+  check('batch self-join preserves duplicate matches', joined.status === 'ok' &&
+    joined.outputs.sql_check.rows === 9 && joined.outputs.sql_check.sample.every(row => row.lhs === 1 && row.rhs === 1),
+    JSON.stringify(joined));
+  const expanded = parseJson(run_pipeline(sqlStream(join, 101, 101), ''));
+  check('reject join pair expansion before materialization', expanded.status === 'error' &&
+    expanded.error?.code === 'PROCESSOR_ERROR' && /10000 result pairs/.test(expanded.error.message) &&
+    expanded.outputs == null, JSON.stringify(expanded));
+
+  const remote = LOCAL.replace('type: batch, count: 2, timeout_ms: 1000', 'type: sql, query: SELECT count(DISTINCT id) FROM flow');
+  const validation = parseJson(parse_and_validate(remote));
+  const refusal = parseJson(run_pipeline(remote, ''));
+  check('native-only stage validates structure, does not run', validation.ok &&
+    /sql/.test(validation.execution_blocker) && refusal.error?.code === 'UNSUPPORTED_OPERATOR' &&
+    refusal.outputs == null, JSON.stringify({validation, refusal}));
+}
+
 if (HEAVY) {
+  // Heavy build: the phase-2 surface (l2-execute-contract.md §6).
+
   // 11. The official Quickstart default config: generate → json_to_arrow →
   //     sql WHERE → stdout (+ error_output stdout).
   const QUICKSTART = `logging:
@@ -574,5 +650,6 @@ streams:
   );
 }
 
+console.log(HEAVY ? '--- heavy states done ---' : '--- base states done ---');
 console.log(failures === 0 ? 'SMOKE OK' : `SMOKE FAILED (${failures})`);
 process.exit(failures === 0 ? 0 : 1);

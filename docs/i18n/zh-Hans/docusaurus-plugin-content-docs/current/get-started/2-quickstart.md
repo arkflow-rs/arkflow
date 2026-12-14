@@ -1,172 +1,78 @@
 ---
+title: 快速上手
 sidebar_position: 2
+description: 在浏览器里运行一条数据流，定位并修复一条无效的 JSON 读数，再用 SQL 过滤数据。
 ---
 
 <TrackMark track="quickstart" />
 
 # 快速上手
 
-本指南把一条真实的管道从头跑到尾：数据以 JSON 到达，变成 Arrow 列，经 SQL 过滤，最后落到你的控制台。读完你会做过三件事：把配置穿过引擎内核校验、喂进多样的真实数据、亲眼看着每个阶段变换它。
+只需要支持 WebAssembly 的浏览器，不用注册或安装。
 
-**什么时候从这里开始**：你在评估 ArkFlow，或者要新建一条管道，想先把核心回路装进脑子再接真实数据源。**什么时候可以跳过**：你已经熟悉流处理、只关心部署侧——直接去[安装](./1-install.md)和[持久化管道教程](./3-durable-pipeline.md)。这不是生产加固指南——本文的每句话都会在[生产配置](#生产配置)一节里带着安全护栏重新讲一遍。
+<FirstPipeline guide />
 
-<ScrollTutorial
-  tryInPlayground
-  nodes={[
-    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
-    {type: 'PROCESSOR', name: 'json_to_arrow', desc: 'bytes → Arrow columns'},
-    {type: 'PROCESSOR', name: 'sql', desc: 'value >= 10'},
-    {type: 'SINK', name: 'stdout', desc: 'console', accent: true},
-  ]}
->
+## 1. 核对输出 {#check-output}
 
-```yaml validate=fragment wrap=engine title=config.yaml
-logging:
-  level: info
+保留上面的原始输入，**打开 Playground**，然后点击**运行**。手机上可切到**结果**查看各个标签页。
 
-streams:
-  - input:
-      type: "generate"
-      context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: "json_to_arrow"
-        - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
-    output:
-      type: "stdout"
-    error_output:
-      type: "stdout"
-```
+- **输出**：`readings` 有两条记录，`north`（21.5）和 `south`（14.2）。
+- **DLQ**（死信队列）：第 2 条记录在 `processor:json_to_arrow` 阶段出错，错误码是 `transform_error`。YAML 配置本身没问题，出错的是第二条消息的 JSON 格式。
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9]} litNodes={[0]}>
+[内存输入](/docs/components/inputs/memory) 提供三个字符串，[json_to_arrow](/docs/components/processors/json) 把有效的 JSON 转成 Arrow 列，再交给 [stdout](/docs/components/outputs/stdout)。这里配置了 `error_output: {type: drop}`。Playground 能显示错误详情，但 `drop` **不会保存失败记录**，之后无法靠它找回数据。
 
-把它存成 `config.yaml`——或者点面板上的 **Try in Playground**，直接在浏览器引擎里打开。
+## 2. 修复错误读数 {#repair}
 
-每一步在做什么：
-
-- `generate` 每秒吐出一批合成 JSON。
-- `json_to_arrow` 把原始字节解析成 Arrow 列，SQL 才有列可查。
-- `sql` 只保留 `value >= 10` 的行。
-- `stdout` 把每个批次写到控制台；`error_output` 接住失败。
-
-</TutorialStep>
-
-<TutorialStep title="Validate" focusLines={[12, 13, 14, 15]} litNodes={[1, 2]}>
-
-```bash
-./target/release/arkflow --config config.yaml --validate
-```
-
-校验会把流穿过真实引擎内核编译——组件类型打错（`kafak`）、必填字段缺失，都会在这里失败并指名出错的流，此时还没有任何数据流动。成功时静默。
-
-</TutorialStep>
-
-<TutorialStep title="Run" focusLines={[16, 17, 18, 19]} litNodes={[3]}>
-
-```bash
-./target/release/arkflow --config config.yaml
-```
-
-过滤后的批次流向控制台。`Ctrl+C` 停止；管道不持有状态，重启只是新一轮的开始。
-
-</TutorialStep>
-
-</ScrollTutorial>
-
-## 同一份数据的四个阶段
-
-`generate` 只会重复一行——讲机制够用，但行与行不同时过滤才有戏。把数据源换成内置的 HTTP 输入，亲手 POST 四条读数：
-
-```yaml validate=fragment wrap=input title=feed-it-yourself.yaml
-input:
-  type: http
-  address: "127.0.0.1:8080"
-  path: "/data"
-```
-
-启动流，然后 POST 四条读数（两暖一冷一暖）：
-
-```bash
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000000000, "sensor": "temp_1", "value": 21.5}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 19.8}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
-  http://127.0.0.1:8080/data
-```
-
-四个阶段，以及数据在每个阶段的样子：
-
-| 阶段 | 组件 | 数据的样子 |
-| --- | --- | --- |
-| 一、接入 | `http` | 四条 JSON 字符串到达；缺 `Content-Type: application/json` 的请求在门口就被拒 |
-| 二、解码 | `json_to_arrow` | 字符串变成列：`sensor`（Utf8）、`value`（Float64）、`timestamp`（Int64） |
-| 三、过滤 | `sql` | `WHERE value >= 10` 丢掉 19.8 那条；没有 `ORDER BY` 时保持批次内顺序 |
-| 四、投递 | `stdout` | 每条幸存的行打一行 JSON |
-
-阶段四打印的内容原样如下（来自真实运行）：
+在编辑器中，把 `'not-a-reading'` 替换成下面的字符串。保留行首的列表符号 `-` 和两端的单引号：
 
 ```text
-{"sensor":"temp_1","value":21.5}
-{"sensor":"temp_2","value":23.1}
-{"sensor":"temp_2","value":24.6}
+'{"sensor":"west","value":9.8}'
 ```
 
-把查询改成 `SELECT sensor, avg(value) FROM flow GROUP BY sensor` 再 POST 一轮——你就拥有了一条流式聚合。[组件目录](/zh-Hans/docs/components)下每个组件页都用同样的四段式走一遍自己的数据。
+再次点击**运行**。现在应有 **3 条输出、0 条死信**，其中新增的就是 `west`。如果想对照两份配置，可以回到本页，点击**用有效 JSON 替换第 2 条**，再展开 YAML。
 
-## 生产配置
+若仍有死信，确认第二条消息是带单引号的字符串，而不是 YAML 对象。若打开的是其他示例，从本页重新进入 Playground，确认数据流 ID 为 `readings`。
 
-教程里的流不持状态、走明文。同一管道的生产形态要加三样：WAL（接入抗崩溃）、死信策略（毒消息取代死流）、网络链路 TLS。完整注解配置在[流 → 生产配置](/zh-Hans/docs/build/streams#生产配置)；一分钟版本的思路：
+## 3. 用 SQL 过滤修好的读数 {#local-sql}
 
-```yaml validate=fragment wrap=stream title=the-three-rails.yaml
-durability:
-  enabled: true
-  path: "./data/wal"
-  sync: "group_commit"
-error_output:
-  type: stdout
-dlq:
-  max_payload_bytes: 65536
+打开 [Playground](/zh-Hans/playground)，选择「SQL 过滤」，点击「运行」。示例使用修好后的三条读数，在输入端解码 JSON，把 `value` 列显示为 `reading`。这次仍然只有两条输出，但没有死信。因为 `west` 的读数 9.8 是有效数据，只是不满足 `value >= 10`。
+
+要换成自己的读数，展开「输入数据」，每行粘贴一条 JSON 消息，就能替换单一输入源的数据，不必修改 YAML。分享链接包含 YAML，不包含单独输入的数据。分享前请先移除密钥。
+
+### 在终端运行相同的过滤条件
+
+**这一步可选。** 按[安装指南](./1-install.md)编译原生程序，把下面的配置保存到仓库根目录，文件名为 `readings-sql.yaml`。它在 `json_to_arrow` 之后应用相同的过滤条件，保留原列名 `value`。
+
+```yaml validate=full title=readings-sql.yaml
+streams:
+  - id: readings
+    input:
+      type: memory
+      messages:
+        - '{"sensor":"north","value":21.5}'
+        - '{"sensor":"west","value":9.8}'
+        - '{"sensor":"south","value":14.2}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+      codec:
+        type: json
+      append_newline: true
 ```
 
-配置了 `durability` 之后，消息先 fsync 进 WAL 再进流水线，输出确认后数据源才确认——崩溃即重放，不再丢失。完整搭建过程见[持久化管道教程](./3-durable-pipeline.md)（15 分钟，含 `kill -9`）。
-
-## 第一天就会踩的三个坑与修复
-
-**一、刚加查询就报 `SQL ... Invalid column reference`。**
-SQL 处理器拿到的是原始 JSON 字节——查询跑在 Arrow 列上，而列只有过了 `json_to_arrow` 才存在。这条管道里阶段二存在的意义正在于此。
-
-```diff
-     processors:
-+      - type: json_to_arrow
-       - type: sql
-         query: "SELECT * FROM flow WHERE value >= 10"
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate &&
+  ./target/release/arkflow --config readings-sql.yaml
 ```
 
-**二、报 `Expected request with Content-Type: application/json`，POST 凭空消失。**
-HTTP 输入在 handler 之前就强制媒体类型；不带头的 `curl -d` 发的是 `application/x-www-form-urlencoded`，在门口被拒。消息从未进入流——没有丢失也没有半截发送，但什么都没处理。
+第一条命令校验通过后，第二条才会运行。JSON 输出中应有 `north`（21.5）和 `south`（14.2），顺序不固定。看到两条记录后按 `Ctrl+C` 停止。这次 `west`（9.8）是**被条件过滤**，不是解析失败。[SQL 处理器](/docs/components/processors/sql) 把当前这批 Arrow 数据当作 `flow` 表。如果找不到 `value` 列，检查 `json_to_arrow` 是否在 `sql` 之前。
 
-```diff
--curl -X POST -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
-+curl -X POST -H 'Content-Type: application/json' \
-+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
-```
+## 接入真实数据之前 {#production-configuration}
 
-**三、中途 kill 掉引擎、重启后计数器跳了。**
-没有闹鬼——这是至少一次投递的契约。崩溃时未确认的在途消息重启后会重放，下游可能看到重复。让输出幂等（按 key upsert），或用事务型 Kafka 输出拿精确一次——见[投递语义](/zh-Hans/docs/build/delivery-semantics)。
-
-## 下一步去哪
-
-- [持久化管道教程](./3-durable-pipeline.md)——同一条管道，加上抗崩溃。
-- [流](/zh-Hans/docs/build/streams)——你刚跑过的每一步背后的解剖。
-- [组件目录](/zh-Hans/docs/components)——全部 53 个注册组件。
+- 把内存样本换成 [HTTP 输入](/docs/components/inputs/http) 或 [Kafka 消费者](/docs/components/inputs/kafka)。
+- 将失败的记录送到能回查的[死信队列](/docs/build/dead-letter-queues)。需要恢复的数据不能用 `drop` 丢弃。
+- 按[持久化管道教程](./3-durable-pipeline.md)验证崩溃恢复，再根据[投递语义](/docs/build/delivery-semantics)判断下游是否要处理重复写入。

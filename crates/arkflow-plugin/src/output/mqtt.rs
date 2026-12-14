@@ -25,12 +25,12 @@ use arkflow_core::{
     Error, MessageBatchRef, Resource,
 };
 use async_trait::async_trait;
-use rumqttc::{AsyncClient, ClientError, MqttOptions, QoS};
+use rumqttc::{AsyncClient, ClientError, Event, MqttOptions, Outgoing, Packet, QoS};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
-use tracing::{error, info, warn};
+use tokio::sync::{mpsc, oneshot, Mutex};
+use tracing::{error, warn};
 
 /// MQTT output configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,28 +72,166 @@ const RECONNECT_ATTEMPTS: u32 = 3;
 /// write-path reconnect succeeds instantly against a dead broker and the
 /// 1s/2s backoff can never trigger in production.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+struct PublishCommand {
+    topic: String,
+    payload: Vec<u8>,
+    qos: QoS,
+    retain: bool,
+    result: oneshot::Sender<Result<(), Error>>,
+}
+
+struct PendingPublish {
+    result: oneshot::Sender<Result<(), Error>>,
+    qos: QoS,
+    packet_id: Option<u16>,
+    deadline: tokio::time::Instant,
+}
+
+impl PendingPublish {
+    fn observe(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Outgoing(Outgoing::Publish(packet_id)) => {
+                self.packet_id = Some(*packet_id);
+                self.qos == QoS::AtMostOnce
+            }
+            Event::Incoming(Packet::PubAck(ack)) => {
+                self.qos == QoS::AtLeastOnce && self.packet_id == Some(ack.pkid)
+            }
+            Event::Incoming(Packet::PubComp(ack)) => {
+                self.qos == QoS::ExactlyOnce && self.packet_id == Some(ack.pkid)
+            }
+            _ => false,
+        }
+    }
+}
+
+struct MqttSession<T> {
+    client: Arc<T>,
+    requests: mpsc::Sender<PublishCommand>,
+    driver: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl<T: MqttClient> MqttSession<T> {
+    async fn stop(&mut self) {
+        if let Some(driver) = self.driver.take() {
+            driver.abort();
+            let _ = driver.await;
+        }
+        let _ = self.client.disconnect().await;
+    }
+}
+
+impl<T> Drop for MqttSession<T> {
+    fn drop(&mut self) {
+        if let Some(driver) = self.driver.take() {
+            driver.abort();
+        }
+    }
+}
+
+/// Own one generation's MQTT event loop and serialize publish completions.
+/// A cancelled sink write cannot leave an old PUBACK to be mistaken for a
+/// later publish: the driver still settles that packet, or retires the
+/// whole generation on timeout/disconnect before processing another command.
+async fn drive_mqtt<T: MqttClient>(
+    client: Arc<T>,
+    mut eventloop: rumqttc::EventLoop,
+    mut requests: mpsc::Receiver<PublishCommand>,
+) {
+    let mut pending: Option<PendingPublish> = None;
+    loop {
+        let event = {
+            let mut poll = std::pin::pin!(eventloop.poll());
+            // Poll may have already accepted a network packet or be in the
+            // middle of flushing bytes. Keep the same future when a command
+            // wins the select; only cancel it when retiring the connection.
+            loop {
+                let deadline = pending
+                    .as_ref()
+                    .map(|publish| publish.deadline)
+                    .unwrap_or_else(tokio::time::Instant::now);
+                tokio::select! {
+                    event = &mut poll => break event,
+                    request = requests.recv(), if pending.is_none() => {
+                        let Some(command) = request else { return; };
+                        if command.result.is_closed() {
+                            continue;
+                        }
+                        let PublishCommand { topic, payload, qos, retain, result } = command;
+                        let queued = client.publish(topic, qos, retain, payload).await;
+                        match queued {
+                            Err(_) => {
+                                let _ = result.send(Err(Error::Connection(
+                                    "MQTT publish could not be queued".to_string(),
+                                )));
+                            }
+                            // The unit-test client completes publish itself;
+                            // real AsyncClient::publish only queues a request.
+                            Ok(()) if !T::WAIT_FOR_WIRE => {
+                                let _ = result.send(Ok(()));
+                            }
+                            Ok(()) => {
+                                pending = Some(PendingPublish {
+                                    result,
+                                    qos,
+                                    packet_id: None,
+                                    deadline: tokio::time::Instant::now() + PUBLISH_TIMEOUT,
+                                });
+                            }
+                        }
+                    }
+                    _ = tokio::time::sleep_until(deadline), if pending.is_some() => {
+                        if let Some(publish) = pending.take() {
+                            let _ = publish.result.send(Err(Error::Connection(
+                                format!("MQTT publish completion timed out after {PUBLISH_TIMEOUT:?}"),
+                            )));
+                        }
+                        return;
+                    }
+                }
+            }
+        };
+        match event {
+            Ok(event) => {
+                if let Some(mut publish) = pending.take() {
+                    if publish.observe(&event) {
+                        let _ = publish.result.send(Ok(()));
+                    } else {
+                        pending = Some(publish);
+                    }
+                }
+            }
+            Err(e) => {
+                error!("MQTT output event loop error: {e}");
+                // Dropping the result channel causes the writer to retry on a
+                // fresh connection instead of treating an enqueue as delivery.
+                return;
+            }
+        }
+    }
+}
 
 /// MQTT output component
 struct MqttOutput<T: MqttClient> {
     config: MqttOutputConfig,
-    client: Arc<Mutex<Option<T>>>,
+    client: Mutex<Option<MqttSession<T>>>,
     connected: Arc<AtomicBool>,
     /// Terminal state set by `close()`: the write path must not resurrect a
     /// closed output through its lazy reconnect.
     closed: AtomicBool,
-    eventloop_handle: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     codec: Option<Arc<dyn Codec>>,
 }
 
-impl<T: MqttClient> MqttOutput<T> {
+impl<T: MqttClient + 'static> MqttOutput<T> {
     /// Create a new MQTT output component
     fn new(config: MqttOutputConfig, codec: Option<Arc<dyn Codec>>) -> Result<Self, Error> {
         Ok(Self {
             config,
-            client: Arc::new(Mutex::new(None)),
+            client: Mutex::new(None),
             connected: Arc::new(AtomicBool::new(false)),
             closed: AtomicBool::new(false),
-            eventloop_handle: Arc::new(Mutex::new(None)),
             codec,
         })
     }
@@ -101,9 +239,16 @@ impl<T: MqttClient> MqttOutput<T> {
     /// Build a fresh client/eventloop pair, tearing down any previous
     /// generation first (abort the old eventloop task, best-effort
     /// disconnect of the old client) so repeated connects do not leak tasks
-    /// or connections. Both locks are held across the swap to serialize
-    /// concurrent connects into a single winner.
+    /// or connections. Serialize lifecycle changes under a single lock.
     async fn establish_connection(&self) -> Result<(), Error> {
+        let mut session = self.client.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(Error::Connection("The MQTT output is closed".to_string()));
+        }
+        self.connected.store(false, Ordering::SeqCst);
+        if let Some(mut old) = session.take() {
+            old.stop().await;
+        }
         let mut mqtt_options =
             MqttOptions::new(&self.config.client_id, &self.config.host, self.config.port);
 
@@ -152,36 +297,30 @@ impl<T: MqttClient> MqttOutput<T> {
             }
         }
 
-        let mut client_guard = self.client.lock().await;
-        let mut eventloop_handle_guard = self.eventloop_handle.lock().await;
-        if let Some(old_handle) = eventloop_handle_guard.take() {
-            old_handle.abort();
-        }
-        if let Some(old_client) = client_guard.take() {
-            let _ = old_client.disconnect().await;
-        }
-
-        // The eventloop keeps the connection alive; when it exits the
-        // connection is gone, so the flag must drop immediately (not wait
-        // for close()).
-        let connected = self.connected.clone();
-        let eventloop_handle = tokio::spawn(async move {
-            loop {
-                match eventloop.poll().await {
-                    Ok(_) => {}
-                    Err(e) => {
-                        error!("MQTT output event loop error: {}", e);
-                        connected.store(false, Ordering::SeqCst);
-                        break;
-                    }
-                }
-            }
-        });
-
-        *client_guard = Some(client);
-        *eventloop_handle_guard = Some(eventloop_handle);
+        let client = Arc::new(client);
+        let worker_client = Arc::clone(&client);
+        let connected = Arc::clone(&self.connected);
+        let (requests, receiver) = mpsc::channel(1);
         self.connected.store(true, Ordering::SeqCst);
+        let driver = tokio::spawn(async move {
+            drive_mqtt(worker_client, eventloop, receiver).await;
+            connected.store(false, Ordering::SeqCst);
+        });
+        *session = Some(MqttSession {
+            client,
+            requests,
+            driver: Some(driver),
+        });
         Ok(())
+    }
+
+    async fn request_sender(&self) -> Result<mpsc::Sender<PublishCommand>, Error> {
+        self.client
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.requests.clone())
+            .ok_or_else(|| Error::Connection("MQTT output has no active session".into()))
     }
 
     /// Bounded lazy reconnect used by the write path: 3 attempts with
@@ -219,28 +358,39 @@ impl<T: MqttClient> MqttOutput<T> {
 /// A missing per-row topic is a loud failure, never a silent skip: the
 /// caller (`write`) validates alignment before the first publish, so this
 /// arm only fires if a future caller bypasses that guard.
-async fn publish_all<T: MqttClient>(
-    client: &T,
+async fn publish_all(
+    requests: &mpsc::Sender<PublishCommand>,
     topic: &crate::expr::EvaluateResult<String>,
     payloads: &[Vec<u8>],
-    qos_level: QoS,
+    qos: QoS,
     retain: bool,
-) -> Result<(), ClientError> {
+) -> Result<(), Error> {
     for (i, payload) in payloads.iter().enumerate() {
-        let Some(topic_str) = topic.get(i) else {
-            return Err(ClientError::Request(rumqttc::Request::Publish(
-                rumqttc::Publish::new("mqtt-output-misaligned-topic", qos_level, vec![]),
+        let Some(topic) = topic.get(i) else {
+            return Err(Error::Process(format!(
+                "MQTT output: missing topic for row {i}"
             )));
         };
-        client
-            .publish(topic_str.clone(), qos_level, retain, payload.clone())
-            .await?;
+        let (result, completion) = oneshot::channel();
+        requests
+            .send(PublishCommand {
+                topic: topic.clone(),
+                payload: payload.clone(),
+                qos,
+                retain,
+                result,
+            })
+            .await
+            .map_err(|_| Error::Connection("MQTT driver stopped before queueing publish".into()))?;
+        completion.await.map_err(|_| {
+            Error::Connection("MQTT driver stopped before publish completion".into())
+        })??;
     }
     Ok(())
 }
 
 #[async_trait]
-impl<T: MqttClient> Output for MqttOutput<T> {
+impl<T: MqttClient + 'static> Output for MqttOutput<T> {
     async fn connect(&self) -> Result<(), Error> {
         self.closed.store(false, Ordering::SeqCst);
         self.establish_connection().await
@@ -267,13 +417,13 @@ impl<T: MqttClient> Output for MqttOutput<T> {
                 .map(|p| p.to_vec())
                 .collect()
         };
-        if payloads.is_empty() {
-            return Ok(());
-        }
         // A codec that skips NULL payload rows returns fewer payloads than
         // rows; pairing them with per-row topics by index would publish each
         // row under a previous row's topic.
         crate::output::codec_helper::ensure_row_aligned(&payloads, msg.num_rows(), "mqtt")?;
+        if payloads.is_empty() {
+            return Ok(());
+        }
 
         let topic = self.config.topic.evaluate_expr(&msg).await?;
 
@@ -304,56 +454,29 @@ impl<T: MqttClient> Output for MqttOutput<T> {
         // Decide whether to keep the message
         let retain = self.config.retain.unwrap_or(false);
 
-        let first_attempt = {
-            let client_guard = self.client.lock().await;
-            let client = client_guard.as_ref().ok_or_else(|| {
-                Error::Connection("The MQTT client is not initialized".to_string())
-            })?;
-            publish_all(client, &topic, &payloads, qos_level, retain).await
-        };
-
-        if first_attempt.is_err() {
-            // Publish failures are usually a dead eventloop: one bounded
-            // reconnect round, then retry the whole payload list. Messages
-            // published before the failure may be duplicated (at-least-once),
-            // which is the output delivery contract.
+        let first_attempt = self.request_sender().await?;
+        if publish_all(&first_attempt, &topic, &payloads, qos_level, retain)
+            .await
+            .is_err()
+        {
+            // A re-send can duplicate a publish whose confirmation was lost,
+            // but must never acknowledge upstream when delivery is unknown.
             warn!("MQTT publish failed; attempting one bounded reconnect + retry");
             self.reconnect().await?;
-            let client_guard = self.client.lock().await;
-            let client = client_guard.as_ref().ok_or_else(|| {
-                Error::Connection("The MQTT client is not initialized".to_string())
-            })?;
-            publish_all(client, &topic, &payloads, qos_level, retain)
-                .await
-                .map_err(|e| {
-                    Error::Connection(format!("MQTT publishing failed after reconnect: {}", e))
-                })?;
-        } else {
-            for payload in &payloads {
-                info!("Send message: {}", &String::from_utf8_lossy(payload));
-            }
+            let retry = self.request_sender().await?;
+            publish_all(&retry, &topic, &payloads, qos_level, retain).await?;
         }
 
         Ok(())
     }
 
     async fn close(&self) -> Result<(), Error> {
-        // Stop the event loop processing thread
-        let mut eventloop_handle_guard = self.eventloop_handle.lock().await;
-        if let Some(handle) = eventloop_handle_guard.take() {
-            handle.abort();
-        }
-
-        // Disconnect the MQTT connection
-        let client_arc = self.client.clone();
-        let client_guard = client_arc.lock().await;
-        if let Some(client) = &*client_guard {
-            // Try to disconnect, but don't wait for the result
-            let _ = client.disconnect().await;
-        }
-
-        self.connected.store(false, Ordering::SeqCst);
         self.closed.store(true, Ordering::SeqCst);
+        let mut session = self.client.lock().await;
+        if let Some(session) = session.as_mut() {
+            session.stop().await;
+        }
+        self.connected.store(false, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -409,6 +532,8 @@ pub fn init() -> Result<(), Error> {
 
 #[async_trait]
 trait MqttClient: Send + Sync {
+    const WAIT_FOR_WIRE: bool = true;
+
     async fn create(
         mqtt_options: MqttOptions,
         cap: usize,
@@ -548,6 +673,8 @@ mod tests {
 
     #[async_trait]
     impl MqttClient for MockMqttClient {
+        const WAIT_FOR_WIRE: bool = false;
+
         async fn create(
             _mqtt_options: MqttOptions,
             _cap: usize,
@@ -629,7 +756,7 @@ mod tests {
             .expect("lazy reconnect must recover");
 
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1);
     }
@@ -654,7 +781,7 @@ mod tests {
         );
 
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1, "retry must publish the message");
     }
@@ -777,7 +904,7 @@ mod tests {
 
         // Verify the message was published
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         let messages = mock_client.published_messages.lock().await;
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].0, "test/topic");
@@ -812,7 +939,7 @@ mod tests {
 
         // Verify the client is disconnected
         let client = output.client.lock().await;
-        let mock_client = client.as_ref().unwrap();
+        let mock_client = &client.as_ref().unwrap().client;
         assert!(!mock_client.connected.load(Ordering::SeqCst));
     }
 
@@ -875,6 +1002,122 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn stopped_driver_never_confirms_delivery() {
+        let topic = crate::expr::EvaluateResult::Scalar("test/topic".to_string());
+        let payloads = vec![b"sample".to_vec()];
+
+        // The driver can exit before admission, or after it has accepted
+        // the publish but before the broker confirms delivery.
+        for accepted in [false, true] {
+            let (requests, mut receiver) = mpsc::channel(1);
+            let stop = async move {
+                if accepted {
+                    drop(receiver.recv().await.unwrap());
+                }
+                drop(receiver);
+            };
+            let write = publish_all(&requests, &topic, &payloads, QoS::AtLeastOnce, false);
+            let (_, result) = tokio::join!(stop, write);
+            assert!(matches!(result, Err(Error::Connection(_))));
+        }
+    }
+
+    async fn read_broker_packet(socket: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
+        let kind = socket.read_u8().await.unwrap();
+        let mut size = 0;
+        for shift in [0, 7, 14, 21] {
+            let byte = socket.read_u8().await.unwrap();
+            size |= ((byte & 0x7f) as usize) << shift;
+            if byte & 0x80 == 0 {
+                let mut data = vec![0; size];
+                socket.read_exact(&mut data).await.unwrap();
+                return (kind, data);
+            }
+        }
+        panic!("invalid MQTT frame length");
+    }
+
+    async fn assert_broker_completion(qos: u8) {
+        use tokio::io::AsyncWriteExt;
+        use tokio::time::{timeout, Duration};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = test_config();
+        config.host = "127.0.0.1".to_string();
+        config.port = listener.local_addr().unwrap().port();
+        config.qos = Some(qos);
+        let output = Arc::new(MqttOutput::<AsyncClient>::new(config, None).unwrap());
+        let connect = {
+            let output = Arc::clone(&output);
+            tokio::spawn(async move { output.connect().await.unwrap() })
+        };
+        let (mut socket, _) = listener.accept().await.unwrap();
+        assert_eq!(read_broker_packet(&mut socket).await.0, 0x10);
+        socket.write_all(&[0x20, 2, 0, 0]).await.unwrap();
+        connect.await.unwrap();
+
+        let mut write = {
+            let output = Arc::clone(&output);
+            let message = Arc::new(MessageBatch::from_string("sample").unwrap());
+            tokio::spawn(async move { output.write(message).await })
+        };
+        let (kind, payload) = read_broker_packet(&mut socket).await;
+        assert_eq!(kind, 0x30 | qos << 1);
+        let topic_len = u16::from_be_bytes([payload[0], payload[1]]) as usize;
+        let packet_id = [payload[topic_len + 2], payload[topic_len + 3]];
+        assert!(
+            timeout(Duration::from_millis(50), &mut write)
+                .await
+                .is_err(),
+            "enqueue and socket flush must not finish a QoS {qos} publish"
+        );
+        if qos == 2 {
+            socket
+                .write_all(&[0x50, 2, packet_id[0], packet_id[1]])
+                .await
+                .unwrap();
+            assert_eq!(read_broker_packet(&mut socket).await.0, 0x62);
+            assert!(
+                timeout(Duration::from_millis(50), &mut write)
+                    .await
+                    .is_err(),
+                "PUBREC is not the end of a QoS 2 publish"
+            );
+        }
+        let completion = if qos == 1 { 0x40 } else { 0x70 };
+        socket
+            .write_all(&[completion, 2, packet_id[0], packet_id[1]])
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(5), write)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        output.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn qos1_waits_for_matching_puback() {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            assert_broker_completion(1),
+        )
+        .await
+        .expect("MQTT exchange must not hang");
+    }
+
+    #[tokio::test]
+    async fn qos2_waits_for_pubcomp_not_pubrec() {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            assert_broker_completion(2),
+        )
+        .await
+        .expect("MQTT exchange must not hang");
+    }
+
     /// Spec: connector-recovery-contract — 输出连接器按行目的地错位 SHALL
     /// 失败而不静默丢行。publish_all is the innermost layer: it fails
     /// loudly at the first missing topic instead of silently skipping it
@@ -889,16 +1132,23 @@ mod tests {
         let output = MqttOutput::<MockMqttClient>::new(test_config(), None).unwrap();
         output.connect().await.unwrap();
         let client_guard = output.client.lock().await;
-        let client = client_guard.as_ref().unwrap();
+        let session = client_guard.as_ref().unwrap();
 
         let payloads: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()];
         let short_topics =
             crate::expr::EvaluateResult::Vec(vec!["t/0".to_string(), "t/1".to_string()]);
 
-        let result = publish_all(client, &short_topics, &payloads, QoS::AtLeastOnce, false).await;
+        let result = publish_all(
+            &session.requests,
+            &short_topics,
+            &payloads,
+            QoS::AtLeastOnce,
+            false,
+        )
+        .await;
         assert!(result.is_err(), "a short topic vector must fail loudly");
 
-        let messages = client.published_messages.lock().await;
+        let messages = session.client.published_messages.lock().await;
         assert_eq!(
             messages.len(),
             2,
@@ -916,16 +1166,22 @@ mod tests {
         let output = MqttOutput::<MockMqttClient>::new(test_config(), None).unwrap();
         output.connect().await.unwrap();
         let client_guard = output.client.lock().await;
-        let client = client_guard.as_ref().unwrap();
+        let session = client_guard.as_ref().unwrap();
 
         let payloads: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec()];
         let topics = crate::expr::EvaluateResult::Vec(vec!["t/0".to_string(), "t/1".to_string()]);
 
-        publish_all(client, &topics, &payloads, QoS::AtLeastOnce, false)
-            .await
-            .expect("aligned topics must publish");
+        publish_all(
+            &session.requests,
+            &topics,
+            &payloads,
+            QoS::AtLeastOnce,
+            false,
+        )
+        .await
+        .expect("aligned topics must publish");
 
-        let messages = client.published_messages.lock().await;
+        let messages = session.client.published_messages.lock().await;
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].0, "t/0");
         assert_eq!(messages[1].0, "t/1");

@@ -21,7 +21,7 @@ description: ArkFlow 的走向——近期已发布、进行中、评估中的�
 
 今天就能核验的信号——每条附 issue：
 
-- **WASM 编译管道**——浏览器沙盒（[Playground](/zh-Hans/docs/get-started/quickstart)）已经运行真 wasm 引擎构建做校验与 DAG 导出；更广的 wasm 执行面以它为基座继续（[#88](https://github.com/arkflow-rs/arkflow/issues/88)）。
+- **WASM 编译管道**——浏览器沙盒（[Playground](/zh-Hans/playground)）可检查流水线结构，并回放本地输入源、JSON/CDC 转换、批内 SQL 过滤、聚合与自连接、批处理和临时流窗口。完整 SQL 查询和外部服务仍需原生 ArkFlow（[#88](https://github.com/arkflow-rs/arkflow/issues/88)）。
 - **基准披露**——可复现基准套件随仓库发布并在 CI 运行（[#87](https://github.com/arkflow-rs/arkflow/issues/87)，已由该套件闭环）；为文档发布带完整环境标注的实测基线数字仍是未完成的工作，落地前文档**不**发布任何估计数字。
 - **社区连接器提案**——开放的 enhancement issue（如新增输出端目标 [#274](https://github.com/arkflow-rs/arkflow/issues/274)）走正常的 issue 分诊流程。
 

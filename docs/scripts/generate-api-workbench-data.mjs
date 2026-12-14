@@ -14,10 +14,11 @@
  */
 
 // Build-time data for the Stripe-style API workbench (SPEC §4.4). The
-// single source of truth is docs/reference/openapi.json — itself
-// regenerated from the Rust router by generate-api-reference.mjs. This
-// script NEVER hand-writes routes: it reshapes the 63 paths / 68
-// operations into the plane-grouped endpoint tree the workbench renders.
+// single source of truth is docs/reference/openapi.json — rendered from
+// the Rust operation registry by the arkflow-server reconciliation test
+// (real request/response schemas and examples for every operation). This
+// script NEVER hand-writes routes: it reshapes the route set into the
+// plane-grouped endpoint tree the workbench renders.
 //
 //   --check  fail when the committed generated module is stale (wired
 //            into `pnpm docs:check`)
@@ -37,6 +38,63 @@ const PLANES = [
 ];
 
 const openapi = JSON.parse(readFileSync(openapiPath, 'utf8'));
+const componentSchemas = openapi.components?.schemas ?? null;
+
+// Inline `$ref: #/components/schemas/Name` pointers so the workbench can
+// render a schema without a resolver: references stay one level deep.
+function resolveSchema(schema) {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (typeof schema.$ref === 'string') {
+    const name = schema.$ref.split('/').pop();
+    return componentSchemas?.[name] ?? schema;
+  }
+  return schema;
+}
+
+function reshapeOperation(op, routePath) {
+  const parameters = (op.parameters ?? []).map((parameter) => ({
+    name: parameter.name,
+    in: parameter.in,
+    required: parameter.required === true,
+    schema: parameter.schema ?? null,
+    example: parameter.example ?? null,
+  }));
+  let request = null;
+  if (op.requestBody) {
+    const content = op.requestBody.content?.['application/json'] ?? null;
+    if (content) {
+      request = {
+        schema: resolveSchema(content.schema),
+        example: content.example ?? null,
+      };
+    }
+  }
+  const responses = Object.entries(op.responses ?? {})
+    .filter(([, response]) => response.content)
+    .map(([status, response]) => {
+      // One representative content entry per response (JSON preferred).
+      const media =
+        response.content['application/json'] ??
+        Object.values(response.content)[0] ??
+        null;
+      return {
+        status,
+        description: response.description ?? '',
+        contentType: response.content['application/json']
+          ? 'application/json'
+          : Object.keys(response.content)[0],
+        schema: media ? resolveSchema(media.schema) : null,
+        example: media?.example ?? null,
+      };
+    });
+  return {
+    summary: op.summary ?? '',
+    parameters,
+    request,
+    responses,
+    pathTemplate: routePath,
+  };
+}
 
 function slug(operationIdLike, method, routePath) {
   return `${method.toLowerCase()}-${routePath
@@ -58,15 +116,18 @@ for (const [routePath, pathItem] of Object.entries(openapi.paths)) {
     const tag = op.tags?.[0] ?? 'local';
     const group = byTag.get(tag) ?? byTag.get('local');
     // Path template parameters are the REAL documented parameters in the
-    // current openapi.json (bodies are described in docs/reference/api.md
-    // prose; openapi.json carries no request schemas to copy).
+    // openapi.json (each carries schema + example from the Rust registry).
     const params = [...routePath.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+    const shaped = reshapeOperation(op, routePath);
     group.endpoints.push({
       id: slug(op.operationId, method.toUpperCase(), routePath),
       method: method.toUpperCase(),
       path: routePath,
-      summary: op.summary ?? '',
+      summary: shaped.summary,
       params,
+      parameters: shaped.parameters,
+      request: shaped.request,
+      responses: shaped.responses,
     });
   }
 }
@@ -82,7 +143,7 @@ const data = {
     paths: Object.keys(openapi.paths).length,
     operations,
   },
-  schemas: openapi.components?.schemas ?? null,
+  schemas: componentSchemas,
   groups: groups.map(({tag, id, label, endpoints}) => ({tag, id, label, endpoints})),
 };
 

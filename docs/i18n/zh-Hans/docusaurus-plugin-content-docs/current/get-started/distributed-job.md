@@ -1,4 +1,5 @@
 ---
+title: 分布式作业
 sidebar_position: 6
 description: 教程——本地调试 Job,再提交到 Hub 舰队。
 ---

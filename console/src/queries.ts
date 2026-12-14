@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryState,
+} from '@tanstack/react-query'
 import {
   api,
   errorMessage,
@@ -21,9 +27,9 @@ import {
 // The last error raised by any mounted ['live', ...] query, or null while all
 // live resources are healthy. Lets the shell mark the view stale even when the
 // failure is in a page-scoped query (e.g. streams) while nodes stays healthy.
-export function useLiveError(): Error | null {
+export function useLiveFailure(): QueryState | null {
   const queryClient = useQueryClient()
-  const [error, setError] = useState<Error | null>(null)
+  const [failure, setFailure] = useState<QueryState | null>(null)
   useEffect(() => {
     const cache = queryClient.getQueryCache()
     const recompute = () => {
@@ -33,16 +39,19 @@ export function useLiveError(): Error | null {
           (query) =>
             Array.isArray(query.queryKey) &&
             query.queryKey[0] === 'live' &&
+            query.isActive() &&
             query.state.status === 'error' &&
             query.state.fetchStatus !== 'fetching' &&
             query.state.error != null,
         )
-      setError(failed ? (failed.state.error as Error) : null)
+      // dataUpdatedAt distinguishes a failed first read from a failed refresh:
+      // only the latter leaves a useful last-known snapshot on screen.
+      setFailure(failed?.state ?? null)
     }
     recompute()
     return cache.subscribe(recompute)
   }, [queryClient])
-  return error
+  return failure
 }
 
 // Shared mutation failure path: report the message, and on a 403 despite an

@@ -173,7 +173,7 @@ fn json_to_arrow_without_codec_still_parses_rows() {
 #[test]
 #[cfg(not(feature = "phase2"))]
 fn unsupported_operators_are_rejected_with_human_messages() {
-    // Window buffers are the heavy chunk's surface; the base build rejects.
+    // Window buffers need a finite replay or an explicit JSONL override.
     let window = "streams:\n  - id: win\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    buffer:\n      type: tumbling_window\n      interval: 10s\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
     let response = run(window, "");
     assert_eq!(response["status"], "error", "{response}");
@@ -182,16 +182,15 @@ fn unsupported_operators_are_rejected_with_human_messages() {
         response["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("heavy execute chunk"),
+            .contains("finite"),
         "{response}"
     );
 
     // Unsupported processor.
-    let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: batch\n    output:\n      type: stdout\n", "");
+    let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: sql\n          query: 'SELECT * FROM data'\n    output:\n      type: stdout\n", "");
     assert_eq!(response["error"]["code"], "UNSUPPORTED_OPERATOR");
 
-    // An input type outside the sandbox whitelist never even validates:
-    // the registry has no builder for it (CONFIG_ERROR, not preflight).
+    // Native-only file input lacks the required input_type field.
     let response = run("streams:\n  - id: s\n    input:\n      type: file\n      path: '/tmp/data.json'\n      format: json\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n", "");
     assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
 
@@ -290,9 +289,221 @@ fn memory_input_reports_rows_for_a_dropping_sink() {
     assert_eq!(response["outputs"]["dropped"]["truncated"], false);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 2 (heavy execute chunk) — gated on the `phase2` feature: the base
-// build has no sql/protobuf/window/multi-input surface to exercise.
+#[test]
+fn drains_partial_batches_in_order_through_the_remaining_chain() {
+    let yaml = r#"streams:
+  - id: grouped
+    input: {type: memory, messages: []}
+    buffer: {type: memory, capacity: 10, timeout: 1s}
+    pipeline:
+      processors:
+        - {type: batch, count: 2, timeout_ms: 1000}
+        - {type: json_to_arrow}
+        - {type: batch, count: 4, timeout_ms: 1000}
+        - {type: arrow_to_json}
+    output: {type: stdout}
+"#;
+    let response = run(
+        yaml,
+        "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n{\"n\":5}",
+    );
+    assert_eq!(response["status"], "ok", "{response}");
+    let out = &response["outputs"]["grouped"];
+    assert_eq!(out["rows"], 5, "{response}");
+    assert_eq!(out["batches"], 2, "{response}");
+    assert_eq!(out["sample"][4]["n"], 5);
+    assert_eq!(
+        run(&yaml.replace("count: 2", "count: bad"), "")["error"]["code"],
+        "CONFIG_ERROR"
+    );
+}
+
+#[test]
+fn dirty_row_in_a_batch_does_not_drop_its_neighbors() {
+    let yaml = DLQ_SHAPE.replace(
+        "- type: json_to_arrow",
+        "- {type: batch, count: 3, timeout_ms: 1000}\n        - type: json_to_arrow",
+    );
+    let response = run(&yaml, "");
+    assert_eq!(response["outputs"]["dlq-shape"]["rows"], 2, "{response}");
+    assert_eq!(response["dlq"][0]["row_ref"], 2, "{response}");
+}
+
+/// Base build only: this pins the processing-time legacy window playback
+/// (#1471's extend-playground-replay contract). The heavy build executes
+/// windows as event-time aggregates instead — see the `phase2` module's
+/// window tests.
+#[test]
+#[cfg(not(feature = "phase2"))]
+fn kernel_windows_are_ephemeral_and_drain_at_eof() {
+    for (kind, interval) in [("session_window", "gap"), ("tumbling_window", "interval")] {
+        let yaml = format!(
+            r#"streams:
+  - id: win
+    input:
+      type: memory
+      messages: ['{{"v":1}}','{{"v":2}}']
+    buffer: {{type: {kind}, {interval}: 10s}}
+    state: {{backend: embedded_kv, durability: ephemeral}}
+    pipeline:
+      processors:
+        - type: json_to_arrow
+    output: {{type: stdout}}
+"#
+        );
+        for _ in 0..2 {
+            let response = run(&yaml, "");
+            let out = &response["outputs"]["win"];
+            assert_eq!(out["rows"], 2, "{kind}: {response}");
+            assert_eq!(out["batches"], 1);
+            assert_eq!(out["sample"][1]["v"], 2);
+        }
+    }
+}
+
+#[test]
+fn multiple_inputs_retire_individually_and_apply_child_codecs() {
+    let yaml = r#"streams:
+  - id: multi
+    input:
+      type: multiple_inputs
+      inputs:
+        - {type: memory, name: a, messages: ['{"id":1}'], codec: {type: json}}
+        - type: memory
+          name: b
+          messages: ['{"op":"d","before":{"id":2},"after":null}', '{"op":"c","after":{"id":3}}']
+          codec: {type: debezium_json}
+    pipeline: {processors: []}
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let response = run(yaml, "");
+    let out = &response["outputs"]["multi"];
+    assert_eq!(out["rows"], 3, "{response}");
+    assert_eq!(out["sample"][1]["op"], "d");
+    assert_eq!(out["sample"][1]["id"], 2);
+    assert_eq!(out["sample"][2]["id"], 3);
+    assert_eq!(run(yaml, "test")["error"]["code"], "UNSUPPORTED_OPERATOR");
+    assert_eq!(
+        run(&yaml.replace("name: b", "name: a"), "")["error"]["code"],
+        "CONFIG_ERROR"
+    );
+}
+
+#[test]
+fn native_stages_are_structural_only_and_never_treated_as_sources() {
+    let yaml = r#"streams:
+  - id: remote
+    input:
+      type: multiple_inputs
+      inputs:
+        - {type: memory, messages: []}
+        - {type: kafka, brokers: ['localhost:9092'], topics: [orders], consumer_group: g}
+    pipeline: {processors: []}
+    output: {type: stdout}
+"#;
+    let check: Value = serde_json::from_str(&arkflow_wasm::parse_and_validate(yaml)).unwrap();
+    assert_eq!(check["ok"], true, "{check}");
+    assert!(check["execution_blocker"]
+        .as_str()
+        .unwrap()
+        .contains("kafka"));
+    assert_eq!(run(yaml, "")["error"]["code"], "UNSUPPORTED_OPERATOR");
+    let with_codec = HELLO.replace(
+        "type: stdout",
+        "type: stdout\n      codec: {type: schema_registry, registry_url: 'http://localhost'}",
+    );
+    assert_eq!(
+        run(&with_codec, "")["error"]["code"],
+        "UNSUPPORTED_OPERATOR"
+    );
+    let oversized = HELLO
+        .replace("batch_size: 1", "batch_size: 200000")
+        .replace("count: 5", "count: 200000");
+    assert_eq!(run(&oversized, "")["error"]["code"], "INPUT_LIMIT");
+}
+
+#[test]
+fn sql_select_filters_projects_and_keeps_remainders_out_of_the_dlq() {
+    let config = r#"streams:
+  - id: selected
+    input:
+      type: memory
+      codec: {type: json}
+      messages: ['{"n":1,"device":"A"}','{"n":2,"device":"B"}','{"n":3,"device":"C"}']
+    pipeline:
+      processors:
+        - {type: batch, count: 3, timeout_ms: 1000}
+        - type: sql
+          table_name: readings
+          query: SELECT device AS name FROM readings WHERE n >= 2
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let result = run(config, "");
+    assert_eq!(result["status"], "ok", "{result}");
+    assert_eq!(
+        result["outputs"]["selected"]["sample"],
+        serde_json::json!([{"name":"B"},{"name":"C"}]),
+        "{result}"
+    );
+    assert!(result.get("dlq").is_none(), "{result}");
+    let bad_column = run(&config.replace("device AS name", "absent AS name"), "");
+    assert_eq!(
+        bad_column["error"]["code"], "PROCESSOR_ERROR",
+        "{bad_column}"
+    );
+    let full_sql = config.replace("device AS name", "count(DISTINCT device)");
+    // Base build: DISTINCT is outside the bounded sandbox SQL subset, so
+    // validation flags it and the run refuses. The heavy build's real
+    // DataFusion engine executes it — both behaviors are contract.
+    #[cfg(not(feature = "phase2"))]
+    {
+        let validation: Value =
+            serde_json::from_str(&arkflow_wasm::parse_and_validate(&full_sql)).unwrap();
+        assert_eq!(validation["ok"], true, "{validation}");
+        assert!(validation["execution_blocker"]
+            .as_str()
+            .unwrap()
+            .contains("sql"));
+        let rejected = run(&full_sql, "");
+        assert_eq!(rejected["error"]["code"], "UNSUPPORTED_OPERATOR");
+        assert!(rejected.get("outputs").is_none());
+    }
+    #[cfg(feature = "phase2")]
+    {
+        let distinct = run(&full_sql, "");
+        assert_eq!(distinct["status"], "ok", "{distinct}");
+        assert_eq!(distinct["outputs"]["selected"]["rows"], 1, "{distinct}");
+    }
+}
+
+#[test]
+fn sql_aggregates_see_the_actual_source_batches_and_not_all_history() {
+    let config = r#"streams:
+  - id: totals
+    input:
+      type: generate
+      count: 5
+      batch_size: 2
+      interval: 1s
+      context: '{"n":4503599627370497}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: SELECT count(*) AS rows, sum(n) AS total FROM flow
+    output: {type: stdout, codec: {type: json}}
+"#;
+    let result = run(config, "");
+    assert_eq!(
+        result["outputs"]["totals"]["sample"],
+        serde_json::json!([
+            {"rows":2,"total":"9007199254740994"},
+            {"rows":2,"total":"9007199254740994"},
+            {"rows":1,"total":4503599627370497_i64}
+        ]),
+        "{result}"
+    );
+}
 // ---------------------------------------------------------------------------
 
 #[cfg(feature = "phase2")]
@@ -310,9 +521,14 @@ mod phase2 {
         // The official quickstart config is an UNBOUNDED live stream: the
         // sandbox replays it to the hard row cap (whole batch_size=10
         // deliveries through one sql execution each).
-        assert_eq!(response["outputs"]["quickstart"]["rows"], 100_000, "{response}");
+        assert_eq!(
+            response["outputs"]["quickstart"]["rows"], 100_000,
+            "{response}"
+        );
         assert_eq!(response["input_truncated"], true, "{response}");
-        let sample = response["outputs"]["quickstart"]["sample"].as_array().unwrap();
+        let sample = response["outputs"]["quickstart"]["sample"]
+            .as_array()
+            .unwrap();
         assert_eq!(sample.len(), 1_000, "capture truncates at capture_rows");
         assert_eq!(sample[0]["sensor"], "temp_1");
         assert_eq!(sample[0]["value"], 10.0);
@@ -326,7 +542,9 @@ mod phase2 {
         let response = run(config, "");
         assert_eq!(response["status"], "ok", "{response}");
         assert_eq!(response["outputs"]["quickstart"]["rows"], 25, "{response}");
-        let sample = response["outputs"]["quickstart"]["sample"].as_array().unwrap();
+        let sample = response["outputs"]["quickstart"]["sample"]
+            .as_array()
+            .unwrap();
         assert_eq!(sample.len(), 25);
         assert_eq!(sample[0]["sensor"], "temp_1");
     }
@@ -366,7 +584,9 @@ mod phase2 {
     fn tumbling_window_fires_aligned_event_time_batches() {
         let response = run(TUMBLING, "");
         assert_eq!(response["status"], "ok", "{response}");
-        let sample = response["outputs"]["win"]["sample"].as_array().expect("window aggregates");
+        let sample = response["outputs"]["win"]["sample"]
+            .as_array()
+            .expect("window aggregates");
         assert_eq!(sample.len(), 3, "three aligned windows fired: {sample:?}");
         assert_eq!(sample[0]["window_start"], 0.0);
         assert_eq!(sample[0]["count"], 4.0, "{sample:?}");
@@ -405,8 +625,14 @@ mod phase2 {
         let config = "streams:\n  - id: sess\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1000, \"sensor\": \"s1\", \"value\": 1}'\n        - '{\"ts\": 2000, \"sensor\": \"s1\", \"value\": 2}'\n        - '{\"ts\": 9000, \"sensor\": \"s1\", \"value\": 3}'\n      codec:\n        type: json\n    buffer:\n      type: session_window\n      gap: 3s\n      time_field: ts\n    state:\n      backend: embedded_kv\n      durability: ephemeral\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
         let response = run(config, "");
         assert_eq!(response["status"], "ok", "{response}");
-        let sample = response["outputs"]["sess"]["sample"].as_array().expect("session aggregates");
-        assert_eq!(sample.len(), 2, "first session fires at the gap, second at EOS: {sample:?}");
+        let sample = response["outputs"]["sess"]["sample"]
+            .as_array()
+            .expect("session aggregates");
+        assert_eq!(
+            sample.len(),
+            2,
+            "first session fires at the gap, second at EOS: {sample:?}"
+        );
         assert_eq!(sample[0]["window_start"], 1000.0);
         assert_eq!(sample[0]["count"], 2.0);
         // The session's dynamic end is the last activity + gap.
@@ -498,13 +724,16 @@ mod phase2 {
         let response = run("streams:\n  - id: s\n    input:\n      type: generate\n      context: 'x'\n      interval: 1s\n    pipeline:\n      processors:\n        - type: vrl\n    output:\n      type: stdout\n", "");
         assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
 
-        // A fan-in child the sandbox cannot drive: deep validation builds
-        // the multiple_inputs component, whose unknown child type fails
-        // construction before the preflight ever sees the shape.
+        // A fan-in child the sandbox cannot drive: the fan-in preflight
+        // rejects it by name while validation still admits the structure —
+        // the same honest refusal shape as any non-executable component.
         let config = "streams:\n  - id: s\n    input:\n      type: multiple_inputs\n      inputs:\n        - type: kafka\n          brokers: ['localhost:9092']\n          topics: ['t']\n          consumer_group: g\n    pipeline:\n      processors: []\n    output:\n      type: stdout\n";
         let response = run(config, "");
         assert_eq!(response["status"], "error", "{response}");
-        assert_eq!(response["error"]["code"], "CONFIG_ERROR", "{response}");
+        assert_eq!(
+            response["error"]["code"], "UNSUPPORTED_OPERATOR",
+            "{response}"
+        );
         assert!(
             response["error"]["message"]
                 .as_str()

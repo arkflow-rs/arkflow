@@ -6,11 +6,11 @@
 export default {
   "available": true,
   "base": {
-    "gzipBytes": 1684030,
-    "rawBytes": 5488214
+    "gzipBytes": 1756834,
+    "rawBytes": 6378259
   },
   "heavy": {
-    "gzipBytes": 6961677,
-    "rawBytes": 20804218
+    "gzipBytes": 6942854,
+    "rawBytes": 25007817
   }
 } as const;

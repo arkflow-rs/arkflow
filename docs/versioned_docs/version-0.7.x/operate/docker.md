@@ -10,17 +10,20 @@ that builds the release binary with `cargo-chef` layer caching and runs it on
 images; the sections below cover running the engine, persisting state, and
 building your own image.
 
+
+Image `v0.6.0` is Linux amd64 only. On ARM64, use Docker emulation or build a native image.
+
 ## Run the engine
 
 The image entrypoint is `arkflow --config /app/etc/config.yaml`, so mounting
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-p 8080:8080`** exposes the HTTP health server (`/health`, `/readiness`,
@@ -47,9 +50,9 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm \
+docker run --rm --platform linux/amd64 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
