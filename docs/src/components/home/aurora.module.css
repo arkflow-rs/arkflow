@@ -116,9 +116,9 @@
 .introduction h1 {
   margin: 23px 0 0;
   font-size: clamp(43px, 5.25vw, 83px);
-  font-weight: 700;
+  font-weight: 650;
   line-height: 1.19;
-  letter-spacing: -0.048em;
+  letter-spacing: var(--af-display-tracking);
   white-space: nowrap;
 }
 .introduction h1 > span {
@@ -140,8 +140,7 @@
   line-height: 1.73;
 }
 :lang(en) .introduction h1 {
-  letter-spacing: -0.061em;
-  line-height: 1.07;
+  line-height: 1.06;
 }
 .actions {
   display: flex;

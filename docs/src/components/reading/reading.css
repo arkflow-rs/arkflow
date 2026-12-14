@@ -129,12 +129,8 @@
 .af-docitem[data-layout='reading'] .markdown :is(header > h1, h1:first-child) {
   margin-bottom: 18px;
   font-size: clamp(2rem, 3.15vw, 2.625rem);
-  letter-spacing: -0.038em;
+  letter-spacing: var(--af-heading-tracking);
   overflow-wrap: anywhere;
-}
-
-.af-docitem[data-layout='reading'] .markdown:lang(zh-Hans) :is(h1, h2) {
-  letter-spacing: 0;
 }
 
 .af-docitem[data-layout='reading'] .markdown > h2 {

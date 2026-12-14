@@ -12,7 +12,7 @@
  *    limitations under the License.
  */
 
-@import '@fontsource-variable/inter';
+@import './typography.css';
 
 /* Global theme: Infima design tokens plus the ArkFlow visual system
  * ("Engine × Premium"): a polished base carrying terminal/flow motifs.
@@ -38,13 +38,7 @@
   --ifm-color-primary-lighter: #60a5fa;
   --ifm-color-primary-lightest: #93c5fd;
 
-  --ifm-font-family-base:
-    'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, sans-serif;
-  --ifm-font-family-monospace:
-    ui-monospace, 'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas,
-    monospace;
-  --ifm-heading-font-weight: 700;
+  --ifm-heading-font-weight: 650;
   --ifm-code-font-size: 95%;
   --ifm-line-height-base: 1.7;
 
@@ -2152,9 +2146,9 @@ article .markdown h1 {
 .af-blog-hero-title {
   margin: 0;
   font-size: clamp(2.25rem, 4.3vw, 3.8rem);
-  font-weight: 700;
+  font-weight: 650;
   line-height: 1.12;
-  letter-spacing: -.055em;
+  letter-spacing: var(--af-display-tracking);
   color: inherit;
   text-wrap: balance;
 }
@@ -2274,10 +2268,10 @@ article .markdown h1 {
 
 .af-blog-title {
   margin: 14px 0 10px;
-  font-size: clamp(1.2rem, 1.7vw, 1.5rem);
-  font-weight: 670;
-  line-height: 1.28;
-  letter-spacing: -.03em;
+  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+  font-weight: 650;
+  line-height: 1.26;
+  letter-spacing: var(--af-heading-tracking);
   overflow-wrap: anywhere;
   color: var(--afh-fg);
   text-wrap: balance;
@@ -2301,8 +2295,8 @@ article .markdown h1 {
 .af-blog-desc {
   margin: 0 0 18px;
   max-width: 72ch;
-  font-size: .95rem;
-  line-height: 1.68;
+  font-size: 1rem;
+  line-height: var(--af-reading-line-height);
   color: var(--afh-muted);
   text-wrap: pretty;
 }
@@ -2364,10 +2358,10 @@ article .markdown h1 {
 
 .af-blog-post header h1 {
   margin: 16px 0;
-  font-size: clamp(1.9rem, 3.6vw, 2.875rem);
-  line-height: 1.16;
-  letter-spacing: -.043em;
-  font-weight: 680;
+  font-size: clamp(2rem, 3.6vw, 2.95rem);
+  line-height: 1.15;
+  letter-spacing: var(--af-heading-tracking);
+  font-weight: 650;
   text-wrap: balance;
   color: var(--afh-fg);
   overflow-wrap: anywhere;
@@ -2404,13 +2398,14 @@ article .markdown h1 {
 }
 
 .af-blog-post .markdown {
-  font-size: 1rem;
-  line-height: 1.78;
+  font-size: 1.0625rem;
+  line-height: var(--af-reading-line-height);
   overflow-wrap: anywhere;
 }
 
 .af-blog-post .markdown > p {
   font-size: inherit;
+  line-height: inherit;
 }
 
 .af-blog-post .markdown > h2 {
@@ -2435,7 +2430,6 @@ article .markdown h1 {
 }
 
 :lang(zh-Hans) :is(.af-blog-hero-title, .af-blog-title, .af-blog-post h1) {
-  letter-spacing: 0;
   line-height: 1.3;
 }
 
@@ -2854,15 +2848,19 @@ html[data-af-navbar-hidden='true'] .af-spacebar {
   margin: 0 0 14px;
   font-size: clamp(28px, 3vw, 36px);
   line-height: 1.22;
-  letter-spacing: -0.035em;
-  font-weight: 680;
+  letter-spacing: var(--af-heading-tracking);
+  font-weight: 650;
   text-wrap: balance;
 }
 
-.af-docitem .markdown > p,
-.af-docitem .markdown > :is(ol, ul) {
-  font-size: 16px;
-  line-height: 1.72;
+.af-docitem[data-layout='reading'] .markdown > :is(p, ol, ul) {
+  font-size: 1.0625rem;
+  line-height: var(--af-reading-line-height);
+}
+
+.af-docitem:not([data-layout='reading']) .markdown > :is(p, ol, ul) {
+  font-size: 1rem;
+  line-height: var(--af-reading-line-height);
 }
 
 .af-docitem .markdown > :is(p, ol, ul) a[href] {
@@ -2874,7 +2872,7 @@ html[data-af-navbar-hidden='true'] .af-spacebar {
 .af-docitem .markdown > h2 {
   margin: 2em 0 0.7em;
   font-size: clamp(20px, 2vw, 23px);
-  letter-spacing: -0.022em;
+  letter-spacing: var(--af-heading-tracking);
   font-weight: 650;
 }
 
