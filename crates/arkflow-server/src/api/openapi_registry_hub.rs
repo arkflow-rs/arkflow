@@ -1015,6 +1015,7 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                     query_param("resource_id", json!({"type": "string"}), "sensor-window-job"),
                     query_param("actor", json!({"type": "string"}), "operator"),
                     query_param("action", json!({"type": "string"}), "operator.configure"),
+                    json!({"name": "outcome", "in": "query", "required": false, "schema": {"type": "string"}, "example": "failed"}),
                     json!({"name": "from_ms", "in": "query", "required": false, "schema": {"type": "integer"}, "example": 1734000000000i64}),
                     json!({"name": "to_ms", "in": "query", "required": false, "schema": {"type": "integer"}, "example": 1734100000000i64}),
                 ],
@@ -1025,6 +1026,26 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                         "page_size": 50,
                         "total": 1
                     })),
+                    "400": json_response("from_ms greater than to_ms.", api_error(), json!({"code": "invalid_audit_query", "message": "from_ms must not be greater than to_ms", "correlation_id": "req-7"})),
+                    "default": default_error(),
+                },
+            }),
+        },
+        Operation {
+            path: "/audit/summary",
+            method: "get",
+            planes: &[Plane::Hub],
+            op: json!({
+                "summary": "Aggregate the audit trail over a time window, grouped by action, outcome, and failure code (polish-console-fixes). Counted events, not rows: sampled aggregate rows contribute their sample_count.",
+                "parameters": [
+                    json!({"name": "from_ms", "in": "query", "required": false, "schema": {"type": "integer"}, "example": 1734000000000i64}),
+                    json!({"name": "to_ms", "in": "query", "required": false, "schema": {"type": "integer"}, "example": 1734100000000i64}),
+                ],
+                "responses": {
+                    "200": json_response("Aggregate rows sorted by count descending.", json!({"type": "array", "items": json!({"type": "object"})}), json!([
+                        {"action": "stream.start", "outcome": "failed", "failure_code": "build_failed", "count": 196},
+                        {"action": "job.start", "outcome": "accepted", "failure_code": null, "count": 12}
+                    ])),
                     "400": json_response("from_ms greater than to_ms.", api_error(), json!({"code": "invalid_audit_query", "message": "from_ms must not be greater than to_ms", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },

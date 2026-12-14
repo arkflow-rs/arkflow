@@ -905,6 +905,15 @@
             "example": "operator.configure"
           },
           {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "failed"
+          },
+          {
             "name": "from_ms",
             "in": "query",
             "required": false,
@@ -979,6 +988,156 @@
                   "page_size": 50,
                   "total": 1
                 }
+              }
+            }
+          },
+          "400": {
+            "description": "from_ms greater than to_ms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "invalid_audit_query",
+                  "message": "from_ms must not be greater than to_ms",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Standard error envelope (auth failure, validation, conflict, or server fault).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "unauthorized",
+                  "message": "A valid operator token is required",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "operator"
+        ],
+        "x-planes": [
+          "hub"
+        ]
+      }
+    },
+    "/audit/summary": {
+      "get": {
+        "summary": "Aggregate the audit trail over a time window, grouped by action, outcome, and failure code (polish-console-fixes). Counted events, not rows: sampled aggregate rows contribute their sample_count.",
+        "parameters": [
+          {
+            "name": "from_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1734000000000
+          },
+          {
+            "name": "to_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 1734100000000
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate rows sorted by count descending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "example": [
+                  {
+                    "action": "stream.start",
+                    "outcome": "failed",
+                    "failure_code": "build_failed",
+                    "count": 196
+                  },
+                  {
+                    "action": "job.start",
+                    "outcome": "accepted",
+                    "failure_code": null,
+                    "count": 12
+                  }
+                ]
               }
             }
           },
@@ -3929,6 +4088,180 @@
                     "parent_id": "cfg-1734099000000-7"
                   }
                 ]
+              }
+            }
+          },
+          "default": {
+            "description": "Standard error envelope (auth failure, validation, conflict, or server fault).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "unauthorized",
+                  "message": "A valid operator token is required",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "local"
+        ],
+        "x-planes": [
+          "local"
+        ]
+      }
+    },
+    "/configuration/versions/{id}/content": {
+      "get": {
+        "summary": "Read a stored version's full configuration content, redacted (safe-display rules) and normalized to pretty JSON for the console-side unified diff (polish-console-fixes D2).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "cfg-1734099000000-7"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Redacted normalized version content.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                },
+                "example": {
+                  "id": "cfg-1734099000000-7",
+                  "format": "json",
+                  "content": "{\n  \"streams\": [\n    {\n      \"id\": \"orders\",\n      \"input\": {\"type\": \"kafka\", \"config\": {\"password\": \"******\"}}\n    }\n  ]\n}"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A referenced version does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "configuration_version_not_found",
+                  "message": "Configuration version 'cfg-unknown' does not exist",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The stored version no longer parses, so no redacted view can be derived.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "configuration_content_unavailable",
+                  "message": "unknown input no-such-input",
+                  "correlation_id": "req-7"
+                }
               }
             }
           },
@@ -16151,6 +16484,10 @@
           },
           "occurred_at_ms": {
             "type": "integer"
+          },
+          "sample_count": {
+            "type": "integer",
+            "description": "Real events behind this row; the write-side sampler collapses consecutive same-(action, failure_code) failures into one aggregate row (polish-console-fixes). Plain rows are 1; older planes omit the field."
           }
         }
       },

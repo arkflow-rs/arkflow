@@ -252,12 +252,7 @@ pub struct AuditRecord {
     /// (see `polish-console-fixes`) collapses consecutive same-(action,
     /// failure_code) failed writes into one aggregate row; that row counts
     /// every collapsed failure. Plain rows are 1.
-    #[serde(default = "default_sample_count")]
     pub sample_count: u64,
-}
-
-fn default_sample_count() -> u64 {
-    1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

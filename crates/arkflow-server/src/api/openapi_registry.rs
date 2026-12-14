@@ -753,6 +753,25 @@ pub(crate) fn local_operations() -> Vec<Operation> {
             }),
         },
         Operation {
+            path: "/configuration/versions/{id}/content",
+            method: "get",
+            planes: &[Plane::Local],
+            op: json!({
+                "summary": "Read a stored version's full configuration content, redacted (safe-display rules) and normalized to pretty JSON for the console-side unified diff (polish-console-fixes D2).",
+                "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "cfg-1734099000000-7"})],
+                "responses": {
+                    "200": json_response("Redacted normalized version content.", json!({"type": "object"}), json!({
+                        "id": "cfg-1734099000000-7",
+                        "format": "json",
+                        "content": "{\n  \"streams\": [\n    {\n      \"id\": \"orders\",\n      \"input\": {\"type\": \"kafka\", \"config\": {\"password\": \"******\"}}\n    }\n  ]\n}"
+                    })),
+                    "404": json_response("A referenced version does not exist.", api_error(), json!({"code": "configuration_version_not_found", "message": "Configuration version 'cfg-unknown' does not exist", "correlation_id": "req-7"})),
+                    "422": json_response("The stored version no longer parses, so no redacted view can be derived.", api_error(), json!({"code": "configuration_content_unavailable", "message": "unknown input no-such-input", "correlation_id": "req-7"})),
+                    "default": default_error(),
+                },
+            }),
+        },
+        Operation {
             path: "/configuration/apply",
             method: "post",
             planes: &[Plane::Local],

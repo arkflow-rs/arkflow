@@ -377,6 +377,7 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "failure_code": {"type": ["string", "null"]},
                     "message": {"type": ["string", "null"]},
                     "occurred_at_ms": {"type": "integer"},
+                    "sample_count": {"type": "integer", "description": "Real events behind this row; the write-side sampler collapses consecutive same-(action, failure_code) failures into one aggregate row (polish-console-fixes). Plain rows are 1; older planes omit the field."},
                 }
             }),
         ),

@@ -20,15 +20,16 @@ use super::ai::hub_ai_chat;
 use super::config_approvals::{decide_approval, get_approval, list_approvals, submit_approval};
 use super::configuration::{
     apply_configuration, configuration, configuration_diff, configuration_draft,
-    configuration_versions, hub_apply_configuration, hub_configuration, hub_configuration_diff,
-    hub_configuration_versions, hub_rollback_configuration, hub_validate_configuration,
-    rollback_configuration, save_configuration_draft, validate_configuration,
+    configuration_version_content, configuration_versions, hub_apply_configuration,
+    hub_configuration, hub_configuration_diff, hub_configuration_versions,
+    hub_rollback_configuration, hub_validate_configuration, rollback_configuration,
+    save_configuration_draft, validate_configuration,
 };
 use super::diagnostics::{
     component, components, hub_metrics, hub_oidc_logout, hub_operational_status, metrics, node,
     nodes, schema, status, system,
 };
-use super::events::{events, hub_audit, hub_event_stream, hub_events};
+use super::events::{events, hub_audit, hub_audit_summary, hub_event_stream, hub_events};
 use super::jobs::{
     hub_create_job, hub_job, hub_job_action, hub_job_checkpoint, hub_job_checkpoints,
     hub_job_desired_state, hub_job_detail, hub_job_plan, hub_job_savepoint, hub_job_upgrade,
@@ -87,6 +88,10 @@ pub(crate) fn local_routes() -> Vec<LocalRoute> {
         ),
         ("/configuration/diff", get(configuration_diff)),
         ("/configuration/versions", get(configuration_versions)),
+        (
+            "/configuration/versions/{id}/content",
+            get(configuration_version_content),
+        ),
         ("/configuration/apply", post(apply_configuration)),
         ("/configuration/rollback/{id}", post(rollback_configuration)),
         ("/config", get(configuration)),
@@ -209,6 +214,7 @@ pub(crate) fn hub_routes() -> Vec<HubRoute> {
         ("/components/{kind}/{name}", get(component)),
         ("/schema", get(schema)),
         ("/audit", get(hub_audit)),
+        ("/audit/summary", get(hub_audit_summary)),
         ("/rollouts", get(hub_rollouts).post(create_rollout)),
         ("/rollouts/{id}", get(hub_rollout)),
         ("/rollouts/{id}/actions", post(rollout_action)),
