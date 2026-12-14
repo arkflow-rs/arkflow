@@ -1,4 +1,5 @@
 ---
+title: 持久化管道
 sidebar_position: 3
 description: 体验 WAL 支撑的持久化接入——在崩溃中不丢失任何消息。
 ---

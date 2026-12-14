@@ -1,21 +1,21 @@
 ---
 sidebar_position: -1
 title: ArkFlow documentation
-description: Build durable, high-throughput stream pipelines in Rust — and operate them as a fleet.
+description: Build a stream in your browser with ArkFlow’s Rust engine. No installation needed.
+hide_table_of_contents: true
+layout: wide
 ---
 
 # ArkFlow documentation
 
-ArkFlow is a high-performance stream processing engine written in Rust. It
-consumes from any source, processes with SQL / Python / VRL, and delivers to
-any sink — with write-ahead-log durability, checkpointed state, and an
-optional control plane for running a fleet.
+Build a stream in your browser with ArkFlow’s Rust engine. No installation needed.
 
-Pick a task and follow it end to end — every track is a real path through
-the documentation, and your progress is kept in this browser.
+<FirstPipeline />
+
+## Choose a task
 
 <TrackGrid />
 
-## Browse by space
+## Find a reference
 
 <HomeSpaceRow />

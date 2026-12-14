@@ -312,6 +312,9 @@ const config: Config = {
         indexDocs: true,
         indexBlog: true,
         indexPages: false,
+        // Keep the full-text plugin from overwriting the command palette's
+        // plain JSON fallback when DecompressionStream is unavailable.
+        hashed: 'filename',
         highlightSearchTermsOnTargetPage: true,
         // English + Chinese tokenization; each locale build gets its own
         // index over its rendered content.

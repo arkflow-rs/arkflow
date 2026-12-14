@@ -1,4 +1,5 @@
 ---
+title: Distributed job
 sidebar_position: 6
 description: Tutorial — debug a job locally, then submit it to a Hub fleet.
 ---

@@ -13,7 +13,7 @@
  */
 
 import type {ReactNode} from 'react';
-import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import Link from '@docusaurus/Link';
 import {translate} from '@docusaurus/Translate';
 
 import {SPACES} from './spaces';
@@ -51,33 +51,31 @@ const QUICK_LINKS = [
 ];
 
 export default function HomeSpaceRow(): ReactNode {
-  const {i18n} = useDocusaurusContext();
-  const prefix = i18n.currentLocale === 'en' ? '' : `/${i18n.currentLocale}`;
   return (
     <div className="af-homespaces">
       <div className="af-homespaces__row">
         {SPACES.map((space) => {
           const Icon = space.icon;
           return (
-            <a
+            <Link
               key={space.id}
               className="af-homespaces__pill"
-              href={`${prefix}${space.href}`}
+              to={space.href}
               data-testid={`af-homespace-${space.id}`}>
               <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
-              {space.label}
-            </a>
+              {space.label()}
+            </Link>
           );
         })}
       </div>
       <div className="af-homespaces__row af-homespaces__row--quick">
         {QUICK_LINKS.map((link) => (
-          <a
+          <Link
             key={link.href}
             className="af-homespaces__quick"
-            href={`${prefix}${link.href}`}>
+            to={link.href}>
             {translate({id: link.id, message: link.message, description: link.description})}
-          </a>
+          </Link>
         ))}
       </div>
     </div>

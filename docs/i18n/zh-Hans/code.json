@@ -21,9 +21,6 @@
   "af.apiwb.jump": {
     "message": "跳转到端点…"
   },
-  "af.apiwb.pathParam": {
-    "message": "路由 {path} 的路径参数。"
-  },
   "af.apiwb.required": {
     "message": "必填"
   },
@@ -31,7 +28,7 @@
     "message": "SCHEMAS"
   },
   "af.apiwb.staticNote": {
-    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应形状见下方分节文档。"
+    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应 Schema 与示例已从 openapi.json 内联渲染于上方。"
   },
   "af.blog.back": {
     "description": "Blog post back link",
@@ -173,11 +170,11 @@
   },
   "af.palette.chip.all": {
     "description": "Command palette chip: everything",
-    "message": "All"
+    "message": "全部"
   },
   "af.palette.chip.api": {
     "description": "Command palette chip: API & CLI space",
-    "message": "API"
+    "message": "API 与 CLI"
   },
   "af.palette.chip.cli": {
     "description": "Command palette chip: CLI reference",
@@ -185,7 +182,7 @@
   },
   "af.palette.chip.components": {
     "description": "Command palette chip: Components space",
-    "message": "Components"
+    "message": "组件"
   },
   "af.palette.chip.errors": {
     "description": "Command palette chip: error codes",
@@ -193,11 +190,11 @@
   },
   "af.palette.chip.learn": {
     "description": "Command palette chip: Learn space",
-    "message": "Learn"
+    "message": "学习"
   },
   "af.palette.chip.operate": {
     "description": "Command palette chip: Operate space",
-    "message": "Operate"
+    "message": "运维"
   },
   "af.palette.chip.sql": {
     "description": "Command palette chip: SQL space",
@@ -627,7 +624,7 @@
   },
   "af.tracks.completed": {
     "description": "Track card CTA when every page is visited",
-    "message": "已完成 ✓"
+    "message": "重新查看 →"
   },
   "af.tracks.continue": {
     "description": "Track card CTA when the track is partially read",
@@ -643,23 +640,23 @@
   },
   "docs.space.components.description": {
     "description": "L2 space bar description for the Components space",
-    "message": "Components — 输入、处理器、输出与编解码"
+    "message": "组件 · 输入、处理器、输出与编解码"
   },
   "docs.space.learn.description": {
     "description": "L2 space bar description for the Learn space",
-    "message": "Learn — 教程、概念与任务实战"
+    "message": "学习 · 教程、概念与任务实战"
   },
   "docs.space.operate.description": {
     "description": "L2 space bar description for the Operate space",
-    "message": "Operate — 部署、控制面与运维"
+    "message": "运维 · 部署、控制面与运维"
   },
   "docs.space.reference.description": {
     "description": "L2 space bar description for the API & CLI space",
-    "message": "API & CLI — 接口参考与扩展开发"
+    "message": "API 与 CLI · 接口参考与扩展开发"
   },
   "docs.space.sql.description": {
     "description": "L2 space bar description for the SQL space",
-    "message": "SQL — 流式 SQL 语言参考"
+    "message": "SQL · 流式 SQL 语言参考"
   },
   "home.badge.experimental": {
     "description": "Python SDK status badge",
