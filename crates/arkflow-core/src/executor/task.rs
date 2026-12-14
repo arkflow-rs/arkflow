@@ -179,6 +179,9 @@ pub(crate) async fn run_graph_with_metrics_startup(
     let mut hooks = BTreeMap::new();
     if let Some(metrics) = &metrics {
         for chain in &graph.chains {
+            if chain.is_source() {
+                metrics.kernel.mark_source(chain.entry_task_id());
+            }
             hooks.insert(
                 chain.entry_task_id().to_owned(),
                 ChainHooks {
@@ -558,7 +561,7 @@ async fn run_source_chain(
                 // already accepted, and close the downstream data plane with
                 // an explicit EOS.  Unprocessed input acks are intentionally
                 // left unacknowledged so WAL-backed sources can replay them.
-                return shutdown_source_chain(chain, hook).await;
+                return shutdown_source_chain(chain, hook, cancellation).await;
             }
             barrier = async {
                 match barrier_rx.as_ref() {
@@ -587,7 +590,7 @@ async fn run_source_chain(
                     };
                     tokio::select! {
                         _ = cancellation.cancelled() => {
-                            return shutdown_source_chain(chain, hook).await;
+                            return shutdown_source_chain(chain, hook, cancellation).await;
                         }
                         _ = drain => {}
                         _ = tokio::time::sleep(BARRIER_DRAIN_TIMEOUT) => {
@@ -612,7 +615,7 @@ async fn run_source_chain(
                 }
                 let positions = tokio::select! {
                     _ = cancellation.cancelled() => {
-                        return shutdown_source_chain(chain, hook).await;
+                        return shutdown_source_chain(chain, hook, cancellation).await;
                     }
                     positions = source.current_positions() => match positions {
                         Ok(positions) => positions,
@@ -658,7 +661,7 @@ async fn run_source_chain(
                 let state = match hook.checkpoint.state.clone() {
                     Some(backend) => tokio::select! {
                         _ = cancellation.cancelled() => {
-                            return shutdown_source_chain(chain, hook).await;
+                            return shutdown_source_chain(chain, hook, cancellation).await;
                         }
                         state = super::barrier::snapshot_state(backend) => state,
                     },
@@ -668,7 +671,7 @@ async fn run_source_chain(
                     Ok(state) => {
                         tokio::select! {
                             _ = cancellation.cancelled() => {
-                                return shutdown_source_chain(chain, hook).await;
+                                return shutdown_source_chain(chain, hook, cancellation).await;
                             }
                             result = send_downstream(
                                 chain,
@@ -697,7 +700,7 @@ async fn run_source_chain(
                         }
                         tokio::select! {
                             _ = cancellation.cancelled() => {
-                                return shutdown_source_chain(chain, hook).await;
+                                return shutdown_source_chain(chain, hook, cancellation).await;
                             }
                             result = send_downstream(
                                 chain,
@@ -766,6 +769,7 @@ async fn run_source_chain(
                     late_rows,
                     true,
                     current_ready_start,
+                    cancellation,
                 )
                 .await?;
                 continue;
@@ -810,6 +814,7 @@ async fn run_source_chain(
                         late_rows,
                         true,
                         current_ready_start,
+                        cancellation,
                     )
                     .await?;
                     // Preserve the explicit EOS contract for downstream
@@ -840,7 +845,7 @@ async fn run_source_chain(
                     loop {
                         let reconnect = tokio::select! {
                             _ = cancellation.cancelled() => {
-                                return shutdown_source_chain(chain, hook).await;
+                                return shutdown_source_chain(chain, hook, cancellation).await;
                             }
                             reconnect = source.connect() => reconnect,
                         };
@@ -864,7 +869,7 @@ async fn run_source_chain(
                                 tracing::warn!(%error, "source reconnect failed");
                                 tokio::select! {
                                     _ = cancellation.cancelled() => {
-                                        return shutdown_source_chain(chain, hook).await;
+                                        return shutdown_source_chain(chain, hook, cancellation).await;
                                     }
                                     _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
                                 }
@@ -934,6 +939,7 @@ async fn run_source_chain(
                     ack,
                     hook.metrics.as_ref(),
                     hook.chain_metrics.as_ref(),
+                    cancellation,
                 )
                 .await?;
             }
@@ -1010,6 +1016,7 @@ async fn run_source_chain(
                     late_rows,
                     true,
                     current_ready_start,
+                    cancellation,
                 )
                 .await?;
             }
@@ -1061,6 +1068,7 @@ async fn dispatch_gate_outputs(
     late_rows: u64,
     forward_watermark: bool,
     current_ready_start: Option<usize>,
+    cancellation: &CancellationToken,
 ) -> Result<(), Error> {
     record_watermark_lag(hook.metrics.as_deref(), chain.entry_task_id(), watermark);
     record_late_event_rows(hook.metrics.as_deref(), late_rows);
@@ -1105,7 +1113,16 @@ async fn dispatch_gate_outputs(
                 watermark_forwarded = true;
             }
         }
-        if let Err(error) = dispatch_gated(chain, hook, batch, action, ack, invalid_timestamp).await
+        if let Err(error) = dispatch_gated(
+            chain,
+            hook,
+            batch,
+            action,
+            ack,
+            invalid_timestamp,
+            cancellation,
+        )
+        .await
         {
             // `dispatch_gated` owns the current acknowledgement on every
             // failure path. Compensate already-published outcomes as well as
@@ -1186,7 +1203,11 @@ async fn abort_event_time_held(event_time: &EventTimeBinding) -> Result<(), Erro
     first_error.map_or(Ok(()), Err)
 }
 
-async fn shutdown_source_chain(chain: &Chain, hook: &ChainHooks) -> Result<(), Error> {
+async fn shutdown_source_chain(
+    chain: &Chain,
+    hook: &ChainHooks,
+    cancellation: &CancellationToken,
+) -> Result<(), Error> {
     let (ready, ready_acks, ready_invalid_timestamps, dropped_acks, late_rows, current_ready_start) = {
         let mut guard = hook.event_time.gate.lock().await;
         match guard.as_mut() {
@@ -1218,6 +1239,7 @@ async fn shutdown_source_chain(chain: &Chain, hook: &ChainHooks) -> Result<(), E
         late_rows,
         false,
         current_ready_start,
+        cancellation,
     )
     .await
     {
@@ -1303,6 +1325,7 @@ async fn dispatch_gated(
     action: crate::event_time::WindowAction,
     ack: Arc<dyn crate::input::Ack>,
     invalid_timestamp: bool,
+    cancellation: &CancellationToken,
 ) -> Result<(), Error> {
     if action == crate::event_time::WindowAction::Route {
         let last_task = chain.task_ids.last().map(String::as_str).unwrap_or("");
@@ -1342,6 +1365,7 @@ async fn dispatch_gated(
             ack,
             hook.metrics.as_ref(),
             hook.chain_metrics.as_ref(),
+            cancellation,
         )
         .await;
     }
@@ -1361,6 +1385,7 @@ async fn dispatch_gated(
         ack,
         hook.metrics.as_ref(),
         hook.chain_metrics.as_ref(),
+        cancellation,
     )
     .await
     {
@@ -1566,6 +1591,7 @@ async fn run_interior_chain_loop(
                             &mut upstream_watermarks,
                             chain_started,
                             &mut last_forwarded_watermark,
+                            cancellation,
                         )
                         .await?
                         {
@@ -1584,6 +1610,7 @@ async fn run_interior_chain_loop(
                                 &mut upstream_watermarks,
                                 chain_started,
                                 &mut last_forwarded_watermark,
+                                cancellation,
                             )
                             .await?
                             {
@@ -1617,6 +1644,7 @@ async fn run_interior_chain_loop(
                     &mut upstream_watermarks,
                     chain_started,
                     &mut last_forwarded_watermark,
+                    cancellation,
                 )
                 .await?
                 {
@@ -1640,6 +1668,7 @@ async fn run_interior_chain_loop(
                         &mut upstream_watermarks,
                         chain_started,
                         &mut last_forwarded_watermark,
+                        cancellation,
                     )
                     .await?
                     {
@@ -1672,6 +1701,7 @@ async fn run_interior_chain_loop(
                         &mut upstream_watermarks,
                         chain_started,
                         &mut last_forwarded_watermark,
+                        cancellation,
                     )
                     .await?
                     {
@@ -1742,6 +1772,7 @@ async fn handle_completed_barrier(
     upstream_watermarks: &mut BTreeMap<usize, (i64, std::time::Instant)>,
     chain_started: std::time::Instant,
     last_forwarded_watermark: &mut Option<i64>,
+    cancellation: &CancellationToken,
 ) -> Result<bool, Error> {
     let span = barrier_span(chain, &barrier);
     return async move {
@@ -1755,6 +1786,7 @@ async fn handle_completed_barrier(
             upstream_watermarks,
             chain_started,
             last_forwarded_watermark,
+            cancellation,
         )
         .await
     }
@@ -1773,6 +1805,7 @@ async fn handle_completed_barrier_inner(
     upstream_watermarks: &mut BTreeMap<usize, (i64, std::time::Instant)>,
     chain_started: std::time::Instant,
     last_forwarded_watermark: &mut Option<i64>,
+    cancellation: &CancellationToken,
 ) -> Result<bool, Error> {
     // A barrier is a control fence for the data submitted before it. Do not
     // snapshot or forward it while a worker can still publish pre-barrier
@@ -1824,6 +1857,7 @@ async fn handle_completed_barrier_inner(
             upstream_watermarks,
             chain_started,
             last_forwarded_watermark,
+            cancellation,
         )
         .await?
         {
@@ -1930,6 +1964,7 @@ async fn handle_envelope(
     upstream_watermarks: &mut BTreeMap<usize, (i64, std::time::Instant)>,
     chain_started: std::time::Instant,
     last_forwarded_watermark: &mut Option<i64>,
+    cancellation: &CancellationToken,
 ) -> Result<bool, Error> {
     match envelope {
         Envelope::Data(batch, ack) => {
@@ -1964,6 +1999,7 @@ async fn handle_envelope(
                     ack,
                     hook.metrics.as_ref(),
                     hook.chain_metrics.as_ref(),
+                    cancellation,
                 )
                 .await?;
             }
@@ -2114,6 +2150,7 @@ impl ProcessorWorkerPool {
                         ack,
                         metrics.as_ref(),
                         chain_metrics.as_ref(),
+                        &cancellation,
                     )
                     .await
                     {
@@ -3237,6 +3274,7 @@ async fn dispatch_data(
     ack: Arc<dyn crate::input::Ack>,
     metrics: Option<&Arc<crate::runtime::RuntimeMetrics>>,
     chain_metrics: Option<&Arc<super::metrics::ChainMetrics>>,
+    cancellation: &CancellationToken,
 ) -> Result<(), Error> {
     if let Some(chain_metrics) = chain_metrics {
         chain_metrics
@@ -3248,7 +3286,7 @@ async fn dispatch_data(
     // tracing disabled the callsite is off and the span is never created.
     let rows = batch.len();
     let result = async {
-        match process_chain(chain, batch, ack, metrics, chain_metrics).await {
+        match process_chain(chain, batch, ack, metrics, chain_metrics, cancellation).await {
             Ok(ChainOutput { outputs, mut dlq }) => {
                 // Design D6: the DLQ part is published BEFORE the main
                 // outputs, so a DLQ route failure leaves nothing at the main
@@ -3577,6 +3615,7 @@ async fn process_chain(
     ack: Arc<dyn crate::input::Ack>,
     metrics: Option<&Arc<crate::runtime::RuntimeMetrics>>,
     chain_metrics: Option<&Arc<super::metrics::ChainMetrics>>,
+    cancellation: &CancellationToken,
 ) -> Result<ChainOutput, ProcessChainError> {
     let started = Instant::now();
     // Dead-letter rows accumulate per processor stage; each stage's rows
@@ -3908,7 +3947,24 @@ async fn process_chain(
                             backoff_cap_ms,
                         ))
                     };
-                    tokio::time::sleep(sleep).await;
+                    // The backoff must observe cancellation: a configured cap
+                    // above the runtime's stop deadline would otherwise turn
+                    // a recoverable DLQ failure into a failed stop. On
+                    // cancellation the loop breaks with `write` still failed,
+                    // so the ordinary sink-failure path aborts the
+                    // acknowledgements and returns through cleanup.
+                    tokio::select! {
+                        _ = tokio::time::sleep(sleep) => {}
+                        _ = cancellation.cancelled() => {
+                            tracing::warn!(
+                                attempt,
+                                total = max_attempts,
+                                "dlq sink retry backoff interrupted by cancellation; \
+                                 aborting the delivery"
+                            );
+                            break;
+                        }
+                    }
                     write = tokio::time::timeout(sink_timeout, sink.write_batch(&output_batches))
                         .await
                         .map(|outcome| outcome.map_err(|error| (error, false)))

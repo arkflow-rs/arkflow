@@ -408,6 +408,7 @@ async fn mismatched_gate_vectors_fail_and_abort_every_acknowledgement() {
         0,
         true,
         None,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -443,6 +444,7 @@ async fn watermark_at_the_ready_slice_fails_the_dispatch() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -474,6 +476,7 @@ async fn watermark_after_the_last_slice_is_forwarded() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -498,6 +501,7 @@ async fn watermark_after_the_last_slice_is_forwarded() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -523,6 +527,7 @@ async fn a_failed_dropped_acknowledgement_fails_the_dispatch() {
         0,
         false,
         None,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -550,6 +555,7 @@ async fn the_forwarded_tail_watermark_fails_on_a_closed_channel() {
         0,
         true,
         None,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -577,6 +583,7 @@ async fn an_invalid_timestamp_routes_marked_to_the_late_edge() {
         WindowAction::Route,
         probe.clone(),
         true,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -604,6 +611,7 @@ async fn an_invalid_timestamp_without_a_route_target_is_dropped() {
         WindowAction::Route,
         probe.clone(),
         true,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -624,6 +632,7 @@ async fn a_valid_late_row_without_a_route_target_stays_on_the_main_path() {
         WindowAction::Route,
         probe.clone(),
         false,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -643,6 +652,7 @@ async fn an_update_action_marks_the_batch() {
         WindowAction::Update,
         probe.clone(),
         false,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -672,6 +682,7 @@ async fn a_failing_chain_processor_aborts_the_gated_acknowledgement() {
         WindowAction::Emit,
         probe.clone(),
         false,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -1108,6 +1119,7 @@ async fn dispatch_data_reports_a_failing_error_route() {
         Arc::new(ProbeAck::default()),
         None,
         None,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();

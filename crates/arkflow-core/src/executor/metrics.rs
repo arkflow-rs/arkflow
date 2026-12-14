@@ -3,7 +3,7 @@
 //! a snapshot for control-plane reporting.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -46,6 +46,7 @@ impl ChainMetrics {
             dlq_dropped: self.dlq_dropped.load(Ordering::Relaxed),
             circuit_breaker_trips: self.circuit_breaker_trips.load(Ordering::Relaxed),
             dlq_sink_retries: self.dlq_sink_retries.load(Ordering::Relaxed),
+            is_source: false,
             in_flight: self.in_flight.load(Ordering::Relaxed).max(0) as u64,
             mean_latency_us: {
                 let batches = self.batches_out.load(Ordering::Relaxed);
@@ -73,6 +74,10 @@ pub struct ChainMetricsSnapshot {
     pub circuit_breaker_trips: u64,
     #[serde(default)]
     pub dlq_sink_retries: u64,
+    /// True for source chains: their `rows` count rows entering the Job at
+    /// the input boundary (downstream chains re-count traversals).
+    #[serde(default)]
+    pub is_source: bool,
     pub in_flight: u64,
     pub mean_latency_us: u64,
 }
@@ -103,6 +108,10 @@ pub struct KernelMetrics {
     watermark_lag_by_source: std::sync::Mutex<BTreeMap<String, (i64, std::time::Instant)>>,
     /// Late events dropped/routed/updated across gates.
     pub late_events: AtomicU64,
+    /// Task ids of this Job's source chains (`is_source` on snapshots), so
+    /// consumers can read input-boundary row counts without double-counting
+    /// downstream traversals.
+    source_chains: std::sync::Mutex<BTreeSet<String>>,
 }
 
 impl KernelMetrics {
@@ -154,6 +163,15 @@ impl KernelMetrics {
             .clone()
     }
 
+    /// Marks one chain as a source chain: its `rows` counter counts rows
+    /// entering the Job at the input boundary.
+    pub fn mark_source(&self, task_id: &str) {
+        self.source_chains
+            .lock()
+            .unwrap()
+            .insert(task_id.to_owned());
+    }
+
     /// Attach the input WAL whose flush failures this Job reports. Only the
     /// lifetime counter is retained, so a finished run drops the WAL and
     /// releases its store lock while the exported total stays put.
@@ -178,13 +196,18 @@ impl KernelMetrics {
     }
 
     pub fn snapshot(&self) -> KernelMetricsSnapshot {
+        let sources = self.source_chains.lock().unwrap().clone();
         KernelMetricsSnapshot {
             chains: self
                 .chains
                 .lock()
                 .unwrap()
                 .iter()
-                .map(|(task_id, metrics)| (task_id.clone(), metrics.snapshot()))
+                .map(|(task_id, metrics)| {
+                    let mut snapshot = metrics.snapshot();
+                    snapshot.is_source = sources.contains(task_id);
+                    (task_id.clone(), snapshot)
+                })
                 .collect(),
             checkpoint_duration_ms: self.checkpoint_duration_ms.load(Ordering::Relaxed),
             checkpoint_failures: self.checkpoint_failures.load(Ordering::Relaxed),

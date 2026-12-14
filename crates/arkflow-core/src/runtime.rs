@@ -447,9 +447,16 @@ impl RuntimeEntry {
 /// registers each spawned Job's `KernelMetrics` so observability export can
 /// snapshot running Jobs without holding their handles. Locks are never held
 /// across awaits.
+///
+/// A finished Job's metrics are unregistered by the runner before it
+/// returns; the registry retains that final snapshot under `retired` so
+/// consumers reading after shutdown (the CLI's Ctrl+C summary) still see the
+/// Job's last counters instead of a silently vanished entry.
 #[derive(Clone, Default)]
 pub struct JobMetricsRegistry {
     jobs: Arc<std::sync::Mutex<BTreeMap<String, Arc<crate::executor::metrics::KernelMetrics>>>>,
+    retired:
+        Arc<std::sync::Mutex<BTreeMap<String, crate::executor::metrics::KernelMetricsSnapshot>>>,
 }
 
 impl JobMetricsRegistry {
@@ -462,21 +469,37 @@ impl JobMetricsRegistry {
     }
 
     pub fn unregister(&self, job_id: &str) {
-        self.jobs.lock().unwrap().remove(job_id);
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(metrics) = jobs.remove(job_id) {
+            // Retain the Job's final counters (its last snapshot) — the live
+            // entry disappears with the handle, the numbers must not.
+            self.retired
+                .lock()
+                .unwrap()
+                .insert(job_id.to_string(), metrics.snapshot());
+        }
     }
 
     pub fn get(&self, job_id: &str) -> Option<Arc<crate::executor::metrics::KernelMetrics>> {
         self.jobs.lock().unwrap().get(job_id).cloned()
     }
 
-    /// Snapshot every registered Job's kernel metrics.
+    /// Snapshot every registered Job's kernel metrics, plus the final
+    /// snapshots of Jobs that already finished and unregistered. Live
+    /// entries win over retired ones.
     pub fn snapshots(&self) -> BTreeMap<String, crate::executor::metrics::KernelMetricsSnapshot> {
-        self.jobs
+        let mut out: BTreeMap<_, _> = self
+            .jobs
             .lock()
             .unwrap()
             .iter()
             .map(|(job_id, metrics)| (job_id.clone(), metrics.snapshot()))
-            .collect()
+            .collect();
+        for (job_id, snapshot) in self.retired.lock().unwrap().iter() {
+            out.entry(job_id.clone())
+                .or_insert_with(|| snapshot.clone());
+        }
+        out
     }
 }
 

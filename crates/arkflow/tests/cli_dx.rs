@@ -316,9 +316,19 @@ fn ctrl_c_prints_the_shutdown_summary() {
     if let Some(mut handle) = child.stdout.take() {
         let _ = handle.read_to_string(&mut stdout);
     }
+    let mut stderr = String::new();
+    if let Some(mut handle) = child.stderr.take() {
+        let _ = handle.read_to_string(&mut stderr);
+    }
     assert!(status.success(), "graceful stop must exit 0: {status:?}");
-    assert!(stdout.contains("summary: processed "), "{stdout}");
-    assert!(stdout.contains("elapsed "), "{stdout}");
+    // The summary goes to stderr: a stdout sink writing JSONL keeps its
+    // data stream parseable.
+    assert!(stderr.contains("summary: processed "), "{stderr}");
+    assert!(stderr.contains("elapsed "), "{stderr}");
+    assert!(
+        !stdout.contains("summary:"),
+        "summary leaked to stdout: {stdout}"
+    );
 }
 
 /// The DLQ sink retry budget is configurable and validates.

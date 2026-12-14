@@ -392,6 +392,53 @@ pub fn validate_config(config: &EngineConfig) -> ConfigValidationReport {
     }
 }
 
+/// Trial-run validation (`arkflow test`): everything [`validate_config`]
+/// checks for streams, but local Jobs are validated on spec structure only
+/// (`job_specs`) — deep-building a Job constructs its state backend, which
+/// would open a database file an in-memory trial never uses (zero storage
+/// side effects). Stream compilation itself never opens durable state.
+pub fn validate_streams_for_trial(config: &EngineConfig) -> ConfigValidationReport {
+    let mut errors = Vec::new();
+    if let Err(error) = config.stream_ids() {
+        errors.push(ConfigIssue {
+            path: "streams".to_string(),
+            message: error.to_string(),
+        });
+    }
+    if let Err(error) = config.job_specs() {
+        errors.push(ConfigIssue {
+            path: "jobs".to_string(),
+            message: error.to_string(),
+        });
+    }
+    for (index, stream) in config.streams.iter().enumerate() {
+        if let Err(error) = (|| -> Result<(), crate::Error> {
+            if let Some(durability) = stream.durability.as_ref() {
+                durability.validate()?;
+            }
+            let spec = crate::executor::stream_compiler::compile_stream(stream, index)?;
+            let adapter = crate::executor::stream_adapter::StreamJobAdapter::with_temporary(
+                None,
+                stream.temporary.clone(),
+            )?;
+            let resource = adapter.build_resource()?;
+            let plan = crate::job::JobPlan::compile(spec)?;
+            crate::executor::graph::ExecutionGraphBuilder::default()
+                .build(&plan, &adapter, &resource)?;
+            Ok(())
+        })() {
+            errors.push(ConfigIssue {
+                path: format!("streams[{index}]"),
+                message: error.to_string(),
+            });
+        }
+    }
+    ConfigValidationReport {
+        valid: errors.is_empty(),
+        errors,
+    }
+}
+
 /// Parse and validate a candidate in one operation.
 pub fn parse_and_validate(
     candidate: &ConfigCandidate,

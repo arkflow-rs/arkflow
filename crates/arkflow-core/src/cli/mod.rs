@@ -385,7 +385,11 @@ fn handle_test_subcommand(
             return Ok(1);
         }
     };
-    let validation = crate::configuration::validate_config(&config);
+    // The trial validates its stream without constructing local Job state:
+    // deep-building a sibling Job's `embedded_kv` backend would open (and
+    // lock) a database file the trial never uses — a storage side effect the
+    // in-memory trial contract forbids.
+    let validation = crate::configuration::validate_streams_for_trial(&config);
     if !validation.valid {
         for issue in &validation.errors {
             let rendered = render_config_diagnostics(
@@ -409,8 +413,17 @@ fn handle_test_subcommand(
         .map_err(|error| crate::Error::Config(format!("cannot read --input sample: {error}")))?;
 
     let reports = test_engine::run_test(&config, input.as_deref(), max_rows)?;
+    let mut failed = false;
     for report in &reports {
         print_test_report(report);
+        // A fatal execution failure keeps the partial report but must fail
+        // the command: CI cannot treat a broken trial as a green run.
+        if report.error.is_some() {
+            failed = true;
+        }
+    }
+    if failed {
+        return Ok(1);
     }
     Ok(0)
 }
@@ -423,6 +436,9 @@ fn print_test_report(report: &StreamTestReport) {
         report.rows_out,
         report.dlq.len()
     );
+    if report.pacing_disabled {
+        println!("  test: interval pacing disabled for the trial (immediate delivery)");
+    }
     for line in &report.outputs {
         println!("  out: {line}");
     }

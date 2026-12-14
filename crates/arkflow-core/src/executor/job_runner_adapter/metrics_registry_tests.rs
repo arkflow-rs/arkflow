@@ -235,7 +235,11 @@ async fn registers_on_startup_and_unregisters_on_completion() {
     release.store(true, std::sync::atomic::Ordering::Relaxed);
     run.await.unwrap().unwrap();
     assert!(registry.get("registry-metrics-job").is_none());
-    assert!(registry.snapshots().is_empty());
+    // The live entry is gone, but the registry retains the Job's FINAL
+    // snapshot so post-shutdown consumers (the CLI's Ctrl+C summary) still
+    // see its last counters.
+    let retired = registry.snapshots();
+    assert!(retired.contains_key("registry-metrics-job"));
 }
 
 /// A run without a registry keeps the legacy behavior (no registration).

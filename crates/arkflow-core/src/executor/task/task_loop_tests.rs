@@ -1098,6 +1098,7 @@ async fn dynamic_sessions_forward_the_watermark_before_the_current_slice() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -1123,6 +1124,7 @@ async fn dynamic_sessions_forward_the_watermark_before_the_current_slice() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -1151,6 +1153,7 @@ async fn dynamic_sessions_append_the_tail_watermark_past_the_last_slice() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap();
@@ -1173,6 +1176,7 @@ async fn dynamic_sessions_append_the_tail_watermark_past_the_last_slice() {
         0,
         true,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -1198,6 +1202,7 @@ async fn a_failing_gated_slice_compensates_published_and_dropped_acknowledgement
         0,
         true,
         None,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -1247,9 +1252,16 @@ async fn an_empty_multiple_result_with_a_failing_ack_is_fatal() {
     let chain = simple_chain(Arc::new(EmptyMultiple));
     let ack = probe();
     ack.fail_ack.store(true, Ordering::SeqCst);
-    let error = dispatch_data(&chain, ts_batch(1), ack.clone(), None, None)
-        .await
-        .unwrap_err();
+    let error = dispatch_data(
+        &chain,
+        ts_batch(1),
+        ack.clone(),
+        None,
+        None,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("ack failed"), "{error}");
 }
 
@@ -1258,9 +1270,16 @@ async fn a_none_result_with_a_failing_ack_is_fatal() {
     let chain = simple_chain(Arc::new(NoneProcessor { close_fails: false }));
     let ack = probe();
     ack.fail_ack.store(true, Ordering::SeqCst);
-    let error = dispatch_data(&chain, ts_batch(1), ack.clone(), None, None)
-        .await
-        .unwrap_err();
+    let error = dispatch_data(
+        &chain,
+        ts_batch(1),
+        ack.clone(),
+        None,
+        None,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("ack failed"), "{error}");
 }
 
@@ -1278,9 +1297,16 @@ async fn multiple_with_ack_results_reuse_their_replacement_acknowledgements() {
         }
     }
     let chain = simple_chain(Arc::new(Replacing));
-    dispatch_data(&chain, ts_batch(1), probe(), None, None)
-        .await
-        .unwrap();
+    dispatch_data(
+        &chain,
+        ts_batch(1),
+        probe(),
+        None,
+        None,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -1294,6 +1320,7 @@ async fn processor_errors_bump_the_runtime_and_chain_metrics() {
         probe(),
         Some(&metrics),
         Some(&chain_metrics),
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await
     .unwrap_err();
@@ -1312,9 +1339,16 @@ async fn a_sink_acknowledgement_failure_after_a_successful_write_is_fatal() {
     chain.sink = Some(Arc::new(NullOutput));
     let ack = probe();
     ack.fail_ack.store(true, Ordering::SeqCst);
-    let error = dispatch_data(&chain, ts_batch(1), ack.clone(), None, None)
-        .await
-        .unwrap_err();
+    let error = dispatch_data(
+        &chain,
+        ts_batch(1),
+        ack.clone(),
+        None,
+        None,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("ack failed"), "{error}");
 }
 

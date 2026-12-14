@@ -896,6 +896,10 @@ impl KernelJobRunner {
                 if let Some(partition) = chain.source_partition {
                     gate_partitions.insert(entry_task_id.clone(), partition);
                 }
+                // Mark the source chain so snapshots can read input-boundary
+                // row counts (chain `rows`) without double-counting
+                // downstream traversals.
+                runtime_metrics.kernel.mark_source(&entry_task_id);
             }
             hooks.insert(
                 entry_task_id.clone(),

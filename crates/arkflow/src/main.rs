@@ -168,8 +168,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     // A graceful stop (Ctrl+C/SIGTERM) prints one honest line: the real
-    // counters, not estimates. Stream-level processed messages plus the
-    // dead letters routed by every chain (streams and local Jobs alike).
+    // counters, not estimates. Stream-level processed messages plus each
+    // local Job's source-chain rows, and the dead letters routed by every
+    // chain (streams and local Jobs alike). The line goes to stderr: a
+    // stdout sink writing JSONL must keep its data stream parseable.
     if engine_result.is_ok() {
         print_shutdown_summary(&engine, started_at).await;
     }
@@ -181,7 +183,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The one-line shutdown summary for a graceful Ctrl+C/SIGTERM exit: real
-/// counters read back from the runtime registries.
+/// counters read back from the runtime registries. Finished local Jobs'
+/// final snapshots are retained by the registry, so their counters survive
+/// shutdown.
 async fn print_shutdown_summary(engine: &Engine, started_at: std::time::Instant) {
     let mut processed = 0u64;
     let mut dlq = 0u64;
@@ -195,13 +199,21 @@ async fn print_shutdown_summary(engine: &Engine, started_at: std::time::Instant)
             .sum::<u64>();
     }
     for snapshot in engine.runtime_manager().job_metrics().snapshots().values() {
+        // Job input rows live on the marked source chains only (downstream
+        // chains re-count traversals, so the whole map must not be summed).
+        processed += snapshot
+            .chains
+            .values()
+            .filter(|chain| chain.is_source)
+            .map(|chain| chain.rows)
+            .sum::<u64>();
         dlq += snapshot
             .chains
             .values()
             .map(|chain| chain.dlq_routed)
             .sum::<u64>();
     }
-    println!(
+    eprintln!(
         "summary: processed {} messages, dlq {}, elapsed {:.1}s",
         processed,
         dlq,
