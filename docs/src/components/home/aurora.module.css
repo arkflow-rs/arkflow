@@ -372,6 +372,8 @@
   :lang(en) .introduction h1 {
     font-size: clamp(32px, 10.64vw, 61px);
     margin-top: 17px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   :lang(en) .introduction h1 {
     font-size: clamp(29px, 9.98vw, 61px);
@@ -384,6 +386,7 @@
     text-wrap: pretty;
   }
   .actions {
+    flex-wrap: wrap;
     justify-content: center;
     gap: 11px;
     margin-top: 25px;
@@ -455,7 +458,8 @@
   }
 }
 @media (forced-colors: active) {
-  .visual {
+  .visual,
+  .introduction .motion {
     display: none;
   }
   .shine {
@@ -464,8 +468,12 @@
     -webkit-text-fill-color: CanvasText;
   }
   .introduction .primary,
-  .introduction .secondary,
-  .introduction .motion {
+  .introduction .secondary {
     border: 1px solid ButtonText;
+  }
+}
+@media (max-width: 700px) and (forced-colors: active) {
+  .heroFooter {
+    margin-top: 16px;
   }
 }
