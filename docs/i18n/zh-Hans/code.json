@@ -1095,7 +1095,7 @@
     "message": "快速开始"
   },
   "home.hero.aurora.action": {
-    "message": "分布式作业（预览）可在多节点集群上运行。"
+    "message": "用 SQL 实时筛选和转换事件。"
   },
   "home.hero.aurora.explore": {
     "message": "探索数据流"
@@ -1104,7 +1104,7 @@
     "message": "开源流处理引擎"
   },
   "home.hero.aurora.foundation": {
-    "message": "用 YAML 接入和投递数据，用 SQL 实时转换。"
+    "message": "用 YAML 连接数据源和输出。"
   },
   "home.hero.aurora.playground": {
     "message": "在线体验"
@@ -1116,7 +1116,7 @@
     "message": "实时流处理，"
   },
   "home.hero.aurora.title2": {
-    "message": "从单机到集群。"
+    "message": "从一份配置开始。"
   },
   "home.hero.config": {
     "message": "一份配置"
@@ -1293,11 +1293,11 @@
   },
   "home.meta.description": {
     "description": "Homepage meta description",
-    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 和 SQL 构建管道，也可在集群上运行分布式作业（预览）。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源和输出，用 SQL 实时筛选和转换事件。"
   },
   "home.meta.title": {
     "description": "Homepage browser tab title",
-    "message": "实时流处理，从单机到集群"
+    "message": "实时流处理，从一份配置开始"
   },
   "home.nav.benchmarks": {
     "description": "Homepage nav link: benchmarks",

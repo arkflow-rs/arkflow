@@ -168,20 +168,20 @@ export function AuroraHero({selectKind}: Props): ReactNode {
               <span>{translate({id: 'home.hero.aurora.title1', message: 'Real-time streams.'})}</span>
               <br />
               <span className={styles.shine}>
-                {translate({id: 'home.hero.aurora.title2', message: 'From node to cluster.'})}
+                {translate({id: 'home.hero.aurora.title2', message: 'One config to start.'})}
               </span>
             </h1>
             <p className={styles.lead}>
               <span>
                 {translate({
                   id: 'home.hero.aurora.foundation',
-                  message: 'Connect sources and sinks with YAML, and transform events with SQL.',
+                  message: 'Connect sources and sinks with YAML.',
                 })}
               </span>{' '}
               <span>
                 {translate({
                   id: 'home.hero.aurora.action',
-                  message: 'Distributed jobs can run across multiple nodes (preview).',
+                  message: 'Filter and transform events in real time with SQL.',
                 })}
               </span>
             </p>

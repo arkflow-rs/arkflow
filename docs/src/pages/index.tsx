@@ -31,13 +31,13 @@ export default function HomePage(): ReactNode {
       noFooter
       title={translate({
         id: 'home.meta.title',
-        message: 'Real-time streams, from node to cluster',
+        message: 'Real-time streams, one config to start',
         description: 'Homepage browser tab title',
       })}
       description={translate({
         id: 'home.meta.description',
         message:
-          'ArkFlow is an open-source stream processing engine built on Rust and Apache Arrow. Build pipelines with YAML and SQL, or run distributed jobs on a cluster (preview).',
+          'ArkFlow is an open-source stream processing engine built on Rust and Apache Arrow. Connect sources and sinks with YAML, and filter or transform events with SQL.',
         description: 'Homepage meta description',
       })}>
       <Home />
