@@ -7,7 +7,6 @@ use super::wire::{AgentOperation, HubOperation, HubOperationState, NodeConnectio
 use super::{now_ms, persist_operation, Hub, NodeRecord};
 use crate::storage::JobRecord;
 use arkflow_core::control::NodeMaintenanceState;
-use arkflow_core::job::{JobSpec, PlacementStrategy};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
