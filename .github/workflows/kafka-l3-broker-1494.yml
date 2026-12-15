@@ -1,0 +1,93 @@
+name: Kafka L3 broker controls (#1494)
+on:
+  push:
+    branches: [dot/verify-kafka-l3-1494-70797af]
+permissions:
+  contents: read
+concurrency:
+  group: kafka-l3-broker-1494-70797af
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  broker-controls:
+    if: github.repository == 'arkflow-rs/arkflow'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TESTED_SHA: 70797aff427aca91e253a0585949ca08e8f6379c
+      RUST_TOOLCHAIN: '1.100.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_NET_RETRY: '1'
+      CARGO_HTTP_TIMEOUT: '60'
+      CFLAGS: -std=gnu17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+      - name: Build and record exact executable
+        timeout-minutes: 44
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/kafka-l3-evidence"
+          mkdir -p "$evidence"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/kafka-l3-target"
+          {
+            test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+            printf 'tested_commit=%s\nworkflow_commit=%s\n' "$TESTED_SHA" "$GITHUB_SHA"
+            git rev-parse 'HEAD^{tree}'
+            sha256sum Cargo.lock crates/arkflow-plugin/tests/kafka_l3_recovery.py
+            test "$(uname -m)" = x86_64
+            test "$(df -k --output=avail "$RUNNER_TEMP" | tail -1)" -ge 8388608
+            python3.12 --version
+            test -n "$JAVA_HOME_21_X64"
+            "$JAVA_HOME_21_X64/bin/java" -version
+            rustup run "$RUST_TOOLCHAIN" rustc --version || rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+            rustup run "$RUST_TOOLCHAIN" cargo build --locked -p arkflow --bin arkflow --no-default-features --features engine-minimal,connectors-kafka
+            sha256sum "$CARGO_TARGET_DIR/debug/arkflow" | tee "$evidence/arkflow-bin.sha256"
+          } 2>&1 | tee "$evidence/build.log"
+      - name: Run normal loopback Apache Kafka controls
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/kafka-l3-evidence"
+          bin="$RUNNER_TEMP/kafka-l3-target/debug/arkflow"
+          fixture="$PWD/crates/arkflow-plugin/tests/kafka_l3_recovery.py"
+          work="$(mktemp -d "$RUNNER_TEMP/kafka-l3-probe.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          export TMPDIR="$work" JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          kafka=kafka_2.13-4.2.2
+          wheel=confluent_kafka-2.11.1-cp312-cp312-manylinux_2_28_x86_64.whl
+          {
+            sha256sum -c "$evidence/arkflow-bin.sha256"
+            curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --max-filesize 167772160 -o "$work/$kafka.tgz" "https://archive.apache.org/dist/kafka/4.2.2/$kafka.tgz"
+            printf '%s  %s\n' acb9961f7ec72f5ff1544afdfbcca39030f2c9ca0d80e8466cf961bd83ae2030bafc28d2577f3f1a099b39c06e6252b8886c1eaf6477f2a2aca8be8b68c0b25e "$work/$kafka.tgz" | tee "$evidence/kafka.sha512" | sha512sum -c -
+            tar -xzf "$work/$kafka.tgz" -C "$work" --no-same-owner --no-same-permissions
+            curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 30 --max-filesize 10485760 -o "$work/$wheel" "https://files.pythonhosted.org/packages/c6/01/f95547a5eeaf5253b299026633b521732eee58a58f9cfe4cc7f602d204f8/$wheel"
+            printf '%s  %s\n' 3e01607c3613863fb0f4f86c7fc3421c4af6f70686bf903ab475c113dfacb372 "$work/$wheel" | tee "$evidence/observer.sha256" | sha256sum -c -
+            python3.12 -m venv "$work/venv"
+            "$work/venv/bin/python" -I -m pip --isolated install --no-index --no-deps "$work/$wheel"
+          } 2>&1 | tee "$evidence/broker-preflight.log"
+          run_case() {
+            local name="$1" arg="$2" witness="$3" status=0
+            timeout --kill-after=15s 200s "$work/venv/bin/python" -I -u "$fixture" --kafka-home "$work/$kafka" --arkflow "$bin" "$arg" 2>&1 | tee "$evidence/$name.log" || status=$?
+            if ! grep -Fxq -- "$witness" "$evidence/$name.log" || grep -Eq '^gate:|^SIGKILL pid=' "$evidence/$name.log"; then status=1; fi
+            printf '%s exit=%s\n' "$name" "$status" | tee -a "$evidence/results.txt"
+            return "$status"
+          }
+          result=0
+          run_case normal --control 'PASS (control): direct single-partition fixture only; committed IDs 0..3 once, next=4.' || result=1
+          run_case mixed --tombstone-control 'PASS (mixed control): [0,2] clamped next=0; [0,2,3] resumed direct next=4.' || result=1
+          exit "$result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: kafka-l3-1494-70797af-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/kafka-l3-evidence/
+          retention-days: 7
+          if-no-files-found: warn
