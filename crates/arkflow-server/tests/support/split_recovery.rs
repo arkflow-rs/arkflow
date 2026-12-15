@@ -405,6 +405,38 @@ async fn lost_split_source_restarts_survivor_from_one_committed_cut() {
     let mut survivor = rows(0..12);
     survivor.extend(rows(8..16));
     b.assert_delivery("source-b", 16, &survivor).await;
+    // A detached kernel can still deliver rows while the Agent no longer
+    // owns a checkpoint handle. Seal a fresh cut to prove both registrations.
+    wait_until(|| async { server.hub.schedule_periodic_checkpoints().await.unwrap() == 1 }).await;
+    let next = server
+        .hub
+        .job(JOB)
+        .await
+        .unwrap()
+        .unwrap()
+        .checkpoint_id
+        .unwrap();
+    assert_ne!(next, checkpoint);
+    wait_until(|| async {
+        server
+            .hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .any(|record| record.checkpoint_id == next && record.status == "completed")
+    })
+    .await;
+    let key = recovery_manifest_key(RecoveryArtifactKind::Checkpoint, &next);
+    let restored: CheckpointManifest =
+        serde_json::from_slice(&std::fs::read(root.join(key)).unwrap()).unwrap();
+    assert!(restored.verify());
+    assert_eq!(restored.generation, 2);
+    assert_eq!(restored.task_attempts.len(), 6);
+    for source in ["source-a-0", "source-b-0"] {
+        assert_eq!(restored.source_positions_by_task[source][0].offset, 16);
+    }
+    eprintln!("committed {next}: six recovered tasks, both offsets = 16");
     drop((replacement, b));
     server.shutdown().await;
 }
