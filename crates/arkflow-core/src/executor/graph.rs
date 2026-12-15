@@ -259,6 +259,8 @@ pub struct Chain {
     /// Whether this chain's sink IS the error sink: its write failures take
     /// the bounded DLQ retry instead of the ordinary fatal path.
     pub(crate) is_error_sink: bool,
+    /// Only true for the terminal task of a proven local source→sink plan.
+    pub(crate) direct_sink: bool,
     /// Event-time configuration for a source chain. The kernel uses this to
     /// construct a gate automatically for local and Agent execution alike.
     pub source_time: Option<crate::job::TimeSpec>,
@@ -311,6 +313,7 @@ impl Chain {
             error_dispositions: BTreeMap::new(),
             dlq: None,
             is_error_sink: false,
+            direct_sink: false,
             late_event_outputs: BTreeMap::new(),
             source_time: None,
             source_partition: None,
@@ -343,6 +346,7 @@ impl Chain {
             error_dispositions: self.error_dispositions.clone(),
             dlq: self.dlq.clone(),
             is_error_sink: self.is_error_sink,
+            direct_sink: false,
             edge_failures: None,
             late_event_outputs: self.late_event_outputs.clone(),
             source_time: None,
@@ -1481,6 +1485,11 @@ impl ExecutionGraphBuilder {
                 // whether this chain's sink IS the error sink.
                 dlq: dlq_context.clone(),
                 is_error_sink: is_error_sink_chain,
+                direct_sink: is_sink
+                    && remote.is_none()
+                    && task_ids.len() == plan.tasks.len()
+                    && adapter.wal().is_none()
+                    && permits_direct_delivery(&plan.spec),
                 source_time: if is_source {
                     plan.spec
                         .sources
@@ -1561,6 +1570,56 @@ impl ExecutionGraphBuilder {
             temporaries: Vec::new(),
         })
     }
+}
+
+/// No operator, second consumer, error route, durable replay, event-time
+/// split or parallel task can share the settlement of this delivery.
+/// Use the actual plan, not an opt-in bit in a component's JSON payload.
+fn permits_direct_delivery(spec: &crate::job::JobSpec) -> bool {
+    use crate::job::{PlacementStrategy, TimeMode};
+    let ([source], [sink], [edge]) = (
+        spec.sources.as_slice(),
+        spec.sinks.as_slice(),
+        spec.edges.as_slice(),
+    ) else {
+        return false;
+    };
+    spec.parallelism == 1
+        && spec.placement == PlacementStrategy::Colocated
+        && spec.checkpoint.is_none()
+        && spec.state.is_none()
+        && spec.operators.len() == 2
+        && !edge.partitioned
+        && edge.from == source.operator_id
+        && edge.to == sink.operator_id
+        && source.time.mode == TimeMode::ProcessingTime
+        && source.time.late_event_route.is_none()
+        && source
+            .config
+            .pointer("/__stream_codec/on_error")
+            .is_none_or(|policy| policy.is_null() || policy == "fail")
+        && sink
+            .config
+            .get("__arkflow_on_error")
+            .is_none_or(|policy| policy == "fail")
+        && source
+            .codec
+            .as_ref()
+            .and_then(|c| c.on_error)
+            .unwrap_or_default()
+            == crate::codec::CodecOnError::Fail
+        && spec.operators.iter().all(|op| {
+            !op.stateful
+                && op
+                    .config
+                    .get("__arkflow_on_error")
+                    .is_none_or(|policy| policy == "fail")
+                && op
+                    .config
+                    .get("__arkflow_error_sink")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
+        })
 }
 
 enum OutboundKind {
@@ -1848,4 +1907,56 @@ fn validate_shared_watermark_specs(plan: &JobPlan) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod direct_delivery_tests {
+    use super::permits_direct_delivery;
+    use crate::executor::stream_compiler::compile_stream;
+    use crate::job::{PlacementStrategy, TimeMode};
+    use serde_json::json;
+
+    #[test]
+    fn direct_delivery_follows_the_compiled_graph_not_component_flags() {
+        let direct = json!({
+            "input": {"type":"kafka", "codec":{"type":"json"}},
+            "pipeline": {"processors":[]},
+            "output": {"type":"kafka", "codec":{"type":"json"}}
+        });
+        let compile = |value| compile_stream(&serde_json::from_value(value).unwrap(), 0).unwrap();
+        let plan = compile(direct.clone());
+        assert!(permits_direct_delivery(&plan));
+
+        for (key, value) in [
+            (
+                "pipeline",
+                json!({"processors":[{"type":"filter", "direct_sink":true}]}),
+            ),
+            (
+                "input",
+                json!({"type":"kafka", "codec":{"type":"json", "on_error":"drop"}}),
+            ),
+            ("output", json!({"type":"kafka", "on_error":"drop"})),
+        ] {
+            let mut unsupported = direct.clone();
+            unsupported[key] = value;
+            assert!(!permits_direct_delivery(&compile(unsupported)), "{key}");
+        }
+        let mut legacy = plan.clone();
+        legacy.sources[0].codec = None;
+        legacy.sources[0].config["__stream_codec"]["on_error"] = json!("skip");
+        assert!(!permits_direct_delivery(&legacy));
+        let mut fanout = plan.clone();
+        fanout.edges.push(plan.edges[0].clone());
+        assert!(!permits_direct_delivery(&fanout));
+        let mut parallel = plan.clone();
+        parallel.parallelism = 2;
+        assert!(!permits_direct_delivery(&parallel));
+        let mut remote = plan.clone();
+        remote.placement = PlacementStrategy::Split;
+        assert!(!permits_direct_delivery(&remote));
+        let mut timed = plan;
+        timed.sources[0].time.mode = TimeMode::EventTime;
+        assert!(!permits_direct_delivery(&timed));
+    }
 }

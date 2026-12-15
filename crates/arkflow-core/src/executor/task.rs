@@ -3846,7 +3846,19 @@ async fn process_chain(
             // absorbed by at-least-once replay (same treatment as a write
             // error).
             let sink_timeout = sink_write_timeout();
-            let mut write = tokio::time::timeout(sink_timeout, sink.write_batch(&output_batches))
+            let send = async {
+                if chain.direct_sink {
+                    if let [(batch, ack)] = batches.as_slice() {
+                        if let Some(context) = ack.direct_context() {
+                            return sink
+                                .write_direct(crate::output::DirectDelivery { batch, context })
+                                .await;
+                        }
+                    }
+                }
+                sink.write_batch(&output_batches).await
+            };
+            let mut write = tokio::time::timeout(sink_timeout, send)
                 .await
                 .map(|outcome| outcome.map_err(|error| (error, false)))
                 .map_err(|_| {
