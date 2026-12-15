@@ -1,22 +1,22 @@
-name: Kafka L3 broker controls (#1494)
+name: Kafka L3 broker recovery (#1494)
 on:
   push:
-    branches: [dot/verify-kafka-l3-1494-70797af]
+    branches: [dot/verify-kafka-l3-1494-0a7976f]
 permissions:
   contents: read
 concurrency:
-  group: kafka-l3-broker-1494-70797af
+  group: kafka-l3-broker-1494-0a7976f
   cancel-in-progress: true
 defaults:
   run:
     shell: bash
 jobs:
-  broker-controls:
+  broker-recovery:
     if: github.repository == 'arkflow-rs/arkflow'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 74
     env:
-      TESTED_SHA: 70797aff427aca91e253a0585949ca08e8f6379c
+      TESTED_SHA: 0a7976f8164a6164379b26e9ed7c226f74cd7c25
       RUST_TOOLCHAIN: '1.100.1'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -54,8 +54,8 @@ jobs:
             rustup run "$RUST_TOOLCHAIN" cargo build --locked -p arkflow --bin arkflow --no-default-features --features engine-minimal,connectors-kafka
             sha256sum "$CARGO_TARGET_DIR/debug/arkflow" | tee "$evidence/arkflow-bin.sha256"
           } 2>&1 | tee "$evidence/build.log"
-      - name: Run normal loopback Apache Kafka controls
-        timeout-minutes: 12
+      - name: Run loopback broker controls and transaction recovery
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           evidence="$RUNNER_TEMP/kafka-l3-evidence"
@@ -69,6 +69,7 @@ jobs:
           wheel=confluent_kafka-2.11.1-cp312-cp312-manylinux_2_28_x86_64.whl
           {
             sha256sum -c "$evidence/arkflow-bin.sha256"
+            printf '%s  %s\n' 1c69c4454ee128952de17815ccb4f6d97d59a8d33a9a7b80b5afe13338a7b715 "$fixture" | sha256sum -c -
             curl --disable -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 120 --max-filesize 167772160 -o "$work/$kafka.tgz" "https://archive.apache.org/dist/kafka/4.2.2/$kafka.tgz"
             printf '%s  %s\n' acb9961f7ec72f5ff1544afdfbcca39030f2c9ca0d80e8466cf961bd83ae2030bafc28d2577f3f1a099b39c06e6252b8886c1eaf6477f2a2aca8be8b68c0b25e "$work/$kafka.tgz" | tee "$evidence/kafka.sha512" | sha512sum -c -
             tar -xzf "$work/$kafka.tgz" -C "$work" --no-same-owner --no-same-permissions
@@ -78,20 +79,98 @@ jobs:
             "$work/venv/bin/python" -I -m pip --isolated install --no-index --no-deps "$work/$wheel"
           } 2>&1 | tee "$evidence/broker-preflight.log"
           run_case() {
-            local name="$1" arg="$2" witness="$3" status=0
-            timeout --kill-after=15s 200s "$work/venv/bin/python" -I -u "$fixture" --kafka-home "$work/$kafka" --arkflow "$bin" "$arg" 2>&1 | tee "$evidence/$name.log" || status=$?
-            if ! grep -Fxq -- "$witness" "$evidence/$name.log" || grep -Eq '^gate:|^SIGKILL pid=' "$evidence/$name.log"; then status=1; fi
-            printf '%s exit=%s\n' "$name" "$status" | tee -a "$evidence/results.txt"
+            local name="$1" status=0
+            shift
+            timeout --kill-after=15s 200s "$work/venv/bin/python" -I -u "$fixture" --kafka-home "$work/$kafka" --arkflow "$bin" "$@" 2>&1 | tee "$evidence/$name.log" || status=$?
+            printf '%s exit=%s\n' "$name" "$status" | tee -a "$evidence/results.txt" || return $?
             return "$status"
           }
           result=0
-          run_case normal --control 'PASS (control): direct single-partition fixture only; committed IDs 0..3 once, next=4.' || result=1
-          run_case mixed --tombstone-control 'PASS (mixed control): [0,2] clamped next=0; [0,2,3] resumed direct next=4.' || result=1
+          run_case normal --control || result=1
+          run_case mixed --tombstone-control || result=1
+          run_case before-commit-1 || result=1
+          run_case after-commit-1 --after-commit || result=1
+          run_case before-commit-2 --batch || result=1
+          run_case after-commit-2 --batch --after-commit || result=1
+          # Fixture exit status and observed phase evidence must both agree.
+          python3.12 -I - "$evidence" <<'PY' 2>&1 | tee "$evidence/attestation.log" || result=1
+          # SPDX-License-Identifier: Apache-2.0
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          root = Path(sys.argv[1])
+          records = {}
+          stages = re.compile(r"^(?:first|warmup|control|mixed|resumed|held|killed|recovered):")
+          rows = re.compile(r"^(?P<stage>\w+): committed=(?P<committed>\[[0-9, ]*\]), "
+                            r"uncommitted=(?P<physical>\[[0-9, ]*\]), next=(?P<next>\d+)$")
+          kill = re.compile(r"^SIGKILL pid=(?P<pid>[1-9]\d*) status=-9$")
+          mix_offsets = "mixed.read_committed orders-copy[0] (id,offset)="
+
+          def row(stage, visible, physical, offset):
+              return re.escape(f"{stage}: committed={visible}, uncommitted={physical}, next={offset}")
+
+          def success(mode, next_offset):
+              return re.escape(f"PASS ({mode}): direct single-partition fixture only; "
+                               f"committed IDs 0..{next_offset-1} once, next={next_offset}.")
+
+          def confirm(name, expected):
+              text = (root / f"{name}.log").read_text(encoding="utf-8")
+              observed = [line for line in text.splitlines()
+                          if stages.match(line) or line.startswith(("gate:", "SIGKILL", "PASS", mix_offsets))]
+              if len(observed) != len(expected) or any(
+                  re.fullmatch(want, got) is None for want, got in zip(expected, observed)
+              ):
+                  raise SystemExit(f"{name}: missing, extra, invalid, or out-of-order evidence: {observed!r}")
+              measured = {}
+              for line in observed:
+                  if m := rows.fullmatch(line):
+                      measured[m["stage"]] = {
+                          "read_committed_ids": json.loads(m["committed"]),
+                          "read_uncommitted_ids": json.loads(m["physical"]),
+                          "next_source_offset": int(m["next"]),
+                      }
+                  elif m := kill.fullmatch(line):
+                      measured["terminated_engine"] = {"pid": int(m["pid"]), "wait_status": -9}
+                  elif line.startswith("gate:"):
+                      measured.setdefault("transaction_boundary", []).append(line)
+                  elif line.startswith(mix_offsets):
+                      measured["mixed_sink_id_offset_pairs"] = json.loads(
+                          line[len(mix_offsets):].replace("(", "[").replace(")", "]"))
+              records[name] = measured
+              print(f"{name}: observed evidence verified")
+
+          warmup = [row("first", [0], [0], 1), row("warmup", [0, 1], [0, 1], 2)]
+          confirm("normal", warmup + [row("control", list(range(4)), list(range(4)), 4), success("control", 4)])
+          confirm("mixed", [re.escape(mix_offsets + "[(0, 0), (2, 1)]"),
+                            row("mixed", [0, 2], [0, 2], 0),
+                            row("resumed", [0, 2, 3], [0, 2, 3], 4),
+                            re.escape("PASS (mixed control): [0,2] clamped next=0; [0,2,3] resumed direct next=4.")])
+
+          for batch_size in (1, 2):
+              flight = list(range(2, 2 + batch_size))
+              prefix = [0, 1] + flight
+              all_ids = prefix + [len(prefix)]
+              for mode in ("before-commit", "after-commit"):
+                  after = mode == "after-commit"
+                  boundary = (prefix if after else [0, 1], prefix, len(prefix) if after else 2)
+                  physical = all_ids if after else prefix + flight + [len(prefix)]
+                  gate = (r"gate: EndTxn v[0-5] sent for arkflow-orders-copy-l3-0; response held"
+                          if after else r"gate: EndTxn v[0-5] commit held for arkflow-orders-copy-l3-0")
+                  confirm(f"{mode}-{batch_size}", warmup + [
+                      r"gate: TxnOffsetCommit v[0-9]+ forwarded toward Kafka", gate,
+                      row("held", *boundary), kill.pattern, row("killed", *boundary),
+                      row("recovered", all_ids, physical, len(all_ids)), success(mode, len(all_ids)),
+                  ])
+
+          (root / "observed.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
+          PY
           exit "$result"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ !cancelled() }}
         with:
-          name: kafka-l3-1494-70797af-${{ github.run_id }}-${{ github.run_attempt }}
+          name: kafka-l3-1494-0a7976f-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kafka-l3-evidence/
           retention-days: 7
           if-no-files-found: warn
