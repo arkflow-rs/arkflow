@@ -43,6 +43,9 @@ pub struct RegisterResponse {
     /// enrolled or on a volatile Hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_credential: Option<String>,
+    /// Authoritative Stream state for clients that request a managed startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_startup: Option<arkflow_core::control_plane::StreamStartupPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

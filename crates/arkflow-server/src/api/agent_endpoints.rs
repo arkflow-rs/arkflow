@@ -59,7 +59,11 @@ pub(super) async fn agent_register(
         .register_with_peer_cert(request, peer_cert.as_ref())
         .await
     {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(response),
+        )
+            .into_response(),
         Err(error) => hub_problem(error),
     }
 }

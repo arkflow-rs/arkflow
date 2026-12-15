@@ -836,6 +836,7 @@ fn rank_candidates_is_deterministic_and_prefers_headroom() {
             pressure_streak: 0,
             jobs: BTreeMap::new(),
             configuration: None,
+            configuration_observation: None,
             credential_id: None,
             cert_node_id: None,
             bootstrap_unconfirmed: false,

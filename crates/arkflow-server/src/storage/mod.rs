@@ -265,6 +265,20 @@ pub struct DesiredRecord {
     pub correlation_id: Option<String>,
 }
 
+/// A consistent read of current lifecycle targets and the last configuration
+/// proven applied. Queued/cancelled configurations must not be applied as a
+/// side-effect of Agent bootstrap.
+pub const MAX_STREAM_STARTUP_ROWS: usize = 4096;
+const STREAM_STARTUP_ROWS_SQL: &str = "SELECT stream_id, generation, desired_state, config_version_id, NULL AS content FROM cp_stream_desired WHERE node_id = ?1 AND stream_id <> '__configuration__' UNION ALL SELECT i.stream_id, i.generation, i.desired_state, i.config_version_id, v.content_ref FROM (SELECT stream_id, generation, desired_state, config_version_id FROM cp_intents WHERE node_id = ?1 AND stream_id = '__configuration__' AND intent_type = 'apply_configuration' AND state = 'converged' ORDER BY generation DESC LIMIT 1) i LEFT JOIN cp_config_versions v ON v.config_version_id = i.config_version_id ORDER BY stream_id LIMIT ?2";
+
+pub struct StreamStartupRow {
+    pub stream_id: String,
+    pub generation: u64,
+    pub state: String,
+    pub config_version: Option<String>,
+    pub content: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ObservedMutation {
     pub node_id: String,
@@ -491,6 +505,81 @@ pub struct JobRecord {
     /// Principal id that requested the pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_by: Option<String>,
+}
+
+impl JobRecord {
+    /// A newly validated stopped declaration (generation 1) has not run and
+    /// can start immediately. A version staged for recovery also retains its
+    /// existing Start contract. A real Stop intent stays fenced until its
+    /// terminal convergence; an absent node or failed stop is not evidence.
+    pub(crate) fn stop_requires_confirmation(&self) -> bool {
+        let settled_or_staged = self.observed_state == "stopped"
+            && matches!(self.convergence.as_str(), "converged" | "pending_recovery");
+        let not_yet_started = self.generation == 1
+            && self.observed_state == "validated"
+            && self.convergence == "pending";
+        self.desired_state == "stopped" && !settled_or_staged && !not_yet_started
+    }
+}
+
+// Same fence as JobRecord::stop_requires_confirmation in the CAS itself:
+// a competing writer must not start the Job on the older observation, nor
+// replace a pending Stop generation (including its receipts) with a retry.
+// An in-progress Stop's generation and per-owner receipts are a unit.
+// Check the row being modified, not a pre-read from the incoming request.
+macro_rules! job_record_can_replace {
+    () => {
+        "(cp_jobs.desired_state<>'stopped' OR (cp_jobs.observed_state='stopped' AND cp_jobs.convergence IN ('converged','pending_recovery')) OR (cp_jobs.generation=1 AND cp_jobs.observed_state='validated' AND cp_jobs.convergence='pending'))"
+    };
+}
+
+const UPDATE_JOB_DESIRED_STATE: &str = concat!(
+    "UPDATE cp_jobs SET desired_state=?2, requested_by=COALESCE(?6, requested_by), convergence='reconciling', generation=?3, updated_at_ms=?4 WHERE job_id=?1 AND generation=?5 AND pause_phase IS NULL AND (?2 NOT IN ('running','stopped') OR ",
+    job_record_can_replace!(),
+    ")"
+);
+
+const UPSERT_JOB_WITH_STOP_FENCE: &str = concat!(
+    "INSERT INTO cp_jobs (job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by, requested_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) ON CONFLICT(job_id) DO UPDATE SET version=excluded.version, spec_json=excluded.spec_json, desired_state=excluded.desired_state, observed_state=excluded.observed_state, convergence=excluded.convergence, generation=excluded.generation, node_ids_json=excluded.node_ids_json, checkpoint_id=excluded.checkpoint_id, last_error=excluded.last_error, updated_at_ms=excluded.updated_at_ms, pause_phase=excluded.pause_phase, pause_artifact_id=excluded.pause_artifact_id, pause_prev_checkpoint_id=excluded.pause_prev_checkpoint_id, pause_retry_count=excluded.pause_retry_count, paused_at_ms=excluded.paused_at_ms, paused_by=excluded.paused_by, requested_by=excluded.requested_by WHERE ",
+    job_record_can_replace!()
+);
+
+const UPDATE_JOB_VERSION_WITH_STOP_FENCE: &str = concat!(
+    "UPDATE cp_jobs SET version=?1, spec_json=?2, desired_state=?3, observed_state=?4, convergence=?5, generation=?6, node_ids_json=?7, last_error=?8, updated_at_ms=?9, requested_by=COALESCE(?12, requested_by) WHERE job_id=?10 AND generation=?11 AND ",
+    job_record_can_replace!()
+);
+
+const SELECT_JOB_FOR_DESIRED_STATE: &str = "SELECT job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by FROM cp_jobs WHERE job_id = ?1";
+
+fn resolve_unchanged_job_desired_state(
+    current: Option<JobRecord>,
+    desired_state: &str,
+    expected_generation: u64,
+) -> Result<Option<JobRecord>, StorageError> {
+    let Some(current) = current else {
+        return Ok(None);
+    };
+    if current.pause_phase.is_some() {
+        return Err(StorageError::JobPauseConflict {
+            job_id: current.job_id,
+            expected: None,
+            current: current.pause_phase,
+        });
+    }
+    if current.generation == expected_generation && current.desired_state == "stopped" {
+        if desired_state == "stopped" {
+            // Repeated Stop (including a confirmation that arrived just
+            // after the rejected CAS) reuses the existing generation.
+            return Ok(Some(current));
+        }
+        if desired_state == "running" {
+            return Err(StorageError::JobStopUnconfirmed);
+        }
+    }
+    Err(StorageError::GenerationConflict {
+        expected: expected_generation,
+        current: current.generation,
+    })
 }
 
 /// Conditional update of a Job's durable pause state machine. The write is a
@@ -797,6 +886,8 @@ pub enum StorageError {
         expected: Option<String>,
         current: Option<String>,
     },
+    #[error("previous Job stop is still awaiting execution-node confirmation")]
+    JobStopUnconfirmed,
     #[error("idempotency key was already used for a different mutation")]
     IdempotencyKeyReused,
     #[error("unsupported backend operation: {0}")]
@@ -1270,6 +1361,9 @@ storage_ops! {
         node_id: String as s,
         stream_id: String as s,
     },
+    ("stream_startup_rows", StreamStartupRows, stream_startup_rows) plain Vec<StreamStartupRow> {
+        node_id: String as s,
+    },
     ("get_intent", GetIntent, get_intent) plain Option<IntentRecord> {
         intent_id: String as s,
     },
@@ -1728,6 +1822,10 @@ pub trait StorageBackend: Send + Sync + 'static {
         node_id: &str,
         stream_id: &str,
     ) -> Result<Option<DesiredRecord>, StorageError>;
+    async fn stream_startup_rows(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<StreamStartupRow>, StorageError>;
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError>;
     async fn list_intents(&self, node_id: Option<&str>) -> Result<Vec<IntentRecord>, StorageError>;
     async fn recover_reconciliation(&self, now_ms: u64) -> Result<(), StorageError>;
@@ -2481,6 +2579,15 @@ impl StorageBackend for ControlPlaneStore {
             Self::Postgres(backend) => {
                 StorageBackend::get_desired(backend, node_id, stream_id).await
             }
+        }
+    }
+    async fn stream_startup_rows(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<StreamStartupRow>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => StorageBackend::stream_startup_rows(backend, node_id).await,
+            Self::Postgres(backend) => StorageBackend::stream_startup_rows(backend, node_id).await,
         }
     }
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError> {

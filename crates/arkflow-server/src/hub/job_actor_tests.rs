@@ -117,7 +117,14 @@ fn job(desired_state: &str) -> JobRecord {
         version: 1,
         spec_json: spec().to_string(),
         desired_state: desired_state.into(),
-        observed_state: "stopped".into(),
+        // An initially stopped Job is validated but has never executed, as
+        // in POST /jobs. It has no unconfirmed stop to fence its first Start.
+        observed_state: if desired_state == "stopped" {
+            "validated"
+        } else {
+            "stopped"
+        }
+        .into(),
         convergence: "pending".into(),
         generation: 1,
         node_ids: vec!["compute-1".into()],
@@ -641,7 +648,9 @@ async fn volatile_reconcile_pairs_each_generation_with_its_actor() {
                         history.lock().unwrap().insert(job.generation, actor);
                     }
                     Ok(None) => break,
-                    Err(HubError::GenerationConflict { .. }) => continue,
+                    Err(HubError::GenerationConflict { .. } | HubError::JobStopUnconfirmed) => {
+                        continue
+                    }
                     Err(error) => panic!("{error}"),
                 }
             }

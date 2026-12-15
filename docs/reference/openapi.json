@@ -4719,7 +4719,7 @@
         ]
       },
       "post": {
-        "summary": "Submit a new Job (optionally pinned to nodes).",
+        "summary": "Submit or replace a Job (optionally pinned to nodes).",
         "requestBody": {
           "required": true,
           "content": {
@@ -4829,7 +4829,7 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "The spec is invalid.",
             "content": {
               "application/json": {
@@ -4868,7 +4868,52 @@
                 },
                 "example": {
                   "code": "invalid_job_spec",
-                  "message": "Job id must be unique",
+                  "message": "Invalid Job specification",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The existing Job still has an unconfirmed Stop; the submission does not replace it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -5289,8 +5334,33 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Desired state stored for start, restart, or stop.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                },
+                "example": {
+                  "job_id": "sensor-window-job",
+                  "version": 2,
+                  "spec_json": "{\"id\":\"sensor-window-job\",\"version\":2,\"operators\":[...]}",
+                  "desired_state": "running",
+                  "observed_state": "running",
+                  "convergence": "in_sync",
+                  "generation": 4,
+                  "node_ids": [
+                    "node-a"
+                  ],
+                  "checkpoint_id": "checkpoint-3-1734100000000",
+                  "last_error": null,
+                  "updated_at_ms": 1734100001000
+                }
+              }
+            }
+          },
           "202": {
-            "description": "Action accepted; the Job record reflects the requested transition.",
+            "description": "Pause or resume accepted; reconciliation continues.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5360,7 +5430,7 @@
             }
           },
           "409": {
-            "description": "Action conflicts with the current state.",
+            "description": "Action conflicts with the current state; Start and Restart require confirmation of the previous Stop.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5397,8 +5467,8 @@
                   }
                 },
                 "example": {
-                  "code": "job_paused",
-                  "message": "Resume or stop the paused Job before upgrading it",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -5751,7 +5821,7 @@
     },
     "/jobs/{id}/desired-state": {
       "put": {
-        "summary": "Set a Job's desired state (running or stopped).",
+        "summary": "Set a Job's desired state (running, stopped, or paused).",
         "parameters": [
           {
             "name": "id",
@@ -5777,7 +5847,7 @@
           }
         },
         "responses": {
-          "202": {
+          "200": {
             "description": "Desired state stored; reconciliation converges the Job.",
             "content": {
               "application/json": {
@@ -5798,6 +5868,51 @@
                   "checkpoint_id": "checkpoint-3-1734100000000",
                   "last_error": null,
                   "updated_at_ms": 1734100001000
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid desired state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "invalid_job_state",
+                  "message": "state must be stopped, running, or paused",
+                  "correlation_id": "req-7"
                 }
               }
             }
@@ -5847,8 +5962,8 @@
               }
             }
           },
-          "422": {
-            "description": "Invalid desired state.",
+          "409": {
+            "description": "A prior Stop requires confirmation before Start, or the current state conflicts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5885,8 +6000,8 @@
                   }
                 },
                 "example": {
-                  "code": "invalid_desired_state",
-                  "message": "state must be running or stopped",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -7575,7 +7690,7 @@
             }
           },
           "409": {
-            "description": "No restorable version or incompatible state format.",
+            "description": "The previous Stop is unconfirmed, no version can be restored, or the state format is incompatible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7612,8 +7727,8 @@
                   }
                 },
                 "example": {
-                  "code": "no_previous_job_version",
-                  "message": "Job sensor-window-job has no restorable version 1 below the current version 2",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -17058,6 +17173,26 @@
           }
         }
       },
+      "JobStopNodeGroup": {
+        "type": "object",
+        "required": [
+          "node_ids",
+          "total"
+        ],
+        "properties": {
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "JobOverview": {
         "type": "object",
         "required": [
@@ -17134,6 +17269,7 @@
               "recovery_blocked",
               "job_failed",
               "stop_in_progress",
+              "stop_waiting_for_node",
               "stop_confirmed",
               "pause_in_progress",
               "pause_confirmed"
@@ -17157,6 +17293,26 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/JobOverviewTask"
+            }
+          },
+          "stop_confirmation": {
+            "type": "object",
+            "description": "Optional stop receipts and unconfirmed execution nodes from reconciliation. Lease expiry is not a stop receipt.",
+            "required": [
+              "confirmed",
+              "awaiting_ack",
+              "awaiting_node"
+            ],
+            "properties": {
+              "confirmed": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              },
+              "awaiting_ack": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              },
+              "awaiting_node": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              }
             }
           },
           "latest_checkpoint": {
@@ -17811,6 +17967,24 @@
           "node_credential": {
             "type": "string",
             "description": "Minted once during initial bootstrap enrollment on a durable Hub."
+          },
+          "stream_startup": {
+            "type": "object",
+            "description": "Durable startup baseline, present only for a cold Agent advertising managed_stream_startup. Response must not be cached.",
+            "properties": {
+              "configuration": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "targets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },

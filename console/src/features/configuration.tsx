@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForOperation } from '../api'
+import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForConfigChange } from '../api'
 import type { ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
 import { Glyph } from './console-icons'
 import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Note, PaneTitle, SearchBox } from './workbench'
 import { useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
+import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
 import { useCopilot } from './copilot'
 
@@ -52,8 +53,8 @@ export function Configuration({
   // undetermined until /system settles, so a slow first load cannot briefly
   // fire the local-mode (fleet-global) endpoints against a Hub.
   const systemQuery = useSystem()
-  const systemKnown = !systemQuery.isPending
-  const isHub = systemQuery.data?.id === 'arkflow-control-hub'
+  const systemKnown = Boolean(systemQuery.data)
+  const isHub = hubModeFor(systemQuery.data)
   const fleetMode = systemKnown && Boolean(isHub) && !nodeId
   // Static config resources: never polled and never invalidated by the SSE
   // live-key sweep, so an open draft is only re-synced on nodeId change or
@@ -109,7 +110,8 @@ export function Configuration({
   const versions = versionsQuery.data ?? []
   const candidate = { format, content }
   const identity = `${format}\u0000${content}`
-  const dirty = content !== saved || format !== savedFormat
+  const dirty =
+    content !== saved || format !== savedFormat || (!isHub && editable && !draftQuery.data?.content)
   const validated = editable && (isHub || !dirty) && validatedCandidate === identity && issues.length === 0
   useEffect(() => {
     if (configQuery.data === undefined) return
@@ -229,20 +231,27 @@ export function Configuration({
   }
   const busyLabel = validating ? t('config.busyValidating') : busy
   const isBusy = Boolean(busy || validating)
+  const newDraft = () => {
+    // Never use a redacted snapshot as the source of a write.
+    setContent('')
+    setFormat('yaml')
+    setEditable(true)
+    setActiveSnapshot(false)
+    setValidatedCandidate(undefined)
+    setIssues([])
+  }
   const saveDraft = () =>
     void run(t('config.busySavingDraft'), async () => {
-      await api.saveDraft(candidate)
-      setSaved(content)
-      setSavedFormat(format)
-      setEditable(true)
-      setActiveSnapshot(false)
+      if (!canMutate || isHub || !editable || !content.trim()) return
+      const draft = await api.saveDraft(candidate)
+      if (draft?.format !== format || draft.content !== content) throw new Error(t('api.unconfirmed'))
+      queryClient.setQueryData(['config-draft', null], draft)
       setValidatedCandidate(undefined)
     })
   const publish = () =>
     void run(t('config.busyPublishing'), async () => {
       if (!canMutate) return
-      const operation = await api.applyConfig(candidate, nodeId)
-      await waitForOperation(operation.id)
+      await waitForConfigChange(await api.applyConfig(candidate, nodeId), nodeId)
       await reload()
       toast.success(t('toast.accepted'))
     })
@@ -256,10 +265,11 @@ export function Configuration({
     )
       return
     await run(t('config.busyRollingBack'), async () => {
-      const operation = await api.rollback(id, nodeId)
-      await waitForOperation(operation.id)
+      await waitForConfigChange(await api.rollback(id, nodeId), nodeId)
       await reload()
-      toast.success(t('toast.accepted'))
+      toast.success(
+        !isHub && draftQuery.data?.content ? t('config.restoredWithDraft', { id }) : t('toast.accepted'),
+      )
     })
   }
   // Newest-first ordering with a deterministic tiebreaker; the default diff
@@ -306,6 +316,8 @@ export function Configuration({
   // Mode undetermined (first /system fetch): hold the neutral state rather
   // than flashing an editable local-mode draft against a Hub.
   if (!systemKnown) {
+    if (systemQuery.isError)
+      return <Blank icon="offline" text={t('shell.unavailable')} hint={errorMessage(systemQuery.error)} />
     return (
       <section className="panel config">
         <div className="panel-title">
@@ -442,10 +454,23 @@ export function Configuration({
             <option value="yaml">YAML</option>
             <option value="json">JSON</option>
           </select>
-          <button disabled={!editable || !dirty || isBusy || isHub} onClick={saveDraft}>
+          {activeSnapshot && usesDraft && (
+            <button
+              type="button"
+              disabled={!canMutate || isBusy}
+              title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
+              onClick={newDraft}
+            >
+              {t('config.newDraft')}
+            </button>
+          )}
+          <button
+            disabled={!canMutate || !editable || !dirty || isBusy || isHub || !content.trim()}
+            onClick={saveDraft}
+          >
             {t('config.saveDraft')}
           </button>
-          <button disabled={!editable || isBusy} onClick={validate}>
+          <button disabled={!editable || isBusy || !content.trim()} onClick={validate}>
             {t('config.validate')}
           </button>
           <button
@@ -482,7 +507,7 @@ export function Configuration({
           <textarea
             aria-label={t('config.editorLabel')}
             value={content}
-            readOnly={!editable || isBusy}
+            readOnly={!canMutate || !editable || isBusy}
             onChange={(event) => {
               validationTokenRef.current = {
                 nodeId: nodeId ?? '',

@@ -5865,6 +5865,7 @@ fn stub_session() -> crate::hub::RegisterResponse {
         poll_interval_ms: 0,
         protocol_version: "v1".into(),
         node_credential: None,
+        stream_startup: None,
     }
 }
 
@@ -7262,4 +7263,59 @@ async fn data_plane_rejections_surface_in_runtime_metrics() {
         .metrics()
         .await
         .contains_key("data_plane_rejected_connections"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_stop_requires_kernel_retirement_and_rejects_late_starts() {
+    let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
+    let id = "terminal-stop-fence";
+    let (plan, assignments) = replacement_test_plan(id).await;
+    let runtime = JobRuntime::default();
+    let split = SplitPlacementPayload::default();
+    runtime
+        .start(plan.clone(), assignments, 1, None, false, "node-a", &split)
+        .await
+        .unwrap();
+    let (allow_completion, held_completion) = tokio::sync::oneshot::channel();
+    {
+        let mut tasks = runtime.tasks.lock().await;
+        let task = tasks.get_mut(id).unwrap();
+        let original = std::mem::replace(&mut task.handle, tokio::spawn(async { Ok(()) }));
+        task.handle = tokio::spawn(async move {
+            let _ = held_completion.await;
+            original.await.unwrap()
+        });
+    }
+
+    let error = runtime
+        .stop_terminal_with_timeout(id, 2, Duration::from_millis(5))
+        .await
+        .expect_err("stop must not succeed until Agent proves kernel termination");
+    assert!(error.contains("shutting down"));
+    assert_eq!(runtime.generation(id).await, None);
+    let nodes = ["node-a".to_owned()];
+    let old = plan.assignments_for_nodes(&nodes, 1).unwrap();
+    let error = runtime
+        .start(plan.clone(), old.clone(), 1, None, false, "node-a", &split)
+        .await
+        .expect_err("a delayed start cannot run after Stop");
+    assert!(error.contains("stopped"));
+    let new = plan.assignments_for_nodes(&nodes, 3).unwrap();
+    let error = runtime
+        .start(plan.clone(), new.clone(), 3, None, false, "node-a", &split)
+        .await
+        .expect_err("replacement must wait for proven teardown");
+    assert!(error.contains("shutting down"));
+    allow_completion.send(()).unwrap();
+    runtime.stop_terminal(id, 2).await.unwrap();
+    assert!(runtime
+        .start(plan.clone(), old, 1, None, false, "node-a", &split)
+        .await
+        .is_err());
+    runtime
+        .start(plan, new, 3, None, false, "node-a", &split)
+        .await
+        .unwrap();
+    assert_eq!(runtime.generation(id).await, Some(3));
+    runtime.stop_terminal(id, 4).await.unwrap();
 }

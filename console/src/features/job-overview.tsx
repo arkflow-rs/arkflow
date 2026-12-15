@@ -1,6 +1,7 @@
 import {
   type Job,
   type JobOverview,
+  type JobStopNodeGroup,
   type JobTask,
   type JobTimelineEvent,
   errorMessage,
@@ -32,6 +33,17 @@ const states = {
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0
 const time = (value: number) => count(value) && value > 0 && Number.isFinite(new Date(value).getTime())
 
+function validStopGroup(group: JobStopNodeGroup) {
+  return (
+    group &&
+    count(group.total) &&
+    Array.isArray(group.node_ids) &&
+    group.node_ids.length <= 16 &&
+    group.node_ids.length <= group.total &&
+    group.node_ids.every((id) => typeof id === 'string')
+  )
+}
+
 function validEvidence(data: JobOverview) {
   return (
     time(data.as_of_ms) &&
@@ -39,6 +51,11 @@ function validEvidence(data: JobOverview) {
     count(data.observed_tasks) &&
     typeof data.status === 'string' &&
     typeof data.reason === 'string' &&
+    (data.stop_confirmation === undefined ||
+      (data.stop_confirmation &&
+        validStopGroup(data.stop_confirmation.confirmed) &&
+        validStopGroup(data.stop_confirmation.awaiting_ack) &&
+        validStopGroup(data.stop_confirmation.awaiting_node))) &&
     Array.isArray(data.pending_tasks) &&
     data.pending_tasks.every(
       (task) =>
@@ -142,6 +159,31 @@ function PendingTasks({ tasks }: { tasks: JobOverview['pending_tasks'] }) {
   )
 }
 
+function StopGroup({ label, group }: { label: string; group: JobStopNodeGroup }) {
+  const t = useT()
+  const hidden = group.total - group.node_ids.length
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        {group.total === 0 ? (
+          '—'
+        ) : (
+          <>
+            <strong>{group.total}</strong>
+            {group.node_ids.map((node) => (
+              <span key={node} className="health-stop-node">
+                {node}
+              </span>
+            ))}
+            {hidden > 0 && <small>{t('health.stop.moreNodes', { count: hidden })}</small>}
+          </>
+        )}
+      </dd>
+    </div>
+  )
+}
+
 export function JobHealth({ health, onRefresh }: { health: Health; onRefresh: () => void }) {
   const t = useT()
   const { snapshot, notice, refreshing, checking } = health
@@ -150,6 +192,7 @@ export function JobHealth({ health, onRefresh }: { health: Health; onRefresh: ()
     snapshot && !checking && Object.hasOwn(states, snapshot.status)
       ? (snapshot.status as keyof typeof states)
       : 'unknown'
+  const stop = checking ? undefined : snapshot?.stop_confirmation
   const [label, tone] = states[state]
   const reasonKey = `health.reason.${snapshot?.reason}` as TKey
   const reason =
@@ -181,46 +224,54 @@ export function JobHealth({ health, onRefresh }: { health: Health; onRefresh: ()
           </button>
         </div>
       </div>
-      {snapshot && (
-        <dl className="health-evidence">
-          <div>
-            <dt>{t('health.coverage')}</dt>
-            <dd>
-              {snapshot.expected_tasks > 0 ? (
-                <>
-                  <strong>
-                    {snapshot.observed_tasks} / {snapshot.expected_tasks}
-                  </strong>
-                  <progress
-                    aria-label={t('health.coverage')}
-                    max={snapshot.expected_tasks}
-                    value={snapshot.observed_tasks}
-                  />
-                </>
-              ) : (
-                t('health.noAssignments')
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t('health.unconfirmed')}</dt>
-            <dd>
-              {snapshot.pending_tasks.length ? (
-                <PendingTasks tasks={snapshot.pending_tasks} />
-              ) : snapshot.expected_tasks > 0 ? (
-                t('health.noPending')
-              ) : (
-                '—'
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t('health.latest')}</dt>
-            <dd>
-              <RecoveryPoint point={snapshot.latest_checkpoint} />
-            </dd>
-          </div>
+      {stop ? (
+        <dl className="health-evidence health-stop-evidence" aria-label={t('health.stop.title')}>
+          <StopGroup label={t('health.stop.confirmed')} group={stop.confirmed} />
+          <StopGroup label={t('health.stop.awaitingAck')} group={stop.awaiting_ack} />
+          <StopGroup label={t('health.stop.awaitingNode')} group={stop.awaiting_node} />
         </dl>
+      ) : (
+        snapshot && (
+          <dl className="health-evidence">
+            <div>
+              <dt>{t('health.coverage')}</dt>
+              <dd>
+                {snapshot.expected_tasks > 0 ? (
+                  <>
+                    <strong>
+                      {snapshot.observed_tasks} / {snapshot.expected_tasks}
+                    </strong>
+                    <progress
+                      aria-label={t('health.coverage')}
+                      max={snapshot.expected_tasks}
+                      value={snapshot.observed_tasks}
+                    />
+                  </>
+                ) : (
+                  t('health.noAssignments')
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('health.unconfirmed')}</dt>
+              <dd>
+                {snapshot.pending_tasks.length ? (
+                  <PendingTasks tasks={snapshot.pending_tasks} />
+                ) : snapshot.expected_tasks > 0 ? (
+                  t('health.noPending')
+                ) : (
+                  '—'
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('health.latest')}</dt>
+              <dd>
+                <RecoveryPoint point={snapshot.latest_checkpoint} />
+              </dd>
+            </div>
+          </dl>
+        )
       )}
     </section>
   )

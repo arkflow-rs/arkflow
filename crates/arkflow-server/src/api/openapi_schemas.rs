@@ -648,6 +648,16 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "JobStopNodeGroup",
+            json!({
+                "type":"object", "required":["node_ids","total"],
+                "properties":{
+                    "node_ids":{"type":"array","items":{"type":"string"},"maxItems":16},
+                    "total":{"type":"integer","minimum":0}
+                }
+            }),
+        ),
+        (
             "JobOverview",
             json!({
                 "type": "object",
@@ -656,11 +666,21 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "job_id": {"type":"string"}, "version":{"type":"integer"}, "generation":{"type":"integer"},
                     "desired_state": {"type":"string"}, "as_of_ms": {"type":"integer"},
                     "status": {"type":"string", "enum":["accepted","starting","recovering","running","unknown","stale","degraded","failed","stopping","stopped","pausing","paused"], "description":"Running requires fresh, uniquely owned, versioned task reports after successful current starts; zero traffic is valid. A heartbeat alone cannot renew this evidence."},
-                    "reason": {"type":"string", "description":"Stable explanation code, not a raw Agent error. recovery_confirmed means task coverage after starts targeting the same cut, not output reconciliation or delivery guarantees.", "enum":["awaiting_dispatch","start_in_progress","awaiting_task_reports","recovery_required","restoring_checkpoint","tasks_confirmed","recovery_confirmed","no_task_evidence","unversioned_report","placement_unknown","state_unknown","report_expired","generation_mismatch","incomplete_coverage","conflicting_ownership","node_unavailable","command_failed","recovery_blocked","job_failed","stop_in_progress","stop_confirmed","pause_in_progress","pause_confirmed"]},
+                    "reason": {"type":"string", "description":"Stable explanation code, not a raw Agent error. recovery_confirmed means task coverage after starts targeting the same cut, not output reconciliation or delivery guarantees.", "enum":["awaiting_dispatch","start_in_progress","awaiting_task_reports","recovery_required","restoring_checkpoint","tasks_confirmed","recovery_confirmed","no_task_evidence","unversioned_report","placement_unknown","state_unknown","report_expired","generation_mismatch","incomplete_coverage","conflicting_ownership","node_unavailable","command_failed","recovery_blocked","job_failed","stop_in_progress","stop_waiting_for_node","stop_confirmed","pause_in_progress","pause_confirmed"]},
                     "expected_tasks": {"type":"integer","minimum":0},
                     "observed_tasks": {"type":"integer","minimum":0},
                     "confirmed_tasks": {"type":"array","items":sref("JobOverviewTask")},
                     "pending_tasks": {"type":"array","items":sref("JobOverviewTask")},
+                    "stop_confirmation": {
+                        "type":"object",
+                        "description":"Optional stop receipts and unconfirmed execution nodes from reconciliation. Lease expiry is not a stop receipt.",
+                        "required":["confirmed","awaiting_ack","awaiting_node"],
+                        "properties":{
+                            "confirmed":sref("JobStopNodeGroup"),
+                            "awaiting_ack":sref("JobStopNodeGroup"),
+                            "awaiting_node":sref("JobStopNodeGroup")
+                        }
+                    },
                     "latest_checkpoint": {
                         "type":["object","null"], "description":"Latest completed compatible record of this Job version. Not a guarantee that its backing files remain accessible.",
                         "required":["checkpoint_id","kind","completed_at_ms"],
@@ -902,6 +922,14 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "poll_interval_ms": {"type": "integer"},
                     "protocol_version": {"type": "string"},
                     "node_credential": {"type": "string", "description": "Minted once during initial bootstrap enrollment on a durable Hub."},
+                    "stream_startup": {
+                        "type": "object",
+                        "description": "Durable startup baseline, present only for a cold Agent advertising managed_stream_startup. Response must not be cached.",
+                        "properties": {
+                            "configuration": {"type": ["object", "null"]},
+                            "targets": {"type": "object", "additionalProperties": {"type": "object"}}
+                        }
+                    },
                 }
             }),
         ),

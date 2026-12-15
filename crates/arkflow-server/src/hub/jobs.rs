@@ -116,6 +116,12 @@ impl Hub {
             if !jobs.contains_key(&job.job_id) && jobs.len() >= MAX_HUB_JOBS {
                 return Err(HubError::Capacity);
             }
+            if jobs
+                .get(&job.job_id)
+                .is_some_and(JobRecord::stop_requires_confirmation)
+            {
+                return Err(HubError::JobStopUnconfirmed);
+            }
             job.generation = jobs
                 .get(&job.job_id)
                 .map(|current| current.generation.saturating_add(1))
@@ -201,6 +207,9 @@ impl Hub {
             let mut jobs = self.jobs.write().await;
             match jobs.get(&job.job_id) {
                 Some(current) if current.generation == expected_generation => {
+                    if current.stop_requires_confirmation() {
+                        return Err(HubError::JobStopUnconfirmed);
+                    }
                     // Same rule as the storage backend: the recovery pointer
                     // belongs to the checkpoint path, which moves it without
                     // bumping the generation, so this write must not copy the
@@ -354,6 +363,13 @@ impl Hub {
             if job.pause_phase.is_some() {
                 return Err(HubError::JobPauseConflict);
             }
+            if job.stop_requires_confirmation() {
+                match desired_state {
+                    "running" => return Err(HubError::JobStopUnconfirmed),
+                    "stopped" => return Ok(Some(job.clone())),
+                    _ => {}
+                }
+            }
             job.desired_state = desired_state.into();
             job.convergence = "reconciling".into();
             job.generation = expected_generation.saturating_add(1);
@@ -368,6 +384,15 @@ impl Hub {
                 .insert(job_id.to_owned(), actor.to_owned());
             Some(updated)
         };
+        // A durable repeated Stop returned the same record; it did not
+        // create an intent, replace its requester, or need new dispatch.
+        if desired_state == "stopped"
+            && updated
+                .as_ref()
+                .is_some_and(|job| job.generation == expected_generation)
+        {
+            return Ok(updated);
+        }
         #[cfg(test)]
         Self::pass_test_gate(&self.test_after_write_gate).await;
         if let Some(job) = &updated {
