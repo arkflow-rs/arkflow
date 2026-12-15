@@ -491,6 +491,40 @@ pub(super) async fn hub_validate_job(
     .into_response()
 }
 
+pub(super) async fn hub_job_overview(
+    State(hub): State<hub::Hub>,
+    Path(job_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = require_operator_action(
+        &hub,
+        &headers,
+        OperatorAction::Read,
+        "job",
+        Some(job_id.clone()),
+    )
+    .await
+    {
+        return response;
+    }
+    match hub.job_overview(&job_id).await {
+        Ok(Some(overview)) => (
+            [(axum::http::header::CACHE_CONTROL, "no-store")],
+            Json(overview),
+        )
+            .into_response(),
+        Ok(None) => problem(
+            StatusCode::NOT_FOUND,
+            "job_not_found",
+            format!("Unknown Job {job_id}"),
+        ),
+        // A storage driver's message may contain internal paths. Fail closed
+        // instead of returning partial history or the raw database error.
+        Err(hub::HubError::Storage(_)) => hub_problem(hub::HubError::StorageUnavailable),
+        Err(error) => hub_problem(error),
+    }
+}
+
 pub(super) async fn hub_job_detail(
     State(hub): State<hub::Hub>,
     Path(job_id): Path<String>,

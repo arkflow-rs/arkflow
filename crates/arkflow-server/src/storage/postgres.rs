@@ -829,6 +829,12 @@ const PG_DDL: &str = r#"
                 ON cp_audit_events(resource_id, occurred_at_ms);
             CREATE INDEX IF NOT EXISTS cp_rollout_targets_state
                 ON cp_rollout_targets(rollout_id, state, ordinal);
+            CREATE INDEX IF NOT EXISTS cp_job_overview_cuts
+                ON cp_job_checkpoints(job_id, format_version, kind, job_version DESC,
+                                      updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC)
+                WHERE status = 'completed';
+            CREATE INDEX IF NOT EXISTS cp_job_overview_starts
+                ON cp_operations(resource_id) WHERE operation = 'job_start';
             CREATE INDEX IF NOT EXISTS cp_operations_node_created
                 ON cp_operations(node_id, created_at_ms DESC);
             CREATE INDEX IF NOT EXISTS cp_outbox_ready
@@ -924,6 +930,43 @@ impl PostgresBackend {
                 Ok(())
             }
         }
+    }
+
+    pub(super) async fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        self.lease()
+            .await?
+            .query_all(
+                &q(JOB_OVERVIEW_CUTS_SQL),
+                binds![
+                    job_id,
+                    version,
+                    format,
+                    (JOB_OVERVIEW_LIMIT + 1) as u64,
+                    pin,
+                    policy_kind
+                ],
+                |row| {
+                    Ok(JobCheckpointRecord {
+                        job_id: job_id.to_owned(),
+                        job_version: row.get(0)?,
+                        checkpoint_id: row.get(1)?,
+                        kind: row.get(2)?,
+                        status: row.get(3)?,
+                        manifest_uri: None,
+                        format_version: row.get(4)?,
+                        created_at_ms: row.get(5)?,
+                        updated_at_ms: row.get(6)?,
+                    })
+                },
+            )
+            .await
     }
 
     async fn lease(&self) -> Result<PgConn, StorageError> {

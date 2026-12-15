@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router'
+import { JobHealth, RecoveryTimeline, useJobHealth } from './job-overview'
 import { toast } from 'sonner'
 import {
   api,
@@ -135,14 +137,32 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const jobsQuery = useJobs()
   const jobs = useMemo(() => jobsQuery.data?.items ?? [], [jobsQuery.data?.items])
   const nodes = useNodes().data?.items ?? []
-  const [selectedJobId, setSelectedJobId] = useState<string>()
-  const detailQuery = useJobDetail(selectedJobId)
+  const [params, setParams] = useSearchParams()
+  const selectedJobId = params.get('job_id') || undefined
+  const setSelectedJobId = (id?: string) => {
+    const next = new URLSearchParams(params)
+    if (id) next.set('job_id', id)
+    else next.delete('job_id')
+    next.delete('job_tab')
+    setParams(next)
+  }
+  // Only inspect an authorized list entry. A stale bookmark must not leave
+  // the last selection's controls or snapshots on screen.
+  const listed = jobs.find((job) => job.job_id === selectedJobId)
+  const detailQuery = useJobDetail(listed?.job_id)
   // The detail query keeps the PREVIOUS job as placeholder while a new
   // selection loads; rendering it would expose stop/pause/savepoint/upgrade
   // actions against the previous job under the new selection.
+  const inaccessible = [401, 403, 404].includes(
+    (detailQuery.error as { status?: number } | null)?.status ?? 0,
+  )
   const selected =
-    detailQuery.data && detailQuery.data.job.job_id === selectedJobId ? detailQuery.data : undefined
-  const pollError = detailQuery.isError ? errorMessage(detailQuery.error) : ''
+    listed && !inaccessible && detailQuery.data?.job?.job_id === selectedJobId ? detailQuery.data : undefined
+  const pollError = detailQuery.isError
+    ? errorMessage(detailQuery.error)
+    : listed && selected && listed.generation > selected.job.generation
+      ? t('health.mismatch')
+      : ''
   const [filter, setFilter] = useState('')
   const [state, setState] = useState('all')
   const [plan, setPlan] = useState<{ jobId: string; version: number; planJson: string }>()
@@ -365,7 +385,13 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                 </div>
                 <div className="job-state">
                   <div>
-                    <StateBadge state={job.observed_state} />
+                    {job.observed_state === 'running' ? (
+                      <span className="state state-dot">
+                        {t('health.reported', { state: t('console.running') })}
+                      </span>
+                    ) : (
+                      <StateBadge state={job.observed_state} />
+                    )}
                     <PausePhaseBadge job={job} />
                   </div>
                   <small>
@@ -414,9 +440,21 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           </div>
         )}
       </section>
-      {selectedJobId && !selected && (
+      {selectedJobId && !selected && !jobsQuery.isPending && (
         <section className="panel" aria-live="polite">
-          {pollError ? <Blank icon="offline" text={pollError} /> : <SkeletonRows rows={3} />}
+          {pollError || !listed || (!detailQuery.isFetching && !detailQuery.isPending) ? (
+            <>
+              <button onClick={() => setSelectedJobId()}>{t('jobs.close')}</button>
+              <Blank
+                icon="offline"
+                text={
+                  pollError || (jobsQuery.isError || listed ? t('shell.unavailable') : t('health.notListed'))
+                }
+              />
+            </>
+          ) : (
+            <SkeletonRows rows={3} />
+          )}
         </section>
       )}
       {selected && (
@@ -425,7 +463,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           detail={selected}
           pollError={pollError}
           nodes={nodes}
-          canMutate={canMutate}
+          canMutate={canMutate && !pollError}
           busy={!!busy}
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
@@ -580,7 +618,16 @@ function JobDetailPanel({
 }) {
   const t = useT()
   const confirm = useConfirm()
-  const [tab, setTab] = useState<'overview' | 'plan' | 'tasks' | 'recovery' | 'versions'>('overview')
+  const [params, setParams] = useSearchParams()
+  const tabs = ['overview', 'plan', 'tasks', 'recovery', 'versions'] as const
+  const tab = tabs.find((value) => value === params.get('job_tab')) ?? 'overview'
+  const setTab = (value: (typeof tabs)[number]) => {
+    const next = new URLSearchParams(params)
+    if (value === 'overview') next.delete('job_tab')
+    else next.set('job_tab', value)
+    setParams(next, { replace: true })
+  }
+  const health = useJobHealth(detail.job, Boolean(pollError))
   const pane = useReveal<HTMLElement>(detail.job.job_id)
   const checkpoints = detail.checkpoints ?? []
   const pausing = Boolean(detail.job.pause_phase)
@@ -683,7 +730,7 @@ function JobDetailPanel({
       </div>
       {pollError && <div className="warning">{t('jobs.livePaused', { error: pollError })}</div>}
       <div className="job-tabs">
-        {(['overview', 'plan', 'tasks', 'recovery', 'versions'] as const).map((value) => (
+        {tabs.map((value) => (
           <button
             aria-pressed={tab === value}
             className={tab === value ? 'active' : ''}
@@ -694,16 +741,25 @@ function JobDetailPanel({
           </button>
         ))}
       </div>
+      {(tab === 'overview' || tab === 'recovery') && (
+        <>
+          <JobHealth health={health} onRefresh={onRefresh} />
+          {health.snapshot && (
+            <RecoveryTimeline
+              snapshot={health.snapshot}
+              showAll={tab === 'overview' ? () => setTab('recovery') : undefined}
+            />
+          )}
+        </>
+      )}
       {tab === 'overview' && (
         <>
           <div className="detail-grid">
             <div>
-              <StateBadge state={detail.job.observed_state} />
-              <PausePhaseBadge job={detail.job} />
+              {health.snapshot?.status !== 'paused' && <PausePhaseBadge job={detail.job} />}
               <p>
                 {t('jobs.desiredLabel')}{' '}
-                <strong>{displayName(t, 'console', detail.job.desired_state).toLowerCase()}</strong> ·{' '}
-                <strong>{displayName(t, 'console', detail.job.convergence)}</strong>
+                <strong>{displayName(t, 'console', detail.job.desired_state).toLowerCase()}</strong>
               </p>
               {detail.job.pause_phase && (
                 <>
@@ -723,10 +779,11 @@ function JobDetailPanel({
                   {detail.nodes.map((node) => node.id).join(', ') || t('jobs.automaticPlacement')}
                 </strong>
               </p>
-              <p>
-                {t('jobs.latestRecoveryLabel')}{' '}
-                <strong>{detail.job.checkpoint_id ?? t('jobs.noneValue')}</strong>
-              </p>
+              {detail.job.checkpoint_id && (
+                <p>
+                  {t('health.pointer')} <strong>{detail.job.checkpoint_id}</strong>
+                </p>
+              )}
               {detail.job.last_error && <div className="error-row">{detail.job.last_error}</div>}
             </div>
             <div className="metric-list">
@@ -781,14 +838,27 @@ function JobDetailPanel({
                   <strong>{task.task_id || `task-${index}`}</strong>
                   <small>
                     {t('jobs.taskPlacement', {
-                      node: task.observed_node_id ?? task.node_id ?? t('jobs.unassignedValue'),
+                      node: task.node_id ?? t('jobs.unassignedValue'),
                     })}
                   </small>
                 </div>
-                <span className={`state ${pausing ? 'paused' : (task.state ?? 'queued')}`}>
-                  {pausing ? t('jobs.taskNotObservedDuringPause') : (task.state ?? 'queued')}
-                  {!pausing && task.observed === false && ` · ${t('jobs.taskNotObserved')}`}
-                </span>
+                {pausing ? (
+                  <span className="state paused">{t('jobs.taskNotObservedDuringPause')}</span>
+                ) : health.isConfirmed(task) ? (
+                  <span className="state running">{t('console.ready')}</span>
+                ) : health.snapshot ? (
+                  <span className="state">{t('health.taskPending')}</span>
+                ) : task.state === 'running' ? (
+                  <span className="state">
+                    {t('health.legacyTask')} ·{' '}
+                    <span>{displayName(t, 'console', task.state).toLowerCase()}</span>
+                  </span>
+                ) : (
+                  <span className={`state ${task.state ?? 'queued'}`}>
+                    {task.state ?? 'queued'}
+                    {task.observed === false && ` · ${t('jobs.taskNotObserved')}`}
+                  </span>
+                )}
                 <small>
                   {t('jobs.taskGeneration', { generation: String(task.generation ?? detail.job.generation) })}
                 </small>
@@ -827,7 +897,9 @@ function JobDetailPanel({
               </div>
             ))
           ) : (
-            <p className="empty">{t('jobs.noCheckpoints')}</p>
+            <p className="empty">
+              {t(health.snapshot?.latest_checkpoint ? 'health.detailBehind' : 'jobs.noCheckpoints')}
+            </p>
           )}
         </>
       )}

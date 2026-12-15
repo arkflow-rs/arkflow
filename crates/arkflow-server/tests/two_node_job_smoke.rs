@@ -210,6 +210,55 @@ where
     .unwrap_or_else(|_| panic!("two-node smoke condition {wait_index} timed out"));
 }
 
+// Exercise the public route with actual Agent-generated identities and
+// reports. A succeeded command can precede the first post-start report.
+async fn read_overview(
+    address: std::net::SocketAddr,
+    job_id: &str,
+    expected: usize,
+    wait_for_initial_reports: bool,
+) -> serde_json::Value {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("http://{address}/api/v1/jobs/{job_id}/overview");
+    let mut last = serde_json::Value::Null;
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let response = client.get(&url).send().await.unwrap();
+            if response.status() != reqwest::StatusCode::CONFLICT {
+                last = response.error_for_status().unwrap().json().await.unwrap();
+                if !wait_for_initial_reports || last["status"] == "running" {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(result.is_ok(), "runtime evidence never converged: {last}");
+    assert_eq!(last["job_id"], job_id);
+    assert_eq!(last["expected_tasks"], expected);
+    let confirmed = last["confirmed_tasks"].as_array().unwrap();
+    let pending = last["pending_tasks"].as_array().unwrap();
+    assert_eq!(last["observed_tasks"], confirmed.len());
+    assert_eq!(confirmed.len() + pending.len(), expected);
+    if last["status"] == "running" {
+        assert_eq!(last["reason"], "tasks_confirmed");
+        assert!(pending.is_empty());
+        let owners = confirmed
+            .iter()
+            .map(|task| task["node_id"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(owners, BTreeSet::from(["node-a", "node-b"]));
+    }
+    assert!(last["latest_checkpoint"]["checkpoint_id"].is_string());
+    assert!(last["timeline"].as_array().unwrap().iter().any(|event| {
+        event["kind"] == "checkpoint_completed"
+            && event["checkpoint_id"] == last["latest_checkpoint"]["checkpoint_id"]
+            && event["generation"] == 1
+    }));
+    last
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn two_node_hub_agent_checkpoint_and_restart_recover() {
     let _serial = ONE_AT_A_TIME.lock().await;
@@ -414,6 +463,8 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
         "checkpoint never completed even with periodic re-triggering"
     );
 
+    let before = read_overview(address, &job_id, 4, true).await;
+    assert_eq!(before["status"], "running");
     // Kill node-a, then boot a fresh Agent identity on the same node. The Hub
     // must fence the old start attempt, dispatch the checkpoint recovery, and
     // converge both assignments again.
@@ -486,6 +537,42 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
         Duration::from_secs(180),
     )
     .await;
+
+    // This barrier proves the replacement command succeeded, NOT that
+    // both kernels have reported again. Read the timeline at this exact
+    // point; do not count a partial observation as a recovered job.
+    let after = read_overview(address, &job_id, 4, false).await;
+    let events = after["timeline"].as_array().unwrap();
+    // A placement reconciliation can supersede the old assignment before
+    // the replacement Agent invalidates its boot. Preserve the actual
+    // outcome in either order; never invent a boot-failure event. Compare
+    // with the pre-shutdown snapshot, since the post-shutdown operations
+    // list may already have superseded the successful first assignment.
+    let previous = before["timeline"].as_array().unwrap();
+    assert!(
+        events.iter().any(|e| {
+            e["node_id"] == "node-a"
+                && previous.iter().any(|prior| {
+                    prior["id"] == e["id"]
+                        && prior["kind"] == "job_start"
+                        && prior["state"] == "succeeded"
+                })
+                && (e["kind"] == "recovery_required" || e["state"] == "superseded")
+        }),
+        "before: {before}; after: {after}"
+    );
+    assert!(
+        events.iter().any(|e| {
+            e["kind"] == "job_start"
+                && e["node_id"] == "node-a"
+                && e["state"] == "succeeded"
+                && e["checkpoint_id"] == before["latest_checkpoint"]["checkpoint_id"]
+        }),
+        "before: {before}; after: {after}"
+    );
+    // Only A was restarted. B may have acknowledged an idempotent start
+    // targeting the same cut. Do not claim a coordinated restore for B.
+    assert_ne!(after["reason"], "recovery_confirmed");
 
     cancel_a_restart.cancel();
     cancel_b.cancel();
@@ -747,6 +834,8 @@ async fn split_job_runs_across_nodes_and_aggregates_checkpoint() {
         "checkpoint never completed even with periodic re-triggering"
     );
 
+    let split = read_overview(address, &job_id, 2, true).await;
+    assert_eq!(split["generation"], 1);
     cancel_a.cancel();
     cancel_b.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(5), &mut agent_a).await;

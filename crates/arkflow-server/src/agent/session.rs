@@ -10,8 +10,8 @@ use super::resources::{
     spawn_resource_sampler, ResourceSampler,
 };
 use crate::hub::{
-    AgentAuth, AgentCommand, CommandResult, HeartbeatRequest, NodeReport, RegisterRequest,
-    RegisterResponse,
+    AgentAuth, AgentCommand, CommandResult, HeartbeatRequest, JobTaskIdentity, NodeReport,
+    RegisterRequest, RegisterResponse, VersionedNodeReport,
 };
 use arkflow_core::configuration::redacted_config;
 use arkflow_core::control_plane::ControlPlane;
@@ -814,7 +814,7 @@ pub(super) async fn report(
     resource_sampler: &ResourceSampler,
     connected_hub: &str,
     hub_failovers: u64,
-) -> NodeReport {
+) -> VersionedNodeReport {
     let streams = cp.runtime_manager().snapshots().await;
     let configuration_version = cp
         .runtime_manager()
@@ -859,7 +859,7 @@ pub(super) async fn report(
     if let Some(snapshot) = resource_sampler.fresh(now_ms()) {
         merge_resource_gauges(&mut metrics, snapshot);
     }
-    NodeReport {
+    let report = NodeReport {
         auth: auth.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         state: if cp.health().is_running() {
@@ -887,6 +887,41 @@ pub(super) async fn report(
         boot_id: Some(boot_id.into()),
         report_seq,
         connected_hub: Some(connected_hub.into()),
+    };
+    // The legacy snapshot was collected across awaits. Only certify a
+    // task set still identical under the kernel lock, stamped by the live
+    // task itself (never a command's requested generation). Placeholders,
+    // cancelled jobs and exited handles cannot confer readiness.
+    let tasks = job_runtime.tasks.lock().await;
+    let job_task_identities = report
+        .job_tasks
+        .iter()
+        .filter_map(|(id, ids)| {
+            let task = tasks.get(id)?;
+            let first = task.assignments.first()?;
+            if task.kernel.is_none()
+                || task.handle.is_finished()
+                || task.cancellation.is_cancelled()
+                || !task.assignments.iter().map(|a| &a.task_id).eq(ids)
+                || !task
+                    .assignments
+                    .iter()
+                    .all(|a| a.job_version == first.job_version && a.generation == task.generation)
+            {
+                return None;
+            }
+            Some((
+                id.clone(),
+                JobTaskIdentity {
+                    version: first.job_version.0,
+                    generation: task.generation,
+                },
+            ))
+        })
+        .collect();
+    VersionedNodeReport {
+        report,
+        job_task_identities,
     }
 }
 

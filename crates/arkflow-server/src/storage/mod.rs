@@ -38,6 +38,41 @@ fn current_job_recovery_failure_sql(alias: &str) -> String {
     )
 }
 
+pub(crate) const JOB_OVERVIEW_LIMIT: usize = 40;
+
+// A manual-savepoint history has no retention ceiling. Read at most one
+// response window + 1 per kind, plus the active pin and one eligible
+// recovery record (older formats/versions must not shadow either). Select
+// metadata only: the console query never reads manifest URIs or blobs.
+// The per-kind index also supports the final compatible-version lookup.
+const JOB_OVERVIEW_CUTS_SQL: &str = "
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'checkpoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_checkpoints
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'savepoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_savepoints
+UNION
+SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+FROM cp_job_checkpoints WHERE job_id = ?1 AND checkpoint_id = ?5
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version <= ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = ?6
+    ORDER BY job_version DESC, updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT 1
+) AS compatible";
+
 /// Prefer the unresolved current execution's failure evidence, then its
 /// placement roster, before the bounded scan of historical starts.
 fn job_start_history_sql() -> String {
@@ -1200,6 +1235,13 @@ storage_ops! {
     ("list_job_checkpoints", ListJobCheckpoints, list_job_checkpoints) plain Vec<JobCheckpointRecord> {
         job_id: String as s,
     },
+    ("job_overview_cuts", JobOverviewCuts, job_overview_cuts) plain Vec<JobCheckpointRecord> {
+        job_id: String as s,
+        version: u64 as v,
+        format: u32 as v,
+        pin: Option<String> as o,
+        policy_kind: String as s,
+    },
     ("delete_job_checkpoint", DeleteJobCheckpoint, delete_job_checkpoint) fenced () {
         job_id: String as s,
         checkpoint_id: String as s,
@@ -2059,6 +2101,26 @@ pub enum ControlPlaneStore {
 }
 
 impl ControlPlaneStore {
+    async fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                backend.job_overview_cuts(job_id, version, format, pin, policy_kind)
+            }
+            Self::Postgres(backend) => {
+                backend
+                    .job_overview_cuts(job_id, version, format, pin, policy_kind)
+                    .await
+            }
+        }
+    }
+
     pub fn in_memory() -> Result<Self, StorageError> {
         Ok(Self::Sqlite(SqliteBackend::in_memory()?))
     }

@@ -638,6 +638,53 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "JobOverviewTask",
+            json!({
+                "type": "object", "required": ["task_id", "node_id"],
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "node_id": {"type": ["string", "null"], "description": "Expected owner. Null if placement is not established."}
+                }
+            }),
+        ),
+        (
+            "JobOverview",
+            json!({
+                "type": "object",
+                "required": ["job_id", "version", "generation", "desired_state", "as_of_ms", "status", "reason", "expected_tasks", "observed_tasks", "confirmed_tasks", "pending_tasks", "latest_checkpoint", "timeline", "timeline_truncated"],
+                "properties": {
+                    "job_id": {"type":"string"}, "version":{"type":"integer"}, "generation":{"type":"integer"},
+                    "desired_state": {"type":"string"}, "as_of_ms": {"type":"integer"},
+                    "status": {"type":"string", "enum":["accepted","starting","recovering","running","unknown","stale","degraded","failed","stopping","stopped","pausing","paused"], "description":"Running requires fresh, uniquely owned, versioned task reports after successful current starts; zero traffic is valid. A heartbeat alone cannot renew this evidence."},
+                    "reason": {"type":"string", "description":"Stable explanation code, not a raw Agent error. recovery_confirmed means task coverage after starts targeting the same cut, not output reconciliation or delivery guarantees.", "enum":["awaiting_dispatch","start_in_progress","awaiting_task_reports","recovery_required","restoring_checkpoint","tasks_confirmed","recovery_confirmed","no_task_evidence","unversioned_report","placement_unknown","state_unknown","report_expired","generation_mismatch","incomplete_coverage","conflicting_ownership","node_unavailable","command_failed","recovery_blocked","job_failed","stop_in_progress","stop_confirmed","pause_in_progress","pause_confirmed"]},
+                    "expected_tasks": {"type":"integer","minimum":0},
+                    "observed_tasks": {"type":"integer","minimum":0},
+                    "confirmed_tasks": {"type":"array","items":sref("JobOverviewTask")},
+                    "pending_tasks": {"type":"array","items":sref("JobOverviewTask")},
+                    "latest_checkpoint": {
+                        "type":["object","null"], "description":"Latest completed compatible record of this Job version. Not a guarantee that its backing files remain accessible.",
+                        "required":["checkpoint_id","kind","completed_at_ms"],
+                        "properties":{"checkpoint_id":{"type":"string"},"kind":{"type":"string","enum":["checkpoint","savepoint"]},"completed_at_ms":{"type":"integer"}}
+                    },
+                    "timeline_truncated": {"type":"boolean", "description":"Additional retained items were omitted by the response limit. History can also age out at the source."},
+                    "timeline": {
+                        "type":"array", "maxItems":40,
+                        "description":"Newest first. Retained command snapshots, recovery fences and completed cuts, not a complete transition log. An empty list means no such records remain.",
+                        "items": {
+                            "type":"object", "required":["id","at_ms","generation","kind","node_id","checkpoint_id","state"],
+                            "properties":{
+                                "id":{"type":"string"}, "at_ms":{"type":"integer"},
+                                "generation":{"type":["integer","null"],"description":"Null when a completed cut has no unambiguous retained generation."},
+                                "kind":{"type":"string","enum":["job_start","job_restart","job_stop","recovery_required","checkpoint_completed","savepoint_completed"]},
+                                "node_id":{"type":["string","null"]}, "checkpoint_id":{"type":["string","null"]},
+                                "state":{"type":"string","enum":["queued","dispatched","acknowledged","running","succeeded","failed","timed_out","node_unavailable","cancelled","superseded","completed"]}
+                            }
+                        }
+                    }
+                }
+            }),
+        ),
+        (
             "JobDetailResponse",
             // jobs.rs::hub_job_detail payload.
             json!({
@@ -909,6 +956,14 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "configuration_version": {"type": ["string", "null"]},
                     "config_versions": {"type": "array", "items": sref("ConfigVersion")},
                     "job_tasks": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+                    "job_task_identities": {
+                        "description": "Optional job id to live execution identity for the exact reported task set. Only sequenced reports from the active boot can confirm readiness.",
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object", "required": ["version", "generation"],
+                            "properties": {"version": {"type": "integer"}, "generation": {"type": "integer"}}
+                        }
+                    },
                     "boot_id": {"type": ["string", "null"]},
                     "report_seq": {"type": "integer"},
                     "connected_hub": {"type": ["string", "null"]},

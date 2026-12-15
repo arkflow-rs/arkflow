@@ -413,6 +413,38 @@ export type JobDetail = {
   metrics: JobMetrics
   active_upgrade?: JobUpgradeOrchestration
 }
+/** Current-generation evidence from the Hub. The jobs list and detail
+ * observation fields are not a substitute for this readiness snapshot. */
+export type JobEvidence = { task_id: string; node_id: string }
+export type JobTimelineEvent = {
+  id: string
+  at_ms: number
+  generation: number | null
+  kind: string
+  node_id: string | null
+  checkpoint_id: string | null
+  state: string
+}
+export type JobOverview = {
+  job_id: string
+  version: number
+  generation: number
+  desired_state: string
+  status: string
+  reason: string
+  as_of_ms: number
+  expected_tasks: number
+  observed_tasks: number
+  pending_tasks: { task_id: string; node_id: string | null }[]
+  confirmed_tasks: JobEvidence[]
+  latest_checkpoint: {
+    checkpoint_id: string
+    kind: 'checkpoint' | 'savepoint'
+    completed_at_ms: number
+  } | null
+  timeline: JobTimelineEvent[]
+  timeline_truncated: boolean
+}
 export type JobValidation = {
   valid: boolean
   plan?: unknown
@@ -757,6 +789,22 @@ export const api = {
       }),
     ),
   jobDetail: (id: string) => request<JobDetail>(`/jobs/${encodeURIComponent(id)}/detail`),
+  jobOverview: async (id: string, signal?: AbortSignal) => {
+    try {
+      return (
+        (await request<JobOverview>(`/jobs/${encodeURIComponent(id)}/overview`, {
+          signal,
+          cache: 'no-store',
+        })) ?? null
+      )
+    } catch (cause) {
+      const { status, code } = cause as ApiError
+      // A Hub without this additive endpoint must not put the entire shell
+      // into failure mode. A missing job or denied read is a real error.
+      if ((status === 404 && code !== 'job_not_found') || status === 405) return null
+      throw cause
+    }
+  },
   jobVersions: (id: string) => request<JobVersion[]>(`/jobs/${encodeURIComponent(id)}/versions`),
   validateJob: (spec: unknown, nodeIds: string[] = []) =>
     request<JobValidation>('/jobs/validate', {

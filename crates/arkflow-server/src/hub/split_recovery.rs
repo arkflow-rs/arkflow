@@ -285,17 +285,16 @@ impl Hub {
         Ok(SplitCohort::Waiting)
     }
 
-    pub(super) async fn recovery_for_start(
-        &self,
-        job: &JobRecord,
+    pub(super) fn recovery_pin<'a>(
+        job: &'a JobRecord,
         spec: &JobSpec,
-    ) -> Result<Option<JobCheckpointRecord>, HubError> {
-        let records = self.job_checkpoints(&job.job_id).await?;
+        records: &[JobCheckpointRecord],
+    ) -> Option<&'a str> {
         // A scheduled round stores its id at dispatch time, before the seal.
         // Losing a participant mid-round must restore the preceding completed
         // cut. Never silently substitute for an explicit, missing, corrupt,
         // upgrade or pause pin. Only the scheduler writes this exact tuple.
-        let pin = job.checkpoint_id.as_deref().filter(|id| {
+        job.checkpoint_id.as_deref().filter(|id| {
             !(coordinated_split(spec)
                 && job.desired_state == "running"
                 && job.pause_phase.is_none()
@@ -311,7 +310,16 @@ impl Hub {
                                 job.job_id, job.generation, record.created_at_ms
                             )
                 }))
-        });
+        })
+    }
+
+    pub(super) async fn recovery_for_start(
+        &self,
+        job: &JobRecord,
+        spec: &JobSpec,
+    ) -> Result<Option<JobCheckpointRecord>, HubError> {
+        let records = self.job_checkpoints(&job.job_id).await?;
+        let pin = Self::recovery_pin(job, spec, &records);
         let mut candidates = records
             .into_iter()
             .filter(|record| record.status == "completed")

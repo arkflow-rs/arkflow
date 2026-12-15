@@ -90,6 +90,32 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
             }),
         },
         Operation {
+            path: "/jobs/{id}/overview",
+            method: "get",
+            planes: &[Plane::Hub],
+            op: json!({
+                "summary": "Check current-generation task readiness and retained Job recovery history.",
+                "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "sensor-window-job"})],
+                "responses": {
+                    "200": json_response("Read-only runtime overview. A successful start alone does not establish readiness.", sref("JobOverview"), json!({
+                        "job_id": "sensor-window-job", "version": 1, "generation": 2, "desired_state": "running",
+                        "as_of_ms": 1734100000000i64, "status": "recovering", "reason": "restoring_checkpoint",
+                        "expected_tasks": 2, "observed_tasks": 1,
+                        "confirmed_tasks": [{"task_id": "source-0", "node_id": "node-a"}],
+                        "pending_tasks": [{"task_id": "sink-0", "node_id": "node-b"}],
+                        "latest_checkpoint": {"checkpoint_id": "cut-1", "kind": "checkpoint", "completed_at_ms": 1734099900000i64},
+                        "timeline_truncated": false, "timeline": [
+                            {"id":"hop-22", "at_ms":1734099998000i64, "generation":2, "kind":"job_start", "node_id":"node-b", "checkpoint_id":"cut-1", "state":"acknowledged"},
+                            {"id":"hop-20", "at_ms":1734099997000i64, "generation":2, "kind":"job_start", "node_id":"node-a", "checkpoint_id":"cut-1", "state":"succeeded"},
+                            {"id":"checkpoint:1:cut-1", "at_ms":1734099900000i64, "generation":null, "kind":"checkpoint_completed", "node_id":null, "checkpoint_id":"cut-1", "state":"completed"}
+                        ]
+                    })),
+                    "404": json_response("Unknown Job.", api_error(), json!({"code": "job_not_found", "message": "Unknown Job sensor-window-job", "correlation_id": "req-7"})),
+                    "default": default_error(),
+                },
+            }),
+        },
+        Operation {
             path: "/jobs/{id}/detail",
             method: "get",
             planes: &[Plane::Hub],

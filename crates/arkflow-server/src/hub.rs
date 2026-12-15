@@ -23,6 +23,7 @@ mod command_metrics;
 mod error;
 mod identity;
 mod job_orchestration;
+mod job_overview;
 mod job_pause;
 mod jobs;
 mod leadership;
@@ -67,6 +68,7 @@ pub use wire::{
     HubNodeMetrics, HubOperation, HubOperationState, JobObservationRequest, NodeConnectionState,
     NodeReport, RegisterRequest, RegisterResponse,
 };
+pub(crate) use wire::{JobTaskIdentity, VersionedNodeReport};
 
 use nodes::parse_operator_credential;
 
@@ -165,6 +167,8 @@ pub(crate) struct NodeRecord {
     config_versions: Vec<arkflow_core::configuration::ConfigVersion>,
     /// Task ids each Job kernel is currently executing on the node.
     job_tasks: BTreeMap<String, Vec<String>>,
+    /// Only identities from this session's latest sequenced task report.
+    job_task_identities: BTreeMap<String, JobTaskIdentity>,
     /// Bumped by every in-memory label replacement (including same-value
     /// ones). Registration's label re-sync snapshots this revision before
     /// its storage read and only applies the pre-read when the revision is
@@ -205,6 +209,7 @@ pub struct Hub {
     jobs: Arc<RwLock<BTreeMap<String, JobRecord>>>,
     job_versions: Arc<RwLock<BTreeMap<String, Vec<JobVersionRecord>>>>,
     job_checkpoints: Arc<RwLock<BTreeMap<String, Vec<JobCheckpointRecord>>>>,
+    overview_windows: Arc<std::sync::Mutex<BTreeMap<String, job_overview::CachedWindow>>>,
     /// `requested_by` for a storage-less Hub, mirroring the durable
     /// `cp_jobs.requested_by` column that storage-backed Hubs read.
     job_actors: Arc<RwLock<BTreeMap<String, String>>>,
@@ -421,6 +426,7 @@ impl Hub {
             jobs: Arc::new(RwLock::new(BTreeMap::new())),
             job_versions: Arc::new(RwLock::new(BTreeMap::new())),
             job_checkpoints: Arc::new(RwLock::new(BTreeMap::new())),
+            overview_windows: Arc::default(),
             job_actors: Arc::new(RwLock::new(BTreeMap::new())),
             #[cfg(test)]
             test_write_gate: Arc::new(RwLock::new(None)),
