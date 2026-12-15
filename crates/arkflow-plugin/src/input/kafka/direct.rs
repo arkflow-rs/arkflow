@@ -2,7 +2,7 @@
 //! Delivery-bound Kafka transaction evidence. This never comes from Arrow
 //! metadata (which a transformation can rewrite) or a global group lookup.
 
-use super::{AckSegment, ClaimedRecord};
+use super::{tombstones, AckSegment, ClaimedRecord};
 use arkflow_core::checkpoint::SourcePosition;
 use arkflow_core::executor::commit::CommitFrontier;
 use arkflow_core::input::Ack;
@@ -22,11 +22,14 @@ use tokio_util::sync::CancellationToken;
 pub(super) type StreamConsumer = rdkafka::consumer::StreamConsumer<ConsumerEpoch>;
 
 #[derive(Default)]
-pub(super) struct ConsumerEpoch(AtomicU64);
+pub(super) struct ConsumerEpoch {
+    epoch: AtomicU64,
+    pub(super) tombstones: tombstones::Tombstones,
+}
 
 impl ConsumerEpoch {
     fn current(&self) -> u64 {
-        self.0.load(Ordering::Acquire)
+        self.epoch.load(Ordering::Acquire)
     }
 }
 
@@ -34,7 +37,8 @@ impl ClientContext for ConsumerEpoch {}
 
 impl ConsumerContext for ConsumerEpoch {
     fn pre_rebalance(&self, _: &BaseConsumer<Self>, _: &Rebalance<'_>) {
-        self.0.fetch_add(1, Ordering::AcqRel);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.tombstones.invalidate();
     }
 }
 
@@ -51,6 +55,10 @@ impl Generation {
             epoch: consumer.context().current(),
             metadata: consumer.group_metadata().map(Arc::new),
         }
+    }
+
+    pub(super) fn take_tombstones(&self, segments: &[AckSegment]) -> Vec<tombstones::Fence> {
+        self.connection.tombstones.take(segments)
     }
 
     fn is_current(&self, consumer: &impl Consumer<ConsumerEpoch>) -> bool {
@@ -99,6 +107,7 @@ pub(crate) struct DirectOffsets {
     pub(super) batch: Weak<MessageBatch>,
     pub(super) reader: Arc<RwLock<Option<StreamConsumer>>>,
     pub(super) owner: Generation,
+    pub(super) tombstones: Vec<tombstones::Fence>,
     pub(super) closed: CancellationToken,
     pub(super) frontier: Arc<CommitFrontier>,
     pub(super) ordered: bool,
@@ -123,6 +132,10 @@ pub(super) fn ordered(records: &[ClaimedRecord], topic: &str) -> bool {
 }
 
 impl DirectOffsets {
+    pub(crate) async fn wait_for_tombstones(&self) -> Result<(), Error> {
+        tombstones::wait(&self.tombstones, &self.closed).await
+    }
+
     pub(crate) fn is_exclusive(&self, group: &str, claim: &Arc<()>) -> Result<bool, Error> {
         crate::kafka_txn::is_exclusive_pair(group, &self.frontier, claim)
     }

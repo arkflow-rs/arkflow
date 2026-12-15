@@ -109,8 +109,17 @@ expected only when the first copy was aborted and invisible to
 * `--tombstone-control` produces data, a keyed null value, and data at
   offsets 0, 1, 2. The two output IDs must commit together at adjacent
   log offsets 0, 1. The deletion marker is settled separately, so this
-  batch commits only the preceding frontier (next 0). ID 3 then proves
-  that uninterrupted direct delivery resumes (next 4).
+  batch commits only the preceding frontier (next 0). This is a
+  compatibility check, **not** an exactly-once guarantee for the mixed
+  batch: its data can replay if the job stops here. The keyed null creates
+  no output row and does not independently commit a group offset.
+  ID 3 then proves that uninterrupted direct delivery resumes (next 4).
+  A clean direct batch waits before beginning its transaction for any
+  earlier detached marker ACK on the same assignment and partition. A
+  failed settlement, shutdown or rebalance while waiting stops the write;
+  it does not switch to a lagging offset commit. Later markers cannot
+  hold up this batch. The deterministic unit tests force this ordering;
+  the broker control alone does not force the ACK race.
 * `--shared-writer-control` keeps a second transactional writer alive
   with the same offset group and a distinct transactional ID. Its input
   topic stays empty. Only one writer sees orders, and after IDs 0, 1 the

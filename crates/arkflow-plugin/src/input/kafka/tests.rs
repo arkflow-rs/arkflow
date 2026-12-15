@@ -1378,6 +1378,66 @@ fn claimed_record(
     }
 }
 
+/// A cancelled read may already have claimed a leading tombstone. Keep the
+/// detached ACK behind its normal lock until the next clean read is ready.
+#[tokio::test]
+async fn direct_read_does_not_overtake_a_detached_tombstone() {
+    let mut config = base_config();
+    config["consumer_group"] = serde_json::json!("detached-marker");
+    config["transactional_offsets"] = serde_json::json!(true);
+    let input = input_with(config);
+    // Manual assignment is only for this offline fixture: no bootstrap
+    // brokers and no group coordinator, but the production KafkaAck runs.
+    let consumer: StreamConsumer = ClientConfig::new()
+        .set("group.id", "detached-marker")
+        .set("enable.auto.commit", "false")
+        .create_with_context(ConsumerEpoch::default())
+        .unwrap();
+    let mut assignment = TopicPartitionList::new();
+    assignment.add_partition("orders", 0);
+    consumer.assign(&assignment).unwrap();
+    let owner = direct::Generation::capture(&consumer);
+    let context = consumer.context().clone();
+    *input.consumer.write().await = Some(consumer);
+
+    let held = input.ack_lock.lock().await;
+    input.settle_tombstone(
+        TombstoneSite {
+            topic: "orders".into(),
+            partition: 0,
+            offset: 0,
+        },
+        &context,
+    );
+    let row = SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 1,
+    };
+    input.frontier.anchor_delivery(&row);
+    let segments = [AckSegment {
+        topic: "orders".into(),
+        partition: 0,
+        first: 1,
+        last: 1,
+    }];
+    let fences = owner.take_tombstones(&segments);
+    let ready = tombstones::wait(&fences, &input.close);
+    tokio::pin!(ready);
+    assert!(futures::poll!(&mut ready).is_pending());
+    assert!(!input.frontier.is_next_delivery(&row, 1));
+    assert_eq!(input.frontier.next_offset_of(Some("orders"), 0), Some(0));
+
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(2), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(input.frontier.is_next_delivery(&row, 1));
+    assert_eq!(input.frontier.next_offset_of(Some("orders"), 0), Some(1));
+    input.close().await.unwrap();
+}
+
 #[test]
 fn direct_offsets_reject_reordered_duplicate_foreign_or_invalid_claims() {
     let row = |partition, offset| claimed_record("orders", partition, offset, b"x", None);

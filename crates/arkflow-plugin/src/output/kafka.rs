@@ -575,6 +575,11 @@ impl KafkaOutput {
         msgs: &[MessageBatchRef],
         direct: Option<&crate::input::kafka::DirectOffsets>,
     ) -> Result<(), Error> {
+        if let Some(proof) = direct {
+            // Wait outside the transaction and without holding producer,
+            // consumer or ACK locks. Never downgrade this clean batch.
+            proof.wait_for_tombstones().await?;
+        }
         let producer_guard = self.inner_kafka_output.producer.read().await;
         let producer = match producer_guard.as_ref() {
             Some(p) => p,

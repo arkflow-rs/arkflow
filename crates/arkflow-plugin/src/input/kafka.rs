@@ -32,6 +32,7 @@ use rdkafka::config::ClientConfig;
 use rdkafka::consumer::Consumer;
 
 mod direct;
+mod tombstones;
 pub(crate) use direct::DirectOffsets;
 use direct::{ConsumerEpoch, StreamConsumer};
 use rdkafka::error::{KafkaError, RDKafkaErrorCode};
@@ -217,7 +218,7 @@ impl KafkaInput {
     /// acknowledgement to its own task, exactly as the per-message path
     /// did. A settlement failure surfaces through the frontier failure
     /// fence; blocking `read` here would stall records and control events.
-    fn settle_tombstone(&self, site: TombstoneSite) {
+    fn settle_tombstone(&self, site: TombstoneSite, owner: &ConsumerEpoch) {
         let TombstoneSite {
             topic,
             partition,
@@ -234,6 +235,10 @@ impl KafkaInput {
             partition: partition as u32,
             offset: offset as u64,
         });
+        // Register before spawning: the next read can finish before this
+        // worker has ever been polled. No suspension in the claim path.
+        let marker = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
+            .then(|| owner.tombstones.begin(partition));
         let close_for_retry = self.close.clone();
         // Retry inside the task: a settlement that leaves the frontier
         // short of this offset blocks every later acknowledgement of the
@@ -256,6 +261,9 @@ impl KafkaInput {
             let mut backoff_base_ms = retry_config.initial_delay_ms as f64;
             for attempt in 1..=retry_config.max_attempts {
                 if let Ok(()) = ack.ack().await {
+                    if let Some(marker) = marker {
+                        marker.settled();
+                    }
                     return;
                 }
                 if close_for_retry.is_cancelled() {
@@ -793,7 +801,9 @@ impl Input for KafkaInput {
         // Update consumer and connection status
         let consumer_arc = self.consumer.clone();
         let mut consumer_guard = consumer_arc.write().await;
-        *consumer_guard = Some(consumer);
+        if let Some(previous) = consumer_guard.replace(consumer) {
+            previous.context().tombstones.invalidate();
+        }
 
         // L3 bridge: publish the live group metadata for transactional
         // outputs. Group metadata is only meaningful once the consumer has
@@ -843,7 +853,7 @@ impl Input for KafkaInput {
         let mut saw_tombstone = false;
         let mut settle_marker = |site| {
             saw_tombstone = true;
-            self.settle_tombstone(site);
+            self.settle_tombstone(site, consumer.context());
         };
         let first = loop {
             // A previous drain saw a retryable receive error: before blocking
@@ -1009,6 +1019,7 @@ impl Input for KafkaInput {
                 let proof = DirectOffsets {
                     batch: Arc::downgrade(&batch),
                     reader: self.consumer.clone(),
+                    tombstones: owner.take_tombstones(&segments),
                     owner,
                     closed: self.close.clone(),
                     frontier: self.frontier.clone(),
