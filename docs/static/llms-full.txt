@@ -1282,10 +1282,28 @@ jobs do not produce recovery artifacts at all — manifest sealing rejects an
 empty state snapshot, and local recovery selection applies only to plans
 with durable state — so they simply compile under the new parallelism.
 
-Declaring `rescale: true` on the JobSpec opts into redistribution instead —
-supported for task-set changes that keep every operator represented in the
-saved state present in the new plan (parallelism changes qualify; removing
-a stateful operator does not, and fails explicitly):
+Use `rescale: true` for a **cold change of parallelism**. Keep the logical
+program (including key fields, input/output configuration and
+`max_parallelism`) unchanged. A placement rebalance only moves tasks between
+nodes; it does not change their number.
+
+**Split jobs (Next).** Before changing width, stop input at a known boundary,
+confirm a completed checkpoint, then stop the old workers. Retain the aggregate
+manifest and **all** referenced state objects in storage accessible to every
+replacement. New workers can start with empty local working roots. Recovery
+checks the original task set, plan fingerprint and previous key-group/node
+owners before installing redistributed state. When a fingerprint is present,
+it must match even at the same width. A new working directory or checkpoint
+storage endpoint is fine; a new state namespace, TTL or key field is not.
+If an older checkpoint lacks the fingerprint,
+restart with the original specification and parallelism on updated workers,
+then write a fresh checkpoint. Never discard the last good cut to force a start.
+
+Only keyed state with partitioned inputs moves. A checkpoint containing source
+offsets or event-time progress bound to tasks cannot be restored at a different
+width. Stay at the original parallelism in that case. The following Kafka
+fragment illustrates configuration syntax only: it does **not** demonstrate
+migration of Kafka offsets or online rescaling.
 
 ```yaml validate=fragment wrap=engine
 jobs:
@@ -1337,12 +1355,7 @@ recognized fails recovery explicitly rather than being assigned by guesswork.
 The same redistribution applies to local Jobs and distributed Hub–Agent
 deployments: in the distributed path every node reads the whole artifact,
 redistributes the entries, and restores only those whose new owner is one of
-its own assignments — each entry lands on exactly one node. Keep
-`max_parallelism` unchanged across the rescale so key-group ownership stays
-stable. Rescaling is a recovery-time operation — it takes effect on the
-restore path (stop → change `parallelism` → start), not on a topology change
-of a running job (use
-[placement rebalance](#resource-aware-placement-and-rebalancing) for that).
+its own assignments — each entry lands on exactly one node.
 
 ## Control plane and compatibility
 

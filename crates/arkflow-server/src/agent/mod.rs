@@ -6,6 +6,7 @@ mod config;
 mod kernel;
 mod resources;
 mod session;
+mod split_restore;
 #[cfg(test)]
 mod tests;
 

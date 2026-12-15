@@ -73,6 +73,7 @@ pub(super) struct JobTask {
     pub(super) watermark_partitions: BTreeMap<String, u32>,
     pub(super) state: Arc<dyn StateBackend>,
     pub(super) checkpoint_store_uri: Option<String>,
+    pub(super) split_snapshot_layout: Option<String>,
     /// Unified-kernel handle: command-driven snapshots over the running
     /// graph (the kernel executes the Job's chains).
     pub(super) kernel:
@@ -662,6 +663,7 @@ impl JobRuntime {
                 dedicated_runtime: None,
                 watermark_partitions: watermark_partitions.clone(),
                 state: state.clone(),
+                split_snapshot_layout: None,
                 checkpoint_store_uri: plan
                     .spec
                     .checkpoint
@@ -776,6 +778,7 @@ impl JobRuntime {
             }
         };
         let handle = kernel.watcher();
+        let split_snapshot_layout = super::split_restore::snapshot_layout(&plan.spec);
         let mut registered = false;
         {
             let mut tasks = self.tasks.lock().await;
@@ -800,6 +803,7 @@ impl JobRuntime {
                         dedicated_runtime: dedicated_runtime.clone(),
                         watermark_partitions,
                         state,
+                        split_snapshot_layout,
                         checkpoint_store_uri: plan
                             .spec
                             .checkpoint
@@ -838,7 +842,7 @@ impl JobRuntime {
         // barrier wait and the object-store writes below take seconds on slow
         // storage, and holding the lock across them would block stop/stop-all
         // and new starts for the whole duration.
-        let (kernel, assignments, task_watermark_partitions, checkpoint_store_uri) = {
+        let (kernel, assignments, task_watermark_partitions, checkpoint_store_uri, layout) = {
             let tasks = self.tasks.lock().await;
             let task = tasks
                 .get(job_id)
@@ -855,6 +859,7 @@ impl JobRuntime {
                 task.assignments.clone(),
                 task.watermark_partitions.clone(),
                 task.checkpoint_store_uri.clone(),
+                task.split_snapshot_layout.clone(),
             )
         };
         let (snapshot, _flat_positions, task_watermarks, watermark_partitions, positions_by_task) =
@@ -866,7 +871,10 @@ impl JobRuntime {
             .as_deref()
             .ok_or_else(|| "Job has no checkpoint object_store_uri".to_string())?;
         let store_uri_owned = store_uri.to_owned();
-        let checkpoint_id_owned = checkpoint_id.to_owned();
+        let snapshot_scope = match layout {
+            Some(layout) => format!("{checkpoint_id}/{layout}"),
+            None => checkpoint_id.to_owned(),
+        };
         let snapshot_for_write = snapshot.clone();
         // Object-store round trips are blocking I/O (the CheckpointStore
         // trait is synchronous): run them on the blocking pool so a slow S3
@@ -875,7 +883,7 @@ impl JobRuntime {
             let repository =
                 CheckpointRepository::new(SharedCheckpointStore::from_uri(&store_uri_owned)?);
             repository
-                .write_state_snapshot(&checkpoint_id_owned, &snapshot_for_write)
+                .write_state_snapshot(&snapshot_scope, &snapshot_for_write)
                 .map_err(|error| error.to_string())
         })
         .await
