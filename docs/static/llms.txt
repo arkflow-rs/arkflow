@@ -37,7 +37,7 @@
 - [Contribute](https://arkflow-rs.com/docs/contribute): Contribute code and documentation to ArkFlow — environment, component pattern, docs gates, and review flow.
 - [Manage a fleet](https://arkflow-rs.com/docs/get-started/control-plane-fleet): Tutorial — stand up a Hub, register agents, and roll out to a labelled fleet.
 - [Distributed job](https://arkflow-rs.com/docs/get-started/distributed-job): Tutorial — debug a job locally, then submit it to a Hub fleet.
-- [Durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Walk through WAL-backed durable ingestion — survive a crash without losing messages.
+- [Durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Verify local WAL replay after a process crash with a uniquely identified record.
 - [Install](https://arkflow-rs.com/docs/get-started/install)
 - [Python SDK pipeline](https://arkflow-rs.com/docs/get-started/python-sdk): Tutorial — build, run, and export a pipeline with the embedded Python SDK.
 - [Quickstart](https://arkflow-rs.com/docs/get-started/quickstart): Run a pipeline in the browser, diagnose a rejected JSON reading, then filter the repaired data with SQL.

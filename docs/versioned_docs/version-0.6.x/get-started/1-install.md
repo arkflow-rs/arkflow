@@ -20,14 +20,14 @@ export PROTOC=$(which protoc)
 ## Build from source
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 
 # Optimized release build
-cargo build --release
+cargo build --locked --release -p arkflow
 
 # (optional) run the test suite
-cargo test
+cargo test --locked
 ```
 
 The binary is at `./target/release/arkflow`.

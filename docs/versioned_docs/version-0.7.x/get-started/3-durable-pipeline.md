@@ -77,24 +77,25 @@ directory appear. A variant of this configuration ships as
 [`examples/durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml)
 (with a smaller `count: 10` for CI) and is validated by CI.
 
-## 3. Kill it hard
+## 3. Stop only the demo process {#3-kill-it-hard}
 
-In another terminal, find the process and kill it without mercy:
-
-```bash
-pkill -9 arkflow
-```
-
-Restart the engine:
+Press Ctrl+C to stop the foreground demo from the previous step. In a test
+directory, run the following in one shell:
 
 ```bash
+./target/release/arkflow --config durable.yaml &
+demo_pid=$!
+sleep 1
+kill -KILL "$demo_pid"
+wait "$demo_pid" || true
 ./target/release/arkflow --config durable.yaml
 ```
 
-On startup, ArkFlow detects unacknowledged WAL entries and replays them. The
-`count: 1000` messages all reach the output — possibly a few duplicated
-(messages in flight at the moment of the crash may be delivered again, which
-is exactly what at-least-once means).
+If there are unacknowledged WAL entries, startup logs
+`WAL recovery: replaying entries`. This sample also generates new records on
+restart, so output alone cannot prove replay. For a repeatable check that
+replays the same ID with **no fresh input**, use the
+[local WAL drill](/docs/get-started/durable-pipeline).
 
 ## 4. Verify what you learned
 

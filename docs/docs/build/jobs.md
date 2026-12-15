@@ -213,8 +213,8 @@ it.
 **Stage 4 — sink write and barrier.** The sink writes the batch; the
 acknowledgement only settles when the next **checkpoint barrier** has passed
 every operator, so a crash between write and checkpoint replays the delivery
-(at-least-once for non-transactional sinks; exactly-once for transactional
-ones). Checkpoints write state to `object_store_uri` every `interval_ms`.
+and can repeat an external write. Only a [supported Kafka source/output
+pairing](./exactly-once.md) commits the source offset with the output. Checkpoints write state to `object_store_uri` every `interval_ms`.
 
 ## Production configuration
 
@@ -349,7 +349,7 @@ The pause sequence and its boundaries:
 | Offline nodes | A stop cannot reach an offline node, so the pause stays `reconciling` (the intent is durable) and dispatch resumes when the node returns. An operator can `stop` the Job to settle it as stopped and clear the pause bookkeeping. |
 | Failure | A failed capture or the five-minute capture deadline (with a bounded number of re-dispatch rounds across Hub restarts) aborts the pause: the Job returns to `desired_state = running`, the pre-pause recovery pointer is restored, and `last_error` records `pause_savepoint_failed` or `pause_savepoint_timeout`. |
 | Resume | `resume` is accepted only in the `paused` phase. It bumps the generation, keeps the recovery pointer on the pause artifact, and runs the ordinary recovery start; the pause phase clears only after the Job converges to observed `running`. |
-| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: exactly-once for transactional sinks, at-least-once for non-transactional sinks. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
+| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: non-transactional sinks may observe duplicates; only a [supported Kafka pairing](./exactly-once.md) commits offsets with the output. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
 | Upgrade | Upgrades are rejected while a pause phase is present (`job_paused`); pause is rejected while an upgrade orchestration is active (`orchestration_in_progress`). See [Atomic job upgrades → Pause: orchestration vs. Job](../operate/control-plane/job-upgrades.md#pause-orchestration-vs-job). |
 
 Pause and resume require a Hub with durable storage: a volatile Hub answers

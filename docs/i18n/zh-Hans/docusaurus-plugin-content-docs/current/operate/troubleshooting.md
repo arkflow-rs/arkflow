@@ -206,12 +206,9 @@ WAL。流运行期间绝不要删除其 WAL。
 **症状。** `unknown ssl mode`、`mysql ssl_mode '…' must parse`，或服务器因
 TLS 要求拒绝连接。
 
-**诊断。** SSL 模式必须是驱动识别的值(`disabled`、`preferred`、`required`、
-`verify_ca`、`verify_identity`——确切集合取决于数据库类型）。需要双向 TLS 时
-检查 `ssl.root_cert`、`client_cert`、`client_key`。
+**诊断。** SQL 输出的 MySQL 和 PostgreSQL 配置在结构化字段 `output.output_type.ssl.ssl_mode` 中接受 `disable`、`prefer`、`require`、`verify_ca`、`verify_full`。不要把 SQL 输入或数据库驱动连接 URI 的拼写（例如 MySQL 输入的 `verify_identity`）复制到该字段。
 
-**修复。** 使用受支持的模式，验证场景提供 CA。本地快速检查可用 `preferred`;
-生产应使用 `verify_identity`/`verify_ca`。
+**修复。** 生产环境中若需校验证书和主机名，请用 `verify_full`（MySQL 输出将它映射为驱动的 VerifyIdentity）。指定 `root_cert` 时，确认引擎进程能读取该路径；双向 TLS 还需配置可读的 `client_cert` 与 `client_key`。`prefer` 允许回退到明文，不适合作为强制 TLS 的设置。配置校验通过后再用目标数据库验证连接。
 
 **相关。**[SQL 输出](/zh-Hans/docs/components/outputs/sql)、
 [SQL 输入](/zh-Hans/docs/components/inputs/sql)。

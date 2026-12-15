@@ -56,7 +56,17 @@ To test your own readings, expand **Input data** and paste one JSON message
 per line. This replaces the single input without editing the YAML. Shared
 links include the YAML, not this separate input. Remove any secrets first.
 
-### Run the same filter from a terminal
+:::note[Playground versus the native engine]
+Expand **Component support** below the runner. **Browser replay** and
+**Batch SQL** execute in the browser; **Structure only** does not run the
+pipeline. The example above selects columns and filters the current in-memory
+batch. Bounded aggregation and self-join presets also run in the browser,
+but this is not the full native SQL runtime. The example does not connect
+to external brokers or test native persistence and recovery; use the matching
+native engine for those checks.
+:::
+
+### Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
 
 **Optional.** To use the [native build](./1-install.md), save the following
 configuration as `readings-sql.yaml` in the repository root. It adds the same
