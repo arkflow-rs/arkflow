@@ -92,48 +92,36 @@ fn edge_context_fingerprint(split: &SplitPlacementPayload) -> u64 {
     hasher.finish()
 }
 
-impl Drop for JobTask {
-    /// Last-resort guard: a JobTask dropped without one of the explicit
-    /// retirement paths must not let its `Arc<Runtime>` drop inside an
-    /// async context (Runtime::drop panics there). The explicit paths
-    /// `take()` the runtime first, so this only fires on missed paths. No
-    /// runtime context (process teardown) parks the shutdown on a bare
-    /// thread instead.
+/// Own the dedicated runtime even before the kernel has a JobTask. Session
+/// teardown can drop the start future at any await, including during spawn.
+struct StartingRuntime(Option<Arc<tokio::runtime::Runtime>>);
+
+impl Drop for StartingRuntime {
     fn drop(&mut self) {
-        if let Some(runtime) = self.dedicated_runtime.take() {
-            match tokio::runtime::Handle::try_current() {
-                Ok(handle) => {
-                    handle.spawn_blocking(move || {
-                        if let Ok(runtime) = Arc::try_unwrap(runtime) {
-                            runtime.shutdown_timeout(Duration::from_secs(10));
-                        }
-                    });
-                }
-                Err(_) => {
-                    std::thread::spawn(move || {
-                        if let Ok(runtime) = Arc::try_unwrap(runtime) {
-                            runtime.shutdown_timeout(Duration::from_secs(10));
-                        }
-                    });
-                }
-            }
-        }
+        shutdown_dedicated_runtime(self.0.take());
     }
 }
 
-/// Bounded, detached teardown of a dedicated runtime. Takes the task's
-/// reference (callers `take()` it before awaiting the kernel handle) so the
-/// final Arc never drops inside an async context (Runtime::drop panics
-/// there); the shutdown itself runs on the blocking pool, outside every
-/// runtime's async context. Must run only AFTER the kernel handle resolved:
-/// shutting the runtime down first would strand the JoinHandle.
+impl Drop for JobTask {
+    fn drop(&mut self) {
+        shutdown_dedicated_runtime(self.dedicated_runtime.take());
+    }
+}
+
+/// Runtime::drop may block and cannot run in an async context. Keep the
+/// runtime on its owner through the join, including detached cleanup.
 fn shutdown_dedicated_runtime(dedicated: Option<Arc<tokio::runtime::Runtime>>) {
     if let Some(runtime) = dedicated {
-        tokio::task::spawn_blocking(move || {
+        let shutdown = move || {
             if let Ok(runtime) = Arc::try_unwrap(runtime) {
                 runtime.shutdown_timeout(Duration::from_secs(10));
             }
-        });
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(shutdown);
+        } else {
+            std::thread::spawn(shutdown);
+        }
     }
 }
 
@@ -276,7 +264,7 @@ impl JobRuntime {
         node_id: &str,
         split: &SplitPlacementPayload,
     ) -> Result<(), String> {
-        let _start_guard = self.starts.lock().await;
+        let start_guard = self.starts.clone().lock_owned().await;
         let job_id = plan.spec.id.to_string();
         if assignments.is_empty() {
             return Err("Job command contains no task assignments".into());
@@ -458,7 +446,6 @@ impl JobRuntime {
                     manager.remove_job_session(&job_id, existing_generation);
                 }
             }
-            let dedicated = existing.dedicated_runtime.take();
             let outcome = await_previous_teardown(
                 &job_id,
                 &mut existing.handle,
@@ -466,7 +453,6 @@ impl JobRuntime {
             )
             .await;
             let _ = existing.state.close();
-            shutdown_dedicated_runtime(dedicated);
             if let Some(manager) = &self.data_plane {
                 manager.remove_job_session(&job_id, existing_generation);
             }
@@ -606,7 +592,7 @@ impl JobRuntime {
         // async work) runs on max(1, ceil(millicores/1000)) worker threads
         // owned by this Job instead of the shared runtime's pool. Undeclared
         // Jobs keep the shared runtime, byte-identical to before.
-        let mut dedicated_runtime: Option<Arc<tokio::runtime::Runtime>> =
+        let dedicated_runtime: Option<Arc<tokio::runtime::Runtime>> =
             match plan.spec.resources.cpu_millicores {
                 Some(millicores) => {
                     let workers = millicores.div_ceil(1000).max(1) as usize;
@@ -631,7 +617,11 @@ impl JobRuntime {
                 }
                 None => None,
             };
-        if let Some(marker) = start_marker.as_deref() {
+        let mut dedicated_runtime = StartingRuntime(dedicated_runtime);
+        // A recovery can inherit an older marker: it is not this launch's
+        // to overwrite or roll back. Starts are serialized through cleanup.
+        let new_marker = start_marker.as_deref().filter(|marker| !marker.is_file());
+        if let Some(marker) = new_marker {
             if let Err(error) = persist_start_marker(marker) {
                 let _ = state.close();
                 return Err(format!(
@@ -755,7 +745,7 @@ impl JobRuntime {
             )
             .await
         };
-        let spawn_result = match &dedicated_runtime {
+        let spawn_result = match &dedicated_runtime.0 {
             Some(runtime) => match runtime.spawn(spawn_future).await {
                 Ok(result) => result,
                 Err(error) => Err(format!("dedicated kernel task failed: {error}")),
@@ -765,33 +755,34 @@ impl JobRuntime {
         let kernel = match spawn_result {
             Ok(handle) => Arc::new(handle),
             Err(error) => {
-                let placeholder = {
+                let (placeholder, unowned) = {
                     let mut tasks = self.tasks.lock().await;
-                    if tasks.get(&job_id).is_some_and(owns_slot) {
+                    let placeholder = if tasks.get(&job_id).is_some_and(owns_slot) {
                         tasks.remove(&job_id)
                     } else {
                         None
-                    }
+                    };
+                    let unowned = tasks
+                        .get(&job_id)
+                        .is_none_or(|t| t.generation != generation);
+                    (placeholder, unowned)
                 };
                 cancellation.cancel();
                 drop(started_tx);
-                if let Some(mut task) = placeholder {
-                    if let Some(marker) = start_marker.as_deref() {
+                // The poll may already have collected a cancelled placeholder.
+                // Neither the marker nor the routes belong to a failed launch
+                // if another attempt now owns this same generation.
+                if unowned {
+                    if let Some(marker) = new_marker {
                         remove_start_marker(marker);
                     }
-                    let dedicated = task.dedicated_runtime.take();
-                    task.cancellation.cancel();
+                    if let Some(manager) = &self.data_plane {
+                        manager.remove_job_session(&job_id, generation);
+                    }
+                }
+                if let Some(mut task) = placeholder {
                     let _ = (&mut task.handle).await;
-                    shutdown_dedicated_runtime(dedicated);
                 }
-                if let Some(runtime) = dedicated_runtime.take() {
-                    tokio::task::spawn_blocking(move || {
-                        if let Ok(runtime) = Arc::try_unwrap(runtime) {
-                            runtime.shutdown_timeout(Duration::from_secs(10));
-                        }
-                    });
-                }
-                self.remove_unowned_session(&job_id, generation).await;
                 let _ = state.close();
                 return Err(error);
             }
@@ -805,7 +796,7 @@ impl JobRuntime {
             cancellation: cancellation.clone(),
             assignments,
             edge_context_fingerprint: incoming_edge_context,
-            dedicated_runtime,
+            dedicated_runtime: dedicated_runtime.0.take(),
             watermark_partitions,
             state,
             split_snapshot_layout,
@@ -822,12 +813,13 @@ impl JobRuntime {
             gate.wait().await;
             gate.wait().await;
         }
-        {
+        let (lost_slot, unowned) = {
             // take_finished polls independently of the start/stop lock.
             // Keep the placeholder alive until the real task is installed,
             // otherwise a poll can close the new kernel's state and routes.
             let mut tasks = self.tasks.lock().await;
-            if tasks.get(&job_id).is_some_and(owns_slot) {
+            let owned = tasks.get(&job_id).is_some_and(owns_slot);
+            if owned {
                 if !cancellation.is_cancelled() {
                     tasks.insert(job_id, task);
                     cancel_on_abort.disarm();
@@ -836,14 +828,24 @@ impl JobRuntime {
                 }
                 tasks.remove(&job_id);
             }
-        }
+            (
+                !owned,
+                tasks
+                    .get(&job_id)
+                    .is_none_or(|t| t.generation != generation),
+            )
+        };
         // The kernel may already have mutated durable state. Keep its start
         // marker, unlike a failed spawn. Join outside the task map lock,
         // without re-entering starts, and never publish a successful start.
         cancellation.cancel();
         drop(started_tx);
-        self.retire(&job_id, task).await;
-        Err(format!("Job '{job_id}' lost its start reservation"))
+        let outcome = self.retire(&job_id, task, unowned, start_guard).await?;
+        Err(match outcome {
+            Some(error) if !lost_slot => error,
+            Some(error) => format!("Job '{job_id}' lost its start reservation: {error}"),
+            None => format!("Job '{job_id}' lost its start reservation"),
+        })
     }
 
     pub(super) async fn checkpoint(
@@ -1175,14 +1177,12 @@ impl JobRuntime {
             .collect::<Vec<_>>();
         for job_id in ids {
             if let Some(mut task) = tasks.remove(&job_id) {
-                let dedicated = task.dedicated_runtime.take();
                 let result = match (&mut task.handle).await {
                     Ok(Ok(())) => Ok(()),
                     Ok(Err(error)) => Err(error.to_string()),
                     Err(error) => Err(error.to_string()),
                 };
                 let _ = task.state.close();
-                shutdown_dedicated_runtime(dedicated);
                 if let Some(manager) = &self.data_plane {
                     manager.remove_job_session(&job_id, task.generation);
                 }
@@ -1243,30 +1243,14 @@ impl JobRuntime {
         // and delay cancelling the kernels queued behind the first wedged
         // one. Overlapped, the whole stop settles within one teardown
         // bound regardless of how many kernels are wedged.
-        let mut pending = Vec::with_capacity(tasks.len());
-        for (job_id, mut task) in tasks {
-            let dedicated = task.dedicated_runtime.take();
-            let generation = task.generation;
+        for (_, task) in &tasks {
             task.cancellation.cancel();
-            pending.push((job_id, task, dedicated, generation));
         }
-        let teardowns =
-            pending
-                .into_iter()
-                .map(|(job_id, mut task, dedicated, generation)| async move {
-                    if bounded_teardown_join(&job_id, &mut task.handle).await {
-                        let _ = task.state.close();
-                        shutdown_dedicated_runtime(dedicated);
-                    } else {
-                        // The wedged kernel owns its cleanup: a background
-                        // finisher joins it and then closes state and shuts
-                        // the dedicated runtime down. Cutting them off
-                        // inline would cancel the kernel's yielding cleanup
-                        // tasks mid-flight.
-                        tokio::spawn(finish_detached(task, dedicated));
-                    }
-                    (job_id, generation)
-                });
+        let teardowns = tasks.into_iter().map(|(job_id, task)| async move {
+            let generation = task.generation;
+            let _ = join_or_detach(&job_id, task).await;
+            (job_id, generation)
+        });
         let finished = futures_util::future::join_all(teardowns).await;
         for (job_id, generation) in finished {
             if let Some(manager) = &self.data_plane {
@@ -1276,7 +1260,7 @@ impl JobRuntime {
     }
 
     pub(super) async fn stop(&self, job_id: &str, generation: u64) -> Result<(), String> {
-        let _start_guard = self.starts.lock().await;
+        let start_guard = self.starts.clone().lock_owned().await;
         let task = {
             let mut tasks = self.tasks.lock().await;
             if let Some(existing) = tasks.get(job_id) {
@@ -1287,35 +1271,36 @@ impl JobRuntime {
             tasks.remove(job_id)
         };
         if let Some(task) = task {
-            self.retire(job_id, task).await;
+            let _ = self.retire(job_id, task, true, start_guard).await?;
         }
         Ok(())
     }
 
-    async fn retire(&self, job_id: &str, mut task: JobTask) {
-        let task_generation = task.generation;
-        let dedicated = task.dedicated_runtime.take();
+    /// A session can abort its command while the kernel is still closing.
+    /// Transfer the lifecycle lock and the entire task to one bounded cleanup
+    /// owner. No later start can race route removal, and no task-map lookup
+    /// can suspend between the join and removing this generation's routes.
+    async fn retire(
+        &self,
+        job_id: &str,
+        task: JobTask,
+        unowned: bool,
+        start_guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<Option<String>, String> {
+        let manager = self.data_plane.clone().filter(|_| unowned);
+        let generation = task.generation;
+        let id = job_id.to_owned();
         task.cancellation.cancel();
-        if bounded_teardown_join(job_id, &mut task.handle).await {
-            let _ = task.state.close();
-            shutdown_dedicated_runtime(dedicated);
-        } else {
-            // Same handoff as stop_all: the wedged kernel's state close
-            // and dedicated-runtime shutdown move to a background
-            // finisher instead of cutting its cleanup off.
-            tokio::spawn(finish_detached(task, dedicated));
-        }
-        self.remove_unowned_session(job_id, task_generation).await;
-    }
-
-    // Called under starts, never under tasks. A different attempt at the
-    // same generation shares the manager key and must keep its own routes.
-    async fn remove_unowned_session(&self, job_id: &str, generation: u64) {
-        if let Some(manager) = &self.data_plane {
-            if self.generation(job_id).await != Some(generation) {
-                manager.remove_job_session(job_id, generation);
+        tokio::spawn(async move {
+            let _guard = start_guard;
+            let error = join_or_detach(&id, task).await;
+            if let Some(manager) = manager {
+                manager.remove_job_session(&id, generation);
             }
-        }
+            error
+        })
+        .await
+        .map_err(|error| format!("Job '{job_id}' retirement failed: {error}"))
     }
 }
 
@@ -1776,7 +1761,7 @@ pub(super) async fn await_previous_teardown(
             warn!(
                 job_id = %job_id,
                 bound_ms = bound.as_millis() as u64,
-                "previous kernel teardown did not finish within the bounded wait; continuing with the new start"
+                "kernel teardown did not finish within the bounded wait; continuing detached"
             );
             None
         }
@@ -1786,54 +1771,23 @@ pub(super) async fn await_previous_teardown(
     }
 }
 
-/// Bounded teardown join for the stop/stop-all paths: same bound and same
-/// "wedged teardown finishes detached" rationale as
-/// [`await_previous_teardown`], but no outcome is consumed. Returns `true`
-/// when the kernel joined within the bound; on timeout the caller must
-/// hand the wedged kernel's cleanup to [`finish_detached`] instead of
-/// closing state or shutting down its runtime inline — an inline shutdown
-/// after the bound would drop the detached kernel's yielding cleanup tasks
-/// mid-flight.
-async fn bounded_teardown_join(
-    job_id: &str,
-    handle: &mut tokio::task::JoinHandle<Result<(), arkflow_core::Error>>,
-) -> bool {
-    bounded_teardown_join_within(job_id, handle, kernel_teardown_join_timeout()).await
-}
-
-/// [`bounded_teardown_join`] with an explicit bound, so tests can pin the
-/// wait without mutating the process-wide default that the start path and
-/// serialized lifecycle tests share.
-async fn bounded_teardown_join_within(
-    job_id: &str,
-    handle: &mut tokio::task::JoinHandle<Result<(), arkflow_core::Error>>,
-    bound: Duration,
-) -> bool {
-    match tokio::time::timeout(bound, &mut *handle).await {
-        Err(_) => {
-            warn!(
-                job_id = %job_id,
-                bound_ms = bound.as_millis() as u64,
-                "kernel teardown did not finish within the bounded stop wait; continuing detached"
-            );
-            false
-        }
-        Ok(_) => true,
+/// Preserve a failure that happened after readiness but before installation:
+/// there is no installed task left for the completion poll to report.
+async fn join_or_detach(job_id: &str, mut task: JobTask) -> Option<String> {
+    let outcome =
+        await_previous_teardown(job_id, &mut task.handle, kernel_teardown_join_timeout()).await;
+    if let Some(result) = outcome {
+        let _ = task.state.close();
+        result.err()
+    } else {
+        // Keep state and the dedicated runtime alive until yielding cleanup
+        // finishes. JobTask::drop shuts down the runtime off the async path.
+        tokio::spawn(async move {
+            let _ = (&mut task.handle).await;
+            let _ = task.state.close();
+        });
+        None
     }
-}
-
-/// Background owner for a wedged kernel's cleanup: joins the detached
-/// kernel without a bound, then performs the state close and dedicated
-/// runtime shutdown the stop path skipped. Owning them here lets the
-/// kernel's own cleanup run to completion instead of being cut off. The
-/// whole [`JobTask`] moves in (its `Drop` guard stays inert: the dedicated
-/// runtime was already `take()`n into the explicit shutdown below).
-async fn finish_detached(mut task: JobTask, dedicated: Option<Arc<tokio::runtime::Runtime>>) {
-    let _ = (&mut task.handle).await;
-    let _ = task.state.close();
-    shutdown_dedicated_runtime(dedicated);
-    // `task` drops here with `dedicated_runtime` already taken, so the Drop
-    // guard is inert.
 }
 
 /// A wedged previous kernel must not hold the start path forever: the join
@@ -1892,11 +1846,14 @@ mod stop_bounded_tests {
         let started = std::time::Instant::now();
         let joined = tokio::time::timeout(
             Duration::from_secs(1),
-            bounded_teardown_join_within("wedged-job", &mut handle, Duration::from_millis(50)),
+            await_previous_teardown("wedged-job", &mut handle, Duration::from_millis(50)),
         )
         .await
         .expect("the bounded join must return instead of hanging");
-        assert!(!joined, "a never-completing kernel must miss the bound");
+        assert!(
+            joined.is_none(),
+            "a never-completing kernel must miss the bound"
+        );
         assert!(
             started.elapsed() < Duration::from_secs(1),
             "stop must proceed within the (50ms) bound, took {:?}",
@@ -1909,9 +1866,11 @@ mod stop_bounded_tests {
     #[tokio::test]
     async fn prompt_kernel_teardown_still_joins() {
         let mut handle = tokio::spawn(async { Ok::<(), arkflow_core::Error>(()) });
-        let joined = bounded_teardown_join("prompt-job", &mut handle).await;
+        let joined =
+            await_previous_teardown("prompt-job", &mut handle, kernel_teardown_join_timeout())
+                .await;
         assert!(
-            joined,
+            matches!(joined, Some(Ok(()))),
             "a prompt teardown must be reported as joined within the bound"
         );
         assert!(
