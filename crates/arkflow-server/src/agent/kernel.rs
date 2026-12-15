@@ -44,6 +44,8 @@ pub(super) struct SplitPlacementPayload {
 pub(super) struct JobRuntime {
     pub(super) tasks: Arc<Mutex<BTreeMap<String, JobTask>>>,
     pub(super) starts: Arc<Mutex<()>>,
+    #[cfg(test)]
+    pub(super) install_gate: Option<Arc<tokio::sync::Barrier>>,
     /// Cross-node shuffle data plane. `None` keeps the legacy co-location
     /// contract: every edge is materialized in-process and no data port
     /// listens.
@@ -339,7 +341,12 @@ impl JobRuntime {
                 .map(|assignment| assignment.task_id.clone())
                 .collect::<BTreeSet<_>>();
             if let Some(task) = tasks.get_mut(&job_id) {
-                let alive = task.generation == generation && !task.handle.is_finished();
+                // A cancelled start may still have a pending placeholder
+                // until the next poll. It cannot satisfy a redelivery.
+                let alive = task.generation == generation
+                    && task.kernel.is_some()
+                    && !task.cancellation.is_cancelled()
+                    && !task.handle.is_finished();
                 let same_tasks = task
                     .assignments
                     .iter()
@@ -634,6 +641,10 @@ impl JobRuntime {
             }
         }
         let cancellation = CancellationToken::new();
+        // Session teardown can abort this future even after the kernel has
+        // begun running. Only a successful handoff transfers cancellation
+        // ownership to the registered task.
+        let cancel_on_abort = cancellation.clone().drop_guard();
         // Register the Job BEFORE spawning the kernel: an abort of this
         // command task during the spawn window (session teardown, another
         // command's failed result) must not orphan a running kernel that no
@@ -651,6 +662,12 @@ impl JobRuntime {
             }
             Ok(())
         });
+        let reservation = placeholder_handle.id();
+        let owns_slot = |current: &JobTask| {
+            current.generation == generation
+                && current.kernel.is_none()
+                && current.handle.id() == reservation
+        };
         self.tasks.lock().await.insert(
             job_id.clone(),
             JobTask {
@@ -746,18 +763,22 @@ impl JobRuntime {
             None => spawn_future.await,
         };
         let kernel = match spawn_result {
-            Ok(handle) => {
-                // Release the placeholder: the swap below resolves it.
-                drop(started_tx);
-                Arc::new(handle)
-            }
+            Ok(handle) => Arc::new(handle),
             Err(error) => {
-                if let Some(marker) = start_marker.as_deref() {
-                    remove_start_marker(marker);
-                }
+                let placeholder = {
+                    let mut tasks = self.tasks.lock().await;
+                    if tasks.get(&job_id).is_some_and(owns_slot) {
+                        tasks.remove(&job_id)
+                    } else {
+                        None
+                    }
+                };
+                cancellation.cancel();
                 drop(started_tx);
-                let placeholder = self.tasks.lock().await.remove(&job_id);
                 if let Some(mut task) = placeholder {
+                    if let Some(marker) = start_marker.as_deref() {
+                        remove_start_marker(marker);
+                    }
                     let dedicated = task.dedicated_runtime.take();
                     task.cancellation.cancel();
                     let _ = (&mut task.handle).await;
@@ -770,64 +791,59 @@ impl JobRuntime {
                         }
                     });
                 }
-                if let Some(manager) = &self.data_plane {
-                    manager.remove_job_session(&job_id, generation);
-                }
+                self.remove_unowned_session(&job_id, generation).await;
                 let _ = state.close();
                 return Err(error);
             }
         };
         let handle = kernel.watcher();
         let split_snapshot_layout = super::split_restore::snapshot_layout(&plan.spec);
-        let mut registered = false;
+        let task = JobTask {
+            generation,
+            ephemeral_state,
+            recovery_required,
+            cancellation: cancellation.clone(),
+            assignments,
+            edge_context_fingerprint: incoming_edge_context,
+            dedicated_runtime,
+            watermark_partitions,
+            state,
+            split_snapshot_layout,
+            checkpoint_store_uri: plan
+                .spec
+                .checkpoint
+                .as_ref()
+                .map(|checkpoint| checkpoint.object_store_uri.clone()),
+            kernel: Some(kernel),
+            handle,
+        };
+        #[cfg(test)]
+        if let Some(gate) = &self.install_gate {
+            gate.wait().await;
+            gate.wait().await;
+        }
         {
+            // take_finished polls independently of the start/stop lock.
+            // Keep the placeholder alive until the real task is installed,
+            // otherwise a poll can close the new kernel's state and routes.
             let mut tasks = self.tasks.lock().await;
-            // Swap in the real kernel only if our placeholder still owns the
-            // entry: a stop during the spawn removed it (the token is
-            // cancelled and the runner winds down on its own), and a stale
-            // generation must not overwrite a newer registration.
-            let still_ours = tasks
-                .get(&job_id)
-                .is_some_and(|task| task.generation == generation && task.kernel.is_none());
-            if still_ours {
-                registered = true;
-                tasks.insert(
-                    job_id.clone(),
-                    JobTask {
-                        generation,
-                        ephemeral_state,
-                        recovery_required,
-                        cancellation: cancellation.clone(),
-                        assignments,
-                        edge_context_fingerprint: incoming_edge_context,
-                        dedicated_runtime: dedicated_runtime.clone(),
-                        watermark_partitions,
-                        state,
-                        split_snapshot_layout,
-                        checkpoint_store_uri: plan
-                            .spec
-                            .checkpoint
-                            .as_ref()
-                            .map(|checkpoint| checkpoint.object_store_uri.clone()),
-                        kernel: Some(kernel),
-                        handle,
-                    },
-                );
+            if tasks.get(&job_id).is_some_and(owns_slot) {
+                if !cancellation.is_cancelled() {
+                    tasks.insert(job_id, task);
+                    cancel_on_abort.disarm();
+                    drop(started_tx);
+                    return Ok(());
+                }
+                tasks.remove(&job_id);
             }
         }
-        if !registered {
-            if let Some(manager) = &self.data_plane {
-                manager.remove_job_session(&job_id, generation);
-            }
-            if let Some(runtime) = dedicated_runtime.take() {
-                tokio::task::spawn_blocking(move || {
-                    if let Ok(runtime) = Arc::try_unwrap(runtime) {
-                        runtime.shutdown_timeout(Duration::from_secs(10));
-                    }
-                });
-            }
-        }
-        Ok(())
+        // The kernel may already have mutated durable state. Keep its start
+        // marker, unlike a failed spawn. Join outside the task map lock,
+        // without re-entering starts, and never publish a successful start.
+        cancellation.cancel();
+        drop(started_tx);
+        self.retire(&job_id, task).await;
+        Err(format!("Job '{job_id}' lost its start reservation"))
     }
 
     pub(super) async fn checkpoint(
@@ -1170,7 +1186,12 @@ impl JobRuntime {
                 if let Some(manager) = &self.data_plane {
                     manager.remove_job_session(&job_id, task.generation);
                 }
-                finished.push((job_id, task.generation, result));
+                // An aborted command leaves an unpublished placeholder to
+                // clean up, not a successfully stopped Job. Preserve real
+                // kernel exits and any join failures.
+                if task.kernel.is_some() || result.is_err() {
+                    finished.push((job_id, task.generation, result));
+                }
             }
         }
         finished
@@ -1265,24 +1286,36 @@ impl JobRuntime {
             }
             tasks.remove(job_id)
         };
-        if let Some(mut task) = task {
-            let task_generation = task.generation;
-            let dedicated = task.dedicated_runtime.take();
-            task.cancellation.cancel();
-            if bounded_teardown_join(job_id, &mut task.handle).await {
-                let _ = task.state.close();
-                shutdown_dedicated_runtime(dedicated);
-            } else {
-                // Same handoff as stop_all: the wedged kernel's state close
-                // and dedicated-runtime shutdown move to a background
-                // finisher instead of cutting its cleanup off.
-                tokio::spawn(finish_detached(task, dedicated));
-            }
-            if let Some(manager) = &self.data_plane {
-                manager.remove_job_session(job_id, task_generation);
-            }
+        if let Some(task) = task {
+            self.retire(job_id, task).await;
         }
         Ok(())
+    }
+
+    async fn retire(&self, job_id: &str, mut task: JobTask) {
+        let task_generation = task.generation;
+        let dedicated = task.dedicated_runtime.take();
+        task.cancellation.cancel();
+        if bounded_teardown_join(job_id, &mut task.handle).await {
+            let _ = task.state.close();
+            shutdown_dedicated_runtime(dedicated);
+        } else {
+            // Same handoff as stop_all: the wedged kernel's state close
+            // and dedicated-runtime shutdown move to a background
+            // finisher instead of cutting its cleanup off.
+            tokio::spawn(finish_detached(task, dedicated));
+        }
+        self.remove_unowned_session(job_id, task_generation).await;
+    }
+
+    // Called under starts, never under tasks. A different attempt at the
+    // same generation shares the manager key and must keep its own routes.
+    async fn remove_unowned_session(&self, job_id: &str, generation: u64) {
+        if let Some(manager) = &self.data_plane {
+            if self.generation(job_id).await != Some(generation) {
+                manager.remove_job_session(job_id, generation);
+            }
+        }
     }
 }
 
