@@ -1430,7 +1430,7 @@ fn drain_aggregates_up_to_the_row_bound() {
         3,
         u64::MAX,
         source(&[2, 3, 4, 5]),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(
@@ -1444,7 +1444,7 @@ fn drain_aggregates_up_to_the_row_bound() {
         1024,
         u64::MAX,
         source(&[]),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 1);
@@ -1463,7 +1463,7 @@ fn drain_stops_at_the_byte_bound() {
         1024,
         25,
         move || pending.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 3, "bytes 10+10+10=30 crosses the 25 bound");
@@ -1475,7 +1475,7 @@ fn drain_stops_at_the_byte_bound() {
 /// already-claimed record; a fatal error propagates.
 #[test]
 fn drain_settles_tombstones_and_classifies_errors() {
-    let mut settled: Vec<i64> = Vec::new();
+    let mut settled = Vec::new();
     let mut pending: VecDeque<Result<Claim, KafkaError>> = VecDeque::from(vec![
         Ok(Claim::Data(claimed_record("t", 0, 2, b"x", None))),
         Ok(Claim::Tombstone(TombstoneSite {
@@ -1484,13 +1484,23 @@ fn drain_settles_tombstones_and_classifies_errors() {
             offset: 3,
         })),
         Ok(Claim::Data(claimed_record("t", 0, 4, b"x", None))),
+        Ok(Claim::Tombstone(TombstoneSite {
+            topic: "t".into(),
+            partition: 0,
+            offset: 5,
+        })),
     ]);
     let (records, stop) = KafkaInput::drain_records(
         claimed_record("t", 0, 1, b"x", None),
         1024,
         u64::MAX,
         move || pending.pop_front(),
-        |site| settled.push(site.offset),
+        |site, earlier| {
+            settled.push((
+                site.offset,
+                earlier.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            ));
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1498,7 +1508,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         [1, 2, 4]
     );
     assert_eq!(stop, DrainStop::QueueEmpty);
-    assert_eq!(settled, [3]);
+    assert_eq!(settled, [(3, vec![1, 2]), (5, vec![4])]);
 
     let mut retryable: VecDeque<Result<Claim, KafkaError>> = VecDeque::from(vec![
         Ok(Claim::Data(claimed_record("t", 0, 2, b"x", None))),
@@ -1511,7 +1521,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         1024,
         u64::MAX,
         move || retryable.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 2, "claimed records survive a reconnect");
@@ -1525,7 +1535,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         1024,
         u64::MAX,
         move || fatal.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .is_err());
 }

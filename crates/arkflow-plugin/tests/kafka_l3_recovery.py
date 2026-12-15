@@ -166,11 +166,15 @@ group.initial.rebalance.delay.ms=0
     return config
 
 
-def arkflow_config(folder, proxy, batch, processor):
-    pipeline = '[{type: sql, query: "SELECT * FROM flow WHERE id >= 0"}]' if processor else "[]"
+def arkflow_config(folder, proxy, batch, negative):
+    pipeline = '[{type: sql, query: "SELECT * FROM flow WHERE id >= 0"}]' if negative == "processor" else "[]"
     config = folder / "arkflow.yaml"
     config.write_text(f"""logging:
   level: info
+health_check:
+  address: 127.0.0.1:0
+  observability:
+    address: 127.0.0.1:0
 streams:
   - id: kafka-l3-crash
     input:
@@ -190,6 +194,29 @@ streams:
       topic: {{type: value, value: {SINK}}}
       exactly_once: true
       transactional_id: {TX}
+      offset_commit_group: {GROUP}
+      codec: {{type: json}}
+""")
+    if negative == "shared-writer":
+        # Keep an extra committer alive for this group, without another
+        # source delivery or a competing consumer for the orders partition.
+        with config.open("a") as stream:
+            stream.write(f"""  - id: kafka-l3-idle-writer
+    input:
+      type: kafka
+      brokers: ["{endpoint(proxy)}"]
+      topics: [idle]
+      consumer_group: idle-reader
+      start_from_latest: false
+      codec: {{type: json}}
+    pipeline:
+      processors: []
+    output:
+      type: kafka
+      brokers: ["{endpoint(proxy)}"]
+      topic: {{type: value, value: {SINK}}}
+      exactly_once: true
+      transactional_id: {TX}-idle
       offset_commit_group: {GROUP}
       codec: {{type: json}}
 """)
@@ -214,18 +241,20 @@ def accepting(port):
         return False
 
 
-def send(producer, *numbers):
+def send(producer, *numbers, tombstone=None):
     ack = []
     for number in numbers:
-        producer.produce(SOURCE, json.dumps({"id": number}).encode(), partition=0,
+        payload = None if number == tombstone else json.dumps({"id": number}).encode()
+        producer.produce(SOURCE, payload, key=b"deleted" if payload is None else None, partition=0,
                          on_delivery=lambda err, msg, n=number: ack.append((err, n, msg.offset())))
     check(producer.flush(10) == 0 and ack == [(None, n, n) for n in numbers],
           f"input delivery {numbers}: {ack}")
     for _, number, offset in ack:
-        print(f"{SOURCE}[0] id={number} offset={offset}", flush=True)
+        label = "tombstone" if number == tombstone else f"id={number}"
+        print(f"{SOURCE}[0] {label} offset={offset}", flush=True)
 
 
-def snapshot(consumer, phase=None):
+def snapshot(consumer, phase=None, expected_offsets=None):
     """Read the entire visible prefix, including duplicates, up to broker EOF."""
     consumer.assign([TopicPartition(SINK, 0, 0)])
     ids, offsets = [], []
@@ -238,6 +267,8 @@ def snapshot(consumer, phase=None):
             if row.error().code() == KafkaError._PARTITION_EOF:
                 if phase is not None:
                     print(f"{phase} {SINK}[0] (id,offset)={list(zip(ids, offsets))}", flush=True)
+                if expected_offsets is not None:
+                    check(offsets == expected_offsets, f"{phase}: unexpected Kafka offsets {offsets}")
                 return ids
             raise KafkaException(row.error())
         ids.append(json.loads(row.value())["id"])
@@ -252,10 +283,11 @@ def group_position(observer):
     return tp.offset
 
 
-def exercise(stack, argv, folder, direct, gate, control, batch, processor):
+def exercise(stack, argv, folder, direct, gate, control, batch, negative):
     common = {"bootstrap.servers": endpoint(direct)}
     admin = AdminClient(common)
-    futures = admin.create_topics([NewTopic(t, 1, 1) for t in (SOURCE, SINK)], request_timeout=20)
+    topics = [SOURCE, SINK] + (["idle"] if negative == "shared-writer" else [])
+    futures = admin.create_topics([NewTopic(t, 1, 1) for t in topics], request_timeout=20)
     for result in futures.values():
         result.result(timeout=25)
     producer = Producer({**common, "linger.ms": 50})
@@ -269,8 +301,8 @@ def exercise(stack, argv, folder, direct, gate, control, batch, processor):
         stack.callback(consumer.close)
     committed, physical, observer = consumers
 
-    def witness(phase, expected):
-        actual = (snapshot(committed, f"{phase}.read_committed"),
+    def witness(phase, expected, expected_offsets=None):
+        actual = (snapshot(committed, f"{phase}.read_committed", expected_offsets),
                   snapshot(physical, f"{phase}.read_uncommitted"), group_position(observer))
         print(f"{phase}: committed={actual[0]}, uncommitted={actual[1]}, next={actual[2]}", flush=True)
         check(actual == expected, f"{phase}: expected {expected}, got {actual}")
@@ -280,15 +312,26 @@ def exercise(stack, argv, folder, direct, gate, control, batch, processor):
         return group_position(observer) >= number + 1 and number in snapshot(committed)
 
     first = stack.enter_context(process(argv, folder, "first.log"))
+    if negative == "tombstone":
+        # EndTxn markers consume log offsets. Two adjacent output offsets
+        # prove that the two data rows committed together, not in two reads.
+        send(producer, 0, 1, 2, tombstone=1)
+        wait_until(first, lambda: snapshot(committed) == [0, 2] and group_position(observer) >= 0,
+                   "mixed data and deletion marker at the conservative frontier", seconds=30)
+        witness("mixed", ([0, 2], [0, 2], 0), expected_offsets=[0, 1])
+        send(producer, 3)
+        wait_until(first, lambda: settled(3), "uninterrupted delivery after a mixed batch", seconds=30)
+        witness("resumed", ([0, 2, 3], [0, 2, 3], 4))
+        return
     send(producer, 0)
-    if processor:
-        # Negative control only: even a filter passing these rows must
-        # retain the old acknowledged-frontier clamp, never direct proof.
-        wait_until(first, lambda: snapshot(committed) == [0], "first filtered output")
+    if negative:
+        # Negative controls: neither a filter passing every row nor a
+        # shared writer may commit the current unacknowledged delivery.
+        wait_until(first, lambda: snapshot(committed) == [0], "first conservative output", seconds=30)
         send(producer, 1)
         wait_until(first, lambda: settled(0) and snapshot(committed) == [0, 1],
-                   "processor output and prior acknowledged offset")
-        witness("processor", ([0, 1], [0, 1], 1))
+                   "conservative output and prior acknowledged offset")
+        witness(negative, ([0, 1], [0, 1], 1))
         return
     wait_until(first, lambda: settled(0), "first committed order and offset")
     witness("first", ([0], [0], 1))
@@ -337,7 +380,7 @@ def exercise(stack, argv, folder, direct, gate, control, batch, processor):
     witness("recovered", (expected, physical_ids, tail + 1))
 
 
-def run(arkflow, kafka, folder, control, after_commit, batch, processor):
+def run(arkflow, kafka, folder, control, after_commit, batch, negative):
     with ExitStack() as stack:
         gate = stack.enter_context(CommitGate(after_commit))
         direct, backend, controller = free_ports(3)
@@ -346,7 +389,7 @@ def run(arkflow, kafka, folder, control, after_commit, batch, processor):
         threading.Thread(target=gate.serve_forever, daemon=True).start()
         stack.callback(gate.shutdown)
         stack.callback(gate.release.set)
-        config = arkflow_config(folder, proxy, batch, processor)
+        config = arkflow_config(folder, proxy, batch or negative == "tombstone", negative)
         argv = [arkflow, "--config", config]
         subprocess.run([*argv, "--validate"], cwd=folder, check=True, timeout=15)
         server = broker_config(folder, direct, backend, proxy, controller)
@@ -358,7 +401,7 @@ def run(arkflow, kafka, folder, control, after_commit, batch, processor):
         broker = stack.enter_context(process([kafka / "bin/kafka-server-start.sh", server],
                                              folder, "broker.log", env))
         wait_until(broker, lambda: accepting(direct), "starting Kafka", seconds=45)
-        exercise(stack, argv, folder, direct, gate, control, batch, processor)
+        exercise(stack, argv, folder, direct, gate, control, batch, negative)
         live(broker)
 
 
@@ -369,23 +412,34 @@ def main():
     parser.add_argument("--batch", action="store_true", help="two source records in the gated transaction")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--after-commit", action="store_true", help="kill after commit, before EndTxn reply")
-    mode.add_argument("--processor-control", action="store_true", help="negative test for the legacy clamp")
+    mode.add_argument("--processor-control", dest="negative", action="store_const", const="processor",
+                      help="negative test for the legacy clamp")
+    mode.add_argument("--tombstone-control", dest="negative", action="store_const", const="tombstone",
+                      help="mixed data/null/data batch")
+    mode.add_argument("--shared-writer-control", dest="negative", action="store_const", const="shared-writer",
+                      help="two live group writers")
     mode.add_argument("--control", action="store_true", help="same orders, no crash or restart")
     parser.add_argument("--require-exactly-once", action="store_true",
                         help="backwards-compatible alias; all runs now require exact delivery")
     args = parser.parse_args()
-    if args.processor_control and (args.require_exactly_once or args.batch):
-        parser.error("--processor-control tests only the old single-record frontier clamp")
+    if args.negative and (args.require_exactly_once or args.batch):
+        parser.error("conservative-path controls select their own batch size and are not EOS tests")
     with TemporaryDirectory(prefix="arkflow-l3-") as temp:
         folder = Path(temp).resolve()
         try:
             run(args.arkflow.resolve(), args.kafka_home.resolve(), folder,
-                args.control, args.after_commit, args.batch, args.processor_control)
+                args.control, args.after_commit, args.batch, args.negative)
         except Exception:
             for path in sorted(folder.glob("*.log")):
                 print(f"{path.name}:\n{path.read_text(errors='replace')[-2500:]}", flush=True)
             raise
-    if args.processor_control:
+    if args.negative == "tombstone":
+        print("PASS (mixed control): [0,2] clamped next=0; [0,2,3] resumed direct next=4.")
+        return
+    if args.negative == "shared-writer":
+        print("PASS (shared writer control): two active group writers retained conservative next=1.")
+        return
+    if args.negative == "processor":
         print("PASS (negative control only): SQL stage retained the conservative next=1 after two outputs.")
         return
     mode = "control" if args.control else "after-commit" if args.after_commit else "before-commit"

@@ -172,33 +172,39 @@ pub(crate) fn declare_offset_committer(group_id: &str, claim: &Arc<()>) {
 }
 
 /// The direct path can include an as-yet unacknowledged delivery only
-/// for its actual unique live reader and writer. Dry builds do not count.
+/// for its actual unique live reader and writer. A *shared* pair uses
+/// the legacy clamp; a missing or foreign owner must never be mistaken
+/// for a shared pair. Dry builds do not count.
 pub(crate) fn is_exclusive_pair(
     group: &str,
     frontier: &Arc<CommitFrontier>,
     claim: &Arc<()>,
-) -> bool {
+) -> Result<bool, Error> {
+    // None = not an owner, Some(false) = owner but not exclusive.
+    fn exclusive<T>(mut live: impl Iterator<Item = Arc<T>>, owner: &Arc<T>) -> Option<bool> {
+        let index = live.position(|item| Arc::ptr_eq(&item, owner))?;
+        Some(index == 0 && live.next().is_none())
+    }
+
     let inputs = registry().lock().expect("kafka txn registry lock");
     let outputs = committers().lock().expect("kafka txn committers lock");
-    let mut readers = inputs
+    let readers = inputs
         .get(group)
         .into_iter()
         .flatten()
         .filter(|entry| entry.metadata.strong_count() > 0)
         .filter_map(|entry| entry.frontier.upgrade());
-    let mut writers = outputs
+    let writers = outputs
         .get(group)
         .into_iter()
         .flatten()
         .filter_map(Weak::upgrade);
-    readers
-        .next()
-        .is_some_and(|owner| Arc::ptr_eq(&owner, frontier))
-        && readers.next().is_none()
-        && writers
-            .next()
-            .is_some_and(|owner| Arc::ptr_eq(&owner, claim))
-        && writers.next().is_none()
+    match (exclusive(readers, frontier), exclusive(writers, claim)) {
+        (Some(reader), Some(writer)) => Ok(reader && writer),
+        _ => Err(Error::Process(format!(
+            "Kafka group '{group}' does not own the direct delivery pair"
+        ))),
+    }
 }
 
 /// Live committer groups: claims whose owning output instance is gone
@@ -279,26 +285,23 @@ mod tests {
         let claim = Arc::new(());
         declare_offset_committer(&group, &claim);
         let valid = || is_exclusive_pair(&group, &frontier, &claim);
-        assert!(valid());
-        assert!(!is_exclusive_pair(&group, &frontier, &Arc::new(())));
-        assert!(!is_exclusive_pair(
-            &group,
-            &Arc::new(CommitFrontier::new()),
-            &claim
-        ));
+        assert!(valid().unwrap());
+        assert!(is_exclusive_pair(&group, &frontier, &Arc::new(())).is_err());
+        assert!(is_exclusive_pair(&group, &Arc::new(CommitFrontier::new()), &claim).is_err());
         let writer = Arc::new(());
         declare_offset_committer(&group, &writer);
-        assert!(!valid());
+        assert!(!valid().unwrap());
+        assert!(!is_exclusive_pair(&group, &frontier, &writer).unwrap());
         drop(writer);
-        assert!(valid());
+        assert!(valid().unwrap());
         let reader = Arc::new(CommitFrontier::new());
         let other = register_group(&group, vec!["orders".into()], reader.clone());
-        assert!(!valid());
-        assert!(!is_exclusive_pair(&group, &reader, &claim));
+        assert!(!valid().unwrap());
+        assert!(!is_exclusive_pair(&group, &reader, &claim).unwrap());
         drop(other);
-        assert!(valid());
+        assert!(valid().unwrap());
         drop(slot);
-        assert!(!valid());
+        assert!(valid().is_err());
     }
 
     /// Registering a group exposes its frontier through the registry, and

@@ -403,8 +403,18 @@ impl Output for KafkaOutput {
         delivery: arkflow_core::output::DirectDelivery<'_>,
     ) -> Result<(), Error> {
         let msgs = std::slice::from_ref(delivery.batch());
-        if self.config.offset_commit_group.is_some() && self.config.exactly_once == Some(true) {
-            if let Some(proof) = delivery.context::<crate::input::kafka::DirectOffsets>() {
+        if let (Some(group), Some(true), Some(proof)) = (
+            self.config.offset_commit_group.as_deref(),
+            self.config.exactly_once,
+            delivery.context::<crate::input::kafka::DirectOffsets>(),
+        ) {
+            let claim = self
+                .offset_committer_claim
+                .as_ref()
+                .ok_or_else(|| Error::Config("Missing Kafka offset committer claim".into()))?;
+            // Choose the legacy path only BEFORE the transaction begins.
+            // Losing exclusivity during a direct write still aborts it.
+            if proof.is_exclusive(group, claim)? {
                 return self.write_batch_transactional(msgs, Some(proof)).await;
             }
         }

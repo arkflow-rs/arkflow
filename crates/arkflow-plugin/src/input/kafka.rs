@@ -38,7 +38,7 @@ use rdkafka::error::{KafkaError, RDKafkaErrorCode};
 use rdkafka::message::{Headers as KafkaHeaders, Message as KafkaMessage, Timestamp};
 use rdkafka::topic_partition_list::{Offset, TopicPartitionList};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -299,8 +299,9 @@ impl KafkaInput {
         max_rows: usize,
         max_bytes: u64,
         mut next: impl FnMut() -> Option<Result<Claim, KafkaError>>,
-        mut on_tombstone: impl FnMut(TombstoneSite),
+        mut on_tombstone: impl FnMut(TombstoneSite, &[ClaimedRecord]),
     ) -> Result<(Vec<ClaimedRecord>, DrainStop), KafkaError> {
+        let mut since_marker = 0;
         let mut bytes = first.payload.len() as u64;
         let mut records = Vec::with_capacity(1);
         records.push(first);
@@ -316,7 +317,11 @@ impl KafkaInput {
                     bytes += record.payload.len() as u64;
                     records.push(record);
                 }
-                Ok(Claim::Tombstone(site)) => on_tombstone(site),
+                Ok(Claim::Tombstone(site)) => {
+                    // Pass each earlier data row to the callback at most once.
+                    on_tombstone(site, &records[since_marker..]);
+                    since_marker = records.len();
+                }
                 Err(error) if Self::retryable_receive_error(&error) => {
                     return Ok((records, DrainStop::Reconnect));
                 }
@@ -833,6 +838,13 @@ impl Input for KafkaInput {
         // the codec decode of every shipped codec completes without ever
         // yielding. A `read()` future dropped before the claim loses
         // nothing; after the claim it cannot be dropped mid-assembly.
+        // A deletion marker has its own ack, not the batch's direct proof.
+        // Count leading markers too: their asynchronous acks may still be pending.
+        let mut saw_tombstone = false;
+        let mut settle_marker = |site| {
+            saw_tombstone = true;
+            self.settle_tombstone(site);
+        };
         let first = loop {
             // A previous drain saw a retryable receive error: before blocking
             // on `recv()` (which could wait out a dead connection), give
@@ -855,7 +867,7 @@ impl Input for KafkaInput {
                             }
                         }
                     },
-                    |site| self.settle_tombstone(site),
+                    &mut settle_marker,
                 ) {
                     Ok(Some(record)) => break record,
                     // Nothing buffered: the queue has drained — surface it.
@@ -887,7 +899,7 @@ impl Input for KafkaInput {
                         // payload. They are ordinary Kafka data: settle them here,
                         // never as a fatal error (a crash loop) and never as a
                         // silent skip (the frontier would replay it forever).
-                        Claim::Tombstone(site) => self.settle_tombstone(site),
+                        Claim::Tombstone(site) => settle_marker(site),
                     }
                 }
                 Err(e) if Self::retryable_receive_error(&e) => return Err(Error::Disconnection),
@@ -907,6 +919,9 @@ impl Input for KafkaInput {
         // A revoke/reassign during the drain invalidates the whole proof.
         let owner = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
             .then(|| direct::Generation::capture(consumer));
+        // Allocate only for mixed transactional batches, at most one
+        // entry per data partition. Never buffer an unbounded run of nulls.
+        let mut pinned = HashSet::new();
         let (records, stop) = Self::drain_records(
             first,
             self.batch_max_rows,
@@ -924,7 +939,22 @@ impl Input for KafkaInput {
                     }
                 }
             },
-            |site| self.settle_tombstone(site),
+            |site, earlier| {
+                if self.config.transactional_offsets {
+                    // Pin earlier data before this marker can establish or
+                    // advance the frontier past it on a background task.
+                    for row in earlier {
+                        if pinned.insert((row.topic.clone(), row.partition)) {
+                            self.frontier.anchor_delivery(&SourcePosition {
+                                topic: Some(row.topic.clone()),
+                                partition: row.partition as u32,
+                                offset: row.offset as u64,
+                            });
+                        }
+                    }
+                }
+                settle_marker(site);
+            },
         )
         .map_err(|e| Error::Connection(format!("Error receiving Kafka message: {}", e)))?;
         if matches!(stop, DrainStop::Reconnect) {
@@ -975,7 +1005,7 @@ impl Input for KafkaInput {
 
         let batch = Arc::new(msg_batch);
         let ack = match (owner, self.config.topics.as_slice()) {
-            (Some(owner), [topic]) if batch.num_rows() == records.len() => {
+            (Some(owner), [topic]) if !saw_tombstone && batch.num_rows() == records.len() => {
                 let proof = DirectOffsets {
                     batch: Arc::downgrade(&batch),
                     reader: self.consumer.clone(),

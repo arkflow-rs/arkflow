@@ -123,6 +123,10 @@ pub(super) fn ordered(records: &[ClaimedRecord], topic: &str) -> bool {
 }
 
 impl DirectOffsets {
+    pub(crate) fn is_exclusive(&self, group: &str, claim: &Arc<()>) -> Result<bool, Error> {
+        crate::kafka_txn::is_exclusive_pair(group, &self.frontier, claim)
+    }
+
     /// Check ownership both before TxnOffsetCommit and before EndTxn. The
     /// broker additionally checks the captured group generation on receipt.
     pub(crate) async fn verify(
@@ -136,7 +140,7 @@ impl DirectOffsets {
         let consumer = guard.as_ref().ok_or(Error::Disconnection)?;
         if self.closed.is_cancelled()
             || consumer.assignment_lost()
-            || !crate::kafka_txn::is_exclusive_pair(group, &self.frontier, claim)
+            || !self.is_exclusive(group, claim)?
         {
             return Err(Error::Process(format!(
                 "Kafka group '{group}' has no exclusive live direct pair"

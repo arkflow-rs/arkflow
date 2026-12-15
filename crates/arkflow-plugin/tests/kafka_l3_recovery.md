@@ -32,6 +32,8 @@ probe --after-commit
 probe --batch
 probe --batch --after-commit
 probe --processor-control
+probe --tombstone-control
+probe --shared-writer-control
 ```
 
 Each command starts with a new broker and validates the generated YAML via
@@ -104,6 +106,17 @@ expected only when the first copy was aborted and invisible to
   with `transactional_offsets`; this applies to both the existing
   conservative path and the direct one. Ordinary Kafka inputs keep
   their original post-ACK store and periodic commit.
+* `--tombstone-control` produces data, a keyed null value, and data at
+  offsets 0, 1, 2. The two output IDs must commit together at adjacent
+  log offsets 0, 1. The deletion marker is settled separately, so this
+  batch commits only the preceding frontier (next 0). ID 3 then proves
+  that uninterrupted direct delivery resumes (next 4).
+* `--shared-writer-control` keeps a second transactional writer alive
+  with the same offset group and a distinct transactional ID. Its input
+  topic stays empty. Only one writer sees orders, and after IDs 0, 1 the
+  group's next offset must be 1, **not** 2. This checks compatibility,
+  not exactly-once. Losing exclusivity after a direct write has started
+  still aborts the transaction instead of switching paths mid-flight.
 
 ## Limits
 
