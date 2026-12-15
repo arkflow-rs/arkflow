@@ -1378,6 +1378,41 @@ fn claimed_record(
     }
 }
 
+#[test]
+fn direct_offsets_reject_reordered_duplicate_foreign_or_invalid_claims() {
+    let row = |partition, offset| claimed_record("orders", partition, offset, b"x", None);
+    assert!(direct::ordered(
+        &[row(0, 1), row(1, 5), row(0, 3)],
+        "orders"
+    ));
+    assert!(!direct::ordered(&[], "orders"));
+    for invalid in [
+        vec![row(0, 2), row(0, 1)],
+        vec![row(0, 2), row(0, 2)],
+        vec![row(0, -1)],
+        vec![row(-1, 5)],
+        vec![row(0, i64::MAX)],
+        vec![claimed_record("other", 0, 1, b"x", None)],
+    ] {
+        assert!(!direct::ordered(&invalid, "orders"));
+    }
+}
+
+#[test]
+fn direct_offsets_disable_consumer_group_autocommit_only_for_transactional_inputs() {
+    let mut normal = base_config();
+    assert!(input_with(normal.clone())
+        .build_client_config()
+        .unwrap()
+        .get("enable.auto.commit")
+        .is_none());
+    normal["transactional_offsets"] = serde_json::json!(true);
+    normal["consumer_group"] = serde_json::json!("direct-autocommit");
+    let config = input_with(normal).build_client_config().unwrap();
+    assert_eq!(config.get("enable.auto.commit"), Some("false"));
+    assert_eq!(config.get("enable.auto.offset.store"), Some("false"));
+}
+
 /// The drain aggregates buffered messages up to the row bound and stops
 /// with `Complete`; a single unclaimed queue is a one-record batch.
 #[test]

@@ -86,9 +86,8 @@ struct KafkaOutputConfig {
     /// process whose source offsets ride this output's producer
     /// transactions (`send_offsets_to_transaction`). Requires
     /// `exactly_once`; the input must declare `transactional_offsets` with
-    /// the same group. Offsets are derived from each batch's
-    /// `__meta_partition`/`__meta_offset` columns, so only batches sourced
-    /// from a Kafka input carry committable positions.
+    /// the same group. Direct delivery carries its original source claim.
+    /// More general graphs use the historical metadata/frontier clamp.
     offset_commit_group: Option<String>,
     /// SASL authentication and TLS settings (optional; absent means
     /// plaintext, exactly as before this field existed)
@@ -122,7 +121,7 @@ struct KafkaOutput {
     /// Weak-claim anchor for the L3 pairing registry: the registry only
     /// counts this output as a live offset committer while this Arc is held
     /// (see `kafka_txn::declare_offset_committer`).
-    _offset_committer_claim: Option<Arc<()>>,
+    offset_committer_claim: Option<Arc<()>>,
     /// L3 monotonic guard: the last transactional offset commit sent per
     /// partition by the CURRENT producer (cleared when `connect` installs a
     /// new producer). Keeps the commit sequence non-regressing even when
@@ -223,7 +222,7 @@ impl KafkaOutput {
             inner_kafka_output,
             cancellation_token,
             codec,
-            _offset_committer_claim: offset_committer_claim,
+            offset_committer_claim,
             last_sent_offsets: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             flusher_started: std::sync::atomic::AtomicBool::new(false),
         })
@@ -396,7 +395,20 @@ impl Output for KafkaOutput {
                 None => observed,
             };
         }
-        self.write_batch_transactional(msgs).await
+        self.write_batch_transactional(msgs, None).await
+    }
+
+    async fn write_direct(
+        &self,
+        delivery: arkflow_core::output::DirectDelivery<'_>,
+    ) -> Result<(), Error> {
+        let msgs = std::slice::from_ref(delivery.batch());
+        if self.config.offset_commit_group.is_some() && self.config.exactly_once == Some(true) {
+            if let Some(proof) = delivery.context::<crate::input::kafka::DirectOffsets>() {
+                return self.write_batch_transactional(msgs, Some(proof)).await;
+            }
+        }
+        self.write_batch(msgs).await
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -548,7 +560,11 @@ impl KafkaOutput {
     /// replays the whole batch — which re-begins a fresh transaction. Zombie
     /// producers from a crashed run are fenced by the broker via the stable
     /// transactional.id on restart.
-    async fn write_batch_transactional(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
+    async fn write_batch_transactional(
+        &self,
+        msgs: &[MessageBatchRef],
+        direct: Option<&crate::input::kafka::DirectOffsets>,
+    ) -> Result<(), Error> {
         let producer_guard = self.inner_kafka_output.producer.read().await;
         let producer = match producer_guard.as_ref() {
             Some(p) => p,
@@ -580,17 +596,10 @@ impl KafkaOutput {
             return Err(e);
         }
 
-        // L3: fold the covered source offsets into the transaction before
-        // committing. Offsets come from the batches' source metadata
-        // columns (partition, consumed offset); commit positions are the
-        // exclusive next offsets, matching librdkafka's convention. Each
-        // partition is CLAMPED to the paired input's contiguous
-        // acknowledged frontier (`min(batch max next, frontier next)`, then
-        // raised to this producer's last sent value) — an unsettled offset
-        // can never ride a transaction, so content-routing/fan-out
-        // topologies cannot skip records still in flight elsewhere; the
-        // lagging tail converges through later transactions (at-least-once
-        // lower bound: at most one batch of tail duplication).
+        // L3: only the kernel's direct delivery proves this transaction
+        // covers the original read in full. No speculative ack: aborting
+        // leaves the frontier and last_sent unchanged. Other topologies
+        // retain the existing metadata-based, acknowledged-frontier clamp.
         //
         // EVERY error in this section (topic extraction, offset derivation,
         // group metadata/frontier, the offset send itself) aborts the open
@@ -602,6 +611,30 @@ impl KafkaOutput {
             let Some(group) = self.config.offset_commit_group.as_deref() else {
                 return Ok(None);
             };
+            if let Some(proof) = direct {
+                let [batch] = msgs else {
+                    return Err(Error::Process("Expected one direct Kafka delivery".into()));
+                };
+                let claim = self
+                    .offset_committer_claim
+                    .as_ref()
+                    .ok_or_else(|| Error::Config("Missing Kafka offset committer claim".into()))?;
+                let cluster = producer.client().fetch_cluster_id(Duration::ZERO);
+                proof
+                    .verify(batch, group, claim, cluster.as_deref())
+                    .await?;
+                let pending = proof.offsets(
+                    &self
+                        .last_sent_offsets
+                        .lock()
+                        .expect("kafka last_sent lock poisoned"),
+                )?;
+                send_offsets_in_transaction(producer, pending.offsets, proof.metadata()?).await?;
+                proof
+                    .verify(batch, group, claim, cluster.as_deref())
+                    .await?;
+                return Ok(Some(pending.positions));
+            }
             let group_topic = crate::kafka_txn::single_topic(group).ok_or_else(|| {
                 Error::Config(format!(
                     "Kafka offset commit group '{group}' does not declare exactly one topic; \
@@ -1066,7 +1099,7 @@ fn clamp_transactional_offsets(
     Some((result, clamped.into_iter().collect()))
 }
 
-/// Send the clamped offsets into the open transaction (blocking broker
+/// Send the verified offsets into the open transaction (blocking broker
 /// round-trip → spawn_blocking).
 ///
 /// rdkafka error-reporting finding (design D2, verified against rdkafka

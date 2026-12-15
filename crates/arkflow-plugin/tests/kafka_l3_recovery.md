@@ -1,4 +1,4 @@
-# Kafka L3: crash the engine before the broker commits
+# Kafka L3: crash the engine on both sides of broker commit
 
 This black-box test complements `kafka_eos.rs` (connector-level Docker tests)
 and `kafka_l3_placement.rs` (placement/parallelism validation). It starts a
@@ -28,6 +28,10 @@ probe() {
 }
 probe --control
 probe
+probe --after-commit
+probe --batch
+probe --batch --after-commit
+probe --processor-control
 ```
 
 Each command starts with a new broker and validates the generated YAML via
@@ -40,7 +44,7 @@ Keep stdout/stderr for partition, offset, and transaction evidence.
 
 The source and sink run **in the same ArkFlow process**. One Kafka input
 subscribes to one topic with `transactional_offsets: true`, a stable group
-and one-row input batches. The Kafka sink uses `exactly_once: true`, a
+and (by default) one-row input batches. The Kafka sink uses `exactly_once: true`, a
 stable unique transactional ID and matching `offset_commit_group`. JSON
 codecs preserve the metadata; no processor, fan-out, WAL, checkpoint, or
 second source participates. One partition per topic keeps order deterministic.
@@ -49,41 +53,66 @@ The sink offsets are independent and have gaps from transaction control
 records. The observed group offset is the **next input offset**, not a count
 of output rows. The observer never subscribes to the input group.
 
-1. Publish ordinary IDs 0 and 1. Wait for both to be committed. The current
-   input ACK advances only after the sink transaction completes, so that
-   transaction commits the previous contiguous frontier, next offset **1**.
+1. Publish IDs 0 and 1 one at a time. Require each committed output
+   **and** the matching next source offset before publishing another record.
 2. Publish ID 2. Only the engine listener is gated. After forwarding
    [TxnOffsetCommit](https://github.com/apache/kafka/blob/4.2.2/clients/src/main/resources/common/message/TxnOffsetCommitRequest.json),
-   hold the matching [EndTxn(commit)](https://github.com/apache/kafka/blob/4.2.2/clients/src/main/resources/common/message/EndTxnRequest.json)
-   **before** it reaches Kafka. Two independent observers use the direct
-   listener to read the entire output partition through EOF. Check the
-   uncommitted write is present and invisible to a committed reader, then
-   SIGKILL only the ArkFlow child. Never forward the held request.
-3. Restart the same YAML, wait until ID 2 is committed, then publish ID 3.
-   Compare the exact ordered lists, including duplicates, and the group
-   offset. The no-crash control performs the same input without the gate or
-   restart.
+   intercept the matching [EndTxn(commit)](https://github.com/apache/kafka/blob/4.2.2/clients/src/main/resources/common/message/EndTxnRequest.json).
+   In the default run withhold the request from Kafka. With
+   `--after-commit`, forward it to Kafka but withhold the response from
+   ArkFlow. **Before** killing the engine, verify the boundary using the
+   direct listener: the pending output must be physical but invisible in
+   the first case; in the second, both the committed output and updated
+   group offset must be visible. No sleep is used to guess the commit point.
+3. SIGKILL only the ArkFlow process, check the same observations again,
+   then restart the same YAML with the same group and transactional ID.
+   Wait for committed ID 2 and next offset 3, publish ID 3, then compare
+   the **entire** ordered output up to EOF (including duplicates) and the
+   actual next source offset. The no-crash control sends the same IDs.
 
-| Run / boundary | read_committed IDs | read_uncommitted IDs | Group next |
+| Boundary | read_committed IDs | read_uncommitted IDs | Group next |
 | --- | --- | --- | --- |
-| Warm-up | 0, 1 | 0, 1 | 1 |
-| Held and killed | 0, 1 | 0, 1, 2 | 1 |
-| Recovery | 0, 1, 1, 2, 3 | 0, 1, 2, 1, 2, 3 | 3 |
-| Control | 0, 1, 2, 3 | 0, 1, 2, 3 | 3 |
+| First | 0 | 0 | 1 |
+| Warm-up | 0, 1 | 0, 1 | 2 |
+| Before commit, held and killed | 0, 1 | 0, 1, 2 | 2 |
+| Before commit, recovered | 0, 1, 2, 3 | 0, 1, 2, 2, 3 | 4 |
+| After commit, held and killed | 0, 1, 2 | 0, 1, 2 | 3 |
+| After commit, recovered | 0, 1, 2, 3 | 0, 1, 2, 3 | 4 |
+| Control | 0, 1, 2, 3 | 0, 1, 2, 3 | 4 |
 
-The normal probe **characterizes at-least-once behavior**. ID 2's aborted
-transaction is invisible, but the previous committed ID 1 replays. Passing
-does not establish end-to-end exactly-once. To require that stronger result
-for this fixture, run the following separately; it is expected to **exit
-nonzero** with today's lagging frontier:
+The no-fault and both crash modes require these exact results. The former
+`--require-exactly-once` flag is still accepted. On the old implementation
+the pre-commit run exposed ID 1 twice and finished at next offset 3. On the
+direct path the current delivery joins the producer transaction **before**
+ArkFlow acknowledges it locally. A crash cannot publish the output while
+leaving the group one delivery behind. A physical second copy of ID 2 is
+expected only when the first copy was aborted and invisible to
+`read_committed`.
 
-```sh
-probe --require-exactly-once
-```
+### Additional controls
 
-The strict target is next offset 2 before the crash and 4 after recovery,
-committed IDs `[0,1,2,3]` and physical IDs `[0,1,2,2,3]`. The aborted ID 2
-must be physically present but invisible. Do not relax the existing offset
-clamp for filtered, reordered, fan-out, or parallel graphs to get this result.
-This test makes no claims about those graphs, multiple hosts, independent
-transactional IDs, or non-Kafka sinks.
+* `--batch` publishes IDs 2 and 3 together, using two-row reads. Both must
+  be present in the physical output at the **first** gated commit. The
+  pre-commit reader must still see only `[0,1]` with next offset 2; the
+  post-commit reader must already see `[0,1,2,3]` with next offset 4.
+  After restart, send ID 4 and require `[0,1,2,3,4]` once, next offset 5.
+  Only the pre-commit run can have physical duplicates: IDs 2 and 3.
+* `--processor-control` is a negative control, **not** an exactly-once
+  test. A SQL filter passes both fixture records. The graph is no longer
+  direct, so the group offset must still lag at 1 after outputs 0 and 1.
+  Offsets are never auto-stored or auto-committed by the Kafka consumer
+  with `transactional_offsets`; this applies to both the existing
+  conservative path and the direct one. Ordinary Kafka inputs keep
+  their original post-ACK store and periodic commit.
+
+## Limits
+
+This verifies a single local reader and writer, one partition, one JSON
+row per input record, one Kafka cluster and an exclusive stable group/producer
+identity. Use `read_committed` downstream. This is **not** evidence for
+filtering, processors, fan-out, reordered/parallel graphs, skipped input,
+cross-node execution, unrelated consumer-group members or a non-Kafka
+sink. Other graphs retain the pre-existing acknowledged-frontier clamp:
+the most recent committed output can replay there. Broker retention,
+manual offset resets, and changing the transactional ID are outside this
+test.

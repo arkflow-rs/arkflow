@@ -29,7 +29,11 @@ use futures::{FutureExt, StreamExt};
 
 use crate::kafka_security::KafkaSecurityConfig;
 use rdkafka::config::ClientConfig;
-use rdkafka::consumer::{Consumer, StreamConsumer};
+use rdkafka::consumer::Consumer;
+
+mod direct;
+pub(crate) use direct::DirectOffsets;
+use direct::{ConsumerEpoch, StreamConsumer};
 use rdkafka::error::{KafkaError, RDKafkaErrorCode};
 use rdkafka::message::{Headers as KafkaHeaders, Message as KafkaMessage, Timestamp};
 use rdkafka::topic_partition_list::{Offset, TopicPartitionList};
@@ -720,6 +724,12 @@ impl KafkaInput {
         // still runs, but it only commits offsets that have been explicitly
         // stored — i.e. only acked messages.
         client_config.set("enable.auto.offset.store", "false");
+        if self.config.transactional_offsets {
+            // The producer transaction is the only group offset writer.
+            // KafkaAck::ack and undo already suppress every local store in
+            // this mode, including the non-direct, frontier-clamped path.
+            client_config.set("enable.auto.commit", "false");
+        }
 
         if let Some(security) = &self.config.security {
             security.apply(&mut client_config)?;
@@ -736,7 +746,7 @@ impl Input for KafkaInput {
 
         // Create consumers
         let consumer: StreamConsumer = client_config
-            .create()
+            .create_with_context(ConsumerEpoch::default())
             .map_err(|e| Error::Connection(format!("Unable to create a Kafka consumer: {}", e)))?;
 
         if let Some(partition) = *self
@@ -890,6 +900,13 @@ impl Input for KafkaInput {
             }
         };
 
+        // This single-reader path is the only poller. rdkafka dispatches
+        // rebalance callbacks from poll_queue, not the wakeup task. Sample
+        // the joined member AFTER the successful first fetch (which may
+        // follow the initial assignment), BEFORE polling for another record.
+        // A revoke/reassign during the drain invalidates the whole proof.
+        let owner = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
+            .then(|| direct::Generation::capture(consumer));
         let (records, stop) = Self::drain_records(
             first,
             self.batch_max_rows,
@@ -956,7 +973,23 @@ impl Input for KafkaInput {
             ))
         };
 
-        Ok((Arc::new(msg_batch), ack))
+        let batch = Arc::new(msg_batch);
+        let ack = match (owner, self.config.topics.as_slice()) {
+            (Some(owner), [topic]) if batch.num_rows() == records.len() => {
+                let proof = DirectOffsets {
+                    batch: Arc::downgrade(&batch),
+                    reader: self.consumer.clone(),
+                    owner,
+                    closed: self.close.clone(),
+                    frontier: self.frontier.clone(),
+                    ordered: direct::ordered(&records, topic),
+                    segments,
+                };
+                Arc::new(direct::DirectAck { inner: ack, proof }) as Arc<dyn Ack>
+            }
+            _ => ack,
+        };
+        Ok((batch, ack))
     }
 
     async fn current_positions(&self) -> Result<Vec<SourcePosition>, Error> {

@@ -11,7 +11,9 @@
 //! Each entry also carries the input's [`CommitFrontier`] — the SAME
 //! instance its `KafkaAck::ack` advances — so the output can clamp its
 //! transactional offset commits to the contiguous acknowledged frontier
-//! (never skipping records still in flight elsewhere in the graph).
+//! (never skipping records still in flight elsewhere in the graph). An
+//! exclusive, verified local edge can instead include the current delivery:
+//! its source proof must match this registry and the oldest unsettled range.
 //!
 //! Pairing is validated fail-closed at startup: every group declared by an
 //! input with `transactional_offsets` must be claimed by at least one
@@ -44,20 +46,14 @@ pub(crate) struct GroupRegistration {
     pub(crate) frontier: Weak<CommitFrontier>,
 }
 
-fn registry() -> &'static std::sync::Mutex<BTreeMap<String, GroupRegistration>> {
-    static REGISTRY: OnceLock<std::sync::Mutex<BTreeMap<String, GroupRegistration>>> =
+fn registry() -> &'static std::sync::Mutex<BTreeMap<String, Vec<GroupRegistration>>> {
+    static REGISTRY: OnceLock<std::sync::Mutex<BTreeMap<String, Vec<GroupRegistration>>>> =
         OnceLock::new();
     REGISTRY.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()))
 }
 
-/// Consumer groups claimed by some Kafka output's `offset_commit_group`.
-/// Declared at output build time; consulted by the startup pairing
-/// validation. Unlike the group registry the claim is only a set entry: it
-/// must survive the config dry builds (whose output instances are dropped
-/// immediately), so it cannot be weakly tied to an instance. A claim
-/// therefore also outlives the output that declared it — the validation is
-/// a startup gate for declared configuration, liveness stays a write-time
-/// check.
+/// All live claims, including concurrent readers of the same registry
+/// during a configuration rebuild. Dry builds leave only expired weak refs.
 fn committers() -> &'static std::sync::Mutex<BTreeMap<String, Vec<std::sync::Weak<()>>>> {
     static COMMITTERS: OnceLock<std::sync::Mutex<BTreeMap<String, Vec<std::sync::Weak<()>>>>> =
         OnceLock::new();
@@ -85,31 +81,23 @@ pub(crate) fn register_group(
     frontier: Arc<CommitFrontier>,
 ) -> SharedMetadata {
     ensure_pairing_validator_registered();
-    // A second input registering the same consumer group silently replaces
-    // the first's metadata/frontier slot — its partitions then never reach
-    // the output's clamp frontier (safe direction: replay), but that is a
-    // silent degradation, so warn loudly instead.
-    if registry()
-        .lock()
-        .expect("kafka txn registry lock")
-        .contains_key(group_id)
-    {
+    // Keep all live registrations: replacing an existing input could
+    // make two owners look like an exclusive source→sink pair.
+    let mut registry = registry().lock().expect("kafka txn registry lock");
+    let inputs = registry.entry(group_id.to_owned()).or_default();
+    inputs.retain(|input| input.frontier.strong_count() > 0);
+    if !inputs.is_empty() {
         tracing::warn!(
             group = group_id,
-            "a second Kafka input registered consumer group; the previous \
-             registration's frontier is replaced and its offsets will not be \
-             transactionally committed"
+            "multiple Kafka inputs registered for one consumer group"
         );
     }
     let slot = Arc::new(RwLock::new(None));
-    registry().lock().expect("kafka txn registry lock").insert(
-        group_id.to_owned(),
-        GroupRegistration {
-            metadata: Arc::downgrade(&slot),
-            topics,
-            frontier: Arc::downgrade(&frontier),
-        },
-    );
+    inputs.push(GroupRegistration {
+        metadata: Arc::downgrade(&slot),
+        topics,
+        frontier: Arc::downgrade(&frontier),
+    });
     slot
 }
 
@@ -120,6 +108,7 @@ pub(crate) async fn group_metadata(group_id: &str) -> Option<Arc<ConsumerGroupMe
         .lock()
         .expect("kafka txn registry lock")
         .get(group_id)?
+        .last()?
         .metadata
         .clone();
     // Weak upgrade: a dropped input's registration dies with it — the
@@ -139,6 +128,7 @@ pub(crate) fn group_frontier(group_id: &str) -> Option<Arc<CommitFrontier>> {
         .lock()
         .expect("kafka txn registry lock")
         .get(group_id)?
+        .last()?
         .frontier
         .clone();
     weak.upgrade()
@@ -150,7 +140,8 @@ pub(crate) fn single_topic(group_id: &str) -> Option<String> {
     let registration = registry()
         .lock()
         .expect("kafka txn registry lock")
-        .get(group_id)
+        .get(group_id)?
+        .last()
         .cloned()?;
     match registration.topics.as_slice() {
         [topic] => Some(topic.clone()),
@@ -178,6 +169,36 @@ pub(crate) fn declare_offset_committer(group_id: &str, claim: &Arc<()>) {
         .entry(group_id.to_owned())
         .or_default()
         .push(Arc::downgrade(claim));
+}
+
+/// The direct path can include an as-yet unacknowledged delivery only
+/// for its actual unique live reader and writer. Dry builds do not count.
+pub(crate) fn is_exclusive_pair(
+    group: &str,
+    frontier: &Arc<CommitFrontier>,
+    claim: &Arc<()>,
+) -> bool {
+    let inputs = registry().lock().expect("kafka txn registry lock");
+    let outputs = committers().lock().expect("kafka txn committers lock");
+    let mut readers = inputs
+        .get(group)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.metadata.strong_count() > 0)
+        .filter_map(|entry| entry.frontier.upgrade());
+    let mut writers = outputs
+        .get(group)
+        .into_iter()
+        .flatten()
+        .filter_map(Weak::upgrade);
+    readers
+        .next()
+        .is_some_and(|owner| Arc::ptr_eq(&owner, frontier))
+        && readers.next().is_none()
+        && writers
+            .next()
+            .is_some_and(|owner| Arc::ptr_eq(&owner, claim))
+        && writers.next().is_none()
 }
 
 /// Live committer groups: claims whose owning output instance is gone
@@ -208,7 +229,10 @@ pub(crate) fn validate_pairings() -> Result<(), Error> {
     // a strong reference" (the input's acks advance that instance).
     let groups = {
         let mut registry = registry().lock().expect("kafka txn registry lock");
-        registry.retain(|_, registration| registration.frontier.strong_count() > 0);
+        registry.retain(|_, inputs| {
+            inputs.retain(|input| input.frontier.strong_count() > 0);
+            !inputs.is_empty()
+        });
         registry.keys().cloned().collect::<Vec<_>>()
     };
     if groups.is_empty() {
@@ -245,6 +269,36 @@ mod tests {
 
     fn unique_group(prefix: &str) -> String {
         format!("{prefix}-{}", std::process::id())
+    }
+
+    #[test]
+    fn direct_pair_requires_the_actual_exclusive_reader_and_writer() {
+        let group = unique_group("ktx-direct");
+        let frontier = Arc::new(CommitFrontier::new());
+        let slot = register_group(&group, vec!["orders".into()], frontier.clone());
+        let claim = Arc::new(());
+        declare_offset_committer(&group, &claim);
+        let valid = || is_exclusive_pair(&group, &frontier, &claim);
+        assert!(valid());
+        assert!(!is_exclusive_pair(&group, &frontier, &Arc::new(())));
+        assert!(!is_exclusive_pair(
+            &group,
+            &Arc::new(CommitFrontier::new()),
+            &claim
+        ));
+        let writer = Arc::new(());
+        declare_offset_committer(&group, &writer);
+        assert!(!valid());
+        drop(writer);
+        assert!(valid());
+        let reader = Arc::new(CommitFrontier::new());
+        let other = register_group(&group, vec!["orders".into()], reader.clone());
+        assert!(!valid());
+        assert!(!is_exclusive_pair(&group, &reader, &claim));
+        drop(other);
+        assert!(valid());
+        drop(slot);
+        assert!(!valid());
     }
 
     /// Registering a group exposes its frontier through the registry, and

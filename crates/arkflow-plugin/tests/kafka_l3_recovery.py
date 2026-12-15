@@ -48,15 +48,16 @@ class CommitGate(socketserver.ThreadingTCPServer):
     """Loopback-only fixture. The broker has a separate direct observer listener."""
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, after_commit):
         super().__init__((LOCAL, 0), KafkaConnection)
         self.backend = None
+        self.after_commit = after_commit
         self.armed = threading.Event()
         self.offset_sent = threading.Event()
         self.held = threading.Event()
         self.release = threading.Event()
 
-    def intercept(self, request):
+    def intercept(self, request, header, broker):
         if not self.armed.is_set():
             return False
         # Apache Kafka TxnOffsetCommit=28, EndTxn=26. The fixture uses
@@ -72,10 +73,17 @@ class CommitGate(socketserver.ThreadingTCPServer):
         suffix = b"\x01\x00" if version >= 3 else b"\x01"
         if not 0 <= version <= 5 or not request.endswith(suffix):
             return False
-        print(f"gate: EndTxn v{version} commit held for {TX}", flush=True)
+        if self.after_commit:
+            # Send exactly this request, but keep this connection out of the
+            # response pump. The direct observers must prove broker commit
+            # before SIGKILL; the writer can never see the EndTxn response.
+            broker.sendall(header + request)
+            print(f"gate: EndTxn v{version} sent for {TX}; response held", flush=True)
+        else:
+            print(f"gate: EndTxn v{version} commit held for {TX}", flush=True)
         self.held.set()
         self.release.wait(60)
-        return True  # Never forward a held commit, even on teardown.
+        return True  # Never relay a held request/response, even on teardown.
 
 
 class KafkaConnection(socketserver.BaseRequestHandler):
@@ -98,7 +106,7 @@ class KafkaConnection(socketserver.BaseRequestHandler):
                             if not 4 <= size <= 2**20:
                                 return
                             request = read_exact(reader, size)
-                            if gate.intercept(request):
+                            if gate.intercept(request, header, broker):
                                 return
                             broker.sendall(header + request)
         except (EOFError, OSError):
@@ -158,7 +166,8 @@ group.initial.rebalance.delay.ms=0
     return config
 
 
-def arkflow_config(folder, proxy):
+def arkflow_config(folder, proxy, batch, processor):
+    pipeline = '[{type: sql, query: "SELECT * FROM flow WHERE id >= 0"}]' if processor else "[]"
     config = folder / "arkflow.yaml"
     config.write_text(f"""logging:
   level: info
@@ -171,10 +180,10 @@ streams:
       consumer_group: {GROUP}
       start_from_latest: false
       transactional_offsets: true
-      batch_max_rows: 1
+      batch_max_rows: {2 if batch else 1}
       codec: {{type: json}}
     pipeline:
-      processors: []
+      processors: {pipeline}
     output:
       type: kafka
       brokers: ["{endpoint(proxy)}"]
@@ -205,12 +214,15 @@ def accepting(port):
         return False
 
 
-def send(producer, number):
+def send(producer, *numbers):
     ack = []
-    producer.produce(SOURCE, json.dumps({"id": number}).encode(), partition=0,
-                     on_delivery=lambda err, msg: ack.append((err, msg.offset())))
-    check(producer.flush(10) == 0 and ack == [(None, number)], f"input delivery {number}: {ack}")
-    print(f"{SOURCE}[0] id={number} offset={ack[0][1]}", flush=True)
+    for number in numbers:
+        producer.produce(SOURCE, json.dumps({"id": number}).encode(), partition=0,
+                         on_delivery=lambda err, msg, n=number: ack.append((err, n, msg.offset())))
+    check(producer.flush(10) == 0 and ack == [(None, n, n) for n in numbers],
+          f"input delivery {numbers}: {ack}")
+    for _, number, offset in ack:
+        print(f"{SOURCE}[0] id={number} offset={offset}", flush=True)
 
 
 def snapshot(consumer, phase=None):
@@ -240,13 +252,13 @@ def group_position(observer):
     return tp.offset
 
 
-def exercise(stack, argv, folder, direct, gate, control, strict):
+def exercise(stack, argv, folder, direct, gate, control, batch, processor):
     common = {"bootstrap.servers": endpoint(direct)}
     admin = AdminClient(common)
     futures = admin.create_topics([NewTopic(t, 1, 1) for t in (SOURCE, SINK)], request_timeout=20)
     for result in futures.values():
         result.result(timeout=25)
-    producer = Producer(common)
+    producer = Producer({**common, "linger.ms": 50})
     consumers = []
     for group, isolation in [("visible", "read_committed"), ("physical", "read_uncommitted"),
                              (GROUP, "read_uncommitted")]:
@@ -265,65 +277,76 @@ def exercise(stack, argv, folder, direct, gate, control, strict):
 
     def settled(number):
         # Transaction markers arrive independently at the two partitions.
-        return group_position(observer) >= number and number in snapshot(committed)
+        return group_position(observer) >= number + 1 and number in snapshot(committed)
 
     first = stack.enter_context(process(argv, folder, "first.log"))
     send(producer, 0)
-    wait_until(first, lambda: snapshot(committed) == [0], "first committed order")
+    if processor:
+        # Negative control only: even a filter passing these rows must
+        # retain the old acknowledged-frontier clamp, never direct proof.
+        wait_until(first, lambda: snapshot(committed) == [0], "first filtered output")
+        send(producer, 1)
+        wait_until(first, lambda: settled(0) and snapshot(committed) == [0, 1],
+                   "processor output and prior acknowledged offset")
+        witness("processor", ([0, 1], [0, 1], 1))
+        return
+    wait_until(first, lambda: settled(0), "first committed order and offset")
+    witness("first", ([0], [0], 1))
     send(producer, 1)
     wait_until(first, lambda: settled(1), "first acknowledged offset")
-    previous = group_position(observer)
-    check(previous in (1, 2), f"unexpected warmup offset: {previous}")
-    witness("warmup", ([0, 1], [0, 1], previous))
+    witness("warmup", ([0, 1], [0, 1], 2))
 
+    # In batch mode both orders must be physical at the FIRST held
+    # EndTxn. Two independent one-row transactions cannot satisfy this.
+    in_flight = [2, 3] if batch else [2]
+    prefix = [0, 1] + in_flight
+    tail = len(prefix)
+    expected = prefix + [tail]
+    if not control:
+        gate.armed.set()
+    send(producer, *in_flight)
     if control:
-        send(producer, 2)
-        wait_until(first, lambda: settled(2), "acknowledging second order")
-        send(producer, 3)
-        wait_until(first, lambda: settled(3), "acknowledging third order")
-        witness("control", ([0, 1, 2, 3], [0, 1, 2, 3], 4 if strict else 3))
+        wait_until(first, lambda: settled(in_flight[-1]), "committing the next batch")
+        send(producer, tail)
+        wait_until(first, lambda: settled(tail), "committing the final order")
+        witness("control", (expected, expected, tail + 1))
         return
 
-    gate.armed.set()
-    send(producer, 2)
     wait_until(first, gate.held.is_set, "intercepting EndTxn(commit)", seconds=30)
     check(gate.offset_sent.is_set(), "expected TxnOffsetCommit before EndTxn")
-    precommit = ([0, 1], [0, 1, 2], previous)
-    witness("held", precommit)
+    if gate.after_commit:
+        wait_until(first, lambda: settled(in_flight[-1]), "broker commit while response held", seconds=15)
+        boundary = (prefix, prefix, tail)
+    else:
+        boundary = ([0, 1], prefix, 2)
+    witness("held", boundary)
     live(first)
     first.kill()
     check(first.wait(timeout=10) == -signal.SIGKILL, "expected SIGKILL")
     print(f"SIGKILL pid={first.pid} status={first.returncode}", flush=True)
     gate.armed.clear()
     gate.release.set()
-    witness("killed", precommit)
+    witness("killed", boundary)
 
     second = stack.enter_context(process(argv, folder, "restart.log"))
-    wait_until(second, lambda: 2 in snapshot(committed), "recovering the in-flight order")
-    send(producer, 3)
-    wait_until(second, lambda: settled(3), "committing the recovered range")
+    wait_until(second, lambda: settled(in_flight[-1]), "recovering the in-flight batch")
+    send(producer, tail)
+    wait_until(second, lambda: settled(tail), "committing the recovered range")
     live(second)
-    if strict:
-        # Acceptance target: only the aborted order is physically replayed.
-        witness("recovered", ([0, 1, 2, 3], [0, 1, 2, 2, 3], 4))
-        check(previous == 2, f"expected warmup next=2; got {previous}")
-    else:
-        # Existing contract: the last committed batch replays too. Do not
-        # accept arbitrary duplication, or two visible copies of order 2.
-        witness("recovered", ([0, 1, 1, 2, 3], [0, 1, 2, 1, 2, 3], 3))
-        check(previous == 1, f"expected warmup next=1; got {previous}")
+    physical_ids = expected if gate.after_commit else prefix + in_flight + [tail]
+    witness("recovered", (expected, physical_ids, tail + 1))
 
 
-def run(arkflow, kafka, folder, control, strict):
+def run(arkflow, kafka, folder, control, after_commit, batch, processor):
     with ExitStack() as stack:
-        gate = stack.enter_context(CommitGate())
+        gate = stack.enter_context(CommitGate(after_commit))
         direct, backend, controller = free_ports(3)
         gate.backend = backend
         proxy = gate.server_address[1]
         threading.Thread(target=gate.serve_forever, daemon=True).start()
         stack.callback(gate.shutdown)
         stack.callback(gate.release.set)
-        config = arkflow_config(folder, proxy)
+        config = arkflow_config(folder, proxy, batch, processor)
         argv = [arkflow, "--config", config]
         subprocess.run([*argv, "--validate"], cwd=folder, check=True, timeout=15)
         server = broker_config(folder, direct, backend, proxy, controller)
@@ -335,7 +358,7 @@ def run(arkflow, kafka, folder, control, strict):
         broker = stack.enter_context(process([kafka / "bin/kafka-server-start.sh", server],
                                              folder, "broker.log", env))
         wait_until(broker, lambda: accepting(direct), "starting Kafka", seconds=45)
-        exercise(stack, argv, folder, direct, gate, control, strict)
+        exercise(stack, argv, folder, direct, gate, control, batch, processor)
         live(broker)
 
 
@@ -343,25 +366,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arkflow", type=Path, required=True, help="path to the Kafka-enabled engine")
     parser.add_argument("--kafka-home", type=Path, required=True, help="unpacked Kafka 4.2.2 distribution")
-    parser.add_argument("--control", action="store_true", help="same orders, no crash or restart")
+    parser.add_argument("--batch", action="store_true", help="two source records in the gated transaction")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--after-commit", action="store_true", help="kill after commit, before EndTxn reply")
+    mode.add_argument("--processor-control", action="store_true", help="negative test for the legacy clamp")
+    mode.add_argument("--control", action="store_true", help="same orders, no crash or restart")
     parser.add_argument("--require-exactly-once", action="store_true",
-                        help="reject the known duplicate and lagging source offset")
+                        help="backwards-compatible alias; all runs now require exact delivery")
     args = parser.parse_args()
+    if args.processor_control and (args.require_exactly_once or args.batch):
+        parser.error("--processor-control tests only the old single-record frontier clamp")
     with TemporaryDirectory(prefix="arkflow-l3-") as temp:
         folder = Path(temp).resolve()
         try:
             run(args.arkflow.resolve(), args.kafka_home.resolve(), folder,
-                args.control, args.require_exactly_once)
+                args.control, args.after_commit, args.batch, args.processor_control)
         except Exception:
             for path in sorted(folder.glob("*.log")):
                 print(f"{path.name}:\n{path.read_text(errors='replace')[-2500:]}", flush=True)
             raise
-    if args.require_exactly_once:
-        print("PASS: exactly-once target for this single-partition fixture only.")
-    elif args.control:
-        print("PASS: no-fault baseline, four orders delivered once and next offset 3.")
-    else:
-        print("PASS: pre-commit write aborted; last previously committed batch replayed (at-least-once).")
+    if args.processor_control:
+        print("PASS (negative control only): SQL stage retained the conservative next=1 after two outputs.")
+        return
+    mode = "control" if args.control else "after-commit" if args.after_commit else "before-commit"
+    count = 5 if args.batch else 4
+    print(f"PASS ({mode}): direct single-partition fixture only; committed IDs 0..{count-1} once, next={count}.")
 
 
 if __name__ == "__main__":
