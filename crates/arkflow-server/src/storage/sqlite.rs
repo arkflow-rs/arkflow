@@ -2779,6 +2779,59 @@ impl SqliteBackend {
         })
     }
 
+    pub(super) fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(JOB_OVERVIEW_COMMANDS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![job_id, (JOB_OVERVIEW_LIMIT + 1) as u64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            rows.collect()
+        })
+    }
+
+    pub(super) fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+        restore: Option<&str>,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(JOB_OVERVIEW_CUTS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![
+                    job_id,
+                    version,
+                    format,
+                    (JOB_OVERVIEW_LIMIT + 1) as u64,
+                    pin,
+                    policy_kind,
+                    restore
+                ],
+                |row| {
+                    Ok(JobCheckpointRecord {
+                        job_id: job_id.to_owned(),
+                        job_version: row.get(0)?,
+                        checkpoint_id: row.get(1)?,
+                        kind: row.get(2)?,
+                        status: row.get(3)?,
+                        manifest_uri: None,
+                        format_version: row.get(4)?,
+                        created_at_ms: row.get(5)?,
+                        updated_at_ms: row.get(6)?,
+                    })
+                },
+            )?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+    }
+
     pub fn list_job_checkpoints(
         &self,
         job_id: &str,
@@ -3302,6 +3355,25 @@ impl SqliteBackend {
                 [],
             )?;
         }
+        // Install only after legacy tables have gained job_version.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_cuts
+                ON cp_job_checkpoints(job_id, format_version, kind, job_version DESC,
+                                      updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC)
+                WHERE status = 'completed'",
+            [],
+        )?;
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_starts
+                ON cp_operations(resource_id) WHERE operation = 'job_start'",
+            [],
+        )?;
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_commands
+                ON cp_operations(resource_id, updated_at_ms DESC, operation_id DESC)
+                WHERE operation IN ('job_start','job_stop','job_restart')",
+            [],
+        )?;
         let lease_columns: Vec<String> = connection
             .prepare("PRAGMA table_info(cp_hub_lease)")?
             .query_map([], |row| row.get::<_, String>(1))?

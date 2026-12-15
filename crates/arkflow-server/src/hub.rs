@@ -23,6 +23,7 @@ mod command_metrics;
 mod error;
 mod identity;
 mod job_orchestration;
+mod job_overview;
 mod job_pause;
 mod jobs;
 mod leadership;
@@ -67,6 +68,7 @@ pub use wire::{
     HubNodeMetrics, HubOperation, HubOperationState, JobObservationRequest, NodeConnectionState,
     NodeReport, RegisterRequest, RegisterResponse,
 };
+pub(crate) use wire::{JobTaskIdentity, VersionedNodeReport};
 
 use nodes::parse_operator_credential;
 
@@ -87,6 +89,9 @@ pub const MAX_HUB_JOBS: usize = 1024;
 
 /// Dispatched-assignment fingerprints by (job id, node id, generation).
 type StartDispatchFingerprints = BTreeMap<(String, String, u64), u64>;
+/// At most one (generation, ordered targets) per Job. Unlike the scheduler's
+/// automatic placement memory this includes explicit pins after filtering.
+type OverviewDispatches = BTreeMap<String, (u64, Vec<String>)>;
 
 #[derive(Debug, Clone)]
 pub struct HubConfig {
@@ -165,6 +170,8 @@ pub(crate) struct NodeRecord {
     config_versions: Vec<arkflow_core::configuration::ConfigVersion>,
     /// Task ids each Job kernel is currently executing on the node.
     job_tasks: BTreeMap<String, Vec<String>>,
+    /// Only identities from this session's latest sequenced task report.
+    job_task_identities: BTreeMap<String, JobTaskIdentity>,
     /// Bumped by every in-memory label replacement (including same-value
     /// ones). Registration's label re-sync snapshots this revision before
     /// its storage read and only applies the pre-read when the revision is
@@ -191,8 +198,9 @@ pub struct Hub {
     split_runtime_fences: Arc<RwLock<BTreeMap<String, split_recovery::SplitRuntimeFence>>>,
     /// Per-Job barrier between pinning a restore cut and collecting it.
     checkpoint_lifecycles: Arc<checkpoint::JobLifecycles>,
-    /// Serialize initial placement for each auto-placed durable split Job.
-    split_reconciliations: Arc<checkpoint::JobLifecycles>,
+    /// Serialize starts per Job, from placement through command dispatch
+    /// and ownership publication. Registration and periodic ticks overlap.
+    start_reconciliations: Arc<checkpoint::JobLifecycles>,
     /// In-flight and recently-active atomic job upgrades, keyed upgrade id.
     /// Kept in sync with `cp_job_upgrades` on create, every phase transition,
     /// and boot recovery; drives the reconciler fence and the retention pin
@@ -205,6 +213,7 @@ pub struct Hub {
     jobs: Arc<RwLock<BTreeMap<String, JobRecord>>>,
     job_versions: Arc<RwLock<BTreeMap<String, Vec<JobVersionRecord>>>>,
     job_checkpoints: Arc<RwLock<BTreeMap<String, Vec<JobCheckpointRecord>>>>,
+    overview_windows: Arc<std::sync::Mutex<BTreeMap<String, job_overview::CachedWindow>>>,
     /// `requested_by` for a storage-less Hub, mirroring the durable
     /// `cp_jobs.requested_by` column that storage-backed Hubs read.
     job_actors: Arc<RwLock<BTreeMap<String, String>>>,
@@ -216,6 +225,8 @@ pub struct Hub {
     pub(crate) test_list_gate: Arc<RwLock<Option<Arc<TestGate>>>>,
     #[cfg(test)]
     pub(crate) test_after_write_gate: Arc<RwLock<Option<Arc<TestGate>>>>,
+    #[cfg(test)]
+    test_owner_publish_gate: Arc<RwLock<Option<Arc<TestGate>>>>,
     /// Serializes approval decisions: a retry that resumes an `approving`
     /// request skips the status CAS, so two callers could otherwise both
     /// adopt-or-create a rollout for the same correlation.
@@ -247,6 +258,7 @@ pub struct Hub {
     /// back to node-id order until the next ranked placement, which is a
     /// legal re-placement (state restores per task attempt).
     placement_order: Arc<RwLock<BTreeMap<String, Vec<String>>>>,
+    overview_dispatches: Arc<RwLock<OverviewDispatches>>,
     /// Compiled `JobPlan` cache keyed by the job spec's content hash.
     /// Reconcile ticks recompute declared allocations fleet-wide; without
     /// the cache every tick re-parses and re-compiles every job's spec.
@@ -412,7 +424,7 @@ impl Hub {
             split_recovery_gate: Arc::new(RwLock::new(())),
             split_runtime_fences: Arc::default(),
             checkpoint_lifecycles: Arc::default(),
-            split_reconciliations: Arc::default(),
+            start_reconciliations: Arc::default(),
             job_upgrades: Arc::new(RwLock::new(BTreeMap::new())),
             events: Arc::new(RwLock::new(VecDeque::new())),
             updates,
@@ -421,6 +433,7 @@ impl Hub {
             jobs: Arc::new(RwLock::new(BTreeMap::new())),
             job_versions: Arc::new(RwLock::new(BTreeMap::new())),
             job_checkpoints: Arc::new(RwLock::new(BTreeMap::new())),
+            overview_windows: Arc::default(),
             job_actors: Arc::new(RwLock::new(BTreeMap::new())),
             #[cfg(test)]
             test_write_gate: Arc::new(RwLock::new(None)),
@@ -428,12 +441,15 @@ impl Hub {
             test_list_gate: Arc::new(RwLock::new(None)),
             #[cfg(test)]
             test_after_write_gate: Arc::new(RwLock::new(None)),
+            #[cfg(test)]
+            test_owner_publish_gate: Arc::new(RwLock::new(None)),
             approval_lock: Arc::new(tokio::sync::Mutex::new(())),
             pause_dispatch_pending: Arc::new(RwLock::new(BTreeMap::new())),
             settled_commands: Arc::new(RwLock::new(BTreeSet::new())),
             audited_commands: Arc::new(RwLock::new(BTreeSet::new())),
             terminal_audit_credentials: Arc::new(RwLock::new(BTreeMap::new())),
             placement_order: Arc::new(RwLock::new(BTreeMap::new())),
+            overview_dispatches: Arc::new(RwLock::new(BTreeMap::new())),
             plan_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             start_dispatch_fingerprints: Arc::new(RwLock::new(BTreeMap::new())),
             command_metrics: Arc::new(CommandMetrics::default()),

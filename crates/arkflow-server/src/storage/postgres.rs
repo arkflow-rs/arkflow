@@ -836,6 +836,21 @@ const PG_DDL: &str = r#"
             CREATE UNIQUE INDEX IF NOT EXISTS cp_intents_idempotency ON cp_intents(node_id, stream_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 "#;
 
+// Additive indexes are compatible with v7. Install them even if that
+// version was stamped by a binary predating the overview; don't change the
+// shared schema version solely for indexes and block a rolling downgrade.
+const PG_OVERVIEW_INDEXES: &str = r#"
+            CREATE INDEX IF NOT EXISTS cp_job_overview_cuts
+                ON cp_job_checkpoints(job_id, format_version, kind, job_version DESC,
+                                      updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC)
+                WHERE status = 'completed';
+            CREATE INDEX IF NOT EXISTS cp_job_overview_starts
+                ON cp_operations(resource_id) WHERE operation = 'job_start';
+            CREATE INDEX IF NOT EXISTS cp_job_overview_commands
+                ON cp_operations(resource_id, updated_at_ms DESC, operation_id DESC)
+                WHERE operation IN ('job_start','job_stop','job_restart');
+"#;
+
 impl PostgresBackend {
     pub(crate) fn pool(&self) -> &PgPool {
         &self.pool
@@ -872,10 +887,22 @@ impl PostgresBackend {
                 });
             }
         }
-        // A database already stamped at this version has the full schema;
-        // re-running the idempotent DDL would only take locks.
-        if stored != Some(SCHEMA_VERSION as i64) {
+        // Skip table DDL on a current database. Probe the catalog first so
+        // even the index DDL is avoided on subsequent restarts.
+        let need_overview_indexes = if stored != Some(SCHEMA_VERSION as i64) {
             sqlx::raw_sql(PG_DDL).execute(&pool).await?;
+            true
+        } else {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT to_regclass('cp_job_overview_cuts') IS NULL
+                     OR to_regclass('cp_job_overview_starts') IS NULL
+                     OR to_regclass('cp_job_overview_commands') IS NULL",
+            )
+            .fetch_one(&pool)
+            .await?
+        };
+        if need_overview_indexes {
+            sqlx::raw_sql(PG_OVERVIEW_INDEXES).execute(&pool).await?;
         }
         Self::ensure_schema_version(&pool).await?;
         Ok(Self {
@@ -924,6 +951,59 @@ impl PostgresBackend {
                 Ok(())
             }
         }
+    }
+
+    pub(super) async fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        self.lease()
+            .await?
+            .query_all(
+                &q(JOB_OVERVIEW_COMMANDS_SQL),
+                binds![job_id, (JOB_OVERVIEW_LIMIT + 1) as u64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .await
+    }
+
+    pub(super) async fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+        restore: Option<&str>,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        self.lease()
+            .await?
+            .query_all(
+                &q(JOB_OVERVIEW_CUTS_SQL),
+                binds![
+                    job_id,
+                    version,
+                    format,
+                    (JOB_OVERVIEW_LIMIT + 1) as u64,
+                    pin,
+                    policy_kind,
+                    restore
+                ],
+                |row| {
+                    Ok(JobCheckpointRecord {
+                        job_id: job_id.to_owned(),
+                        job_version: row.get(0)?,
+                        checkpoint_id: row.get(1)?,
+                        kind: row.get(2)?,
+                        status: row.get(3)?,
+                        manifest_uri: None,
+                        format_version: row.get(4)?,
+                        created_at_ms: row.get(5)?,
+                        updated_at_ms: row.get(6)?,
+                    })
+                },
+            )
+            .await
     }
 
     async fn lease(&self) -> Result<PgConn, StorageError> {

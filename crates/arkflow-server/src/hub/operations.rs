@@ -626,9 +626,18 @@ impl Hub {
             node_id: node_id.clone(),
             operation: operation.clone(),
             resource_id: resource_id.clone(),
+            // A start's recovery input is nested. Retain its *id* only:
+            // the job pointer can later move, and is not proof of which
+            // cut a particular generation was asked to restore.
             checkpoint_id: payload
                 .as_ref()
-                .and_then(|payload| payload.get("checkpoint_id"))
+                .and_then(|payload| {
+                    if operation == AgentOperation::JobStart {
+                        payload.pointer("/recovery/checkpoint_id")
+                    } else {
+                        payload.get("checkpoint_id")
+                    }
+                })
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned),
             job_start_cohort,

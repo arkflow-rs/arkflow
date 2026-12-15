@@ -14,6 +14,8 @@ pub enum HubError {
     Capacity,
     #[error("invalid request: {0}")]
     Invalid(String),
+    #[error("Invalid stored Job plan")]
+    InvalidPersistedJob,
     #[error("an orchestration already owns this resource")]
     OrchestrationInProgress,
     #[error("the orchestration phase changed concurrently")]
@@ -64,7 +66,7 @@ impl HubError {
             Self::Unauthorized => "authorization",
             Self::NodeUnavailable => "node_unavailable",
             Self::Capacity => "capacity",
-            Self::StorageUnavailable | Self::Storage(_) => "repository",
+            Self::StorageUnavailable | Self::Storage(_) | Self::InvalidPersistedJob => "repository",
             Self::StaleLeader { .. } => "stale_leader",
             Self::NotFound => "not_found",
             Self::OrchestrationInProgress => "orchestration_in_progress",

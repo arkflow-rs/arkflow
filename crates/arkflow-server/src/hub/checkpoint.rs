@@ -178,18 +178,13 @@ impl Hub {
         job.updated_at_ms = now_ms();
         let result = job.clone();
         drop(jobs);
-        self.job_checkpoints
-            .write()
-            .await
-            .entry(record.job_id.clone())
-            .or_default()
-            .retain(|existing| existing.checkpoint_id != record.checkpoint_id);
-        self.job_checkpoints
-            .write()
-            .await
-            .entry(record.job_id.clone())
-            .or_default()
-            .push(record);
+        {
+            let mut catalog = self.job_checkpoints.write().await;
+            let records = catalog.entry(record.job_id.clone()).or_default();
+            records.retain(|existing| existing.checkpoint_id != record.checkpoint_id);
+            self.invalidate_overview_window(&record.job_id);
+            records.push(record);
+        }
         drop(split_gate);
         drop(lifecycle);
         self.dispatch_job_artifact(&result, &record_for_dispatch, actor)
@@ -369,6 +364,7 @@ impl Hub {
             .or_default()
             .retain(|existing| existing.checkpoint_id != checkpoint_id);
         records.entry(job_id.into()).or_default().push(record);
+        self.invalidate_overview_window(job_id);
         drop(records);
         drop(lifecycle);
         self.enforce_checkpoint_retention_for_job(job_id).await?;
@@ -485,6 +481,7 @@ impl Hub {
         for (job_id, checkpoint_id) in stale {
             if let Some(records) = checkpoints.get_mut(&job_id) {
                 records.retain(|record| record.checkpoint_id != checkpoint_id);
+                self.invalidate_overview_window(&job_id);
             }
         }
         Ok(())
@@ -621,12 +618,12 @@ impl Hub {
                     .await
                     .map_err(HubError::from)?;
             } else {
-                self.job_checkpoints
-                    .write()
-                    .await
+                let mut catalog = self.job_checkpoints.write().await;
+                catalog
                     .entry(record.job_id.clone())
                     .or_default()
                     .retain(|candidate| candidate.checkpoint_id != record.checkpoint_id);
+                self.invalidate_overview_window(&record.job_id);
             }
         }
         Ok(())

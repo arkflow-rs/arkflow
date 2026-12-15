@@ -1108,6 +1108,9 @@ impl Hub {
                     .as_ref()
                     .map(|record| record.config_versions.clone())
                     .unwrap_or_default(),
+                // A re-registration must prove readiness with a new report,
+                // even when the same process reconnects.
+                job_task_identities: BTreeMap::new(),
                 job_tasks: if boot_changed {
                     BTreeMap::new()
                 } else {
@@ -1333,6 +1336,20 @@ impl Hub {
     }
 
     pub async fn report(&self, report: NodeReport) -> Result<(), HubError> {
+        self.report_with_identities(super::VersionedNodeReport {
+            report,
+            job_task_identities: BTreeMap::new(),
+        })
+        .await
+    }
+
+    pub(crate) async fn report_with_identities(
+        &self,
+        super::VersionedNodeReport {
+            report,
+            job_task_identities,
+        }: super::VersionedNodeReport,
+    ) -> Result<(), HubError> {
         let reported_streams = report.streams.clone();
         let reported_configuration = report.configuration.clone();
         let mut nodes = self.nodes.write().await;
@@ -1400,6 +1417,19 @@ impl Hub {
         node.configuration = report.configuration;
         node.config_versions = bounded_config_versions(report.config_versions);
         node.job_tasks = bounded_job_tasks(report.job_tasks);
+        // Keep this in the *same* critical section and behind the same
+        // session/boot/sequence fence as the task list. An unsequenced
+        // legacy report cannot confirm readiness or reuse an earlier stamp.
+        node.job_task_identities = if report.boot_id.as_deref().is_some_and(|id| !id.is_empty())
+            && report.report_seq > 0
+        {
+            job_task_identities
+                .into_iter()
+                .filter(|(id, _)| node.job_tasks.contains_key(id))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let persisted_version = node.resource.version.clone();
         let persisted_state = format!("{:?}", node.resource.state).to_lowercase();
         let persisted_capabilities =

@@ -6130,6 +6130,188 @@
         ]
       }
     },
+    "/jobs/{id}/overview": {
+      "get": {
+        "summary": "Check current-generation task readiness and retained Job recovery history.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "sensor-window-job"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read-only runtime overview. A successful start alone does not establish readiness.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOverview"
+                },
+                "example": {
+                  "job_id": "sensor-window-job",
+                  "version": 1,
+                  "generation": 2,
+                  "desired_state": "running",
+                  "as_of_ms": 1734100000000,
+                  "status": "recovering",
+                  "reason": "restoring_checkpoint",
+                  "expected_tasks": 2,
+                  "observed_tasks": 1,
+                  "confirmed_tasks": [
+                    {
+                      "task_id": "source-0",
+                      "node_id": "node-a"
+                    }
+                  ],
+                  "pending_tasks": [
+                    {
+                      "task_id": "sink-0",
+                      "node_id": "node-b"
+                    }
+                  ],
+                  "latest_checkpoint": {
+                    "checkpoint_id": "cut-1",
+                    "kind": "checkpoint",
+                    "completed_at_ms": 1734099900000
+                  },
+                  "timeline_truncated": false,
+                  "timeline": [
+                    {
+                      "id": "hop-22",
+                      "at_ms": 1734099998000,
+                      "generation": 2,
+                      "kind": "job_start",
+                      "node_id": "node-b",
+                      "checkpoint_id": "cut-1",
+                      "state": "acknowledged"
+                    },
+                    {
+                      "id": "hop-20",
+                      "at_ms": 1734099997000,
+                      "generation": 2,
+                      "kind": "job_start",
+                      "node_id": "node-a",
+                      "checkpoint_id": "cut-1",
+                      "state": "succeeded"
+                    },
+                    {
+                      "id": "checkpoint:1:cut-1",
+                      "at_ms": 1734099900000,
+                      "generation": null,
+                      "kind": "checkpoint_completed",
+                      "node_id": null,
+                      "checkpoint_id": "cut-1",
+                      "state": "completed"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown Job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "job_not_found",
+                  "message": "Unknown Job sensor-window-job",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Standard error envelope (auth failure, validation, conflict, or server fault).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "unauthorized",
+                  "message": "A valid operator token is required",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "operator"
+        ],
+        "x-planes": [
+          "hub"
+        ]
+      }
+    },
     "/jobs/{id}/plan": {
       "get": {
         "summary": "Compile the Job's stored spec and return the plan (redacted).",
@@ -16857,6 +17039,230 @@
           }
         }
       },
+      "JobOverviewTask": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "node_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expected owner. Null if placement is not established."
+          }
+        }
+      },
+      "JobOverview": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "version",
+          "generation",
+          "desired_state",
+          "as_of_ms",
+          "status",
+          "reason",
+          "expected_tasks",
+          "observed_tasks",
+          "confirmed_tasks",
+          "pending_tasks",
+          "latest_checkpoint",
+          "timeline",
+          "timeline_truncated"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "desired_state": {
+            "type": "string"
+          },
+          "as_of_ms": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "starting",
+              "recovering",
+              "running",
+              "unknown",
+              "stale",
+              "degraded",
+              "failed",
+              "stopping",
+              "stopped",
+              "pausing",
+              "paused"
+            ],
+            "description": "Running requires fresh, uniquely owned, versioned task reports after successful current starts; zero traffic is valid. A heartbeat alone cannot renew this evidence."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Stable explanation code, not a raw Agent error. recovery_confirmed means task coverage after starts targeting the same cut, not output reconciliation or delivery guarantees.",
+            "enum": [
+              "awaiting_dispatch",
+              "start_in_progress",
+              "awaiting_task_reports",
+              "recovery_required",
+              "restoring_checkpoint",
+              "tasks_confirmed",
+              "recovery_confirmed",
+              "no_task_evidence",
+              "unversioned_report",
+              "placement_unknown",
+              "state_unknown",
+              "report_expired",
+              "generation_mismatch",
+              "incomplete_coverage",
+              "conflicting_ownership",
+              "node_unavailable",
+              "command_failed",
+              "recovery_blocked",
+              "job_failed",
+              "stop_in_progress",
+              "stop_confirmed",
+              "pause_in_progress",
+              "pause_confirmed"
+            ]
+          },
+          "expected_tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observed_tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmed_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOverviewTask"
+            }
+          },
+          "pending_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOverviewTask"
+            }
+          },
+          "latest_checkpoint": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Latest completed compatible record of this Job version. Not a guarantee that its backing files remain accessible.",
+            "required": [
+              "checkpoint_id",
+              "kind",
+              "completed_at_ms"
+            ],
+            "properties": {
+              "checkpoint_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "checkpoint",
+                  "savepoint"
+                ]
+              },
+              "completed_at_ms": {
+                "type": "integer"
+              }
+            }
+          },
+          "timeline_truncated": {
+            "type": "boolean",
+            "description": "Additional retained items were omitted by the response limit. History can also age out at the source."
+          },
+          "timeline": {
+            "type": "array",
+            "maxItems": 40,
+            "description": "Newest first. Retained command snapshots, recovery fences and completed cuts, not a complete transition log. An empty list means no such records remain.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "at_ms",
+                "generation",
+                "kind",
+                "node_id",
+                "checkpoint_id",
+                "state"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "at_ms": {
+                  "type": "integer"
+                },
+                "generation": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Null when a completed cut has no unambiguous retained generation."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "job_start",
+                    "job_restart",
+                    "job_stop",
+                    "recovery_required",
+                    "checkpoint_completed",
+                    "savepoint_completed"
+                  ]
+                },
+                "node_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "checkpoint_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "dispatched",
+                    "acknowledged",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "timed_out",
+                    "node_unavailable",
+                    "cancelled",
+                    "superseded",
+                    "completed"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "JobDetailResponse": {
         "type": "object",
         "required": [
@@ -17567,6 +17973,27 @@
               "type": "array",
               "items": {
                 "type": "string"
+              }
+            }
+          },
+          "job_task_identities": {
+            "description": "Optional job id to live execution identity for the exact reported task set. Only sequenced reports from the active boot can confirm readiness.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "version",
+                "generation"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "generation": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             }
           },

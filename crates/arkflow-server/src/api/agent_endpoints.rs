@@ -81,14 +81,14 @@ pub(super) async fn agent_heartbeat(
 pub(super) async fn agent_report(
     State(hub): State<hub::Hub>,
     connect_info: Option<axum::Extension<axum::extract::ConnectInfo<super::HubTlsConnectInfo>>>,
-    Json(request): Json<hub::NodeReport>,
+    Json(request): Json<hub::VersionedNodeReport>,
 ) -> Response {
     if let Err(response) =
-        enforce_agent_mtls(&hub, &request.auth.node_id, connect_info.as_ref()).await
+        enforce_agent_mtls(&hub, &request.report.auth.node_id, connect_info.as_ref()).await
     {
         return *response;
     }
-    match hub.report(request).await {
+    match hub.report_with_identities(request).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => hub_problem(error),
     }

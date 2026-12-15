@@ -38,6 +38,48 @@ fn current_job_recovery_failure_sql(alias: &str) -> String {
     )
 }
 
+pub(crate) const JOB_OVERVIEW_LIMIT: usize = 40;
+
+// A manual-savepoint history has no retention ceiling. Read at most one
+// response window + 1 per kind, plus the pin, actual restore cut and one eligible
+// recovery record (older formats/versions must not shadow either). Select
+// metadata only: the console query never reads manifest URIs or blobs.
+// The per-kind index also supports the final compatible-version lookup.
+const JOB_OVERVIEW_CUTS_SQL: &str = "
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'checkpoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_checkpoints
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'savepoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_savepoints
+UNION
+SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+FROM cp_job_checkpoints WHERE job_id = ?1 AND checkpoint_id IN (?5, ?7)
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version <= ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = ?6
+    ORDER BY job_version DESC, updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT 1
+) AS compatible";
+
+// The display window must not replace or narrow the separate recovery
+// evidence query: a busy Job may have many recent terminal commands.
+const JOB_OVERVIEW_COMMANDS_SQL: &str = "
+SELECT operation_id, operation_json FROM cp_operations
+WHERE resource_id = ?1 AND operation IN ('job_start','job_stop','job_restart')
+ORDER BY updated_at_ms DESC, operation_id DESC LIMIT ?2";
+
 /// Prefer the unresolved current execution's failure evidence, then its
 /// placement roster, before the bounded scan of historical starts.
 fn job_start_history_sql() -> String {
@@ -1200,6 +1242,17 @@ storage_ops! {
     ("list_job_checkpoints", ListJobCheckpoints, list_job_checkpoints) plain Vec<JobCheckpointRecord> {
         job_id: String as s,
     },
+    ("job_overview_cuts", JobOverviewCuts, job_overview_cuts) plain Vec<JobCheckpointRecord> {
+        job_id: String as s,
+        version: u64 as v,
+        format: u32 as v,
+        pin: Option<String> as o,
+        policy_kind: String as s,
+        restore: Option<String> as o,
+    },
+    ("job_overview_commands", JobOverviewCommands, job_overview_commands) plain Vec<(String, String)> {
+        job_id: String as s,
+    },
     ("delete_job_checkpoint", DeleteJobCheckpoint, delete_job_checkpoint) fenced () {
         job_id: String as s,
         checkpoint_id: String as s,
@@ -2059,6 +2112,37 @@ pub enum ControlPlaneStore {
 }
 
 impl ControlPlaneStore {
+    async fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => backend.job_overview_commands(job_id),
+            Self::Postgres(backend) => backend.job_overview_commands(job_id).await,
+        }
+    }
+
+    async fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+        restore: Option<&str>,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                backend.job_overview_cuts(job_id, version, format, pin, policy_kind, restore)
+            }
+            Self::Postgres(backend) => {
+                backend
+                    .job_overview_cuts(job_id, version, format, pin, policy_kind, restore)
+                    .await
+            }
+        }
+    }
+
     pub fn in_memory() -> Result<Self, StorageError> {
         Ok(Self::Sqlite(SqliteBackend::in_memory()?))
     }
