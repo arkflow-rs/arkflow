@@ -1218,3 +1218,8 @@ async fn two_node_pause_resume_latest_savepoint_survives_sqlite_hub_restart() {
 
 #[path = "support/split_recovery.rs"]
 mod split_recovery;
+
+#[path = "support/split_handoff.rs"]
+mod split_handoff;
+#[path = "support/split_topology.rs"]
+mod split_topology;
