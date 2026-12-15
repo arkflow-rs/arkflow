@@ -385,6 +385,7 @@ pub(super) fn validate_recovery_snapshots<S: CheckpointStore>(
         .iter()
         .map(|task| task.id.clone())
         .collect::<BTreeSet<_>>();
+    let split = super::split_restore::validate_layout(plan, manifest, &planned_tasks, rescale)?;
     if rescale {
         // Duplicate references still mean a corrupted seal; the task set
         // legitimately differs from the plan when redistributing.
@@ -402,6 +403,9 @@ pub(super) fn validate_recovery_snapshots<S: CheckpointStore>(
             .read_state_snapshot(snapshot_ref)
             .map_err(|error| error.to_string())?;
         arkflow_core::checkpoint::validate_state_snapshot_namespace(&snapshot, &expected_prefix)?;
+        if let Some(cut) = &split {
+            cut.validate_snapshot(snapshot_ref, snapshot, manifest.format_version)?;
+        }
     }
     Ok(())
 }
