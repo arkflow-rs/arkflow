@@ -185,26 +185,20 @@ async fn start_cas_cannot_replace_an_unconfirmed_stop() {
                 matches!(attempted, Err(StorageError::JobStopUnconfirmed)),
                 "{job_id}: {attempted:?}"
             );
-            let before = store
-                .job_dispatch_snapshot(job_id.to_owned())
-                .await
-                .unwrap();
+            let before = store.job_dispatch_snapshot(job_id).await.unwrap();
             let retry = store
                 .update_job_desired_state_attributed(
                     job_id,
                     "stopped",
                     generation,
-                    Some("second-operator".into()),
+                    Some("second-operator"),
                 )
                 .await
                 .unwrap()
                 .unwrap();
             assert_eq!(retry, record, "{job_id}");
             assert_eq!(
-                store
-                    .job_dispatch_snapshot(job_id.to_owned())
-                    .await
-                    .unwrap(),
+                store.job_dispatch_snapshot(job_id).await.unwrap(),
                 before,
                 "{job_id}"
             );
