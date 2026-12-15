@@ -56,11 +56,20 @@ fn job() -> JobRecord {
 }
 
 async fn register(hub: &Hub, node: &str, boot: &str) -> AgentAuth {
+    register_with_token(hub, node, boot, "node-secret").await.0
+}
+
+async fn register_with_token(
+    hub: &Hub,
+    node: &str,
+    boot: &str,
+    token: &str,
+) -> (AgentAuth, Option<String>) {
     let session = hub
         .register(RegisterRequest {
             data_address: None,
             node_id: node.into(),
-            node_token: "node-secret".into(),
+            node_token: token.into(),
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: Some(boot.into()),
@@ -68,10 +77,13 @@ async fn register(hub: &Hub, node: &str, boot: &str) -> AgentAuth {
         })
         .await
         .unwrap();
-    AgentAuth {
-        node_id: node.into(),
-        session_token: session.session_token,
-    }
+    (
+        AgentAuth {
+            node_id: node.into(),
+            session_token: session.session_token,
+        },
+        session.node_credential,
+    )
 }
 
 async fn command(hub: &Hub, auth: &AgentAuth) -> AgentCommand {
@@ -259,12 +271,8 @@ async fn accepts_legacy_without_readiness_and_fences_old_generation_and_replays(
     assert_eq!(overview(&app).await["reason"], "unversioned_report");
 }
 
-#[tokio::test]
-async fn success_on_both_nodes_does_not_hide_a_lost_kernel() {
-    let hub = Hub::new(config());
-    let app = hub_router(hub.clone(), &ServerConfig::default());
+fn two_component_job() -> JobRecord {
     let mut record = job();
-    record.node_ids = vec!["worker-a".into(), "worker-b".into()];
     let mut spec: Value = serde_json::from_str(&record.spec_json).unwrap();
     spec["operators"].as_array_mut().unwrap().extend([
         json!({"id":"source-b", "kind":"source"}),
@@ -282,6 +290,65 @@ async fn success_on_both_nodes_does_not_hide_a_lost_kernel() {
         .unwrap()
         .push(json!({"operator_id":"sink-b","output_type":"drop"}));
     record.spec_json = spec.to_string();
+    record
+}
+
+#[tokio::test]
+async fn retained_automatic_owners_follow_dispatch_not_node_id_order() {
+    let hub = Hub::new(config());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let a = register(&hub, "worker-a", "boot-a").await;
+    let b = register(&hub, "worker-b", "boot-a").await;
+    // Give B the head of the placement even though its id sorts last.
+    let mut gauges = report(&b, 1, 1);
+    gauges["job_tasks"] = json!({});
+    gauges["job_task_identities"] = json!({});
+    gauges["metrics"] = json!({"node_memory_used_bytes":1, "node_memory_total_bytes":10});
+    send(&app, gauges).await;
+    let mut record = two_component_job();
+    record.node_ids.clear();
+    hub.upsert_job(record).await.unwrap();
+
+    for round in 0..2 {
+        if round == 1 {
+            // Simulate loss of volatile Hub state between dispatches. Don't
+            // trust the old starts or guess their task mapping from node ids.
+            hub.placement_order.write().await.clear();
+            hub.overview_dispatches.write().await.clear();
+            hub.start_dispatch_fingerprints.write().await.clear();
+            assert_eq!(overview(&app).await["reason"], "placement_unknown");
+            hub.reconcile_jobs().await.unwrap();
+        }
+        for worker in [&a, &b] {
+            let cmd = command(&hub, worker).await;
+            let tasks: Vec<_> = cmd.payload.as_ref().unwrap()["assignments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["task_id"].clone())
+                .collect();
+            assert_eq!(tasks.len(), 2);
+            if round == 0 && worker.node_id == b.node_id {
+                assert!(tasks.contains(&json!("source-0")));
+            }
+            settle(&hub, worker, &cmd, State::Succeeded).await;
+            let mut emitted = report(worker, round + 2, 1);
+            emitted["job_tasks"]["orders"] = json!(tasks);
+            send(&app, emitted).await;
+        }
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        let view = overview(&app).await;
+        assert_eq!(view["status"], "running", "{view}");
+        assert_eq!(view["observed_tasks"], 4);
+    }
+}
+
+#[tokio::test]
+async fn success_on_both_nodes_does_not_hide_a_lost_kernel() {
+    let hub = Hub::new(config());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let mut record = two_component_job();
+    record.node_ids = vec!["worker-a".into(), "worker-b".into()];
     let a = register(&hub, "worker-a", "boot-a").await;
     let b = register(&hub, "worker-b", "boot-a").await;
     hub.upsert_job(record).await.unwrap();
@@ -473,6 +540,73 @@ async fn durable_restart_keeps_the_timeline_not_the_old_runtime_observation() {
 }
 
 #[tokio::test]
+async fn retained_automatic_placement_recovers_only_with_a_fresh_start_and_report() {
+    let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
+    let hub = Hub::with_storage(config(), storage.clone());
+    let (auth, credential) = register_with_token(&hub, "worker", "boot-a", "node-secret").await;
+    let mut automatic = job();
+    automatic.node_ids.clear();
+    hub.upsert_job(automatic).await.unwrap();
+    let original = command(&hub, &auth).await;
+    settle(&hub, &auth, &original, State::Succeeded).await;
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    send(&app, report(&auth, 1, 1)).await;
+    assert_eq!(overview(&app).await["status"], "running");
+    drop(app);
+    drop(hub);
+
+    let restored = Hub::with_storage(config(), storage);
+    restored.recover_persisted_state().await.unwrap();
+    let app = hub_router(restored.clone(), &ServerConfig::default());
+    // A durable start is not enough to infer an automatic assignment.
+    let before = overview(&app).await;
+    assert_eq!(before["reason"], "placement_unknown");
+    assert_eq!(before["observed_tasks"], 0);
+    let (auth, _) = register_with_token(&restored, "worker", "boot-a", &credential.unwrap()).await;
+    let refresh = command(&restored, &auth).await;
+    assert_ne!(refresh.operation_id, original.operation_id);
+    assert_eq!(refresh.generation, original.generation);
+    settle(&restored, &auth, &refresh, State::Succeeded).await;
+    assert_eq!(overview(&app).await["observed_tasks"], 0);
+    send(&app, report(&auth, 1, 1)).await;
+    let after = overview(&app).await;
+    assert_eq!(after["status"], "running", "{after}");
+    assert_eq!(after["reason"], "tasks_confirmed");
+    assert_eq!(after["observed_tasks"], 2);
+    assert!(after["confirmed_tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|task| task["node_id"] == "worker"));
+    assert_eq!(restored.reconcile_jobs().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn retained_automatic_placement_does_not_guess_a_lost_inflight_payload() {
+    let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
+    let hub = Hub::with_storage(config(), storage.clone());
+    let (auth, credential) = register_with_token(&hub, "worker", "boot-a", "node-secret").await;
+    let mut automatic = job();
+    automatic.node_ids.clear();
+    hub.upsert_job(automatic).await.unwrap();
+    // Lose the Hub after the lease, without settling the command. The
+    // operation survives in storage but the original payload does not.
+    let leased = command(&hub, &auth).await;
+    drop(hub);
+
+    let restored = Hub::with_storage(config(), storage);
+    restored.recover_persisted_state().await.unwrap();
+    let (auth, _) = register_with_token(&restored, "worker", "boot-a", &credential.unwrap()).await;
+    assert!(restored.commands(auth.clone()).await.unwrap().is_empty());
+    let app = hub_router(restored, &ServerConfig::default());
+    send(&app, report(&auth, 1, 1)).await;
+    let view = overview(&app).await;
+    assert_eq!(view["timeline"][0]["id"], leased.operation_id);
+    assert_eq!(view["reason"], "placement_unknown");
+    assert_eq!(view["observed_tasks"], 0);
+}
+
+#[tokio::test]
 async fn job_read_scope_and_unique_assignment_are_both_required() {
     let limited = Hub::new(HubConfig {
         operator_token: Some("viewer|viewer|viewer-secret|job=other".into()),
@@ -654,18 +788,26 @@ async fn bounded_history_filters_before_limiting_and_keeps_explicit_pin() {
         }
     }
     let window = storage
-        .job_overview_cuts("orders", 1, 1, Some("manual-00".into()), "checkpoint")
+        .job_overview_cuts(
+            "orders",
+            1,
+            1,
+            Some("manual-00".into()),
+            "checkpoint",
+            Some("manual-01".into()),
+        )
         .await
         .unwrap();
-    // 41 recent manual savepoints, one older pin and a single compatible checkpoint.
-    assert_eq!(window.len(), TIMELINE_LIMIT + 3);
+    // 41 recent savepoints, an older pin, the restore id and one compatible checkpoint.
+    assert_eq!(window.len(), TIMELINE_LIMIT + 4);
+    assert!(window.iter().any(|r| r.checkpoint_id == "manual-01"));
     assert!(window
         .iter()
         .all(|r| r.manifest_uri.is_none() && !r.checkpoint_id.starts_with("private-")));
     assert!(window.iter().any(|r| r.checkpoint_id == "manual-00"));
     assert!(window.iter().any(|r| r.checkpoint_id == "valid"));
     assert!(
-        hub.overview_cut_window(&intent, &plan)
+        hub.overview_cut_window(&intent, &plan, None)
             .await
             .unwrap()
             .available
@@ -679,7 +821,7 @@ async fn bounded_history_filters_before_limiting_and_keeps_explicit_pin() {
     ] {
         intent.checkpoint_id = Some(id.into());
         assert!(
-            !hub.overview_cut_window(&intent, &plan)
+            !hub.overview_cut_window(&intent, &plan, None)
                 .await
                 .unwrap()
                 .available,
@@ -706,5 +848,306 @@ async fn storage_less_window_invalidates_when_a_record_changes_in_place() {
             let view = overview(&app).await;
             assert_eq!(view["latest_checkpoint"].is_object(), completed, "{phase}");
         }
+    }
+}
+
+#[tokio::test]
+async fn retained_automatic_after_empty_reconcile_uses_the_new_generation() {
+    let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
+    let hub = Hub::with_storage(config(), storage.clone());
+    let (auth, credential) = register_with_token(&hub, "worker", "boot-a", "node-secret").await;
+    let mut automatic = job();
+    automatic.node_ids.clear();
+    hub.upsert_job(automatic).await.unwrap();
+    let start = command(&hub, &auth).await;
+    settle(&hub, &auth, &start, State::Succeeded).await;
+    drop(hub);
+
+    let restored = Hub::with_storage(config(), storage);
+    restored.recover_persisted_state().await.unwrap();
+    // Issuing a new run before the Agent reconnects reconciles an empty
+    // target set. That empty entry cannot stand for the later dispatch.
+    restored
+        .update_job_desired_state("orders", "running", 1)
+        .await
+        .unwrap();
+    let (auth, _) = register_with_token(&restored, "worker", "boot-a", &credential.unwrap()).await;
+    let cmd = command(&restored, &auth).await;
+    assert_eq!(cmd.generation, 2);
+    settle(&restored, &auth, &cmd, State::Succeeded).await;
+    let app = hub_router(restored, &ServerConfig::default());
+    send(&app, report(&auth, 1, 2)).await;
+    let view = overview(&app).await;
+    assert_eq!(view["reason"], "tasks_confirmed", "{view}");
+    assert_eq!(view["observed_tasks"], 2);
+}
+
+#[tokio::test]
+async fn explicit_split_uses_the_dispatch_not_the_raw_pin_or_current_fleet() {
+    let hub = Hub::new(config());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let capabilities = vec![
+        "job_runtime".to_owned(),
+        "state_backend".into(),
+        "network_shuffle".into(),
+    ];
+    let worker = hub
+        .register(RegisterRequest {
+            data_address: Some("worker:9100".into()),
+            node_id: "worker".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: capabilities.clone(),
+            boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
+        })
+        .await
+        .unwrap();
+    let auth = AgentAuth {
+        node_id: "worker".into(),
+        session_token: worker.session_token,
+    };
+    let mut intent = job();
+    let mut spec: Value = serde_json::from_str(&intent.spec_json).unwrap();
+    spec["placement"] = json!("split");
+    intent.spec_json = spec.to_string();
+    intent.node_ids = vec!["absent".into(), "worker".into()];
+    hub.upsert_job(intent).await.unwrap();
+    let cmd = command(&hub, &auth).await;
+    assert_eq!(
+        cmd.payload.as_ref().unwrap()["assignments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    settle(&hub, &auth, &cmd, State::Succeeded).await;
+    hub.report_job_observation(crate::hub::JobObservationRequest {
+        auth: auth.clone(),
+        job_id: "orders".into(),
+        generation: 1,
+        state: "running".into(),
+        error: None,
+    })
+    .await
+    .unwrap();
+    let mut evidence = report(&auth, 1, 1);
+    evidence["capabilities"] = json!(capabilities);
+    send(&app, evidence).await;
+    let view = overview(&app).await;
+    assert_eq!(view["reason"], "tasks_confirmed", "{view}");
+    assert_eq!(view["observed_tasks"], 2);
+    // A returning pin that cannot accept the split makes validation fail.
+    // It is online now but no new assignment was dispatched to it.
+    let rejected = hub
+        .register(RegisterRequest {
+            node_id: "absent".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec!["job_runtime".into()],
+            boot_id: Some("boot-b".into()),
+            data_address: None,
+            data_plane_max_connections: None,
+        })
+        .await;
+    assert!(matches!(rejected, Err(HubError::Invalid(_))));
+    assert_eq!(hub.nodes().await.len(), 2);
+    let unchanged = overview(&app).await;
+    assert_eq!(unchanged["confirmed_tasks"], view["confirmed_tasks"]);
+    assert_eq!(unchanged["reason"], "tasks_confirmed");
+}
+
+#[tokio::test]
+async fn failed_stop_is_terminal_until_an_active_retry_and_success() {
+    let hub = Hub::new(config());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let auth = register(&hub, "worker", "boot-a").await;
+    hub.upsert_job(job()).await.unwrap();
+    let start = command(&hub, &auth).await;
+    settle(&hub, &auth, &start, State::Succeeded).await;
+    hub.update_job_desired_state("orders", "stopped", 1)
+        .await
+        .unwrap();
+    let stop = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+    assert_eq!(stop.operation, AgentOperation::JobStop);
+    settle(&hub, &auth, &stop, State::Failed).await;
+    assert_eq!(
+        hub.job("orders").await.unwrap().unwrap().observed_state,
+        "failed"
+    );
+    let failed = overview(&app).await;
+    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(failed["reason"], "command_failed");
+    hub.reconcile_jobs().await.unwrap();
+    let retry = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+    assert_eq!(retry.operation, AgentOperation::JobStop);
+    assert_ne!(stop.operation_id, retry.operation_id);
+    assert_eq!(overview(&app).await["status"], "stopping");
+    settle(&hub, &auth, &retry, State::Succeeded).await;
+    assert_eq!(overview(&app).await["status"], "stopped");
+}
+
+#[tokio::test]
+async fn retained_stop_survives_ring_eviction() {
+    let store = ControlPlaneStore::contract("overview_stop").await;
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let auth = register(&hub, "worker", "boot-a").await;
+    hub.upsert_job(job()).await.unwrap();
+    let start = command(&hub, &auth).await;
+    settle(&hub, &auth, &start, State::Succeeded).await;
+    hub.update_job_desired_state("orders", "stopped", 1)
+        .await
+        .unwrap();
+    let stop = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+    assert_eq!(stop.operation, AgentOperation::JobStop);
+    settle(&hub, &auth, &stop, State::Succeeded).await;
+    hub.operations.write().await.clear();
+    let view = overview(&app).await;
+    assert_eq!(view["status"], "stopped");
+    assert_eq!(view["timeline_truncated"], false);
+    assert_eq!(view["timeline"].as_array().unwrap().len(), 2, "{view}");
+    assert!(view["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "job_stop"
+            && e["id"] == stop.operation_id
+            && e["state"] == "succeeded"));
+}
+
+#[tokio::test]
+async fn retained_savepoint_outlives_the_display_window() {
+    let store = ControlPlaneStore::contract("overview_restore").await;
+    let storage = StorageActor::start(store, 8);
+    let hub = Hub::with_storage(config(), storage.clone());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let auth = register(&hub, "worker", "boot-a").await;
+    let mut intent = job();
+    let mut spec: Value = serde_json::from_str(&intent.spec_json).unwrap();
+    spec["recovery"] = json!("latest_savepoint");
+    intent.spec_json = spec.to_string();
+    hub.upsert_job(intent).await.unwrap();
+    let first = command(&hub, &auth).await;
+    settle(&hub, &auth, &first, State::Succeeded).await;
+    let savepoint = |id: &str, at: u64| JobCheckpointRecord {
+        kind: "savepoint".into(),
+        ..cut(id, at)
+    };
+    storage
+        .upsert_job_checkpoint(savepoint("restored", 10))
+        .await
+        .unwrap();
+    hub.update_job_desired_state("orders", "running", 1)
+        .await
+        .unwrap();
+    let second = command(&hub, &auth).await;
+    // Supply a completed restore target, without an explicit job pin.
+    hub.operations
+        .write()
+        .await
+        .get_mut(&second.operation_id)
+        .unwrap()
+        .checkpoint_id = Some("restored".into());
+    settle(&hub, &auth, &second, State::Succeeded).await;
+    send(&app, report(&auth, 1, 2)).await;
+    assert_eq!(overview(&app).await["reason"], "recovery_confirmed");
+    for i in 0..=TIMELINE_LIMIT {
+        storage
+            .upsert_job_checkpoint(savepoint(&format!("new-{i}"), 30 + i as u64))
+            .await
+            .unwrap();
+    }
+    let view = overview(&app).await;
+    assert_eq!(view["timeline_truncated"], true);
+    assert!(!view["timeline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "savepoint_completed" && e["checkpoint_id"] == "restored"));
+    assert_eq!(view["reason"], "recovery_confirmed");
+    storage
+        .delete_job_checkpoint("orders", "restored")
+        .await
+        .unwrap();
+    assert_eq!(overview(&app).await["reason"], "tasks_confirmed");
+}
+
+#[tokio::test]
+async fn same_generation_replacement_cannot_be_overwritten_by_a_late_dispatch() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    for pinned in [false, true] {
+        let hub = Hub::new(config());
+        let app = hub_router(hub.clone(), &ServerConfig::default());
+        register(&hub, "worker-a", "boot-a").await;
+        let b = register(&hub, "worker-b", "boot-b").await;
+        let mut intent = job();
+        intent.node_ids = if pinned {
+            vec!["worker-a".into(), "worker-b".into()]
+        } else {
+            vec![]
+        };
+        hub.nodes
+            .write()
+            .await
+            .get_mut("worker-b")
+            .unwrap()
+            .resource
+            .lease_expires_at_ms = 0;
+
+        // Park the first dispatch after queueing A, before publishing its
+        // owner evidence. Replace A with B without advancing the generation.
+        let gate = Arc::new(crate::hub::TestGate::default());
+        *hub.test_owner_publish_gate.write().await = Some(gate.clone());
+        let first = {
+            let hub = hub.clone();
+            tokio::spawn(async move { hub.upsert_job(intent).await.unwrap() })
+        };
+        tokio::time::timeout(Duration::from_secs(3), gate.arrived.notified())
+            .await
+            .unwrap();
+        *hub.test_owner_publish_gate.write().await = None;
+        {
+            let mut nodes = hub.nodes.write().await;
+            nodes
+                .get_mut("worker-a")
+                .unwrap()
+                .resource
+                .lease_expires_at_ms = 0;
+            nodes
+                .get_mut("worker-b")
+                .unwrap()
+                .resource
+                .lease_expires_at_ms = now_ms() + 60_000;
+        }
+        let mut second = std::pin::pin!(hub.reconcile_jobs());
+        let early = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
+        gate.release.notify_one();
+        first.await.unwrap();
+        match early {
+            Ok(result) => result.unwrap(),
+            Err(_) => second.await.unwrap(),
+        };
+        let cmd = command(&hub, &b).await;
+        assert_eq!(cmd.generation, 1);
+        settle(&hub, &b, &cmd, State::Succeeded).await;
+        hub.report_job_observation(crate::hub::JobObservationRequest {
+            auth: b.clone(),
+            job_id: "orders".into(),
+            generation: 1,
+            state: "running".into(),
+            error: None,
+        })
+        .await
+        .unwrap();
+        let mut evidence = report(&b, 1, 1);
+        evidence["boot_id"] = json!("boot-b");
+        send(&app, evidence).await;
+        let view = overview(&app).await;
+        assert_eq!(view["observed_tasks"], 2, "pinned={pinned}: {view}");
+        assert_eq!(view["reason"], "tasks_confirmed");
+        assert_eq!(view["confirmed_tasks"][0]["node_id"], "worker-b");
     }
 }

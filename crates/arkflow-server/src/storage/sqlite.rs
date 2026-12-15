@@ -2779,6 +2779,20 @@ impl SqliteBackend {
         })
     }
 
+    pub(super) fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(JOB_OVERVIEW_COMMANDS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![job_id, (JOB_OVERVIEW_LIMIT + 1) as u64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            rows.collect()
+        })
+    }
+
     pub(super) fn job_overview_cuts(
         &self,
         job_id: &str,
@@ -2786,6 +2800,7 @@ impl SqliteBackend {
         format: u32,
         pin: Option<&str>,
         policy_kind: &str,
+        restore: Option<&str>,
     ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(JOB_OVERVIEW_CUTS_SQL)?;
@@ -2796,7 +2811,8 @@ impl SqliteBackend {
                     format,
                     (JOB_OVERVIEW_LIMIT + 1) as u64,
                     pin,
-                    policy_kind
+                    policy_kind,
+                    restore
                 ],
                 |row| {
                     Ok(JobCheckpointRecord {
@@ -3350,6 +3366,12 @@ impl SqliteBackend {
         connection.execute(
             "CREATE INDEX IF NOT EXISTS cp_job_overview_starts
                 ON cp_operations(resource_id) WHERE operation = 'job_start'",
+            [],
+        )?;
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_commands
+                ON cp_operations(resource_id, updated_at_ms DESC, operation_id DESC)
+                WHERE operation IN ('job_start','job_stop','job_restart')",
             [],
         )?;
         let lease_columns: Vec<String> = connection

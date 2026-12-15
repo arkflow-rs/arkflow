@@ -235,6 +235,17 @@ describe('Hub job overview', () => {
     },
   )
 
+  it('withdraws readiness if the list sees a same-generation pause before the detail poll', async () => {
+    const jobs = [job]
+    const { client } = setup(() => ok(ready), { jobs })
+    await screen.findByText('Tasks ready')
+    jobs[0] = { ...job, desired_state: 'paused' }
+    await client.invalidateQueries({ queryKey: ['live', 'jobs'] })
+    expect(await screen.findByText(/out of sync/)).toBeInTheDocument()
+    expect(screen.queryByText('Tasks ready')).toBeNull()
+    expect(screen.queryByText('cp-2')).toBeNull()
+  })
+
   it('does not mark tasks ready on a different owner or generation', async () => {
     setup(() => ok(ready), {
       current: {

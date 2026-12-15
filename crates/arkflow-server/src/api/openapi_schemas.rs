@@ -961,7 +961,7 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                         "type": "object",
                         "additionalProperties": {
                             "type": "object", "required": ["version", "generation"],
-                            "properties": {"version": {"type": "integer"}, "generation": {"type": "integer"}}
+                            "properties": {"version": {"type": "integer", "minimum": 0}, "generation": {"type": "integer", "minimum": 0}}
                         }
                     },
                     "boot_id": {"type": ["string", "null"]},

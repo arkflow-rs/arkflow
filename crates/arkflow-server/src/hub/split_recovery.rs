@@ -78,7 +78,7 @@ impl Hub {
             return Ok(());
         };
         // Serialize lookups for this Job (not the fleet-wide lease gate).
-        let _reconcile = self.split_reconciliations.lock(job_id).await;
+        let _reconcile = self.start_reconciliations.lock(job_id).await;
         let pending = {
             let jobs = self.jobs.read().await;
             if !jobs

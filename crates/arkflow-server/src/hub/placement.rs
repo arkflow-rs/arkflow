@@ -756,8 +756,11 @@ impl Hub {
                 .await?;
         }
         let auto_split = coordinated && job.node_ids.is_empty();
-        let _split_reconcile = if auto_split {
-            Some(self.split_reconciliations.lock(&job.job_id).await)
+        // Acquire after recording pending failures (which takes this lock),
+        // before reading the fleet. No two starts for one Job may publish in
+        // reverse dispatch order, including same-generation replacements.
+        let _start_reconcile = if operation == AgentOperation::JobStart {
+            Some(self.start_reconciliations.lock(&job.job_id).await)
         } else {
             None
         };
@@ -1506,6 +1509,12 @@ impl Hub {
             )));
         }
         let cohort_payload = auto_split.then(|| serde_json::json!(targets));
+        // Automatic durable splits already carry their own immutable cohort.
+        let mut capture_order = if operation == AgentOperation::JobStart && !auto_split {
+            self.stage_overview_dispatch(job, &targets).await
+        } else {
+            None
+        };
         let mut dispatched = 0;
         for node_id in targets
             .into_iter()
@@ -1650,9 +1659,16 @@ impl Hub {
                         .write()
                         .await
                         .insert((job.job_id.clone(), node_id, job.generation), fingerprint);
+                } else {
+                    // Deduplication alone cannot prove that the retained
+                    // in-flight command carried these assignments.
+                    capture_order = None;
                 }
             }
             dispatched += 1;
+        }
+        if let Some(order) = capture_order {
+            self.publish_overview_dispatch(job, order).await;
         }
         Ok(dispatched)
     }

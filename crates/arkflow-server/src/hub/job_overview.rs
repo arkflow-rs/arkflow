@@ -192,6 +192,7 @@ fn history(operations: &[HubOperation], cuts: &[JobCheckpointRecord]) -> (Vec<Ev
 struct CutWindow {
     recent: Vec<JobCheckpointRecord>,
     available: bool,
+    retained_restore: Option<String>,
 }
 
 fn policy_kind(policy: RecoveryPolicy) -> &'static str {
@@ -207,9 +208,15 @@ impl CutWindow {
     /// the request path. An explicit pin is not interchangeable with the
     /// latest recorded cut, and a pending scheduler round has a narrow
     /// exception shared with the actual recovery selector.
-    fn read(job: &JobRecord, plan: &JobPlan, records: &[JobCheckpointRecord]) -> Self {
+    fn read(
+        job: &JobRecord,
+        plan: &JobPlan,
+        records: &[JobCheckpointRecord],
+        restore: Option<&str>,
+    ) -> Self {
         let pin = Hub::recovery_pin(job, &plan.spec, records);
         let mut available = false;
+        let mut retained_restore = None;
         let mut recent = BTreeMap::new();
         for record in records {
             if record.job_id != job.job_id
@@ -221,6 +228,11 @@ impl CutWindow {
             }
             available |= pin.is_none_or(|id| record.checkpoint_id == id)
                 && record.kind == policy_kind(plan.spec.recovery);
+            // Readiness follows the actual restore id, not its current rank
+            // among the newest timeline events (or the planner's next pin).
+            if restore == Some(&record.checkpoint_id) {
+                retained_restore = Some(record.checkpoint_id.clone());
+            }
             // Upgrades can restore old compatible savepoints, but the
             // overview never attributes those cuts to the new version.
             if record.job_version == job.version {
@@ -245,6 +257,7 @@ impl CutWindow {
                 })
                 .collect(),
             available,
+            retained_restore,
         }
     }
 }
@@ -260,6 +273,7 @@ pub(super) struct WindowKey {
     desired: String,
     phase: Option<String>,
     pin: Option<String>,
+    restore: Option<String>,
     records: usize,
 }
 
@@ -284,6 +298,7 @@ impl Hub {
         &self,
         job: &JobRecord,
         plan: &JobPlan,
+        restore: Option<&str>,
     ) -> Result<CutWindow, HubError> {
         let format = job_state_format_version(&plan.spec);
         if let Some(storage) = &self.storage {
@@ -294,9 +309,10 @@ impl Hub {
                     format,
                     job.checkpoint_id.clone(),
                     policy_kind(plan.spec.recovery),
+                    restore.map(str::to_owned),
                 )
                 .await?;
-            return Ok(CutWindow::read(job, plan, &records));
+            return Ok(CutWindow::read(job, plan, &records, restore));
         }
         let catalogs = self.job_checkpoints.read().await;
         let records = catalogs
@@ -311,6 +327,7 @@ impl Hub {
             desired: job.desired_state.clone(),
             phase: job.pause_phase.clone(),
             pin: job.checkpoint_id.clone(),
+            restore: restore.map(str::to_owned),
             records: records.len(),
         };
         let cached = self
@@ -323,7 +340,7 @@ impl Hub {
         if let Some(window) = cached {
             return Ok(window);
         }
-        let window = CutWindow::read(job, plan, records);
+        let window = CutWindow::read(job, plan, records, restore);
         self.overview_windows
             .lock()
             .expect("overview cache")
@@ -510,6 +527,17 @@ impl Coverage {
             {
                 return ("stopped", "stop_confirmed");
             }
+            "stopped"
+                if !stopping
+                    && job.observed_state == "failed"
+                    && operations.iter().any(|op| {
+                        op.operation == AgentOperation::JobStop
+                            && op.generation == job.generation
+                            && op.state == State::Failed
+                    }) =>
+            {
+                return ("failed", "command_failed")
+            }
             "stopped" => return ("stopping", "stop_in_progress"),
             "running" => {}
             _ => return ("unknown", "state_unknown"),
@@ -603,12 +631,7 @@ impl Coverage {
                     .iter()
                     .filter(|op| op.generation == job.generation && start(op))
                     .all(|op| op.checkpoint_id.as_ref() == Some(cut));
-                if consistent
-                    && window
-                        .recent
-                        .iter()
-                        .any(|record| &record.checkpoint_id == cut)
-                {
+                if consistent && window.retained_restore.as_ref() == Some(cut) {
                     return ("running", "recovery_confirmed");
                 }
             }
@@ -618,14 +641,60 @@ impl Coverage {
 }
 
 impl Hub {
+    // Raw pins may include unavailable nodes; retained automatic starts may
+    // outlive the scheduler's volatile order. Stage exactly the validated
+    // dispatch order, avoiding a fresh allocation on every unchanged tick.
+    pub(super) async fn stage_overview_dispatch(
+        &self,
+        job: &JobRecord,
+        targets: &[String],
+    ) -> Option<Vec<String>> {
+        if targets.is_empty() {
+            return None;
+        }
+        self.overview_dispatches
+            .read()
+            .await
+            .get(&job.job_id)
+            .is_none_or(|(generation, order)| {
+                *generation < job.generation || (*generation == job.generation && order != targets)
+            })
+            .then(|| targets.to_vec())
+    }
+
+    // Only publish after the complete dispatch while the per-Job start lock
+    // is held. A delayed reconcile may still carry an older Job snapshot.
+    pub(super) async fn publish_overview_dispatch(&self, job: &JobRecord, targets: Vec<String>) {
+        #[cfg(test)]
+        Self::pass_test_gate(&self.test_owner_publish_gate).await;
+        let mut orders = self.overview_dispatches.write().await;
+        if orders
+            .get(&job.job_id)
+            .is_none_or(|(generation, _)| *generation <= job.generation)
+        {
+            orders.insert(job.job_id.clone(), (job.generation, targets));
+        }
+    }
+
     async fn overview_operations(&self, job: &JobRecord) -> Result<Vec<HubOperation>, HubError> {
-        // At most 1,024 Hub snapshots + 4,096 starts from the single-job
-        // indexed read. Active and protected recovery/cohort rows can
+        // At most 1,024 Hub snapshots + 4,096 starts + 41 recent commands
+        // from indexed reads. Active and protected recovery/cohort rows can
         // survive global pruning; job_start_history_sql still applies its
         // limit after ranking, not before. Merge by id (live snapshots win)
         // so old successes never supersede a newer failure or retry.
         let mut by_id = BTreeMap::new();
         if let Some(storage) = &self.storage {
+            for (id, raw) in storage.job_overview_commands(&job.job_id).await? {
+                if let Ok(op) = serde_json::from_str::<HubOperation>(&raw) {
+                    if op.id == id
+                        && op.resource_id == job.job_id
+                        && op.generation <= job.generation
+                        && (start(&op) || op.operation == AgentOperation::JobStop)
+                    {
+                        by_id.insert(id, op);
+                    }
+                }
+            }
             for row in storage.list_job_start_operations(&job.job_id).await? {
                 if let Ok(op) = serde_json::from_str::<HubOperation>(&row.operation_json) {
                     if op.id == row.operation_id
@@ -653,35 +722,37 @@ impl Hub {
         let plan = self
             .cached_plan(&job.spec_json)
             .filter(|p| p.spec.id.as_str() == id && p.spec.version.0 == job.version)
-            .ok_or_else(|| HubError::Invalid("invalid persisted Job plan".into()))?;
+            .ok_or(HubError::InvalidPersistedJob)?;
         let operations = self.overview_operations(&job).await?;
         let starts = latest_starts(&operations, job.generation);
         // Never re-rank the fleet at read time. Pin to the actual dispatch
         // order, including unassigned slots in an automatic durable split.
         let split = coordinated_split(&plan.spec);
-        let targets = if !job.node_ids.is_empty() {
-            job.node_ids.clone()
-        } else if split && !starts.is_empty() {
+        let targets = if job.node_ids.is_empty() && split && !starts.is_empty() {
             self.recorded_split_cohort(id, job.generation, &operations)
                 .await?
                 .unwrap_or_default()
         } else if !starts.is_empty() {
-            self.placement_order
+            self.overview_dispatches
                 .read()
                 .await
                 .get(id)
-                .cloned()
+                .filter(|(generation, _)| *generation == job.generation)
+                .map(|(_, order)| order.clone())
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
         let owners = plan
             .assignments_for_nodes(&targets, job.generation)
-            .map_err(|_| HubError::Invalid("invalid Job placement".into()))?
+            .map_err(|_| HubError::InvalidPersistedJob)?
             .into_iter()
             .map(|a| (a.task_id, a.node_id))
             .collect();
-        let window = self.overview_cut_window(&job, &plan).await?;
+        // One candidate suffices: status() separately requires agreement of
+        // every current-generation start before it can certify a recovery.
+        let restore = starts.values().find_map(|op| op.checkpoint_id.as_deref());
+        let window = self.overview_cut_window(&job, &plan, restore).await?;
         let latest_checkpoint = window.recent.first().map(|cut| CompletedCut {
             checkpoint_id: cut.checkpoint_id.clone(),
             kind: cut.kind.clone(),

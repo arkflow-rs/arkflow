@@ -1450,6 +1450,7 @@ async fn resolve_target_selection(
 fn hub_problem(error: hub::HubError) -> Response {
     let status = match error {
         hub::HubError::Unauthorized => StatusCode::UNAUTHORIZED,
+        hub::HubError::InvalidPersistedJob => StatusCode::INTERNAL_SERVER_ERROR,
         hub::HubError::NodeUnavailable
         | hub::HubError::OrchestrationInProgress
         | hub::HubError::OrchestrationPhaseConflict => StatusCode::CONFLICT,
@@ -1486,6 +1487,7 @@ fn hub_problem(error: hub::HubError) -> Response {
     };
     let code = match error {
         hub::HubError::OrchestrationInProgress => "orchestration_in_progress",
+        hub::HubError::InvalidPersistedJob => "invalid_persisted_job",
         hub::HubError::OrchestrationPhaseConflict => "orchestration_conflict",
         hub::HubError::StaleLeader { .. } => "stale_leader",
         hub::HubError::StorageUnavailable | hub::HubError::Storage(_) => "storage_unavailable",

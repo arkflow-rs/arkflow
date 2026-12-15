@@ -160,7 +160,11 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
     listed && !inaccessible && detailQuery.data?.job?.job_id === selectedJobId ? detailQuery.data : undefined
   const pollError = detailQuery.isError
     ? errorMessage(detailQuery.error)
-    : listed && selected && listed.generation > selected.job.generation
+    : listed &&
+        selected &&
+        (listed.generation > selected.job.generation ||
+          (listed.generation === selected.job.generation &&
+            listed.desired_state !== selected.job.desired_state))
       ? t('health.mismatch')
       : ''
   const [filter, setFilter] = useState('')

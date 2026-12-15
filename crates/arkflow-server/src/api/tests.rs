@@ -3460,6 +3460,7 @@ async fn hub_job_read_routes_report_missing_and_corrupt_records() {
     for path in [
         "/api/v1/jobs/missing-job",
         "/api/v1/jobs/missing-job/plan",
+        "/api/v1/jobs/missing-job/overview",
         "/api/v1/jobs/missing-job/detail",
         "/api/v1/jobs/missing-job/versions",
         "/api/v1/nodes/node-a/streams/not-there",
@@ -3496,6 +3497,11 @@ async fn hub_job_read_routes_report_missing_and_corrupt_records() {
     assert_eq!(body["code"], "invalid_persisted_job");
     let (status, body) = get_json(&app, "/api/v1/jobs/corrupt-job/detail", "operator").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+
+    let (status, body) = get_json(&app, "/api/v1/jobs/corrupt-job/overview", "operator").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["code"], "invalid_persisted_job");
+    assert_eq!(body["message"], "Invalid stored Job plan");
 
     // A spec that parses but cannot compile its plan fails closed as 422.
     let mut unpluckable = job_spec("planless-job", 1);

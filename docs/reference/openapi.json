@@ -17987,10 +17987,12 @@
               ],
               "properties": {
                 "version": {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 },
                 "generation": {
-                  "type": "integer"
+                  "type": "integer",
+                  "minimum": 0
                 }
               }
             }
