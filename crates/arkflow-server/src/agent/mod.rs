@@ -1,6 +1,8 @@
 //! Compute-node Agent client for the Hub pull protocol.
 
 mod checkpoint;
+#[cfg(all(test, target_os = "linux"))]
+mod cold_rescale;
 mod commands;
 mod config;
 mod kernel;
