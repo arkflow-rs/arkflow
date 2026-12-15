@@ -651,12 +651,8 @@ async fn close_inputs(inputs: &[Arc<dyn crate::input::Input>]) {
     }
 }
 
-/// Fail closed when a recovery artifact was written under a different task
-/// set than the current plan: keyed state namespaces embed task ids, so a
-/// parallelism (or operator-topology) change would silently strand the old
-/// state behind renamed namespaces while source positions still restore.
-/// Until key redistribution lands, the operator must keep the parallelism
-/// fixed or reset state with a fresh checkpoint/savepoint.
+/// Determine whether keyed state can be restored without moving entries.
+/// A changed task set needs an explicit, validated rescale.
 fn validate_manifest_task_compatibility(
     manifest: &crate::checkpoint::CheckpointManifest,
     plan: &JobPlan,
@@ -673,7 +669,7 @@ fn validate_manifest_task_compatibility(
         return Err(Error::Config(format!(
             "recovery artifact '{}' was written under a different task set than the current plan \
              (parallelism or operator topology changed; removed tasks {:?}, added tasks {:?}); \
-             keyed state cannot yet redistribute across a parallelism change — restore the original \
+             enable rescale for a supported keyed parallelism change, restore the original \
              parallelism or reset state with a fresh checkpoint/savepoint",
             manifest.checkpoint_id, removed, added
         )));
@@ -731,6 +727,11 @@ fn latest_local_checkpoint(
         .as_ref()
         .map(|state| state.format_version)
         .unwrap_or(1);
+    let planned_tasks = plan
+        .tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<BTreeSet<_>>();
     for (_, path) in candidates.into_iter().rev() {
         let Some(id) = path
             .parent()
@@ -751,17 +752,28 @@ fn latest_local_checkpoint(
         let Ok(manifest) = repository.read_manifest(&artifact) else {
             continue;
         };
+        if manifest.job_id == plan.spec.id
+            && (manifest.task_attempts.len() != planned_tasks.len()
+                || manifest
+                    .task_attempts
+                    .iter()
+                    .any(|task| !planned_tasks.contains(&task.task_id))
+                || crate::checkpoint::manifest_has_duplicate_tasks(&manifest))
+        {
+            // Pin this cut. Falling through to an older checkpoint at the
+            // requested width could silently lose the newer committed state.
+            if !plan.spec.rescale {
+                return Ok(None);
+            }
+            validate_local_rescale_cut(&repository, plan, &manifest, id, state_format)?;
+            return Ok(Some(manifest));
+        }
         if manifest.state_snapshots.is_empty() {
             continue;
         }
         // One shared compatibility evaluation (task membership, formats,
         // version direction, checksum) — the same verdict the Hub and Agent
         // would reach for this artifact.
-        let planned_tasks = plan
-            .tasks
-            .iter()
-            .map(|task| task.id.clone())
-            .collect::<BTreeSet<_>>();
         let compatibility = crate::checkpoint::evaluate_recovery_compatibility(
             &manifest,
             &plan.spec.id,
@@ -810,6 +822,155 @@ fn latest_local_checkpoint(
         }
     }
     Ok(None)
+}
+
+/// Bind a local snapshot to the JobSpec that wrote it. The reference URI
+/// is covered by the manifest seal, so no unsealed side file or change to
+/// the shared checkpoint schema is needed. On recovery the caller restores
+/// the original width before comparing. Only the rescale opt-in may differ;
+/// even changes to max_parallelism or same-ID operator config are rejected.
+/// This is a compatibility check, not authentication of untrusted storage.
+fn local_snapshot_scope(spec: &JobSpec, id: &str) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let mut shape = serde_json::to_value(spec)?;
+    shape["rescale"] = serde_json::Value::Bool(false);
+    shape.sort_all_objects();
+    let mut scope = format!("{id}/local-plan-v1-");
+    for byte in Sha256::digest(serde_json::to_vec(&shape)?) {
+        write!(scope, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    Ok(scope)
+}
+
+/// The local writer references one snapshot from all tasks. Reconstruct
+/// its original width, validate the complete original operator layout and
+/// then prove this was the same program except for the requested rescale.
+fn validate_local_rescale_cut(
+    repository: &crate::checkpoint::CheckpointRepository<crate::checkpoint::FileCheckpointStore>,
+    plan: &JobPlan,
+    manifest: &crate::checkpoint::CheckpointManifest,
+    id: &str,
+    state_format: u32,
+) -> Result<(), Error> {
+    let reference = manifest.state_snapshots.first().ok_or_else(|| {
+        Error::Config(format!(
+            "cannot rescale checkpoint '{id}': missing state snapshot"
+        ))
+    })?;
+    if manifest.checkpoint_id != id
+        || manifest.in_flight_barrier.checkpoint_id != id
+        || manifest.in_flight_barrier.generation != manifest.generation
+        || manifest.state_snapshots.iter().any(|other| {
+            other.uri != reference.uri
+                || other.checksum != reference.checksum
+                || other.bytes != reference.bytes
+        })
+    {
+        return Err(Error::Config(format!(
+            "cannot rescale checkpoint '{id}': inconsistent local barrier or snapshot references"
+        )));
+    }
+    // JobPlan assigns every operator the same width. The exact task-set
+    // check below also excludes partial, duplicate and renamed subtasks.
+    let width = manifest
+        .task_attempts
+        .len()
+        .checked_div(plan.spec.operators.len())
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| Error::Config(format!("invalid task count in checkpoint '{id}'")))?;
+    let previous = JobPlan::compile(JobSpec {
+        parallelism: width,
+        ..plan.spec.clone()
+    })?;
+    let tasks = previous
+        .tasks
+        .iter()
+        .map(|task| task.id.clone())
+        .collect::<BTreeSet<_>>();
+    let compatibility = crate::checkpoint::evaluate_recovery_compatibility(
+        manifest,
+        &plan.spec.id,
+        plan.spec.version,
+        state_format,
+        &tasks,
+    );
+    if !compatibility.is_compatible() {
+        return Err(Error::Config(
+            compatibility
+                .reason
+                .unwrap_or_else(|| format!("incompatible checkpoint '{id}'")),
+        ));
+    }
+    crate::checkpoint::validate_state_snapshot_task_set(&manifest.state_snapshots, &tasks)
+        .map_err(Error::Config)?;
+    validate_local_rescale(plan, manifest)?;
+
+    // The task IDs and owner checks cannot distinguish, for example,
+    // a different key field on an operator with the same name.
+    let scope = local_snapshot_scope(&previous.spec, id)?;
+    if !reference.uri.starts_with(&format!("checkpoints/{scope}/")) {
+        return Err(Error::Config(format!(
+            "cannot rescale checkpoint '{id}': missing or mismatched local JobSpec fingerprint; \
+             restart with the original specification and parallelism to write a fresh checkpoint"
+        )));
+    }
+    let snapshot = repository.read_state_snapshot(reference)?;
+    let prefix = crate::job::state_namespace_prefix(&plan.spec.id, plan.spec.state.as_ref());
+    crate::checkpoint::validate_state_snapshot_namespace(&snapshot, &prefix)
+        .map_err(Error::Config)?;
+    let original = RescaleContext { plan: previous };
+    for entry in snapshot.entries {
+        let namespace = entry.namespace.clone();
+        if original.redistribute(entry)?.namespace != namespace {
+            return Err(Error::Config(format!(
+                "cannot rescale checkpoint '{id}': state does not match its original key-group owner"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Local source tasks bind physical partitions by subtask number. Key-group
+/// migration is not a protocol for moving their offsets or watermark gates.
+/// Fail before opening the backend; falling back to an older cut here would
+/// silently rewind progress.
+fn validate_local_rescale(
+    plan: &JobPlan,
+    manifest: &crate::checkpoint::CheckpointManifest,
+) -> Result<(), Error> {
+    if !manifest.source_positions.is_empty()
+        || manifest
+            .source_positions_by_task
+            .values()
+            .any(|v| !v.is_empty())
+        || !manifest.watermarks_ms.is_empty()
+        || manifest
+            .watermark_partitions
+            .values()
+            .any(|v| !v.is_empty())
+    {
+        return Err(Error::Config(format!(
+            "cannot rescale checkpoint '{}': task-bound source progress requires the original parallelism",
+            manifest.checkpoint_id
+        )));
+    }
+    for operator in &plan.spec.operators {
+        if (operator.stateful || operator.kind == crate::job::OperatorKind::Window)
+            && plan
+                .spec
+                .edges
+                .iter()
+                .any(|edge| edge.to == operator.id && !edge.partitioned)
+        {
+            return Err(Error::Config(format!(
+                "cannot rescale stateful operator '{}': all incoming edges must be partitioned",
+                operator.id
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Redistributes keyed state entries across a rescaled task set: each
@@ -997,7 +1158,13 @@ fn restore_local_snapshot<S: crate::checkpoint::CheckpointStore>(
     rescale: Option<&RescaleContext>,
 ) -> Result<(), Error> {
     let mut entries = BTreeMap::<(String, Vec<u8>), crate::state::StateEntry>::new();
+    let mut restored = BTreeSet::new();
     for snapshot_ref in &manifest.state_snapshots {
+        if rescale.is_some()
+            && !restored.insert((&snapshot_ref.uri, snapshot_ref.checksum, snapshot_ref.bytes))
+        {
+            continue;
+        }
         let snapshot = repository.read_state_snapshot(snapshot_ref)?;
         crate::checkpoint::validate_state_snapshot_namespace(&snapshot, namespace_prefix)
             .map_err(Error::Config)?;
@@ -1013,7 +1180,13 @@ fn restore_local_snapshot<S: crate::checkpoint::CheckpointStore>(
                 Some(context) => context.redistribute(entry)?,
                 None => entry,
             };
-            entries.insert((entry.namespace.clone(), entry.key.clone()), entry);
+            let previous = entries.insert((entry.namespace.clone(), entry.key.clone()), entry);
+            if rescale.is_some() && previous.is_some() {
+                return Err(Error::Config(format!(
+                    "cannot rescale checkpoint '{}': multiple state entries map to the same key",
+                    manifest.checkpoint_id
+                )));
+            }
         }
     }
     let snapshot =
@@ -1171,7 +1344,8 @@ fn persist_local_checkpoint(
     checkpoint_id: &str,
 ) -> Result<(), Error> {
     let repository = crate::checkpoint::CheckpointRepository::new(store.clone());
-    let state_ref = repository.write_state_snapshot(checkpoint_id, &snapshot)?;
+    let scope = local_snapshot_scope(&plan.spec, checkpoint_id)?;
+    let state_ref = repository.write_state_snapshot(&scope, &snapshot)?;
     let state_refs = participants
         .iter()
         .map(|task_id| crate::checkpoint::StateSnapshotRef {
