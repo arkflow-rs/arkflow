@@ -1608,6 +1608,22 @@ impl StorageBackend for PostgresBackend {
     }
 
 
+    async fn applied_config_publications(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        let mut connection = self.lease().await?;
+        connection
+            .query_all(&q(APPLIED_CONFIG_PUBLICATIONS), binds![node_id], |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })
+            .await
+    }
+
+
     async fn update_rollout(
         &self,
         rollout_id: &str,

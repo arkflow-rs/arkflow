@@ -180,6 +180,22 @@ acts as the initial default; clearing the runtime credential falls back to it.
 When OIDC login is enabled the normal redirect-to-login flow takes precedence,
 and the runtime prompt is not used.
 
+## Publish a node configuration without Copilot
+
+1. In **Configuration**, select an online node. With the `configure` permission,
+   choose **New blank YAML** and paste a complete configuration, or **Import YAML**
+   from a local file (up to 1 MiB). The active snapshot stays read-only: the console
+   never copies its masked values into the candidate.
+2. Preview the candidate beside the active snapshot. The candidate is temporary:
+   leaving the page or switching nodes discards it. Unlike a standalone draft,
+   it is not saved on the Hub.
+3. Click **Validate** to check this exact content on the selected node. Correct
+   reported errors and replace any redaction markers with the original values
+   or secret references. Editing the candidate requires validation again.
+4. Choose **Publish** and confirm the target. This replaces the entire node
+   configuration; omitted streams may stop. The usual Hub approval policy
+   still applies. **Discard candidate** returns to the read-only snapshot without publishing.
+
 ## AI Copilot
 
 When connected to a Hub that advertises `"ai_copilot"` in `/system`

@@ -13,7 +13,7 @@ const version = { id: 'v1', format: 'yaml', created_at_ms: 1 }
 function mount(url: string, system: unknown, respond: (path: string, init: RequestInit) => unknown) {
   const calls: string[] = []
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
-    const path = input.split('?')[0].replace('/api/v1', '')
+    const path = (input.endsWith('?source=hub') ? input : input.split('?')[0]).replace('/api/v1', '')
     calls.push(`${init.method ?? 'GET'} ${path}`)
     if (path === '/system') return ok(await system)
     if (path === '/nodes') return ok(page([{ id: 'local-node', state: 'online' }]))
@@ -212,11 +212,13 @@ describe('configuration mutation receipts', () => {
   })
 
   it('does not report convergence for a different observed configuration version', async () => {
-    const rollout = { rollout_id: 'ro-1', config_version_id: 'v1', node_id: 'local-node' }
+    const rollout = { rollout_id: 'ro-1', config_version_id: 'cfg-1', node_id: 'local-node' }
     const calls = mount('/configuration?node_id=local-node', hub, (path) => {
       if (path.endsWith('/configuration')) return ok({ streams: [] })
+      if (path.endsWith('/configuration/versions?source=hub'))
+        return ok({ source: 'hub', items: [{ id: 'cfg-1', applied_at_ms: 1 }] })
       if (path.endsWith('/configuration/versions')) return ok([version])
-      if (path.endsWith('/configuration/rollback/v1')) return ok({ ...rollout, state: 'pending' }, 202)
+      if (path.endsWith('/configuration/rollback/cfg-1')) return ok({ ...rollout, state: 'pending' }, 202)
       if (path === '/rollouts/ro-1')
         return ok({
           rollout: { ...rollout, state: 'converged' },
@@ -233,13 +235,15 @@ describe('configuration mutation receipts', () => {
   it.each(['converged', 'paused'])(
     'tracks Hub configuration rollback through the rollout: %s',
     async (state) => {
-      const rollout = { rollout_id: 'ro-1', config_version_id: 'v1', node_id: 'local-node' }
-      const target = { rollout_id: 'ro-1', node_id: 'local-node', observed_config_version: 'v1' }
+      const rollout = { rollout_id: 'ro-1', config_version_id: 'cfg-1', node_id: 'local-node' }
+      const target = { rollout_id: 'ro-1', node_id: 'local-node', observed_config_version: 'cfg-1' }
       let reads = 0
       const calls = mount('/configuration?node_id=local-node', hub, (path) => {
         if (path.endsWith('/configuration')) return ok({ streams: [] })
+        if (path.endsWith('/configuration/versions?source=hub'))
+          return ok({ source: 'hub', items: [{ id: 'cfg-1', applied_at_ms: 1 }] })
         if (path.endsWith('/configuration/versions')) return ok([version])
-        if (path.endsWith('/configuration/rollback/v1'))
+        if (path.endsWith('/configuration/rollback/cfg-1'))
           return ok({ ...rollout, state: 'pending', intent_id: 'ro-1' }, 202)
         if (path === '/rollouts/ro-1') {
           reads++
@@ -262,7 +266,7 @@ describe('configuration mutation receipts', () => {
         )
       expect(reads).toBe(2)
       expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
-        'POST /nodes/local-node/configuration/rollback/v1',
+        'POST /nodes/local-node/configuration/rollback/cfg-1',
       ])
       expect(calls.some((call) => call.startsWith('GET /operations/'))).toBe(false)
     },

@@ -274,6 +274,9 @@ export type ConfigVersion = {
   format: ConfigCandidate['format']
   parent_id?: string
 }
+export type ConfigPublication = { id: string; applied_at_ms: number }
+export type ConfigRollbackHistory = { source: 'agent' } | { source: 'hub'; items: ConfigPublication[] }
+
 export type ConfigDiff = {
   from: string
   to: string
@@ -780,6 +783,22 @@ export const api = {
     request<ConfigVersion[]>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/versions` : '/configuration/versions',
     ),
+  configRollbackHistory: async (nodeId: string): Promise<ConfigRollbackHistory | null> => {
+    const history = await request<Partial<ConfigRollbackHistory> | null>(
+      `/nodes/${encodeURIComponent(nodeId)}/configuration/versions?source=hub`,
+    )
+    if (history?.source === 'agent') return { source: 'agent' }
+    if (
+      history?.source === 'hub' &&
+      Array.isArray(history.items) &&
+      history.items.every((item) => hasId(item?.id) && Number.isFinite(item?.applied_at_ms))
+    ) {
+      return { source: 'hub', items: history.items }
+    }
+    // Older Hubs ignore the source query and return an Agent-local array.
+    // There is no safe fallback ID without knowing the Hub is volatile.
+    return null
+  },
   rollback: (id: string, nodeId?: string) =>
     request<ConfigReceipt>(
       nodeId

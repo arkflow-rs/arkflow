@@ -363,6 +363,27 @@ pub struct AuditRecord {
     pub occurred_at_ms: u64,
 }
 
+/// A version the Hub confirmed on one node. Only metadata is read; this
+/// query must never expose stored configuration content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedConfigPublication {
+    pub id: String,
+    pub applied_at_ms: u64,
+}
+
+// Target completion is meaningful even when an unrelated target caused the
+// overall rollout to pause. Do not offer pending, failed or unconfirmed rows.
+const APPLIED_CONFIG_PUBLICATIONS: &str = "
+    SELECT rollout.config_version_id, MAX(target.updated_at_ms) AS applied_at_ms
+    FROM cp_rollout_targets AS target
+    JOIN cp_rollouts AS rollout ON rollout.rollout_id = target.rollout_id
+    JOIN cp_config_versions AS version ON version.config_version_id = rollout.config_version_id
+    WHERE target.node_id = ?1 AND target.state = 'succeeded'
+        AND target.observed_config_version = rollout.config_version_id
+    GROUP BY rollout.config_version_id
+    ORDER BY applied_at_ms DESC, rollout.config_version_id DESC
+    LIMIT 128";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RolloutRecord {
     pub rollout_id: String,
@@ -1504,6 +1525,9 @@ storage_ops! {
     ("list_rollout_targets", ListRolloutTargets, list_rollout_targets) plain Vec<RolloutTargetRecord> {
         rollout_id: String as s,
     },
+    ("applied_config_publications", AppliedConfigPublications, applied_config_publications) plain Vec<AppliedConfigPublication> {
+        node_id: String as s,
+    },
     ("update_rollout", UpdateRollout, update_rollout) fenced () {
         rollout_id: String as s,
         state: String as s,
@@ -1893,6 +1917,10 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         rollout_id: &str,
     ) -> Result<Vec<RolloutTargetRecord>, StorageError>;
+    async fn applied_config_publications(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError>;
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -2830,6 +2858,19 @@ impl StorageBackend for ControlPlaneStore {
             }
             Self::Postgres(backend) => {
                 StorageBackend::list_rollout_targets(backend, rollout_id).await
+            }
+        }
+    }
+    async fn applied_config_publications(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::applied_config_publications(backend, node_id).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::applied_config_publications(backend, node_id).await
             }
         }
     }

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForConfigChange } from '../api'
-import type { ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
+import type { ApiError, ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
 import { Glyph } from './console-icons'
 import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Note, PaneTitle, SearchBox } from './workbench'
@@ -12,6 +12,18 @@ import { useMutationFailure, useSystem } from '../queries'
 import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
 import { useCopilot } from './copilot'
+import { HubCandidateActions } from './config-candidate'
+
+function hasRedactionMarker(content: string) {
+  const marker = /\*{6}|<redacted>|\[redacted\]/i
+  if (!marker.test(content)) return false
+  try {
+    // Ignore comments (including decorative lines); secrets can also be masked inside URLs.
+    return marker.test(JSON.stringify(parseYaml(content)))
+  } catch {
+    return true
+  }
+}
 
 export function convertConfiguration(
   content: string,
@@ -26,15 +38,7 @@ export function convertConfiguration(
   return stringifyYaml(value)
 }
 
-export function Configuration({
-  onError,
-  nodeId,
-  nodes = [],
-  nodesPending = false,
-  nodesUnavailable = false,
-  onSelectNode,
-  canMutate = true,
-}: {
+type ConfigurationProps = {
   onError: (message: string) => void
   nodeId?: string
   nodes?: ControlNode[]
@@ -42,12 +46,30 @@ export function Configuration({
   nodesUnavailable?: boolean
   onSelectNode?: (id: string) => void
   canMutate?: boolean
-}) {
+}
+
+export function Configuration(props: ConfigurationProps) {
+  // Each visit gets its own editor and in-flight state. A request started on
+  // A must not render under B, or under a new visit to A after A → B → A.
+  return <ConfigurationPane key={props.nodeId ?? ''} {...props} />
+}
+
+function ConfigurationPane({
+  onError,
+  nodeId,
+  nodes = [],
+  nodesPending = false,
+  nodesUnavailable = false,
+  onSelectNode,
+  canMutate = true,
+}: ConfigurationProps) {
   const t = useT()
   const queryClient = useQueryClient()
   const reportMutationFailure = useMutationFailure()
   const confirm = useConfirm()
   const copilot = useCopilot()
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const publishButton = useRef<HTMLButtonElement>(null)
   // Hub deployments manage configuration per node; there is no fleet-wide
   // draft or active config to load until a node is selected. The mode stays
   // undetermined until /system settles, so a slow first load cannot briefly
@@ -56,9 +78,9 @@ export function Configuration({
   const systemKnown = Boolean(systemQuery.data)
   const isHub = hubModeFor(systemQuery.data)
   const fleetMode = systemKnown && Boolean(isHub) && !nodeId
-  // Static config resources: never polled and never invalidated by the SSE
-  // live-key sweep, so an open draft is only re-synced on nodeId change or
-  // after an explicit publish/rollback.
+  // Configuration is not polled by SSE. Re-read when revisiting a Hub node
+  // or when the user explicitly refreshes; never refetch the local draft on
+  // a fleet refresh.
   const draftQuery = useQuery({
     queryKey: ['config-draft', nodeId ?? null],
     queryFn: api.draft,
@@ -69,13 +91,22 @@ export function Configuration({
     queryKey: ['config', nodeId ?? null],
     queryFn: () => api.config(nodeId),
     staleTime: Infinity,
+    refetchOnMount: nodeId ? 'always' : undefined,
     enabled: systemKnown && !fleetMode,
   })
   const versionsQuery = useQuery({
     queryKey: ['config-versions', nodeId ?? null],
     queryFn: () => api.versions(nodeId),
     staleTime: Infinity,
+    refetchOnMount: nodeId ? 'always' : undefined,
     enabled: systemKnown && !fleetMode,
+  })
+  const publicationsQuery = useQuery({
+    queryKey: ['config-publications', nodeId ?? null],
+    queryFn: () => api.configRollbackHistory(nodeId!),
+    staleTime: Infinity,
+    refetchOnMount: 'always',
+    enabled: systemKnown && Boolean(isHub && nodeId),
   })
   const [nodeFilter, setNodeFilter] = useState('')
   const [content, setContent] = useState('streams: []\n')
@@ -92,27 +123,22 @@ export function Configuration({
   const [showProposalDiff, setShowProposalDiff] = useState(false)
   const proposalLoadedForNodeRef = useRef<string | null>(null)
   const validationTokenRef = useRef({ nodeId: nodeId ?? '', generation: 0 })
+  const active = useRef(true)
   useEffect(() => {
-    proposalLoadedForNodeRef.current = null
-    validationTokenRef.current = {
-      nodeId: nodeId ?? '',
-      generation: validationTokenRef.current.generation + 1,
+    active.current = true
+    return () => {
+      active.current = false
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear prior node edits and validation before new node snapshot/proposal hydrates
-    setBusy('')
-    setValidating(false)
-    setEditable(false)
-    setShowProposalDiff(false)
-    setIssues([])
-    setValidatedCandidate(undefined)
-    setDiff(undefined)
-  }, [nodeId])
+  }, [])
   const versions = versionsQuery.data ?? []
   const candidate = { format, content }
   const identity = `${format}\u0000${content}`
   const dirty =
     content !== saved || format !== savedFormat || (!isHub && editable && !draftQuery.data?.content)
-  const validated = editable && (isHub || !dirty) && validatedCandidate === identity && issues.length === 0
+  const hubCandidate = isHub && editable
+  const validationKey = isHub ? `${nodeId}\u0000${saved}\u0000${identity}` : identity
+  const validated =
+    editable && (isHub || !dirty) && validatedCandidate === validationKey && issues.length === 0
   useEffect(() => {
     if (configQuery.data === undefined) return
     // A global draft loads independently of the config; wait for it to settle
@@ -133,9 +159,7 @@ export function Configuration({
         ? draftQuery.data
         : undefined
     const next = draft ?? { format: 'json' as const, content: JSON.stringify(configQuery.data, null, 2) }
-    // If a Copilot proposal already hydrated the editor for this node before
-    // the active snapshot request settled, keep the proposal candidate intact
-    // and only update the saved baseline used for diff comparison.
+    // Snapshot refreshes update the preview without replacing a manual or Copilot candidate.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaved(next.content)
     setSavedFormat(next.format)
@@ -143,7 +167,7 @@ export function Configuration({
       Boolean(copilot.pendingConfigProposal) &&
       (!copilot.pendingConfigProposal?.proposal.node_id ||
         copilot.pendingConfigProposal.proposal.node_id === (nodeId ?? ''))
-    if (proposalLoadedForNodeRef.current === (nodeId ?? '') || pendingMatchesNode) {
+    if (hubCandidate || proposalLoadedForNodeRef.current === (nodeId ?? '') || pendingMatchesNode) {
       return
     }
     validationTokenRef.current = {
@@ -163,6 +187,7 @@ export function Configuration({
     draftQuery.isPending,
     draftQuery.isError,
     draftQuery.error,
+    hubCandidate,
     isHub,
     nodeId,
     onError,
@@ -191,36 +216,55 @@ export function Configuration({
     toast.success(t('copilot.proposalLoaded'))
     copilot.consumeConfigProposal(pendingProposal.id)
   }, [pendingProposal, systemKnown, fleetMode, nodeId, copilot, t])
-  const reload = async () => {
-    proposalLoadedForNodeRef.current = null
-    await queryClient.invalidateQueries({ queryKey: ['config'] })
-    await queryClient.invalidateQueries({ queryKey: ['config-draft'] })
-    await queryClient.invalidateQueries({ queryKey: ['config-versions'] })
+  const reload = async (resetCandidate = true) => {
+    if (resetCandidate) proposalLoadedForNodeRef.current = null
+    const scope = nodeId ?? null
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['config', scope] }),
+      queryClient.invalidateQueries({ queryKey: ['config-versions', scope] }),
+      ...(isHub
+        ? [queryClient.invalidateQueries({ queryKey: ['config-publications', scope] })]
+        : [queryClient.invalidateQueries({ queryKey: ['config-draft', null] })]),
+    ])
   }
   const run = async (label: string, action: () => Promise<unknown>) => {
     try {
       setBusy(label)
       await action()
-      setBusy('')
+      if (active.current) setBusy('')
       return true
     } catch (cause) {
-      setBusy('')
-      reportMutationFailure(onError, cause)
+      if (active.current) {
+        setBusy('')
+        reportMutationFailure(onError, cause)
+      }
       return false
     }
   }
   const validate = () => {
+    if (!editable || !content.trim() || (isHub && !canMutate)) return
+    setValidatedCandidate(undefined)
+    // Masked fields and credentials in a copied snapshot are not usable secrets.
+    if (isHub && hasRedactionMarker(content)) {
+      setIssues([{ path: 'document', message: t('config.replaceMasked') }])
+      return
+    }
     const reqNode = nodeId ?? ''
     const reqGen = validationTokenRef.current.generation
     const isCurrent = () =>
-      validationTokenRef.current.nodeId === reqNode && validationTokenRef.current.generation === reqGen
+      active.current &&
+      validationTokenRef.current.nodeId === reqNode &&
+      validationTokenRef.current.generation === reqGen
     void (async () => {
       try {
         setValidating(true)
         const report = await resolveValidation(candidate, nodeId)
         if (!isCurrent()) return
+        if (typeof report?.valid !== 'boolean' || !Array.isArray(report.errors)) {
+          throw new Error(t('api.unconfirmed'))
+        }
         setIssues(report.errors)
-        setValidatedCandidate(report.valid ? identity : undefined)
+        setValidatedCandidate(report.valid && report.errors.length === 0 ? validationKey : undefined)
         setValidating(false)
       } catch (cause) {
         if (!isCurrent()) return
@@ -231,14 +275,37 @@ export function Configuration({
   }
   const busyLabel = validating ? t('config.busyValidating') : busy
   const isBusy = Boolean(busy || validating)
-  const newDraft = () => {
-    // Never use a redacted snapshot as the source of a write.
-    setContent('')
+  const openCandidate = (yaml: string) => {
+    if (!canMutate || !activeSnapshot || isBusy) return
+    setContent(yaml)
     setFormat('yaml')
     setEditable(true)
     setActiveSnapshot(false)
     setValidatedCandidate(undefined)
     setIssues([])
+    editor.current?.focus()
+  }
+  const closeCandidate = () => {
+    proposalLoadedForNodeRef.current = null
+    setContent(saved)
+    setFormat(savedFormat)
+    setEditable(false)
+    setActiveSnapshot(true)
+    setShowProposalDiff(false)
+    setValidatedCandidate(undefined)
+    setIssues([])
+  }
+  const discard = async () => {
+    const token = validationTokenRef.current
+    if (
+      content.trim() &&
+      !(await confirm({
+        title: t('config.confirmDiscard'),
+        confirmLabel: t('config.discard'),
+      }))
+    )
+      return
+    if (token === validationTokenRef.current) closeCandidate()
   }
   const saveDraft = () =>
     void run(t('config.busySavingDraft'), async () => {
@@ -248,25 +315,75 @@ export function Configuration({
       queryClient.setQueryData(['config-draft', null], draft)
       setValidatedCandidate(undefined)
     })
+  const confirmPublish = async () => {
+    if (!canMutate || !validated || isBusy) return
+    const token = validationTokenRef.current
+    if (
+      isHub &&
+      !(await confirm({
+        title: t('config.confirmPublish', { node: nodeId ?? '' }),
+        body: t('config.publishReplaces'),
+        confirmLabel: t('config.publish'),
+      }))
+    )
+      return
+    // Never apply after switching targets, losing permission, or refreshing a changed snapshot.
+    if (token !== validationTokenRef.current || !publishButton.current || publishButton.current.disabled)
+      return
+    publish()
+  }
   const publish = () =>
     void run(t('config.busyPublishing'), async () => {
-      if (!canMutate) return
-      await waitForConfigChange(await api.applyConfig(candidate, nodeId), nodeId)
+      const token = validationTokenRef.current
+      const receipt = await api.applyConfig(candidate, nodeId).catch((cause: unknown) => {
+        // A policy refusal creates neither a rollout nor an approval request.
+        // Keep the server's correlation ID; don't hide unrelated validation or rollback errors.
+        const error = cause as Partial<ApiError> | null
+        if (isHub && error?.status === 422 && error.code === 'approval_required') {
+          throw Object.assign(new Error(t('config.approvalRequired')), {
+            code: error.code,
+            status: error.status,
+            correlation_id: error.correlation_id,
+          })
+        }
+        throw cause
+      })
+      await waitForConfigChange(receipt, nodeId)
+      // The redacted snapshot can be identical even though the secret changed.
+      if (isHub && token === validationTokenRef.current) closeCandidate()
       await reload()
       toast.success(t('toast.accepted'))
     })
+  const rollbackSource = publicationsQuery.data
+  const agentRollback = !isHub || rollbackSource?.source === 'agent'
   const rollback = async (id: string) => {
-    if (!canMutate) return
+    const known = agentRollback
+      ? Array.isArray(versions) && versions.some((version) => version.id === id)
+      : rollbackSource?.source === 'hub' && rollbackSource.items.some((version) => version.id === id)
+    if (!canMutate || !known) return
     if (
       !(await confirm({
-        title: t('config.confirmRollback', { id }),
+        title: nodeId
+          ? t('config.confirmNodeRollback', { id, node: nodeId })
+          : t('config.confirmRollback', { id }),
         confirmLabel: t('config.rollback'),
       }))
     )
       return
+    // The confirmation can stay open while its node view is replaced.
+    if (!active.current) return
     await run(t('config.busyRollingBack'), async () => {
-      await waitForConfigChange(await api.rollback(id, nodeId), nodeId)
-      await reload()
+      const receipt = await api.rollback(id, nodeId)
+      if (
+        receipt &&
+        typeof receipt === 'object' &&
+        'rollout_id' in receipt &&
+        receipt.config_version_id !== id
+      )
+        throw new Error(t('api.unconfirmed'))
+      await waitForConfigChange(receipt, nodeId)
+      await reload(false)
+      if (!active.current) return
       toast.success(
         !isHub && draftQuery.data?.content ? t('config.restoredWithDraft', { id }) : t('toast.accepted'),
       )
@@ -288,7 +405,10 @@ export function Configuration({
   const compare = async (id: string) => {
     const to = predecessorOf(id)
     if (!to) return
-    await run(t('config.busyComparing'), async () => setDiff(await resolveDiff(id, to, nodeId)))
+    await run(t('config.busyComparing'), async () => {
+      const result = await resolveDiff(id, to, nodeId)
+      if (active.current) setDiff(result)
+    })
   }
   const changeFormat = (next: ConfigCandidate['format']) => {
     if (next === format) return
@@ -448,7 +568,7 @@ export function Configuration({
           <select
             aria-label={t('config.formatLabel')}
             value={format}
-            disabled={!editable || isBusy}
+            disabled={!canMutate || !editable || isBusy}
             onChange={(event) => changeFormat(event.target.value as ConfigCandidate['format'])}
           >
             <option value="yaml">YAML</option>
@@ -459,25 +579,44 @@ export function Configuration({
               type="button"
               disabled={!canMutate || isBusy}
               title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
-              onClick={newDraft}
+              onClick={() => openCandidate('')}
             >
               {t('config.newDraft')}
             </button>
           )}
+          {isHub && nodeId && activeSnapshot && (
+            <HubCandidateActions
+              key={nodeId}
+              disabled={!canMutate || isBusy}
+              title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
+              onCreate={openCandidate}
+            />
+          )}
+          {isHub && editable && (
+            <button type="button" disabled={isBusy} onClick={() => void discard()}>
+              {t('config.discard')}
+            </button>
+          )}
+          {usesDraft && (
+            <button
+              disabled={!canMutate || !editable || !dirty || isBusy || !content.trim()}
+              onClick={saveDraft}
+            >
+              {t('config.saveDraft')}
+            </button>
+          )}
           <button
-            disabled={!canMutate || !editable || !dirty || isBusy || isHub || !content.trim()}
-            onClick={saveDraft}
+            disabled={!editable || isBusy || !content.trim() || (isHub && !canMutate)}
+            onClick={validate}
           >
-            {t('config.saveDraft')}
-          </button>
-          <button disabled={!editable || isBusy || !content.trim()} onClick={validate}>
             {t('config.validate')}
           </button>
           <button
             className="primary-action"
+            ref={publishButton}
             disabled={!validated || !canMutate || isBusy}
             title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
-            onClick={publish}
+            onClick={() => void confirmPublish()}
           >
             {t('config.publish')}
           </button>
@@ -505,6 +644,8 @@ export function Configuration({
             <small>{t('work.lines', { count: content.split('\n').length })}</small>
           </div>
           <textarea
+            ref={editor}
+            placeholder={isHub && editable ? t('config.pasteYaml') : undefined}
             aria-label={t('config.editorLabel')}
             value={content}
             readOnly={!canMutate || !editable || isBusy}
@@ -521,7 +662,11 @@ export function Configuration({
           />
           {!activeSnapshot && (
             <div className="config-status" role="status">
-              {dirty ? t('config.unsavedDraft') : t('config.draftSaved')}
+              {isHub
+                ? t('config.temporaryCandidate')
+                : dirty
+                  ? t('config.unsavedDraft')
+                  : t('config.draftSaved')}
               {busyLabel
                 ? ' · ' + busyLabel
                 : validated
@@ -533,7 +678,7 @@ export function Configuration({
         <div className="config-versions">
           <h4>
             <Glyph name="history" size={16} />
-            {t('config.versionHistory')}
+            {t(isHub && !agentRollback ? 'config.agentVersionHistory' : 'config.versionHistory')}
           </h4>
           {versionsQuery.isPending ? (
             <SkeletonRows rows={3} />
@@ -557,16 +702,55 @@ export function Configuration({
                   >
                     {t('config.compare')}
                   </button>
-                  <button
-                    disabled={!canMutate || isBusy}
-                    title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
-                    onClick={() => void rollback(version.id)}
-                  >
-                    {t('config.rollback')}
-                  </button>
+                  {agentRollback && (
+                    <button
+                      disabled={!canMutate || isBusy}
+                      title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
+                      onClick={() => void rollback(version.id)}
+                    >
+                      {t('config.rollback')}
+                    </button>
+                  )}
                 </div>
               </div>
             ))
+          )}
+          {isHub && !agentRollback && (
+            <div className="config-publications">
+              <h4>
+                <Glyph name="rollouts" size={16} />
+                {t('config.publicationHistory')}
+              </h4>
+              {publicationsQuery.isPending ? (
+                <SkeletonRows rows={2} />
+              ) : publicationsQuery.isError ? (
+                <Blank
+                  icon="offline"
+                  text={t('shell.unavailable')}
+                  hint={errorMessage(publicationsQuery.error)}
+                />
+              ) : rollbackSource?.source !== 'hub' ? (
+                <p className="empty">{t('config.publicationUnsupported')}</p>
+              ) : rollbackSource.items.length === 0 ? (
+                <p className="empty">{t('config.noPublications')}</p>
+              ) : (
+                rollbackSource.items.map((item) => (
+                  <div className="version" key={item.id}>
+                    <span>
+                      <strong>{item.id}</strong>
+                      <small>{formatTime(item.applied_at_ms)}</small>
+                    </span>
+                    <button
+                      disabled={!canMutate || isBusy}
+                      title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
+                      onClick={() => void rollback(item.id)}
+                    >
+                      {t('config.rollback')}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           )}
         </div>
       </div>
