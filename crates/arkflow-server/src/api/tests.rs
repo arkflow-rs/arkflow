@@ -2072,7 +2072,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     });
     let app = hub_router(hub.clone(), &ServerConfig::default());
 
-    let node_a = register_hub_node(&app, "node-a").await;
+    let node_a = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     let node_b = register_hub_node(&app, "node-b").await;
     report_hub_node(&app, &node_a, "orders", "online").await;
     report_hub_node(&app, &node_b, "orders", "online").await;
@@ -2199,7 +2199,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     );
 
     let old_session = node_a.session_token.clone();
-    let node_a_reconnected = register_hub_node(&app, "node-a").await;
+    let node_a_reconnected = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     assert_ne!(old_session, node_a_reconnected.session_token);
     let old_session_response = app
         .clone()
@@ -2216,6 +2216,8 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
 
     let streams_after_reconnect = get_hub_streams(&app).await;
     assert_eq!(streams_after_reconnect["total"], 2);
+    assert_eq!(streams_after_reconnect["items"][0]["node_id"], "node-a");
+    assert_eq!(streams_after_reconnect["items"][1]["node_id"], "node-b");
 
     let response = app
         .clone()
@@ -2244,18 +2246,38 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
         nodes.iter().find(|node| node.id == "node-b").unwrap().state,
         hub::NodeConnectionState::Online
     );
+
+    // A new process must report its own streams before they are visible again.
+    let restarted = register_hub_node_with_boot(&app, "node-a", Some("boot-a2")).await;
+    let after_restart = get_hub_streams(&app).await;
+    assert_eq!(after_restart["total"], 1);
+    assert_eq!(after_restart["items"][0]["node_id"], "node-b");
+    report_hub_node(&app, &restarted, "orders", "online").await;
+    let after_report = get_hub_streams(&app).await;
+    assert_eq!(after_report["total"], 2);
+    assert_eq!(after_report["items"][0]["node_id"], "node-a");
+    assert_eq!(after_report["items"][1]["node_id"], "node-b");
 }
 
 async fn register_hub_node(app: &Router, node_id: &str) -> hub::RegisterResponse {
+    register_hub_node_with_boot(app, node_id, None).await
+}
+
+async fn register_hub_node_with_boot(
+    app: &Router,
+    node_id: &str,
+    boot_id: Option<&str>,
+) -> hub::RegisterResponse {
+    let mut body = serde_json::json!({"node_id": node_id, "node_token": "node-secret"});
+    if let Some(boot_id) = boot_id {
+        body["boot_id"] = serde_json::json!(boot_id);
+    }
     let response = app
         .clone()
         .oneshot(
             axum::http::Request::post("/api/v1/agent/register")
                 .header("content-type", "application/json")
-                .body(axum::body::Body::from(
-                    serde_json::json!({"node_id": node_id, "node_token": "node-secret"})
-                        .to_string(),
-                ))
+                .body(axum::body::Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
