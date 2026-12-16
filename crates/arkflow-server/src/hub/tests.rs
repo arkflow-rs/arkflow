@@ -6296,7 +6296,7 @@ async fn job_creation_is_bounded_but_existing_jobs_remain_updatable() {
         spec_json: "not-a-job-spec".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: None,
@@ -6404,7 +6404,7 @@ async fn volatile_hub_job_creation_is_bounded_but_existing_jobs_remain_updatable
         spec_json: "not-a-job-spec".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: None,
@@ -7797,11 +7797,13 @@ mod stop_convergence {
 
     const JOB: &str = "stop-scope";
 
-    async fn register(hub: &Hub, id: &str) -> AgentAuth {
+    type Registration = (AgentAuth, Option<String>);
+
+    async fn register(hub: &Hub, id: &str, token: &str) -> Registration {
         let session = hub
             .register(RegisterRequest {
                 node_id: id.into(),
-                node_token: "node-secret".into(),
+                node_token: token.into(),
                 protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
                 capabilities: vec![
                     "network_shuffle".into(),
@@ -7822,13 +7824,16 @@ mod stop_convergence {
             })
             .await
             .unwrap();
-        AgentAuth {
-            node_id: id.into(),
-            session_token: session.session_token,
-        }
+        (
+            AgentAuth {
+                node_id: id.into(),
+                session_token: session.session_token,
+            },
+            session.node_credential,
+        )
     }
 
-    async fn fixture() -> (StorageActor, Hub, [AgentAuth; 3]) {
+    async fn fixture() -> (StorageActor, Hub, [Registration; 3]) {
         let storage = StorageActor::start(
             crate::storage::ControlPlaneStore::contract("job_stop_scope").await,
             16,
@@ -7841,9 +7846,9 @@ mod stop_convergence {
             storage.clone(),
         );
         let nodes = [
-            register(&hub, "node-a").await,
-            register(&hub, "node-b").await,
-            register(&hub, "node-c").await,
+            register(&hub, "node-a", "node-secret").await,
+            register(&hub, "node-b", "node-secret").await,
+            register(&hub, "node-c", "node-secret").await,
         ];
         (storage, hub, nodes)
     }
@@ -7927,7 +7932,8 @@ mod stop_convergence {
             (true, vec![], 2),
             (false, vec!["node-a", "node-b", "node-c"], 1),
         ] {
-            let (storage, hub, agents) = fixture().await;
+            let (storage, hub, nodes) = fixture().await;
+            let agents = nodes.map(|(auth, _)| auth);
             let running = hub.upsert_job(job(split, &pins)).await.unwrap();
             let mut owners = Vec::new();
             for agent in &agents {
@@ -7994,7 +8000,7 @@ mod stop_convergence {
 
     #[tokio::test]
     async fn stop_after_replacement_waits_for_the_old_owner_and_reconciles_after_hub_restart() {
-        let (storage, hub, [a, b, c]) = fixture().await;
+        let (storage, hub, [(a, _), (b, b_token), (c, c_token)]) = fixture().await;
         let old = hub
             .upsert_job(job(true, &["node-a", "node-b"]))
             .await
@@ -8072,8 +8078,8 @@ mod stop_convergence {
         // A has sent a verified stop fence through the last generation.
         // Another execution on B/C is not obliged to contact that retired
         // owner again, even if it now stays offline.
-        let b = register(&restarted, "node-b").await;
-        let c = register(&restarted, "node-c").await;
+        let (b, _) = register(&restarted, "node-b", &b_token.unwrap()).await;
+        let (c, _) = register(&restarted, "node-c", &c_token.unwrap()).await;
         let fresh = restarted
             .upsert_job(job(true, &["node-b", "node-c"]))
             .await

@@ -144,15 +144,6 @@ impl Hub {
                 request.state
             )));
         }
-        let current = self.job(&request.job_id).await?;
-        if current.as_ref().is_some_and(|job| {
-            request.generation == job.generation && job.desired_state != "running"
-        }) {
-            // A local worker can finish while other workers still run.
-            // During Stop/pause only the complete command cohort owns
-            // the Job-level observation.
-            return Ok(current);
-        }
         // Classify only this active durable split generation. For this
         // path, atomically invalidate a cached success before any storage
         // await, or defer leases while looking up the missing durable row.
@@ -181,6 +172,17 @@ impl Hub {
                 )
                 .await?;
             }
+        }
+        // This authoritative read must follow local split fencing: it can
+        // block behind storage while old-generation commands remain pollable.
+        let current = self.job(&request.job_id).await?;
+        if current.as_ref().is_some_and(|job| {
+            request.generation == job.generation && job.desired_state != "running"
+        }) {
+            // A local worker can finish while other workers still run.
+            // During Stop/pause only the complete command cohort owns
+            // the Job-level observation.
+            return Ok(current);
         }
         let observed = self
             .observe_job(

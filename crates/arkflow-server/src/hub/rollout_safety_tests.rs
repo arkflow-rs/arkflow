@@ -217,11 +217,22 @@ async fn rollout_safety_persisted_hop_id_cannot_be_reassigned() {
 }
 use super::wire::{NodeReport, RegisterResponse};
 
-async fn enroll_startup(hub: &Hub, node_id: &str, boot: &str) -> RegisterResponse {
+async fn enroll_startup(
+    hub: &Hub,
+    node_id: &str,
+    boot: &str,
+    previous: Option<&RegisterResponse>,
+) -> RegisterResponse {
+    let token = previous.map_or("node-secret", |session| {
+        session
+            .node_credential
+            .as_deref()
+            .expect("durable bootstrap issued a per-node credential")
+    });
     hub.register(RegisterRequest {
         data_address: None,
         node_id: node_id.into(),
-        node_token: "node-secret".into(),
+        node_token: token.into(),
         protocol_version: "v1".into(),
         capabilities: vec![
             "configuration".into(),
@@ -274,7 +285,7 @@ async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps
     .await;
     let storage = StorageActor::start(store, 8);
     let hub = Hub::with_storage(hub_config(), storage.clone());
-    let a = enroll_startup(&hub, "node-1", "boot-first").await;
+    let a = enroll_startup(&hub, "node-1", "boot-first", None).await;
     assert!(a.stream_startup.as_ref().unwrap().configuration.is_none());
     let status = start_rollout(&hub).await;
     hub.reconcile_rollouts().await.unwrap();
@@ -318,7 +329,7 @@ async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps
         .unwrap();
 
     let fresh_hub = Hub::with_storage(hub_config(), storage);
-    let b = enroll_startup(&fresh_hub, "node-1", "boot-new").await;
+    let b = enroll_startup(&fresh_hub, "node-1", "boot-new", Some(&a)).await;
     let plan = b.stream_startup.unwrap();
     assert_eq!(plan.configuration.unwrap().version, "cfg-safety");
     assert_eq!(
@@ -326,7 +337,7 @@ async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps
         arkflow_core::control::DesiredState::Stopped
     );
     assert_eq!(plan.targets["orders"].generation, stop.generation);
-    let unrelated = enroll_startup(&fresh_hub, "node-2", "boot-other").await;
+    let unrelated = enroll_startup(&fresh_hub, "node-2", "boot-other", None).await;
     let unrelated = unrelated.stream_startup.unwrap();
     assert!(unrelated.configuration.is_none());
     assert!(unrelated.targets.is_empty());
@@ -335,14 +346,25 @@ async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps
 #[tokio::test]
 async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
     for report_drift in [false, true] {
-        let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
+        let store = ControlPlaneStore::in_memory().unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO cp_config_versions \
+                     (config_version_id, content_digest, content_ref, format, created_at_ms) \
+                     VALUES ('cfg-fleet', 'inline-json', ?1, 'json', 1)",
+                    [r#"{"format":"yaml","content":"streams: []"}"#],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let storage = StorageActor::start(store, 8);
         let hub = Hub::with_storage(hub_config(), storage);
-        let a = enroll_startup(&hub, "node-a", "boot-a-first").await;
-        let b = enroll_startup(&hub, "node-b", "boot-b").await;
+        let a = enroll_startup(&hub, "node-a", "boot-a-first", None).await;
+        let b = enroll_startup(&hub, "node-b", "boot-b", None).await;
         let roll = hub
-            .create_rollout_with_content(
+            .create_rollout(
                 "cfg-fleet".into(),
-                r#"{"format":"yaml","content":"streams: []"}"#.into(),
                 vec!["node-a".into(), "node-b".into()],
                 1,
                 None,
@@ -354,7 +376,7 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
         report_startup(&hub, &a, "boot-a-first", 1, Some("cfg-fleet")).await;
         hub.reconcile_rollouts().await.unwrap();
         hub.reconcile_rollouts().await.unwrap();
-        let fresh_a = enroll_startup(&hub, "node-a", "boot-a-second").await;
+        let fresh_a = enroll_startup(&hub, "node-a", "boot-a-second", Some(&a)).await;
         assert_eq!(
             fresh_a
                 .stream_startup
