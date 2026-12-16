@@ -263,6 +263,14 @@ impl ControlPlane {
         operation: &str,
         correlation_id: Option<String>,
     ) -> Result<OperationRecord, Error> {
+        // Pin the registration from lookup through the detached command,
+        // but never across the Agent's HTTP progress or result delivery.
+        let registration = self
+            .runtime_manager
+            .registration_gate
+            .clone()
+            .read_owned()
+            .await;
         if self.runtime_manager.get(id).await.is_none() {
             return Err(Error::Config(format!("Unknown stream runtime: {id}")));
         }
@@ -289,6 +297,7 @@ impl ControlPlane {
             .set_active_operation(&stream_id, Some(operation_id.clone()))
             .await;
         tokio::spawn(async move {
+            let _registration = registration;
             store
                 .update(&operation_id, OperationState::Running, 10, None)
                 .await;

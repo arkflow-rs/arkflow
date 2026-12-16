@@ -423,6 +423,161 @@ async fn replace_config_registers_and_starts_brand_new_streams() {
 }
 
 #[tokio::test]
+async fn newer_stop_waits_for_and_targets_the_replacement_registration() {
+    let _ = crate::input::register_input_builder(
+        "runtime-cov-pending-input",
+        Arc::new(PendingInputBuilder),
+    );
+    let _ = crate::output::register_output_builder(
+        "runtime-cov-devnull-output",
+        Arc::new(DevNullOutputBuilder),
+    );
+    let mut config = stream_config();
+    config.input.input_type = "runtime-cov-pending-input".into();
+    config.output.output_type = "runtime-cov-devnull-output".into();
+    let manager = RuntimeManager::new();
+    let cp = crate::control_plane::ControlPlane::new(
+        engine_config(vec![config.clone()]),
+        manager.clone(),
+    );
+    manager
+        .register("orders".into(), config.clone())
+        .await
+        .unwrap();
+    let old = manager.get("orders").await.unwrap();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let cancellation = {
+        let mut runtime = old.lock().await;
+        runtime.state = StreamState::Running;
+        runtime.handle = Some(tokio::spawn(async move {
+            released.await.unwrap();
+            Ok(())
+        }));
+        runtime.cancellation.clone()
+    };
+    manager
+        .observe_stream_target("orders", DesiredState::Running, 7, None)
+        .await;
+    config.pipeline.thread_num = 2;
+    let next = engine_config(vec![config]);
+    let mut rebuild = Box::pin(manager.replace_config(&next));
+    tokio::select! {
+        result = &mut rebuild => panic!("rebuild skipped old task drain: {result:?}"),
+        _ = cancellation.cancelled() => {},
+    }
+    let mut stop = Box::pin(cp.lifecycle("orders", "stop", None));
+    tokio::select! {
+        biased;
+        result = &mut stop => panic!("Stop targeted the retiring registration: {result:?}"),
+        _ = std::future::ready(()) => {},
+    }
+    release.send(()).unwrap();
+    timeout(Duration::from_secs(8), async {
+        let (rebuilt, queued) = tokio::join!(rebuild, stop);
+        rebuilt.unwrap();
+        let id = queued.unwrap().id;
+        loop {
+            let state = cp.operation(&id).await.unwrap().state;
+            if !matches!(state, OperationState::Queued | OperationState::Running) {
+                assert_eq!(state, OperationState::Succeeded);
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        manager
+            .observe_stream_target("orders", DesiredState::Stopped, 8, None)
+            .await;
+        // A late stamp from the retiring generation must not undo Stop.
+        manager
+            .observe_stream_target("orders", DesiredState::Running, 7, None)
+            .await;
+        let current = cp.stream("orders").await.unwrap();
+        assert_eq!(current.state, StreamState::Stopped);
+        assert_eq!(current.observed_generation, Some(8));
+        assert_eq!(current.convergence, ConvergenceState::InSync);
+    })
+    .await
+    .expect("rebuild and Stop must not deadlock");
+}
+
+#[tokio::test]
+async fn hot_rebuild_retains_only_a_confirmed_lifecycle_receipt() {
+    for confirmed in [true, false] {
+        let manager = RuntimeManager::new();
+        manager
+            .register("orders".into(), stream_config())
+            .await
+            .unwrap();
+        manager
+            .observe_stream_target("orders", DesiredState::Stopped, 7, None)
+            .await;
+        manager
+            .set_last_completed_action("orders", "stop-7".into())
+            .await;
+        manager.set_observed_config_version("old".into()).await;
+        if !confirmed {
+            let entry = manager.get("orders").await.unwrap();
+            entry.lock().await.observed_generation = Some(6);
+        }
+
+        let mut changed = stream_config();
+        changed.pipeline.thread_num = 2;
+        manager
+            .replace_config(&engine_config(vec![changed]))
+            .await
+            .unwrap();
+        let entry = manager.get("orders").await.unwrap();
+        let runtime = entry.lock().await;
+        assert_eq!(runtime.config.pipeline.thread_num, 2);
+        assert!(runtime.handle.is_none());
+        assert_eq!(runtime.state, StreamState::Stopped);
+        assert_eq!(runtime.desired_generation, 7);
+        assert_eq!(runtime.observed_generation, confirmed.then_some(7));
+        assert_eq!(
+            runtime.last_completed_action_id.as_deref(),
+            confirmed.then_some("stop-7")
+        );
+        assert_eq!(
+            runtime.observed_config_version, None,
+            "only the Agent stamps the new version"
+        );
+        assert_eq!(runtime.convergence == ConvergenceState::InSync, confirmed);
+    }
+}
+
+#[tokio::test]
+async fn failed_apply_restores_stopped_stream_and_its_previous_version() {
+    let manager = RuntimeManager::new();
+    manager
+        .register("orders".into(), stream_config())
+        .await
+        .unwrap();
+    manager
+        .observe_stream_target("orders", DesiredState::Stopped, 7, None)
+        .await;
+    manager.set_observed_config_version("old".into()).await;
+
+    let mut changed = stream_config();
+    changed.pipeline.thread_num = 2;
+    let mut broken = stream_config();
+    broken.id = Some("bad-new-stream".into());
+    broken.input.input_type = "invalid-input-for-rollback".into();
+    assert!(manager
+        .replace_config(&engine_config(vec![changed, broken]))
+        .await
+        .is_err());
+
+    let entry = manager.get("orders").await.unwrap();
+    let runtime = entry.lock().await;
+    assert_eq!(runtime.config.pipeline.thread_num, 1);
+    assert!(runtime.handle.is_none());
+    assert_eq!(runtime.state, StreamState::Stopped);
+    assert_eq!(runtime.observed_generation, Some(7));
+    assert_eq!(runtime.observed_config_version.as_deref(), Some("old"));
+    assert_eq!(runtime.convergence, ConvergenceState::InSync);
+}
+
+#[tokio::test]
 async fn replace_config_reports_a_restoration_failure() {
     let manager = RuntimeManager::new();
     // A previously "running" stream whose old config is itself broken:

@@ -271,6 +271,19 @@ pub struct DesiredRecord {
 pub const MAX_STREAM_STARTUP_ROWS: usize = 4096;
 const STREAM_STARTUP_ROWS_SQL: &str = "SELECT stream_id, generation, desired_state, config_version_id, NULL AS content FROM cp_stream_desired WHERE node_id = ?1 AND stream_id <> '__configuration__' UNION ALL SELECT i.stream_id, i.generation, i.desired_state, i.config_version_id, v.content_ref FROM (SELECT stream_id, generation, desired_state, config_version_id FROM cp_intents WHERE node_id = ?1 AND stream_id = '__configuration__' AND intent_type = 'apply_configuration' AND state = 'converged' ORDER BY generation DESC LIMIT 1) i LEFT JOIN cp_config_versions v ON v.config_version_id = i.config_version_id ORDER BY stream_id LIMIT ?2";
 
+// A node report writes its individual Streams before __configuration__.
+// Require positive evidence from this very report; a missing generation
+// (SQL NULL), a previous boot or an omitted Stream must not count as a match.
+const CONFIGURATION_BLOCKERS_SQL: &str = "
+    SELECT COUNT(*) FROM cp_stream_desired d
+    WHERE d.node_id = ?1 AND d.stream_id <> '__configuration__' AND NOT EXISTS (
+        SELECT 1 FROM cp_stream_observed o
+        WHERE o.node_id = d.node_id AND o.stream_id = d.stream_id
+          AND o.observed_generation = d.generation AND o.observed_state = d.desired_state
+          AND o.applied_config_version = ?2 AND o.boot_id = ?3 AND o.report_seq = ?4
+          AND o.boot_id <> '' AND o.report_seq > 0
+    )";
+
 pub struct StreamStartupRow {
     pub stream_id: String,
     pub generation: u64,

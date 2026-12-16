@@ -1993,6 +1993,72 @@ async fn configuration_convergence_waits_for_affected_streams() {
 }
 
 #[tokio::test]
+async fn configuration_requires_stream_receipts_from_the_same_report() {
+    let store =
+        ControlPlaneStore::contract("configuration_requires_stream_receipts_from_the_same_report")
+            .await;
+    let stream = store
+        .set_desired(DesiredMutation {
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            desired_state: "stopped".into(),
+            expected_generation: Some(0),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let config = store
+        .set_desired(DesiredMutation {
+            node_id: "node-a".into(),
+            stream_id: "__configuration__".into(),
+            desired_state: "configured".into(),
+            config_version_id: Some("v42".into()),
+            intent_type: Some("apply_configuration".into()),
+            payload_json: Some(r#"{"format":"json","content":"v42"}"#.into()),
+            expected_generation: Some(0),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let generation = Some(stream.generation);
+    for (boot, seq, observed, state, report) in [
+        ("prior", 1, generation, "stopped", 1),
+        ("current", 2, None, "stopped", 2),
+        ("current", 3, generation, "failed", 3),
+        ("current", 4, generation, "stopped", 5),
+        ("current", 6, generation, "stopped", 6),
+    ] {
+        let row = ObservedMutation {
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            boot_id: Some(boot.into()),
+            report_seq: seq,
+            observed_generation: observed,
+            observed_state: state.into(),
+            config_version_id: Some("v42".into()),
+            action_id: None,
+            snapshot_json: "{}".into(),
+            last_error_code: None,
+            last_error_message: None,
+        };
+        store.record_observed(row.clone()).await.unwrap();
+        store
+            .record_observed(ObservedMutation {
+                stream_id: "__configuration__".into(),
+                boot_id: Some("current".into()),
+                report_seq: report,
+                observed_generation: Some(config.generation),
+                observed_state: "configured".into(),
+                ..row
+            })
+            .await
+            .unwrap();
+        let intent = store.get_intent(&config.intent_id).await.unwrap().unwrap();
+        assert_eq!(intent.state == "converged", report == 6, "report {report}");
+    }
+}
+
+#[tokio::test]
 async fn expired_attempt_becomes_ambiguous_until_fresh_report() {
     let store =
         ControlPlaneStore::contract("expired_attempt_becomes_ambiguous_until_fresh_report").await;

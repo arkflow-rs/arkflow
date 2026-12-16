@@ -1384,8 +1384,8 @@ impl SqliteBackend {
                     .is_none_or(|action_id| Some(action_id) == mutation.action_id.as_deref());
                 let affected_streams_converged = if mutation.stream_id == "__configuration__" {
                     let blockers: i64 = transaction.query_row(
-                        "SELECT COUNT(*) FROM cp_stream_desired d LEFT JOIN cp_stream_observed o ON o.node_id = d.node_id AND o.stream_id = d.stream_id WHERE d.node_id = ?1 AND d.stream_id <> '__configuration__' AND (o.stream_id IS NULL OR o.observed_generation <> d.generation OR o.observed_state <> d.desired_state OR o.applied_config_version IS NULL OR o.applied_config_version <> ?2)",
-                        rusqlite::params![mutation.node_id, mutation.config_version_id],
+                        super::CONFIGURATION_BLOCKERS_SQL,
+                        rusqlite::params![mutation.node_id, mutation.config_version_id, mutation.boot_id, mutation.report_seq],
                         |row| row.get(0),
                     )?;
                     blockers == 0
