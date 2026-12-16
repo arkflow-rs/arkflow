@@ -22,7 +22,7 @@ import {
   waitForOperation,
 } from './api'
 import { useNodes, useLiveFailure, useMutationFailure, useSystem } from './queries'
-import { useHubMode, usePermissions } from './permissions'
+import { hubModeFor, usePermissions } from './permissions'
 import type { ApiError } from './api'
 import { displayName } from './features/shared'
 import { Glyph } from './features/console-icons'
@@ -141,6 +141,8 @@ function ConsoleShell() {
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const selectedNode = searchParams.get('node_id') ?? ''
+  const systemQuery = useSystem()
+  const hubMode = hubModeFor(systemQuery.data)
   const nodesQuery = useNodes()
   const liveFailure = useLiveFailure()
   const liveError = liveFailure?.error ?? null
@@ -167,6 +169,9 @@ function ConsoleShell() {
   }, [queryClient])
 
   useEffect(() => {
+    // These routes exist only on the Hub. The local plane polls snapshots;
+    // a 401 can still initiate credential discovery independently.
+    if (!hubMode) return
     void oidcStatus()
       .then((status) => setOidcAuthenticated(status.authenticated))
       .catch(() => setOidcAuthenticated(false))
@@ -185,7 +190,7 @@ function ConsoleShell() {
       window.clearTimeout(pending)
       controller.abort()
     }
-  }, [refresh, selectedNode, credentialEpoch])
+  }, [refresh, selectedNode, credentialEpoch, hubMode])
 
   // Query failures render in their own banner so they never clobber error
   // state from mutations and page callbacks; keepPreviousData placeholders on
@@ -200,19 +205,22 @@ function ConsoleShell() {
   const selectedNodeState = nodes.find((node) => node.id === selectedNode)
   const { principal, can } = usePermissions()
   const reportMutationFailure = useMutationFailure()
-  const nodeReachable =
-    !selectedNodeState || selectedNodeState.state === 'online' || selectedNodeState.state === 'running'
+  const nodeReachable = !selectedNodeState
+    ? hubMode !== false || !selectedNode
+    : selectedNodeState.state === 'online' || selectedNodeState.state === 'running'
   // Lifecycle controls need the node reachable AND the operate action; the
   // role gate is lenient while the echo is absent (older control plane).
   const canMutate = nodeReachable && can('operate')
 
-  // The ROW's node_id wins (the all-nodes view lists streams from every
-  // node; the URL filter may be empty there), falling back to the selected
-  // node filter for callers without a row context.
+  // Both planes label streams with node_id. Only Hub routes include it.
+  // In fleet view the row identifies the target even without a URL filter.
   const command = async (id: string, action: 'start' | 'stop' | 'restart', nodeId?: string) => {
     try {
-      const operation = await api.command(id, action, nodeId ?? (selectedNode || undefined))
-      await waitForOperation(operation.id)
+      if (hubMode === undefined) return
+      const target = hubMode ? nodeId || selectedNode : undefined
+      if (hubMode && !target) throw new Error(t('runtime.nodeReadOnly'))
+      setError('')
+      await waitForOperation(await api.command(id, action, target))
       await queryClient.invalidateQueries({ queryKey: ['live'] })
     } catch (cause) {
       reportMutationFailure(setError, cause)
@@ -254,7 +262,6 @@ function ConsoleShell() {
   // Hub-only pages: hidden from navigation on a local plane, and a direct
   // URL hit renders an explainer rather than a 404. `undefined` (identity
   // still loading) keeps the full navigation so nothing flashes away.
-  const hubMode = useHubMode()
   const visibleNav = (key: string) => {
     const requiredAction = ACTION_GATED_PAGES[key]
     if (requiredAction) return hubMode === true && can(requiredAction)
@@ -278,7 +285,6 @@ function ConsoleShell() {
     ) : (
       page
     )
-  const systemQuery = useSystem()
   const coldStart =
     nodesQuery.isError &&
     !nodesQuery.data &&
@@ -375,7 +381,7 @@ function ConsoleShell() {
                   ? t('perm.signedInAs', { id: principal.id, roles: principal.roles.join(', ') })
                   : t('perm.identityUnknown')}
               </span>
-              {oidcAuthenticated && (
+              {hubMode && oidcAuthenticated && (
                 <button
                   onClick={() => {
                     void oidcLogout()
@@ -518,7 +524,7 @@ function ConsoleShell() {
                 element={
                   <Runtime
                     command={command}
-                    canMutate={canMutate}
+                    canMutate={canMutate && hubMode !== undefined}
                     canOperate={can('operate')}
                     onError={setError}
                   />
@@ -530,7 +536,7 @@ function ConsoleShell() {
                 element={
                   <Configuration
                     onError={setError}
-                    nodeId={selectedNode || undefined}
+                    nodeId={hubMode === false ? undefined : selectedNode || undefined}
                     nodes={nodes}
                     nodesPending={nodesQuery.isPending}
                     nodesUnavailable={nodesQuery.isError && !nodesQuery.data}

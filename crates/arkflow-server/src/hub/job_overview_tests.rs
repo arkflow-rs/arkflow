@@ -664,6 +664,17 @@ async fn start_and_stop_intent_are_not_terminal_evidence() {
     let stopping = overview(&app).await;
     assert_eq!(stopping["status"], "stopping");
     assert_eq!(stopping["observed_tasks"], 0);
+    assert!(matches!(
+        hub.update_job_desired_state("orders", "running", 2).await,
+        Err(HubError::JobStopUnconfirmed)
+    ));
+    let original_stop = hub.job("orders").await.unwrap().unwrap();
+    let repeated = hub
+        .update_job_desired_state("orders", "stopped", 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(repeated, original_stop);
     let stop = hub
         .commands(auth.clone())
         .await
@@ -682,6 +693,12 @@ async fn start_and_stop_intent_are_not_terminal_evidence() {
         .unwrap()
         .iter()
         .any(|e| e["kind"] == "job_stop" && e["state"] == "succeeded"));
+    let restart = hub
+        .update_job_desired_state("orders", "running", 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restart.generation, 3);
 }
 
 #[tokio::test]

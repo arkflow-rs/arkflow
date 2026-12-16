@@ -215,3 +215,207 @@ async fn rollout_safety_persisted_hop_id_cannot_be_reassigned() {
     assert_eq!(row.node_id, "node-a");
     assert_eq!(row.state, "succeeded");
 }
+use super::wire::{NodeReport, RegisterResponse};
+
+async fn enroll_startup(
+    hub: &Hub,
+    node_id: &str,
+    boot: &str,
+    previous: Option<&RegisterResponse>,
+) -> RegisterResponse {
+    let token = previous.map_or("node-secret", |session| {
+        session
+            .node_credential
+            .as_deref()
+            .expect("durable bootstrap issued a per-node credential")
+    });
+    hub.register(RegisterRequest {
+        data_address: None,
+        node_id: node_id.into(),
+        node_token: token.into(),
+        protocol_version: "v1".into(),
+        capabilities: vec![
+            "configuration".into(),
+            super::MANAGED_STREAM_STARTUP_CAPABILITY.into(),
+        ],
+        boot_id: Some(boot.into()),
+        data_plane_max_connections: None,
+    })
+    .await
+    .unwrap()
+}
+
+async fn report_startup(
+    hub: &Hub,
+    session: &RegisterResponse,
+    boot: &str,
+    report_seq: u64,
+    version: Option<&str>,
+) {
+    hub.report(NodeReport {
+        auth: AgentAuth {
+            node_id: session.node_id.clone(),
+            session_token: session.session_token.clone(),
+        },
+        version: "agent".into(),
+        state: "online".into(),
+        capabilities: vec!["configuration".into()],
+        streams: vec![],
+        operations: vec![],
+        events: vec![],
+        metrics: Default::default(),
+        jobs: Default::default(),
+        configuration: None,
+        configuration_version: version.map(str::to_owned),
+        boot_id: Some(boot.into()),
+        connected_hub: None,
+        report_seq,
+        config_versions: vec![],
+        job_tasks: Default::default(),
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop() {
+    let store = ControlPlaneStore::contract(
+        "boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop",
+    )
+    .await;
+    let storage = StorageActor::start(store, 8);
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let a = enroll_startup(&hub, "node-1", "boot-first", None).await;
+    assert!(a.stream_startup.as_ref().unwrap().configuration.is_none());
+    let status = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    report_startup(&hub, &a, "boot-first", 1, Some("cfg-safety")).await;
+    hub.reconcile_rollouts().await.unwrap();
+    assert_eq!(
+        hub.rollout(&status).await.unwrap().unwrap().0.state,
+        "converged"
+    );
+
+    let unwanted = hub
+        .create_rollout_with_content(
+            "cfg-cancelled".into(),
+            r#"{"format":"yaml","content":"streams: []"}"#.into(),
+            vec!["node-1".into()],
+            1,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    hub.reconcile_rollouts().await.unwrap();
+    hub.act_rollout(&unwanted.rollout_id, "cancel", None, None, None)
+        .await
+        .unwrap();
+    let stop = hub
+        .set_desired_state(crate::storage::DesiredMutation {
+            node_id: "node-1".into(),
+            stream_id: "orders".into(),
+            desired_state: "stopped".into(),
+            config_version_id: None,
+            action_id: None,
+            expected_generation: None,
+            actor: None,
+            correlation_id: None,
+            idempotency_key: Some("stop-orders".into()),
+            intent_type: None,
+            payload_json: None,
+        })
+        .await
+        .unwrap();
+
+    let fresh_hub = Hub::with_storage(hub_config(), storage);
+    let b = enroll_startup(&fresh_hub, "node-1", "boot-new", Some(&a)).await;
+    let plan = b.stream_startup.unwrap();
+    assert_eq!(plan.configuration.unwrap().version, "cfg-safety");
+    assert_eq!(
+        plan.targets["orders"].state,
+        arkflow_core::control::DesiredState::Stopped
+    );
+    assert_eq!(plan.targets["orders"].generation, stop.generation);
+    let unrelated = enroll_startup(&fresh_hub, "node-2", "boot-other", None).await;
+    let unrelated = unrelated.stream_startup.unwrap();
+    assert!(unrelated.configuration.is_none());
+    assert!(unrelated.targets.is_empty());
+}
+
+#[tokio::test]
+async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
+    for report_drift in [false, true] {
+        let store = ControlPlaneStore::in_memory().unwrap();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO cp_config_versions \
+                     (config_version_id, content_digest, content_ref, format, created_at_ms) \
+                     VALUES ('cfg-fleet', 'inline-json', ?1, 'json', 1)",
+                    [r#"{"format":"yaml","content":"streams: []"}"#],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let storage = StorageActor::start(store, 8);
+        let hub = Hub::with_storage(hub_config(), storage);
+        let a = enroll_startup(&hub, "node-a", "boot-a-first", None).await;
+        let b = enroll_startup(&hub, "node-b", "boot-b", None).await;
+        let roll = hub
+            .create_rollout(
+                "cfg-fleet".into(),
+                vec!["node-a".into(), "node-b".into()],
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        hub.reconcile_rollouts().await.unwrap();
+        report_startup(&hub, &a, "boot-a-first", 1, Some("cfg-fleet")).await;
+        hub.reconcile_rollouts().await.unwrap();
+        hub.reconcile_rollouts().await.unwrap();
+        let fresh_a = enroll_startup(&hub, "node-a", "boot-a-second", Some(&a)).await;
+        assert_eq!(
+            fresh_a
+                .stream_startup
+                .as_ref()
+                .unwrap()
+                .configuration
+                .as_ref()
+                .unwrap()
+                .version,
+            "cfg-fleet"
+        );
+        report_startup(&hub, &b, "boot-b", 1, Some("cfg-fleet")).await;
+        hub.reconcile_rollouts().await.unwrap();
+        let (blocked, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
+        assert_eq!(
+            blocked.state, "applying",
+            "A has not reported after registration"
+        );
+        assert_eq!(targets[1].state, "succeeded");
+        if report_drift {
+            report_startup(&hub, &fresh_a, "boot-a-second", 1, None).await;
+            hub.reconcile_rollouts().await.unwrap();
+            let (paused, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
+            assert_eq!(paused.state, "paused");
+            assert_eq!(paused.current_batch, 0);
+            assert_eq!(targets[0].state, "failed");
+            assert_eq!(targets[0].observed_config_version, None);
+            assert_eq!(targets[1].state, "succeeded");
+            // Resume retries only the stale batch, retaining B's completed work.
+            hub.act_rollout(&roll.rollout_id, "resume", None, None, None)
+                .await
+                .unwrap();
+            hub.reconcile_rollouts().await.unwrap();
+        }
+        report_startup(&hub, &fresh_a, "boot-a-second", 2, Some("cfg-fleet")).await;
+        hub.reconcile_rollouts().await.unwrap();
+        hub.reconcile_rollouts().await.unwrap();
+        let (done, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
+        assert_eq!(done.state, "converged");
+        assert!(targets.iter().all(|target| target.state == "succeeded"));
+    }
+}

@@ -1474,7 +1474,8 @@ fn hub_problem(error: hub::HubError) -> Response {
         | hub::HubError::PauseNotPaused
         | hub::HubError::JobPaused
         | hub::HubError::PauseRequiresRecoveryPolicy
-        | hub::HubError::JobPauseConflict => StatusCode::CONFLICT,
+        | hub::HubError::JobPauseConflict
+        | hub::HubError::JobStopUnconfirmed => StatusCode::CONFLICT,
         hub::HubError::PauseRequiresDurableStorage | hub::HubError::IdentityStoreUnavailable => {
             StatusCode::SERVICE_UNAVAILABLE
         }
@@ -1501,6 +1502,7 @@ fn hub_problem(error: hub::HubError) -> Response {
         hub::HubError::PauseRequiresRecoveryPolicy => "pause_requires_recovery_policy",
         hub::HubError::PauseRequiresDurableStorage => "pause_requires_durable_storage",
         hub::HubError::JobPauseConflict => "pause_conflict",
+        hub::HubError::JobStopUnconfirmed => "job_stop_unconfirmed",
         hub::HubError::IdentityStoreUnavailable => "identity_store_unavailable",
         hub::HubError::LastAdminRequired => "last_admin_required",
         hub::HubError::UserLimit => "user_limit",

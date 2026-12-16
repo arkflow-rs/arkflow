@@ -259,5 +259,5 @@ jobs:
           # daemon is reachable.
           ARKFLOW_REQUIRE_DOCKER: "1"
         run: |
-          cargo nextest run --locked --workspace --all-targets -E 'not package(arkflow-plugin)'
+          cargo nextest run --no-fail-fast --locked --workspace --all-targets -E 'not package(arkflow-plugin)'
           cargo test --locked -p arkflow-plugin

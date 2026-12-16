@@ -15,6 +15,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, RwLock};
 
+/// Cold Agents request a durable startup baseline; existing Agents do not
+/// need an extra payload on a session refresh.
+pub(crate) const MANAGED_STREAM_STARTUP_CAPABILITY: &str = "managed_stream_startup";
+
 pub(crate) mod ai;
 pub(crate) mod ai_tools;
 mod approval;
@@ -25,6 +29,7 @@ mod identity;
 mod job_orchestration;
 mod job_overview;
 mod job_pause;
+mod job_stop;
 mod jobs;
 mod leadership;
 mod lifecycle;
@@ -36,6 +41,7 @@ mod placement;
 mod rollout;
 mod secret_dispatch;
 mod split_recovery;
+mod stream_startup;
 mod webhooks;
 mod wire;
 
@@ -166,6 +172,10 @@ pub(crate) struct NodeRecord {
     /// Most recent per-Job kernel snapshots reported by the Agent.
     jobs: BTreeMap<String, arkflow_core::executor::metrics::KernelMetricsSnapshot>,
     configuration: Option<serde_json::Value>,
+    /// Current session's last sequenced configuration report, including
+    /// an explicit absence of an applied version. Never carried across
+    /// registration, even if the same process reconnects.
+    configuration_observation: Option<(u64, Option<String>)>,
     /// Configuration version metadata (never content) reported by the Agent.
     config_versions: Vec<arkflow_core::configuration::ConfigVersion>,
     /// Task ids each Job kernel is currently executing on the node.
@@ -214,6 +224,10 @@ pub struct Hub {
     job_versions: Arc<RwLock<BTreeMap<String, Vec<JobVersionRecord>>>>,
     job_checkpoints: Arc<RwLock<BTreeMap<String, Vec<JobCheckpointRecord>>>>,
     overview_windows: Arc<std::sync::Mutex<BTreeMap<String, job_overview::CachedWindow>>>,
+    /// Cached, generation-scoped stop evidence. Rebuilt by reconciliation
+    /// from durable execution owners/receipts and current Agent availability;
+    /// the Overview hot path must not scan all historical Job starts.
+    job_stop_confirmations: Arc<RwLock<BTreeMap<String, job_stop::StopConfirmation>>>,
     /// `requested_by` for a storage-less Hub, mirroring the durable
     /// `cp_jobs.requested_by` column that storage-backed Hubs read.
     job_actors: Arc<RwLock<BTreeMap<String, String>>>,
@@ -434,6 +448,7 @@ impl Hub {
             job_versions: Arc::new(RwLock::new(BTreeMap::new())),
             job_checkpoints: Arc::new(RwLock::new(BTreeMap::new())),
             overview_windows: Arc::default(),
+            job_stop_confirmations: Arc::default(),
             job_actors: Arc::new(RwLock::new(BTreeMap::new())),
             #[cfg(test)]
             test_write_gate: Arc::new(RwLock::new(None)),

@@ -875,8 +875,8 @@ async fn a_stopped_job_is_not_recommanded_once_its_stop_succeeds() {
         version: 1,
         spec_json: job_spec_json("orders"),
         desired_state: "stopped".into(),
-        observed_state: "stopped".into(),
-        convergence: "converged".into(),
+        observed_state: "running".into(),
+        convergence: "reconciling".into(),
         generation: 1,
         node_ids: vec!["node-a".into()],
         checkpoint_id: None,
@@ -6296,7 +6296,7 @@ async fn job_creation_is_bounded_but_existing_jobs_remain_updatable() {
         spec_json: "not-a-job-spec".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: None,
@@ -6404,7 +6404,7 @@ async fn volatile_hub_job_creation_is_bounded_but_existing_jobs_remain_updatable
         spec_json: "not-a-job-spec".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: None,
@@ -7789,5 +7789,312 @@ mod split_recovery_tests {
             start.payload.unwrap()["recovery"]["checkpoint_id"],
             "checkpoint-local"
         );
+    }
+}
+
+mod stop_convergence {
+    use super::*;
+
+    const JOB: &str = "stop-scope";
+
+    type Registration = (AgentAuth, Option<String>);
+
+    async fn register(hub: &Hub, id: &str, token: &str) -> Registration {
+        let session = hub
+            .register(RegisterRequest {
+                node_id: id.into(),
+                node_token: token.into(),
+                protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+                capabilities: vec![
+                    "network_shuffle".into(),
+                    "job_runtime".into(),
+                    "state_backend".into(),
+                ],
+                boot_id: Some(format!("boot-{id}")),
+                data_address: Some(format!(
+                    "127.0.0.1:{}",
+                    match id {
+                        "node-a" => 33001,
+                        "node-b" => 33002,
+                        "node-c" => 33003,
+                        _ => unreachable!(),
+                    }
+                )),
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        (
+            AgentAuth {
+                node_id: id.into(),
+                session_token: session.session_token,
+            },
+            session.node_credential,
+        )
+    }
+
+    async fn fixture() -> (StorageActor, Hub, [Registration; 3]) {
+        let storage = StorageActor::start(
+            crate::storage::ControlPlaneStore::contract("job_stop_scope").await,
+            16,
+        );
+        let hub = Hub::with_storage(
+            HubConfig {
+                lease_ttl_ms: 60_000,
+                ..config()
+            },
+            storage.clone(),
+        );
+        let nodes = [
+            register(&hub, "node-a", "node-secret").await,
+            register(&hub, "node-b", "node-secret").await,
+            register(&hub, "node-c", "node-secret").await,
+        ];
+        (storage, hub, nodes)
+    }
+
+    fn job(split: bool, nodes: &[&str]) -> JobRecord {
+        let mut spec: serde_json::Value = serde_json::from_str(&job_spec_json(JOB)).unwrap();
+        if split {
+            spec["placement"] = serde_json::json!("split");
+        }
+        serde_json::from_value(serde_json::json!({
+            "job_id": JOB,
+            "version": 1,
+            "spec_json": spec.to_string(),
+            "desired_state": "running",
+            "observed_state": "validated",
+            "convergence": "pending",
+            "generation": 1,
+            "node_ids": nodes,
+            "updated_at_ms": 0,
+        }))
+        .unwrap()
+    }
+
+    async fn observe_stop(
+        hub: &Hub,
+        node: &AgentAuth,
+        command: &AgentCommand,
+        state: HubOperationState,
+    ) {
+        hub.command_result(
+            node.clone(),
+            CommandResult {
+                command_id: command.id.clone(),
+                operation_id: command.operation_id.clone(),
+                state,
+                progress: if state.is_terminal() { 100 } else { 5 },
+                error: (state == HubOperationState::Failed).then(|| "test stop failed".into()),
+                correlation_id: None,
+                generation: command.generation,
+                observed_generation: Some(command.generation),
+                action_id: None,
+                failure_class: None,
+                config_version_id: None,
+                rollout_id: None,
+                observed_checkpoint_id: None,
+                checkpoint_manifest_uri: None,
+                result: (state == HubOperationState::Succeeded)
+                    .then(|| serde_json::json!({"stopped_through_generation": command.generation})),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn poll_stop(hub: &Hub, node: &AgentAuth) -> AgentCommand {
+        let commands = hub.commands(node.clone()).await.unwrap();
+        let command = commands
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStop)
+            .expect("actual start owner receives its stop");
+        assert_eq!(command.payload.as_ref().unwrap()["terminal_stop"], true);
+        command
+    }
+
+    async fn assert_stopped(hub: &Hub, storage: &StorageActor, generation: u64) {
+        let job = hub.job(JOB).await.unwrap().unwrap();
+        let row = storage.get_job(JOB.to_owned()).await.unwrap().unwrap();
+        for job in [&job, &row] {
+            assert_eq!(job.generation, generation);
+            assert_eq!(job.desired_state, "stopped");
+            assert_eq!(job.observed_state, "stopped");
+            assert_eq!(job.convergence, "converged");
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_ignores_surplus_candidates_but_not_running_or_failed_receipts() {
+        for (split, pins, expected) in [
+            (true, vec!["node-a", "node-b"], 2),
+            (true, vec!["node-a", "node-b", "node-c"], 2),
+            (true, vec![], 2),
+            (false, vec!["node-a", "node-b", "node-c"], 1),
+        ] {
+            let (storage, hub, nodes) = fixture().await;
+            let agents = nodes.map(|(auth, _)| auth);
+            let running = hub.upsert_job(job(split, &pins)).await.unwrap();
+            let mut owners = Vec::new();
+            for agent in &agents {
+                if succeed_all_starts(&hub, agent).await != 0 {
+                    owners.push(agent);
+                }
+            }
+            assert_eq!(owners.len(), expected);
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+
+            // An unused extra candidate being offline cannot hold a Job stop
+            // hostage. An owner that is still executing the stop can.
+            for agent in agents.iter().filter(|agent| {
+                pins.is_empty() && !owners.iter().any(|owner| owner.node_id == agent.node_id)
+            }) {
+                hub.nodes
+                    .write()
+                    .await
+                    .get_mut(&agent.node_id)
+                    .unwrap()
+                    .resource
+                    .state = NodeConnectionState::Stale;
+            }
+            let stopped = hub
+                .update_job_desired_state(JOB, "stopped", running.generation)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut issued = Vec::new();
+            for owner in owners {
+                let command = poll_stop(&hub, owner).await;
+                observe_stop(&hub, owner, &command, HubOperationState::Running).await;
+                issued.push((owner, command));
+            }
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+
+            for (agent, command) in &issued[..issued.len() - 1] {
+                observe_stop(&hub, agent, command, HubOperationState::Succeeded).await;
+            }
+            let (agent, command) = issued.last().unwrap();
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+            observe_stop(&hub, agent, command, HubOperationState::Failed).await;
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "failed"
+            );
+
+            hub.reconcile_jobs().await.unwrap();
+            let retry = poll_stop(&hub, agent).await;
+            assert_ne!(retry.id, command.id);
+            observe_stop(&hub, agent, &retry, HubOperationState::Succeeded).await;
+            assert_stopped(&hub, &storage, stopped.generation).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_after_replacement_waits_for_the_old_owner_and_reconciles_after_hub_restart() {
+        let (storage, hub, [(a, _), (b, b_token), (c, c_token)]) = fixture().await;
+        let old = hub
+            .upsert_job(job(true, &["node-a", "node-b"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        hub.nodes
+            .write()
+            .await
+            .get_mut("node-a")
+            .unwrap()
+            .resource
+            .state = NodeConnectionState::Stale;
+
+        // Move the execution to B/C; A's earlier start is still an
+        // obligation because a partition does not prove its kernel stopped.
+        let current = hub
+            .upsert_job(job(true, &["node-b", "node-c"]))
+            .await
+            .unwrap();
+        assert!(current.generation > old.generation);
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &c).await, 1);
+
+        // Warm-ring eviction of the old start cannot drop A from the stop.
+        hub.operations
+            .write()
+            .await
+            .retain(|_, op| !(op.node_id == "node-a" && op.operation == AgentOperation::JobStart));
+        let stopped = hub
+            .update_job_desired_state(JOB, "stopped", current.generation)
+            .await
+            .unwrap()
+            .unwrap();
+        for agent in [&b, &c] {
+            let command = poll_stop(&hub, agent).await;
+            observe_stop(&hub, agent, &command, HubOperationState::Succeeded).await;
+        }
+        assert_ne!(
+            hub.job(JOB).await.unwrap().unwrap().observed_state,
+            "stopped"
+        );
+
+        hub.nodes
+            .write()
+            .await
+            .get_mut("node-a")
+            .unwrap()
+            .resource
+            .state = NodeConnectionState::Online;
+        hub.reconcile_jobs().await.unwrap();
+        let command = poll_stop(&hub, &a).await;
+        observe_stop(&hub, &a, &command, HubOperationState::Succeeded).await;
+        assert_stopped(&hub, &storage, stopped.generation).await;
+
+        // Emulate a crash after persisting the last receipt but before
+        // publishing the observed Job state.
+        storage
+            .update_job_observation(
+                JOB,
+                "running",
+                "reconciling",
+                stopped.generation,
+                stopped.generation,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let restarted = Hub::with_storage(config(), storage.clone());
+        restarted.recover_persisted_state().await.unwrap();
+        restarted.reconcile_jobs().await.unwrap();
+        assert_stopped(&restarted, &storage, stopped.generation).await;
+
+        // A has sent a verified stop fence through the last generation.
+        // Another execution on B/C is not obliged to contact that retired
+        // owner again, even if it now stays offline.
+        let (b, _) = register(&restarted, "node-b", &b_token.unwrap()).await;
+        let (c, _) = register(&restarted, "node-c", &c_token.unwrap()).await;
+        let fresh = restarted
+            .upsert_job(job(true, &["node-b", "node-c"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&restarted, &b).await, 1);
+        assert_eq!(succeed_all_starts(&restarted, &c).await, 1);
+        let next = restarted
+            .update_job_desired_state(JOB, "stopped", fresh.generation)
+            .await
+            .unwrap()
+            .unwrap();
+        for agent in [&b, &c] {
+            let command = poll_stop(&restarted, agent).await;
+            observe_stop(&restarted, agent, &command, HubOperationState::Succeeded).await;
+        }
+        assert_stopped(&restarted, &storage, next.generation).await;
     }
 }

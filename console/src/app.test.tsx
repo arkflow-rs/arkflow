@@ -354,6 +354,8 @@ describe('console application', () => {
   it('hides Hub-only navigation on a local plane', async () => {
     render(<App />)
     await screen.findByText('Fleet health')
+    // The dashboard heading can render before /system identifies the plane.
+    await screen.findByText('Local engine')
     for (const label of ['Jobs', 'Rollouts', 'Approvals', 'Audit'])
       expect(screen.queryByText(label, { selector: 'a' })).not.toBeInTheDocument()
     expect(screen.getByText('Streams', { selector: 'a' })).toBeInTheDocument()

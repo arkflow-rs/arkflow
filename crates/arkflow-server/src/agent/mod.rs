@@ -13,7 +13,7 @@ mod split_restore;
 mod tests;
 
 pub use config::NodeAgentConfig;
-pub use session::run;
+pub use session::{run, run_managed};
 
 // Paths referenced by `crate::hub`.
 pub(crate) use checkpoint::{

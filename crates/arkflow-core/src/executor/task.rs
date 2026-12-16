@@ -1229,6 +1229,40 @@ async fn shutdown_source_chain(chain: &Chain, hook: &ChainHooks) -> Result<(), E
     Ok(())
 }
 
+// A remote abort is best effort: an unavailable peer must not keep a
+// cancelled kernel alive. Not sending an abort never acknowledges data.
+const REMOTE_SHUTDOWN_RECEIPT_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn abort_shutdown_envelope(
+    chain: &Chain,
+    envelope: Envelope,
+    deadline: Option<tokio::time::Instant>,
+) {
+    let Envelope::Data(_, ack) = envelope else {
+        return;
+    };
+    let result = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, ack.abort()).await {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::debug!(
+                    task = chain.entry_task_id(),
+                    "remote abort receipt deadline expired; data stays unacknowledged"
+                );
+                return;
+            }
+        },
+        None => ack.abort().await,
+    };
+    if let Err(error) = result {
+        tracing::debug!(
+            %error,
+            task = chain.entry_task_id(),
+            "failed to abort queued data during cancellation"
+        );
+    }
+}
+
 async fn shutdown_interior_chain(
     chain: &Chain,
     pool: Option<ProcessorWorkerPool>,
@@ -1245,20 +1279,27 @@ async fn shutdown_interior_chain(
             );
         }
     }
-    // Do not acknowledge discarded data. Abort each owned acknowledgement so
-    // staged state/journal entries are released; durable source/WAL cursors
-    // remain unadvanced and can replay the data after a cancelled run.
-    for receiver in &chain.inputs {
+    // Local producers share the cancellation token and close their senders.
+    // Drain them as before so their staged state and WAL acks are aborted.
+    let first_remote = chain.first_remote_input.unwrap_or(chain.inputs.len());
+    for receiver in &chain.inputs[..first_remote] {
         while let Ok(envelope) = receiver.recv_async().await {
-            if let Envelope::Data(_, ack) = envelope {
-                if let Err(error) = ack.abort().await {
-                    tracing::debug!(
-                        %error,
-                        task = chain.entry_task_id(),
-                        "failed to abort queued data during cancellation"
-                    );
-                }
-            }
+            abort_shutdown_envelope(chain, envelope, None).await;
+        }
+    }
+    // Remote senders are owned by the network manager and can outlive this
+    // kernel (including while reconnecting). Waiting for their channel to
+    // close would prevent the kernel from finishing and its routes from
+    // being removed. Abort only the local queue at this cancellation cut;
+    // later arrivals are never processed or acknowledged and are replayable
+    // by durable upstreams. Keep one receipt budget even with many inputs.
+    let deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
+    for receiver in &chain.inputs[first_remote..] {
+        for _ in 0..receiver.len() {
+            let Ok(envelope) = receiver.try_recv() else {
+                break;
+            };
+            abort_shutdown_envelope(chain, envelope, Some(deadline)).await;
         }
     }
     if let Err(error) = finish_chain(chain).await {
@@ -1483,10 +1524,11 @@ async fn run_interior_chain_loop(
                 // alignment buffer (or the passthrough slot) are explicit
                 // aborts: they were removed from the input channel, so the
                 // channel drain below cannot reach their acknowledgements.
-                for (_, envelope) in aligner.release() {
-                    if let Envelope::Data(_, ack) = envelope {
-                        let _ = ack.abort().await;
-                    }
+                let receipt_deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
+                for (index, envelope) in aligner.release() {
+                    let deadline = chain.first_remote_input
+                        .filter(|start| index >= *start).map(|_| receipt_deadline);
+                    abort_shutdown_envelope(chain, envelope, deadline).await;
                 }
                 if let Some(Envelope::Data(_, ack)) = aligner.take_passthrough() {
                     let _ = ack.abort().await;

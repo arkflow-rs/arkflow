@@ -4,8 +4,8 @@ use super::command_metrics::CommandMetrics;
 use super::error::HubError;
 use super::nodes::required_capabilities;
 use super::wire::{
-    AgentAuth, AgentCommand, AgentOperation, CommandResult, HubOperation, HubOperationState,
-    NodeConnectionState,
+    AgentAuth, AgentCommand, AgentOperation, CommandResult, HubNode, HubOperation,
+    HubOperationState, NodeConnectionState,
 };
 use super::{now_ms, persist_operation, Hub, HUB_SEQUENCE, MAX_COMMANDS_PER_NODE, MAX_OPERATIONS};
 use crate::storage::{AttemptRecord, IntentRecord, JobRecord};
@@ -13,6 +13,24 @@ use arkflow_core::control::NodeMaintenanceState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use subtle::ConstantTimeEq;
+
+pub(super) fn command_session_is_live(node: &HubNode, now_ms: u64) -> bool {
+    node.state == NodeConnectionState::Online && node.lease_expires_at_ms > now_ms
+}
+
+/// A maintenance node is deliberately unavailable for scheduling/configuration
+/// work but can still be running an already assigned Job. A terminal stop is
+/// produced only by owner-aware reconciliation and must reach that kernel.
+fn permits_terminal_stop_while_in_maintenance(
+    operation: &AgentOperation,
+    payload: Option<&serde_json::Value>,
+) -> bool {
+    *operation == AgentOperation::JobStop
+        && payload
+            .and_then(|payload| payload.get("terminal_stop"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
 
 /// An operation whose (Job, generation, operation) key has been retried this
 /// many times by the expiry sweep reaches a terminal failed state and is no
@@ -387,9 +405,10 @@ impl Hub {
         let node = nodes
             .get_mut(&node_id)
             .expect("node presence checked above");
-        if node.resource.state != NodeConnectionState::Online
-            || node.resource.lease_expires_at_ms <= now
-            || node.resource.maintenance_state != NodeMaintenanceState::Active
+        let terminal_stop =
+            permits_terminal_stop_while_in_maintenance(&operation, payload.as_ref());
+        if !command_session_is_live(&node.resource, now)
+            || (node.resource.maintenance_state != NodeMaintenanceState::Active && !terminal_stop)
         {
             drop(nodes);
             self.reject_enqueue(
@@ -890,8 +909,8 @@ impl Hub {
             operation.progress = result.progress;
             operation.error = result.error.clone();
             operation.failure_class = result.failure_class.clone();
-            // Read-only command reports (validation/diff) ride the terminal
-            // result; mutations never set the field.
+            // Terminal payloads carry validation/diff data or an
+            // explicit retirement fence acknowledged by the runtime.
             if result.result.is_some() {
                 operation.result = result.result.clone();
             }
@@ -1155,14 +1174,13 @@ impl Hub {
                 )
                 .await?;
             }
-            if matches!(updated.operation.as_str(), "job_start" | "job_stop") {
-                // Task 7.1: derive the Job-level observed state from the
-                // AGGREGATE of every planned assignment operation for the
-                // same generation and action. One peer's acknowledgement or
-                // transient failure never overwrites healthy peers, and the
-                // Job reports running/stopped only after EVERY expected
-                // assignment succeeded.
-                match self.aggregate_job_observed_state(&updated, &result).await? {
+            if updated.operation == AgentOperation::JobStop && result.state.is_terminal() {
+                self.record_job_stop_result(&updated).await?;
+            }
+            if updated.operation == AgentOperation::JobStart {
+                // The complete start assignment, not one Agent's response,
+                // drives the Job's observed state.
+                match self.aggregate_job_start_state(&updated, &result).await? {
                     Some(observed_state) => {
                         let _ = self
                             .observe_job(
@@ -1278,5 +1296,36 @@ impl Hub {
             let _ = persist_operation(storage, &cancelled).await;
         }
         Some(cancelled)
+    }
+}
+
+#[cfg(test)]
+mod maintenance_admission_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_terminal_job_stop_is_allowed_in_maintenance() {
+        let stop = serde_json::json!({"job_id":"orders","terminal_stop":true});
+        let recycle = serde_json::json!({"job_id":"orders"});
+        assert!(permits_terminal_stop_while_in_maintenance(
+            &AgentOperation::JobStop,
+            Some(&stop)
+        ));
+        assert!(!permits_terminal_stop_while_in_maintenance(
+            &AgentOperation::JobStop,
+            Some(&recycle)
+        ));
+        assert!(!permits_terminal_stop_while_in_maintenance(
+            &AgentOperation::JobStop,
+            None
+        ));
+        assert!(!permits_terminal_stop_while_in_maintenance(
+            &AgentOperation::JobStart,
+            Some(&stop)
+        ));
+        assert!(!permits_terminal_stop_while_in_maintenance(
+            &AgentOperation::ApplyConfiguration,
+            Some(&stop)
+        ));
     }
 }

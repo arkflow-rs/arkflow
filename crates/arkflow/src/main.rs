@@ -74,13 +74,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let mut agent_task = agent_config.map(|agent_config| {
-        tokio::spawn(agent::run(
-            engine.control_plane(),
-            agent_config,
-            cancellation.clone(),
-        ))
-    });
+    let (mut agent_task, managed_stream_startup) = match agent_config {
+        Some(agent_config) => {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(agent::run_managed(
+                engine.control_plane(),
+                agent_config,
+                cancellation.clone(),
+                send,
+            ));
+            (Some(task), Some(receive))
+        }
+        None => (None, None),
+    };
     // The engine future is pinned locally (its error is not `Send`, so it
     // cannot be spawned) and raced against the serve tasks: both `serve`
     // loops are supposed to run until cancelled, so either one exiting
@@ -90,7 +96,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // being an invisible side-task error while the engine streams on
     // without its control API. (`agent::run` keeps its original
     // await-after-engine semantics: it owns its own retry/reconnect loop.)
-    let engine_fut = engine.run_with_cancellation(cancellation.clone());
+    let engine_fut =
+        engine.run_with_managed_stream_startup(cancellation.clone(), managed_stream_startup);
     tokio::pin!(engine_fut);
     let mut engine_result: Option<Result<(), Box<dyn std::error::Error>>> = None;
     loop {

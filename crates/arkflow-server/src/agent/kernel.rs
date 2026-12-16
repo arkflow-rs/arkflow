@@ -44,6 +44,10 @@ pub(super) struct SplitPlacementPayload {
 pub(super) struct JobRuntime {
     pub(super) tasks: Arc<Mutex<BTreeMap<String, JobTask>>>,
     pub(super) starts: Arc<Mutex<()>>,
+    /// Process-local generation fence left behind by an operator stop or
+    /// pause. A delayed start for a stopped generation must not install a
+    /// kernel after the task map entry has been removed.
+    pub(super) stop_fences: Arc<Mutex<BTreeMap<String, JobStopFence>>>,
     #[cfg(test)]
     pub(super) install_gate: Option<Arc<tokio::sync::Barrier>>,
     /// Cross-node shuffle data plane. `None` keeps the legacy co-location
@@ -55,6 +59,13 @@ pub(super) struct JobRuntime {
     /// reporting a dead job as running forever (the start operation stays
     /// `Succeeded` and reconcile skips the re-dispatch).
     pub(super) pending_observations: Arc<Mutex<Vec<FinishedJob>>>,
+}
+
+pub(super) const JOB_GENERATION_STOPPED: &str = "job generation has been stopped";
+
+pub(super) struct JobStopFence {
+    generation: u64,
+    finished: CancellationToken,
 }
 
 /// One finished kernel task and the outcome its Hub observation carries.
@@ -266,6 +277,14 @@ impl JobRuntime {
     ) -> Result<(), String> {
         let start_guard = self.starts.clone().lock_owned().await;
         let job_id = plan.spec.id.to_string();
+        if let Some(fence) = self.stop_fences.lock().await.get(&job_id) {
+            if generation <= fence.generation {
+                return Err(JOB_GENERATION_STOPPED.into());
+            }
+            if !fence.finished.is_cancelled() {
+                return Err("previous stopped job is still shutting down".into());
+            }
+        }
         if assignments.is_empty() {
             return Err("Job command contains no task assignments".into());
         }
@@ -1273,6 +1292,78 @@ impl JobRuntime {
         if let Some(task) = task {
             let _ = self.retire(job_id, task, true, start_guard).await?;
         }
+        Ok(())
+    }
+
+    /// Operator stop/pause: install a start fence before removing the task,
+    /// and acknowledge success only after the kernel has actually exited.
+    /// In contrast, an internal placement stop can be followed by a valid
+    /// start at the same generation on this node.
+    pub(super) async fn stop_terminal(&self, job_id: &str, generation: u64) -> Result<(), String> {
+        self.stop_terminal_with_timeout(job_id, generation, kernel_teardown_join_timeout())
+            .await
+    }
+
+    pub(super) async fn stop_terminal_with_timeout(
+        &self,
+        job_id: &str,
+        generation: u64,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let finished = {
+            let _starts = self.starts.lock().await;
+            let mut fences = self.stop_fences.lock().await;
+            let mut tasks = self.tasks.lock().await;
+            if tasks
+                .get(job_id)
+                .is_some_and(|task| task.generation > generation)
+            {
+                return Err("job generation is stale".into());
+            }
+            if let Some(mut task) = tasks.remove(job_id) {
+                let manager = self.data_plane.clone();
+                let id = job_id.to_owned();
+                let finished = CancellationToken::new();
+                fences.insert(
+                    id.clone(),
+                    JobStopFence {
+                        generation,
+                        finished: finished.clone(),
+                    },
+                );
+                task.cancellation.cancel();
+                let done = finished.clone();
+                // Retain the task until cleanup and signal all later
+                // attempts. The task and fence survive a session disconnect.
+                // Do not hold the fleet-wide start mutex while waiting.
+                tokio::spawn(async move {
+                    let _ = (&mut task.handle).await;
+                    let _ = task.state.close();
+                    if let Some(manager) = manager {
+                        manager.remove_job_session(&id, task.generation);
+                    }
+                    done.cancel();
+                });
+                finished
+            } else if let Some(existing) = fences.get_mut(job_id) {
+                existing.generation = existing.generation.max(generation);
+                existing.finished.clone()
+            } else {
+                let finished = CancellationToken::new();
+                finished.cancel();
+                fences.insert(
+                    job_id.to_owned(),
+                    JobStopFence {
+                        generation,
+                        finished: finished.clone(),
+                    },
+                );
+                finished
+            }
+        };
+        tokio::time::timeout(timeout, finished.cancelled())
+            .await
+            .map_err(|_| format!("Job '{job_id}' kernel has not finished shutting down"))?;
         Ok(())
     }
 

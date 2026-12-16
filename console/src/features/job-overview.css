@@ -78,6 +78,18 @@
   padding-block: 15px;
   border-top: 1px solid var(--border);
 }
+.health-stop-evidence dd {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.health-stop-node {
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
 .health-evidence > div {
   padding-inline: 16px;
   min-width: 0;

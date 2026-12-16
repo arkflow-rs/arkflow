@@ -240,6 +240,9 @@ pub struct Chain {
     pub sink: Option<Arc<dyn Output>>,
     /// Inbound channels (empty for source chains).
     pub inputs: Vec<Receiver<super::envelope::Envelope>>,
+    /// Local inputs are followed by remote inputs; a remote sender can
+    /// outlive this Job's cancellation while its peer connection drains.
+    pub(super) first_remote_input: Option<usize>,
     /// Outbound edges keyed by the upstream task id inside this chain.
     pub outputs: BTreeMap<String, Vec<EdgeTarget>>,
     /// Error-only outbound edges. These are used when a processor fails; they
@@ -308,6 +311,7 @@ impl Chain {
             processors,
             sink: None,
             inputs: Vec::new(),
+            first_remote_input: None,
             outputs: BTreeMap::new(),
             error_outputs: BTreeMap::new(),
             error_dispositions: BTreeMap::new(),
@@ -341,6 +345,7 @@ impl Chain {
             processors: self.processors.clone(),
             sink: self.sink.clone(),
             inputs: Vec::new(),
+            first_remote_input: None,
             outputs: self.outputs.clone(),
             error_outputs: self.error_outputs.clone(),
             error_dispositions: self.error_dispositions.clone(),
@@ -1072,6 +1077,7 @@ impl ExecutionGraphBuilder {
         // has tasks on other nodes register an inbound channel per remote
         // (upstream subtask → local subtask) quad; the node's network manager
         // feeds decoded envelopes into them.
+        let mut first_remote_inputs = BTreeMap::new();
         if let Some(ctx) = remote {
             for task in &tasks {
                 for upstream_operator in index
@@ -1123,10 +1129,12 @@ impl ExecutionGraphBuilder {
                         let entry_run = *run_of_task.get(task.id.as_str()).ok_or_else(|| {
                             Error::Config(format!("task '{}' lost its run", task.id))
                         })?;
-                        receivers
-                            .entry(runs[entry_run][0].id.clone())
-                            .or_default()
-                            .push(receiver);
+                        let entry = &runs[entry_run][0].id;
+                        let inputs = receivers.entry(entry.clone()).or_default();
+                        first_remote_inputs
+                            .entry(entry.clone())
+                            .or_insert(inputs.len());
+                        inputs.push(receiver);
                     }
                 }
             }
@@ -1476,6 +1484,7 @@ impl ExecutionGraphBuilder {
                 processors,
                 sink,
                 inputs,
+                first_remote_input: first_remote_inputs.remove(&first.id),
                 outputs,
                 error_outputs,
                 late_event_outputs,
