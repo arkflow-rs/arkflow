@@ -176,6 +176,78 @@ describe('configuration workflow', () => {
 })
 
 describe('rollout workflow', () => {
+  it.each([
+    ['pending', 'converged'],
+    ['applying', 'paused'],
+  ])('updates just the inspected history row from %s to %s without another list fetch', async (from, to) => {
+    const rollout = {
+      rollout_id: 'r-1',
+      config_version_id: 'cfg-1',
+      state: from,
+      batch_size: 1,
+      current_batch: 0,
+      total_targets: 1,
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    }
+    const fetchMock = vi.fn(async (url: string) => {
+      if (pathOf(url).endsWith('/rollouts'))
+        return { ok: true, json: async () => pageOf([rollout, { ...rollout, rollout_id: 'r-2' }]) }
+      if (url.endsWith('/rollouts/r-1'))
+        return {
+          ok: true,
+          json: async () => ({ rollout: { ...rollout, state: to, updated_at_ms: 2 }, targets: [] }),
+        }
+      return { ok: true, json: async () => pageOf([]) }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    renderWithQueries(<Rollouts onError={vi.fn()} />)
+    const row = await screen.findByRole('button', { name: /r-1/ })
+    fireEvent.click(row)
+    const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
+    expect(within(detail).getByTitle(to)).toBeInTheDocument()
+    await waitFor(() => expect(within(row).getByTitle(to)).toBeInTheDocument())
+    fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
+    expect(within(row).getByTitle(to)).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /r-2/ })).getByTitle(from)).toBeInTheDocument()
+    expect(fetchMock.mock.calls.filter(([url]) => pathOf(url).endsWith('/rollouts'))).toHaveLength(1)
+  })
+
+  it('never replaces a newer paused row with a stale successful detail or its actions', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    const current = {
+      rollout_id: 'r-1',
+      config_version_id: 'cfg-1',
+      state: 'paused',
+      batch_size: 1,
+      current_batch: 0,
+      total_targets: 1,
+      created_at_ms: 1,
+      updated_at_ms: 4,
+    }
+    client.setQueryData(['live', 'rollouts'], pageOf([current]))
+    client.setQueryData(['live', 'rollout-detail', 'r-1'], {
+      rollout: { ...current, state: 'converged', updated_at_ms: 2 },
+      targets: [],
+    })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => pageOf([]),
+    })) as unknown as typeof fetch
+    render(
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <Rollouts onError={vi.fn()} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    )
+    const row = screen.getByRole('button', { name: /r-1/ })
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('aria-expanded', 'true')
+    expect(within(row).getByTitle('paused')).toBeInTheDocument()
+    expect(screen.queryByTitle('converged')).not.toBeInTheDocument()
+  })
+
   it('creates a bounded rollout from selected nodes', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (pathOf(url).endsWith('/rollouts') && init?.method === 'POST')

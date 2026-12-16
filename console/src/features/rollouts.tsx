@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, AuditRecord, errorMessage, formatTime, Rollout, RolloutDetail } from '../api'
+import { api, AuditRecord, errorMessage, formatTime, type Page, Rollout, RolloutDetail } from '../api'
 import { useLocale, useT } from '../i18n'
 import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Glyph } from './console-icons'
@@ -32,8 +32,33 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   // new selection loads; rendering that placeholder would expose pause /
   // cancel / rollback actions targeting the previous rollout's id under the
   // new selection. Treat a mismatched identity as "still loading".
+  const summary = rollouts.find((row) => row.rollout_id === selectedId)
+  const observed = detailQuery.data?.rollout
   const selected =
-    detailQuery.data && detailQuery.data.rollout.rollout_id === selectedId ? detailQuery.data : undefined
+    observed &&
+    observed.rollout_id === selectedId &&
+    (!summary ||
+      (summary.created_at_ms === observed.created_at_ms &&
+        summary.config_version_id === observed.config_version_id &&
+        summary.updated_at_ms <= observed.updated_at_ms))
+      ? detailQuery.data
+      : undefined
+
+  // Detail refreshes every 5s; history only every 30s. Publish the newer
+  // observation to its matching row, keeping it even when the panel closes.
+  // Never freshen the rest of the list or mask a failed list refresh.
+  const latest = selected?.rollout
+  useEffect(() => {
+    if (!latest || !summary || releasesQuery.isError || latest.updated_at_ms <= summary.updated_at_ms) return
+    queryClient.setQueryData<Page<Rollout>>(
+      ['live', 'rollouts'],
+      (page) => {
+        if (!page?.items.includes(summary)) return
+        return { ...page, items: page.items.map((row) => (row === summary ? latest : row)) }
+      },
+      { updatedAt: releasesQuery.dataUpdatedAt },
+    )
+  }, [latest, summary, queryClient, releasesQuery.isError, releasesQuery.dataUpdatedAt])
   const pollError = detailQuery.isError ? errorMessage(detailQuery.error) : ''
   const [version, setVersion] = useState('')
   const [targets, setTargets] = useState<string[]>([])
