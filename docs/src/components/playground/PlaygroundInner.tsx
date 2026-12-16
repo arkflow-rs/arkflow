@@ -38,6 +38,7 @@ import type {
   WasmDag,
   WasmDlqEntry,
   WasmOutputSample,
+  WasmRunError,
   WasmRunResponse,
 } from './wasmClient';
 import {attachOverflowFade} from '@site/src/components/overflowFade';
@@ -260,6 +261,34 @@ function inputLocations(jsonl: string, run: WasmRunResponse | null) {
   return {lines, rejectedLine: rejectedRow ? lines.get(rejectedRow) : undefined};
 }
 
+function RunErrorView({error, rejectedLine}: {error: WasmRunError; rejectedLine?: number}): ReactNode {
+  return (
+    <div className="af-playground__runerror" role="alert">
+      {rejectedLine != null ? (
+        <>
+          <strong>{translate(
+            {id: 'af.playground.rejectedLine', message: 'Input rejected at JSONL line {line}.'},
+            {line: rejectedLine},
+          )}</strong>
+          <details>
+            <summary>{error.code}</summary>
+            {error.message}
+          </details>
+        </>
+      ) : (
+        <><strong>{error.code}</strong> {error.message}</>
+      )}
+      {error.line != null && (
+        <span className="af-playground__enginelabel">
+          {' '}
+          (line {error.line}
+          {error.col != null ? `:${error.col}` : ''})
+        </span>
+      )}
+    </div>
+  );
+}
+
 function RunOutputView({response, rejectedLine}: {
   response: WasmRunResponse;
   rejectedLine?: number;
@@ -277,33 +306,11 @@ function RunOutputView({response, rejectedLine}: {
     }
     return attachOverflowFade(el);
   }, [streamIds.join(',')]);
-  // Structured errors render even without partial outputs (pre-flight
-  // rejections carry none).
-  const errorView = response.error ? (
-    <div className="af-playground__runerror" role="alert">
-      {rejectedLine != null ? (
-        <>
-          <strong>{translate(
-            {id: 'af.playground.rejectedLine', message: 'Input rejected at JSONL line {line}.'},
-            {line: rejectedLine},
-          )}</strong>
-          <details>
-            <summary>{response.error.code}</summary>
-            {response.error.message}
-          </details>
-        </>
-      ) : (
-        <><strong>{response.error.code}</strong> {response.error.message}</>
-      )}
-      {response.error.line != null && (
-        <span className="af-playground__enginelabel">
-          {' '}
-          (line {response.error.line}
-          {response.error.col != null ? `:${response.error.col}` : ''})
-        </span>
-      )}
-    </div>
-  ) : null;
+  // Pre-flight rejections carry no output. Preserve any partial output
+  // supplied by other errors and show the same location on both tabs.
+  const errorView = response.error
+    ? <RunErrorView error={response.error} rejectedLine={rejectedLine} />
+    : null;
   if (streamIds.length === 0) {
     return errorView;
   }
@@ -410,20 +417,17 @@ function RunOutputView({response, rejectedLine}: {
   );
 }
 
-function RunDlqView({response, lines}: {
+function RunDlqView({response, locations}: {
   response: WasmRunResponse;
-  lines: Map<number, number>;
+  locations: ReturnType<typeof inputLocations>;
 }): ReactNode {
+  const {lines, rejectedLine} = locations;
   const dlq = response.dlq ?? [];
   if (dlq.length === 0) {
     // A failed run has no dead letters because it never routed rows —
     // surface the structured error instead of a misleading all-clear.
     if (response.error) {
-      return (
-        <div className="af-playground__runerror" role="alert">
-          <strong>{response.error.code}</strong> {response.error.message}
-        </div>
-      );
+      return <RunErrorView error={response.error} rejectedLine={rejectedLine} />;
     }
     return (
       <p className="af-playground__panelnote">
@@ -457,9 +461,7 @@ function RunDlqView({response, lines}: {
   return (
     <>
       {response.status === 'error' && response.error && (
-        <div className="af-playground__runerror" role="alert">
-          <strong>{response.error.code}</strong> {response.error.message}
-        </div>
+        <RunErrorView error={response.error} rejectedLine={rejectedLine} />
       )}
       {dlq.length > 1000 && (
         <p className="af-playground__panelnote">
@@ -963,7 +965,7 @@ export default function PlaygroundInner({
             {resultTab === 'output' ? (
               <RunOutputView response={runResponse} rejectedLine={locations.rejectedLine} />
             ) : (
-              <RunDlqView response={runResponse} lines={locations.lines} />
+              <RunDlqView response={runResponse} locations={locations} />
             )}
           </div>
         ) : !dag ? (
