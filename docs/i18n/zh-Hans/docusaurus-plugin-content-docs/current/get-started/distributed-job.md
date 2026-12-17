@@ -90,12 +90,17 @@ status
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
+```
+
+如果 POST 报错或没有返回有效 ID，就停在这里。Hub 可能已经受理请求。把作业 ID 和请求时间交给运维人员，不要再次 POST。拿到 `CP` 后，用下面的只读命令查询这个检查点：
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
 ```
 
 - `completed`：跳过诊断，继续执行暂停操作。
 - `pending`：**只重复 GET**，每 2 秒一次，最多等 1 分钟。这是示例的等待上限，不代表操作已取消。每次 POST 都会发起新的检查点。
-- 如果状态为 `failed`、1 分钟后仍为 `pending`，或 GET 查不到相应记录，停止轮询。检查 Agent 和这个 ID 对应的操作：
+- 如果状态为 `failed`、1 分钟后仍为 `pending`，或 GET 失败或查不到相应记录，停止轮询。检查 Agent 和这个 ID 对应的操作：
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS "$J/detail" | jq --arg id "$CP" '{
@@ -110,13 +115,9 @@ curl -fsS "$J/detail" | jq --arg id "$CP" '{
 status
 ```
 
-**不要因为超时就重新 POST。** 命令租约到期后，Hub 可能用同一个检查点 ID（`CP`）重新排队。
+**不要再提交一个检查点。** Hub 先把租约过期的命令标为 `timed_out`，之后才可能为同一个 `CP` 排入替代命令。等得更久、没有进行中的操作，或操作列表为空，都不能排除 Hub 稍后重新排队。
 
-- 查看 `CP` 对应的**所有操作**，不要只看报错的那一条。只要有一条为 `active: true`（`queued`、`dispatched`、`acknowledged` 或 `running`），就只用原 ID 查询检查点，沿用上面的等待上限。
-- 原操作显示 `timed_out` 时，替代操作可能还没出现。等几秒，再执行一次 GET 和上面的诊断命令。若操作列表为空或结果仍不明确，先停下来，用 `CP` 核对 Hub 和 Agent 日志。Agent 离线时，命令可能根本没有下发。
-- 只有确认检查点已失败或命令从未下发，**并且没有进行中的操作**，才手动重试。先解决目录权限等问题，确认 `node-a` 为 `online`、作业为 `running` 且已 `converged`，并持续输出新记录。再次核对原 ID，仍需重试时只 POST 一次，再用 GET 跟踪新 ID。
-
-**只在当前跟踪的检查点为 `completed` 时执行暂停。**
+查看 `node-a` 上与 `CP` 匹配的所有操作。每条状态描述的是一条命令，不是检查点的最终结果。**只有 GET 查到原 `CP` 的状态为 `completed` 才能继续暂停。** 否则，停在这里。把作业 ID、`CP`、节点 ID、查到的操作 ID 和相关 Hub、Agent 日志交给运维人员排查。不要根据这些诊断信息手动重试。
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq
