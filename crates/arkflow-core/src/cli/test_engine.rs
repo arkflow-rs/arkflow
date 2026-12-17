@@ -573,11 +573,13 @@ fn run_jsonl_source(
             },
             None => MessageBatch::new_binary(vec![raw])?,
         };
-        let rows = split_rows(&batch)?;
+        let rows = split_rows(&batch).map_err(|error| jsonl_error(index + 1, error))?;
         for row in rows {
             report.rows_in += 1;
             if codec_isolating {
-                if let Some(marker) = row_error_marker(&row)? {
+                if let Some(marker) =
+                    row_error_marker(&row).map_err(|error| jsonl_error(index + 1, error))?
+                {
                     if policy == Some(crate::codec::CodecOnError::Dlq) {
                         let (reason, payload) = marker;
                         dlq.record(

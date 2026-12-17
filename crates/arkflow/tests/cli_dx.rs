@@ -212,6 +212,32 @@ fn test_fatal_decode_exits_one_and_preserves_partial_results() {
 }
 
 #[test]
+fn test_malformed_codec_markers_report_the_physical_jsonl_line() {
+    let dir = tempfile::tempdir().unwrap();
+    for policy in ["drop", "dlq"] {
+        let config = format!(
+            "streams:\n  - id: trial\n    input:\n      type: memory\n      codec: {{type: json, on_error: {policy}}}\n    output: {{type: stdout}}\n    error_output: {{type: stdout}}\n"
+        );
+        let path = write_config(&dir, "trial.yaml", &config);
+        for (row, column) in [
+            (r#"{"__arkflow_row_error":7}"#, "error"),
+            (
+                r#"{"__arkflow_row_error":"bad","__arkflow_row_payload":7}"#,
+                "payload",
+            ),
+        ] {
+            let sample = write_config(&dir, "sample.jsonl", &format!("\n{row}\n"));
+            let output = run(&["test", "-c", &path, "--input", &sample]);
+            assert_eq!(output.status.code(), Some(1), "{policy}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let expected =
+                format!("JSONL line 2: codec marker row has a malformed {column} column");
+            assert!(stderr.contains(&expected), "{policy}: {stderr}");
+        }
+    }
+}
+
+#[test]
 fn test_codec_drop_is_not_a_fatal_error_or_a_dead_letter() {
     let dir = tempfile::tempdir().unwrap();
     let config = r#"streams:
