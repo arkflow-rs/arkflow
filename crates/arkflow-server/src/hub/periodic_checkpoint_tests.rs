@@ -64,11 +64,21 @@ async fn result(hub: &Hub, auth: &AgentAuth, cmd: &AgentCommand, state: HubOpera
 }
 
 async fn churn(hub: &Hub, auth: &AgentAuth) {
+    let filler_round = crate::hub::next_control_plane_id("test-ring-filler");
     for i in 0..=MAX_OPERATIONS {
-        hub.enqueue(
+        // The ring and durable history break millisecond ties by operation
+        // ID. Sort filler after real hop-N receipts without waiting on time.
+        hub.enqueue_with_metadata(
             auth.node_id.clone(),
             AgentOperation::JobStop,
             format!("history-{i:04}"),
+            None,
+            None,
+            0,
+            None,
+            None,
+            Some(format!("{filler_round}-{i:04}")),
+            None,
             None,
         )
         .await
