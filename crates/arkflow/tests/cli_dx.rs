@@ -181,6 +181,131 @@ fn test_runs_a_local_pipeline_in_memory() {
 }
 
 #[test]
+fn test_fatal_decode_exits_one_and_preserves_partial_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = r#"streams:
+  - id: trial
+    input:
+      type: memory
+      codec: {type: json, on_error: fail}
+    output: {type: stdout}
+"#;
+    let path = write_config(&dir, "trial.yaml", config);
+    let sample = write_config(
+        &dir,
+        "sample.jsonl",
+        "{\"v\":1}\n\nnot-json{{{\n{\"v\":2}\n",
+    );
+
+    for cap in ["0", "20"] {
+        let output = run(&["test", "-c", &path, "--input", &sample, "--max-rows", cap]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stdout.contains("1 out, 0 dead-lettered"), "{stdout}");
+        assert_eq!(stdout.contains(r#""v":1"#), cap != "0", "{stdout}");
+        assert!(!stdout.contains(r#""v":2"#), "{stdout}");
+        assert!(!stdout.contains("error:"), "{stdout}");
+        assert!(stderr.contains("error: stream trial:"), "{stderr}");
+        assert!(stderr.contains("JSONL line 3:"), "{stderr}");
+    }
+}
+
+#[test]
+fn test_codec_drop_is_not_a_fatal_error_or_a_dead_letter() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = r#"streams:
+  - id: trial
+    input:
+      type: memory
+      codec: {type: json, on_error: drop}
+    output: {type: stdout}
+"#;
+    let path = write_config(&dir, "trial.yaml", config);
+    let sample = write_config(&dir, "sample.jsonl", "not-json{{{\n{\"v\":2}\n");
+    let output = run(&["test", "-c", &path, "--input", &sample]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("1 out, 0 dead-lettered"), "{stdout}");
+    assert!(stdout.contains(r#""v":2"#), "{stdout}");
+}
+
+#[test]
+fn test_processor_policy_does_not_turn_every_error_into_a_dead_letter() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = write_config(
+        &dir,
+        "sample.jsonl",
+        "{\"v\":1}\n\nnot-json{{{\n{\"v\":2}\n",
+    );
+    for (policy, error_sink, code, rows, dlq) in [
+        ("fail", false, 1, 1, 0),
+        ("fail", true, 1, 1, 0),
+        ("drop", false, 0, 2, 0),
+        ("drop", true, 0, 2, 0),
+        ("dlq", true, 0, 2, 1),
+        ("", false, 1, 1, 0),
+        ("", true, 0, 2, 0),
+    ] {
+        let mut config = String::from(
+            "streams:\n  - id: trial\n    input: {type: memory}\n    output: {type: stdout}\n",
+        );
+        if error_sink {
+            config.push_str("    error_output: {type: stdout}\n");
+        }
+        config.push_str("    pipeline:\n      processors:\n        - type: json_to_arrow\n");
+        if !policy.is_empty() {
+            config.push_str(&format!("          on_error: {policy}\n"));
+        }
+        let path = write_config(&dir, "trial.yaml", &config);
+        let output = run(&["test", "-c", &path, "--input", &sample]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{config}\n{output:?}");
+        assert!(
+            stdout.contains(&format!("{rows} out, {dlq} dead-lettered")),
+            "{config}\n{stdout}"
+        );
+        assert_eq!(stdout.contains(r#""v":2"#), code == 0, "{config}\n{stdout}");
+        assert_eq!(stderr.contains("JSONL line 3:"), code != 0, "{stderr}");
+        assert_eq!(
+            stdout.contains("dlq: [transform_error]"),
+            dlq == 1,
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.contains("test skipped: legacy error_output forwarding"),
+            policy.is_empty() && error_sink,
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn test_filtered_rows_are_not_mistaken_for_fan_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = r#"streams:
+  - id: trial
+    input: {type: memory, codec: {type: json}}
+    pipeline:
+      processors:
+        - {type: sql, query: "SELECT v FROM flow WHERE v > 10"}
+        - {type: sql, query: "SELECT v FROM flow"}
+    output: {type: stdout}
+"#;
+    let path = write_config(&dir, "trial.yaml", config);
+    let sample = write_config(&dir, "sample.jsonl", "{\"v\":1}\n{\"v\":2}\n");
+    let output = run(&["test", "-c", &path, "--input", &sample]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        stdout.contains("2 row(s) in, 0 out, 0 dead-lettered"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("error:"), "{stdout}");
+}
+
+#[test]
 fn test_dead_letters_bad_rows_through_the_real_envelope() {
     let dir = tempfile::tempdir().unwrap();
     let yaml = "logging:\n  level: info\nstreams:\n  - id: dlq-trial\n    input:\n      type: memory\n      codec:\n        type: json\n        on_error: dlq\n    output:\n      type: stdout\n    error_output:\n      type: stdout\n";
@@ -201,6 +326,180 @@ fn test_dead_letters_bad_rows_through_the_real_envelope() {
     assert!(stdout.contains("1 dead-lettered"), "{stdout}");
     assert!(stdout.contains("dlq: [parse_error]"), "{stdout}");
     assert!(stdout.contains("1 out"), "{stdout}");
+}
+
+fn count_pipeline(input: &str, error_output: bool, decode: bool) -> String {
+    let mut yaml =
+        format!("streams:\n  - id: trial\n    input:\n{input}\n    pipeline:\n      processors:\n");
+    if decode {
+        yaml.push_str("        - type: json_to_arrow\n");
+    }
+    yaml.push_str(
+        "        - {type: sql, query: \"SELECT COUNT(*) AS n FROM flow\"}\n        - type: arrow_to_json\n    output: {type: stdout}\n",
+    );
+    if error_output {
+        yaml.push_str("    error_output: {type: stdout}\n");
+    }
+    yaml
+}
+
+fn generate_input(count: usize, size: usize) -> String {
+    format!("      type: generate\n      interval: 0ms\n      count: {count}\n      batch_size: {size}\n      context: '{{\"v\":1}}'")
+}
+
+fn capture_counts(stdout: &str) -> Vec<u64> {
+    stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("  out: "))
+        .map(|row| {
+            row.strip_prefix(r#"{"n":"#)
+                .and_then(|value| value.strip_suffix('}'))
+                .and_then(|value| value.parse().ok())
+                .unwrap_or_else(|| panic!("unexpected COUNT output: {row}"))
+        })
+        .collect()
+}
+
+#[test]
+fn test_local_generate_preserves_read_batches_including_the_remainder() {
+    let dir = tempfile::tempdir().unwrap();
+    for (count, size, expected) in [
+        (1, 2, vec![1]),
+        (2, 2, vec![2]),
+        (4, 2, vec![2, 2]),
+        (5, 2, vec![2, 2, 1]),
+    ] {
+        let yaml = count_pipeline(&generate_input(count, size), false, true);
+        let path = write_config(&dir, "trial.yaml", &yaml);
+        let output = run(&["test", "-c", &path]);
+        assert!(output.status.success(), "{yaml}\n{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(capture_counts(&stdout), expected, "{stdout}");
+        assert!(stdout.contains(&format!("{count} row(s) in")), "{stdout}");
+        assert!(!stdout.contains("production batch boundaries"), "{stdout}");
+    }
+}
+
+#[test]
+fn test_jsonl_override_keeps_rows_separate_and_warns_about_batch_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = count_pipeline(&generate_input(2, 2), false, true);
+    let path = write_config(&dir, "trial.yaml", &yaml);
+    let sample = write_config(&dir, "sample.jsonl", "{\"v\":1}\n{\"v\":2}\n");
+    let output = run(&["test", "-c", &path, "--input", &sample]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(capture_counts(&stdout), [1, 1], "{stdout}");
+    assert!(
+        stdout.contains("test skipped: production batch boundaries"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn test_local_memory_counts_codec_batches_and_excludes_markers() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = count_pipeline(
+        r#"      type: memory
+      codec: {type: json, on_error: dlq}
+      messages:
+        - |-
+          {"v":1}
+          {"v":2}
+        - 'not-json{{{'
+        - '{"v":3}'"#,
+        true,
+        false,
+    );
+    let path = write_config(&dir, "trial.yaml", &yaml);
+    let output = run(&["test", "-c", &path]);
+    assert!(output.status.success(), "{yaml}\n{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(capture_counts(&stdout), [2, 1], "{stdout}");
+    assert!(
+        stdout.contains("4 row(s) in, 2 out, 1 dead-lettered"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("dlq: [parse_error]"), "{stdout}");
+    assert!(stdout.contains("not-json{{{"), "{stdout}");
+}
+
+#[test]
+fn test_local_batch_fail_drop_and_dlq_remain_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    for (policy, status, dead) in [("fail", 1, 0), ("drop", 0, 0), ("dlq", 0, 2)] {
+        let yaml = format!(
+            "streams:\n  - id: trial\n    input:\n{}\n    pipeline:\n      processors:\n        - {{type: json_to_arrow, on_error: {policy}}}\n    output: {{type: stdout}}\n    error_output: {{type: stdout}}\n",
+            generate_input(2, 2).replace("'{\"v\":1}'", "'not-json{{{'"),
+        );
+        let path = write_config(&dir, "trial.yaml", &yaml);
+        let output = run(&["test", "-c", &path]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{yaml}\n{output:?}");
+        assert!(
+            stdout.contains(&format!("2 row(s) in, 0 out, {dead} dead-lettered")),
+            "{stdout}"
+        );
+        assert_eq!(stderr.contains("Not valid JSON"), status == 1, "{stderr}");
+        assert!(!stderr.contains("JSONL line"), "{stderr}");
+        assert_eq!(stdout.matches("dlq: [transform_error]").count(), dead);
+    }
+}
+
+#[test]
+fn test_local_processor_dlq_retains_successful_sub_batch_for_downstream_sql() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = r#"streams:
+  - id: trial
+    input:
+      type: memory
+      codec: {type: json}
+      messages:
+        - |-
+          {"v":"1"}
+          {"v":"2"}
+          {"v":"bad"}
+          {"v":"4"}
+    pipeline:
+      processors:
+        - {type: sql, on_error: dlq, query: "SELECT CAST(v AS BIGINT) AS k FROM flow"}
+        - {type: sql, query: "SELECT COUNT(*) AS n FROM flow"}
+        - type: arrow_to_json
+    output: {type: stdout}
+    error_output: {type: stdout}
+"#;
+    let path = write_config(&dir, "trial.yaml", yaml);
+    let output = run(&["test", "-c", &path]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(capture_counts(&stdout), [2, 1], "{stdout}");
+    assert!(
+        stdout.contains("4 row(s) in, 2 out, 1 dead-lettered"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(r#"payload {"v":"bad"}"#), "{stdout}");
+}
+
+#[test]
+fn test_local_batch_over_trial_limit_is_not_clipped_or_partially_processed() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = count_pipeline(&generate_input(10_001, 9_999), false, true);
+    let path = write_config(&dir, "trial.yaml", &yaml);
+    let output = run(&["test", "-c", &path]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(capture_counts(&stdout), [9_999], "{stdout}");
+    assert!(
+        stdout.contains("9999 row(s) in, 1 out, 0 dead-lettered"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("batch was not split or processed"),
+        "{stderr}"
+    );
 }
 
 /// A kafka source with an --input sample must run honestly: the source is

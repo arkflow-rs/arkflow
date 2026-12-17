@@ -409,10 +409,17 @@ fn handle_test_subcommand(
         .map_err(|error| crate::Error::Config(format!("cannot read --input sample: {error}")))?;
 
     let reports = test_engine::run_test(&config, input.as_deref(), max_rows)?;
+    // A fatal run still carries a partial report. Keep its captured rows
+    // visible, but don't let a failed trial pass an automated check.
+    let mut exit_code = 0;
     for report in &reports {
         print_test_report(report);
+        if let Some(error) = &report.error {
+            eprintln!("error: stream {}: {error}", report.stream_id);
+            exit_code = 1;
+        }
     }
-    Ok(0)
+    Ok(exit_code)
 }
 
 fn print_test_report(report: &StreamTestReport) {
@@ -438,9 +445,6 @@ fn print_test_report(report: &StreamTestReport) {
     }
     for skip in &report.skipped {
         println!("  {skip}");
-    }
-    if let Some(error) = &report.error {
-        println!("  error: {error}");
     }
 }
 
