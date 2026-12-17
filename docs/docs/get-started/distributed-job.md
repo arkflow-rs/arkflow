@@ -115,7 +115,9 @@ CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | sel
 ```
 
 If the POST fails or returns no usable ID, stop here. The Hub may have accepted
-the request. Give the operator the Job ID and request time; do not POST again.
+the request. Do not submit another checkpoint. Give the operator the Job ID
+and request time, skip pause and resume, and hand off cleanup as described in step 6.
+
 With a saved `CP`, use this read-only command to check that exact checkpoint:
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
@@ -150,7 +152,8 @@ commands, not the final outcome of the checkpoint. **Continue to pause only
 when the checkpoint GET shows `completed` for the original `CP`.** Otherwise
 stop the walkthrough. Give the operator the Job ID, `CP`, the node and
 operation IDs (if present), and the relevant Hub and Agent logs. These
-diagnostics are not a manual retry procedure.
+diagnostics are not a manual retry procedure. Skip pause and resume and hand off
+cleanup as described in step 6.
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq
@@ -171,6 +174,11 @@ Confirm a new generation, convergence to `running` and fresh sensor output.
 Stdout is not transactional; repeated samples cannot prove exactly-once delivery.
 
 ## 6. Stop the test job
+
+Leaving the walkthrough does not stop the Job. If you stopped in step 5, the
+operator should confirm the target is the disposable `sensor-hub-demo` on the
+development Hub. When it is safe to stop that Job, use the stop action below
+and verify the result. Do not apply this cleanup to a production Job.
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/stop" | jq

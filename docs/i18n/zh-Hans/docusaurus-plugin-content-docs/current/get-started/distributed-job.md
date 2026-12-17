@@ -92,7 +92,9 @@ status
 CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
 ```
 
-如果 POST 报错或没有返回有效 ID，就停在这里。Hub 可能已经受理请求。把作业 ID 和请求时间交给运维人员，不要再次 POST。拿到 `CP` 后，用下面的只读命令查询这个检查点：
+如果 POST 报错或没有返回有效 ID，就停在这里。Hub 可能已经受理请求。不要再提交检查点。把作业 ID 和请求时间交给运维人员，跳过暂停和恢复，按第 6 步交接测试作业的收尾工作。
+
+拿到 `CP` 后，用下面的只读命令查询这个检查点：
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
@@ -117,7 +119,7 @@ status
 
 **不要再提交一个检查点。** Hub 先把租约过期的命令标为 `timed_out`，之后才可能为同一个 `CP` 排入替代命令。等得更久、没有进行中的操作，或操作列表为空，都不能排除 Hub 稍后重新排队。
 
-查看 `node-a` 上与 `CP` 匹配的所有操作。每条状态描述的是一条命令，不是检查点的最终结果。**只有 GET 查到原 `CP` 的状态为 `completed` 才能继续暂停。** 否则，停在这里。把作业 ID、`CP`、节点 ID、查到的操作 ID 和相关 Hub、Agent 日志交给运维人员排查。不要根据这些诊断信息手动重试。
+查看 `node-a` 上与 `CP` 匹配的所有操作。每条状态描述的是一条命令，不是检查点的最终结果。**只有 GET 查到原 `CP` 的状态为 `completed` 才能继续暂停。** 否则，停在这里。把作业 ID、`CP`、节点 ID、查到的操作 ID 和相关 Hub、Agent 日志交给运维人员排查。不要根据这些诊断信息手动重试。跳过暂停和恢复，按第 6 步交接测试作业的收尾工作。
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq
@@ -134,6 +136,8 @@ status
 确认代次增加，作业再次收敛到 `running`，传感器输出恢复。stdout 不是事务目标；重复生成的样本不能证明不重不漏。
 
 ## 6. 停止测试作业
+
+退出教程不会停止作业。如果在第 5 步中途退出，由运维人员先确认目标是开发 Hub 上本次演示的 `sensor-hub-demo`，待可以安全停止时再执行下面的停止操作，并核实结果。不要对生产作业执行这项清理。
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/stop" | jq
