@@ -8186,3 +8186,6 @@ mod stop_convergence {
         assert_stopped(&restarted, &storage, next.generation).await;
     }
 }
+
+#[path = "periodic_checkpoint_tests.rs"]
+mod periodic_checkpoint_tests;
