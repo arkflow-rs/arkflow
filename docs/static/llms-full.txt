@@ -11771,14 +11771,27 @@ before continuing. HTTP 200 or 202 only means the request was accepted.
 
 ## 5. Checkpoint, pause, resume
 
+Trigger one manual checkpoint and save its ID in `CP`. This keeps the
+result separate from automatic checkpoints.
+
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -fsS -X POST "$J/checkpoints" | jq
-curl -fsS "$J/checkpoints" | jq
+CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
+curl -fsS "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
 ```
 
-Match the POST response's `checkpoint_id`, not an earlier automatic checkpoint
-that may have failed before the Job was ready. Repeat only the GET (second
-command) until that ID is `completed`. Then pause:
+- `pending`: repeat only the GET (second command). Each POST starts a new attempt.
+- `failed`: stop polling. GET does not retry a failed checkpoint. Inspect
+  the matching operations below for the Agent's error.
+- `completed`: skip the diagnostic command and continue to pause.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS "$J/detail" | jq --arg id "$CP" '.operations[] | select(.checkpoint_id == $id) | {node_id, operation, state, error}'
+```
+
+After a failure, correct the cause (for example, check that the Agent can
+write to the checkpoint directory). Confirm the Job is running, then rerun
+the POST and GET above to track the new ID. **Pause only after that
+checkpoint is `completed`.**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq

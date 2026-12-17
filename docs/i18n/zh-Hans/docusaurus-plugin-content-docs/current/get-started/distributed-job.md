@@ -86,12 +86,22 @@ status
 
 ## 5. Checkpoint、pause、resume
 
+手动触发一次检查点，把返回的 ID 存入 `CP`，避免与自动检查点混淆。
+
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -fsS -X POST "$J/checkpoints" | jq
-curl -fsS "$J/checkpoints" | jq
+CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
+curl -fsS "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
 ```
 
-用 POST 返回的 `checkpoint_id` 查找这一次的记录。启动时的自动检查点可能早于作业就绪而失败，不要混淆两者。重复上面的 GET（第二条命令），等本次检查点为 `completed` 后再暂停：
+- `pending`：只重复 GET（第二条命令）。每次 POST 都会发起新的检查点。
+- `failed`：停止轮询。GET 不会重试失败的检查点。用下面的命令查看本次操作中 Agent 返回的错误。
+- `completed`：跳过诊断命令，继续执行暂停操作。
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS "$J/detail" | jq --arg id "$CP" '.operations[] | select(.checkpoint_id == $id) | {node_id, operation, state, error}'
+```
+
+如果失败，先排除故障（例如检查 Agent 能否写入检查点目录）。确认作业正在运行，再重新执行上面的 POST 和 GET，跟踪新的 ID。**只有本次检查点为 `completed` 时才执行暂停。**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq
