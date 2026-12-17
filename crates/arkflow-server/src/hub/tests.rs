@@ -7308,6 +7308,88 @@ mod split_recovery_tests {
     }
 
     #[tokio::test]
+    async fn failed_periodic_pin_preserves_the_selected_non_split_cut_until_replaced() {
+        use arkflow_core::checkpoint::{recovery_manifest_key, RecoveryArtifactKind};
+
+        const A: &str = "checkpoint-a";
+        const B: &str = "checkpoint-b";
+        let root = tempfile::tempdir().unwrap();
+        let (hub, _, _) = fixture(root.path(), false, true).await;
+        let storage = hub.storage.as_ref().unwrap();
+        let manifest = |id| {
+            root.path()
+                .join(recovery_manifest_key(RecoveryArtifactKind::Checkpoint, id))
+        };
+        let uri = |id| format!("file://{}", manifest(id).display());
+        complete_artifact(&hub, JOB, A, "checkpoint").await;
+        hub.complete_job_checkpoint(JOB, A, "completed", Some(uri(A)))
+            .await
+            .unwrap();
+        let job = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(job.checkpoint_id.as_deref(), Some(A));
+        let spec: arkflow_core::job::JobSpec = serde_json::from_str(&job.spec_json).unwrap();
+        assert!(!super::super::placement::coordinated_split(&spec));
+        assert_eq!(spec.checkpoint.unwrap().retention, 1);
+
+        // The Agent can already have B when the conditional pin declines.
+        // Use an independent writer for its real manifest, without selecting
+        // B on the storage-backed Hub. Order both records deterministically.
+        let (writer, _, _) = fixture(root.path(), false, false).await;
+        complete_artifact(&writer, JOB, B, "checkpoint").await;
+        let old = hub.job_checkpoints(JOB).await.unwrap().pop().unwrap();
+        storage
+            .upsert_job_checkpoint(JobCheckpointRecord {
+                checkpoint_id: B.into(),
+                status: "pending".into(),
+                manifest_uri: None,
+                created_at_ms: old.created_at_ms + 1,
+                ..old
+            })
+            .await
+            .unwrap();
+        assert!(!storage
+            .pin_periodic_checkpoint(JOB, job.generation + 1, B)
+            .await
+            .unwrap());
+        hub.complete_job_checkpoint(JOB, B, "completed", Some(uri(B)))
+            .await
+            .unwrap();
+
+        let cuts = hub.job_checkpoints(JOB).await.unwrap();
+        assert_eq!(cuts.len(), 2);
+        for id in [A, B] {
+            let row = cuts.iter().find(|c| c.checkpoint_id == id).unwrap();
+            assert!(crate::agent::checkpoint_record_is_valid_at_own_uri(row));
+        }
+        assert_eq!(
+            hub.job(JOB)
+                .await
+                .unwrap()
+                .unwrap()
+                .checkpoint_id
+                .as_deref(),
+            Some(A)
+        );
+
+        // Once B really is the selected cut, a sweep can reclaim A. The
+        // selected B consumes the only retention slot in the non-split case.
+        assert!(storage
+            .pin_periodic_checkpoint(JOB, job.generation, B)
+            .await
+            .unwrap());
+        hub.complete_job_checkpoint(JOB, B, "completed", Some(uri(B)))
+            .await
+            .unwrap();
+        let cuts = hub.job_checkpoints(JOB).await.unwrap();
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(cuts[0].checkpoint_id, B);
+        assert!(crate::agent::checkpoint_record_is_valid_at_own_uri(
+            &cuts[0]
+        ));
+        assert!(!manifest(A).exists());
+    }
+
+    #[tokio::test]
     async fn competing_reconcilers_pin_the_previous_sealed_cut_once_and_ignore_late_failures() {
         let root = tempfile::tempdir().unwrap();
         let (hub, a, b) = fixture(root.path(), true, true).await;

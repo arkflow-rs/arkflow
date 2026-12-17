@@ -758,6 +758,24 @@ impl Hub {
             }
         }
         for record in delete_candidates {
+            // A dispatched periodic round can seal even if its conditional
+            // pin did not commit. Never collect the cut the Job still names.
+            // Check this AFTER budgeting: for a non-split Job a valid newest
+            // pin must still count towards retention, not keep an extra cut.
+            if job.checkpoint_id.as_deref() == Some(record.checkpoint_id.as_str()) {
+                continue;
+            }
+            // Validation can take time. Re-read durable state before touching
+            // the object store; defer a stale sweep to the next completion.
+            let Some(current) = self.job(&job.job_id).await? else {
+                return Ok(());
+            };
+            if current.generation != job.generation
+                || current.version != job.version
+                || current.checkpoint_id != job.checkpoint_id
+            {
+                return Ok(());
+            }
             let artifact = arkflow_core::checkpoint::RecoveryArtifact {
                 id: record.checkpoint_id.clone(),
                 kind: arkflow_core::checkpoint::RecoveryArtifactKind::Checkpoint,
