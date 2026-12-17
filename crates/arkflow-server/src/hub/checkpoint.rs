@@ -31,6 +31,13 @@ impl JobLifecycles {
     }
 }
 
+fn ready_for_periodic_checkpoint(job: &JobRecord) -> bool {
+    job.desired_state == "running"
+        && job.observed_state == "running"
+        && job.convergence == "converged"
+        && job.pause_phase.is_none()
+}
+
 fn restoring_split(job: &JobRecord, spec: &arkflow_core::job::JobSpec) -> bool {
     job.desired_state == "running"
         && (job.convergence != "converged" || job.observed_state != "running")
@@ -88,26 +95,38 @@ impl Hub {
         // a newer cut between the check below and the pointer update.
         let split_gate = self.split_recovery_gate.read().await;
         let current_job = self.job(&record.job_id).await?;
-        // The scheduler may have collected this Job before a split recovery
-        // and resumed after all new starts converged. Never publish its old
-        // round or count it as scheduled. Explicit pins do not use this fence.
-        if scheduled_generation.is_some_and(|generation| {
-            current_job
-                .as_ref()
-                .is_none_or(|job| job.generation != generation)
-        }) {
-            return Ok(None);
+        if let Some(generation) = scheduled_generation {
+            // A queued tick may have raced with a restart, pause or failed
+            // observation. Recheck before writing a row or moving the pin.
+            if current_job.as_ref().is_none_or(|job| {
+                job.generation != generation || !ready_for_periodic_checkpoint(job)
+            }) {
+                return Ok(None);
+            }
+            // Running is a lease renewal sent *before* the Agent starts its
+            // kernel. For a non-split Job it can already look converged.
+            // Require this generation's start success and no in-flight peers.
+            let operations = self.operations.read().await;
+            let mut started = false;
+            for op in operations.values().filter(|op| {
+                op.resource_id == record.job_id
+                    && op.generation == generation
+                    && op.operation == AgentOperation::JobStart
+            }) {
+                if !op.state.is_terminal() {
+                    return Ok(None);
+                }
+                started |= op.state == HubOperationState::Succeeded;
+            }
+            if !started {
+                return Ok(None);
+            }
         }
         if record.status == "pending"
             && current_job.as_ref().is_some_and(|job| {
                 serde_json::from_str(&job.spec_json).is_ok_and(|spec| restoring_split(job, &spec))
             })
         {
-            // A scheduler tick may have read "converged" immediately before
-            // the recovery CAS. Skip this Job, not the rest of the sweep.
-            if scheduled_generation.is_some() {
-                return Ok(None);
-            }
             return Err(HubError::Invalid(format!(
                 "split Job '{}' must finish restoring before another checkpoint can start",
                 record.job_id
@@ -397,7 +416,7 @@ impl Hub {
         let now = now_ms();
         let mut scheduled = 0;
         for job in self.jobs().await? {
-            if job.desired_state != "running" {
+            if !ready_for_periodic_checkpoint(&job) {
                 continue;
             }
             let spec: arkflow_core::job::JobSpec =
@@ -407,11 +426,6 @@ impl Hub {
             let Some(checkpoint) = spec.checkpoint.as_ref() else {
                 continue;
             };
-            // Do not overwrite the pinned recovery cut with an in-progress
-            // periodic round while split peers are still being restored.
-            if restoring_split(&job, &spec) {
-                continue;
-            }
             if checkpoint.interval_ms == 0 {
                 continue;
             }

@@ -4636,6 +4636,88 @@ async fn expired_job_operations_retry_then_reach_the_terminal_cap() {
 }
 
 #[tokio::test]
+async fn periodic_checkpoint_waits_for_the_current_job_start() {
+    for start_stopped in [false, true] {
+        let hub = Hub::new(HubConfig {
+            lease_ttl_ms: 60_000,
+            ..config()
+        });
+        let session = hub
+            .register(RegisterRequest {
+                data_address: None,
+                node_id: "compute-1".into(),
+                node_token: "node-secret".into(),
+                protocol_version: "v1".into(),
+                capabilities: vec!["job_runtime".into(), "state_backend".into()],
+                boot_id: None,
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        let auth = AgentAuth {
+            node_id: session.node_id,
+            session_token: session.session_token,
+        };
+        let mut job = ha_job_record("orders");
+        job.spec_json = durable_job_spec_json("orders");
+        job.desired_state = if start_stopped { "stopped" } else { "running" }.into();
+        job.observed_state = "validated".into();
+        job.convergence = "pending".into();
+        job.node_ids = vec![auth.node_id.clone()];
+        hub.upsert_job(job).await.unwrap();
+        if start_stopped {
+            hub.update_job_desired_state("orders", "running", 1)
+                .await
+                .unwrap();
+        }
+
+        // Hold the start command at each boundary; no clock or sleep needed.
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        let start = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+        assert_eq!(start.operation, AgentOperation::JobStart);
+        let result = |cmd: &AgentCommand, state: HubOperationState| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id,
+                "operation_id": cmd.operation_id,
+                "generation": cmd.generation,
+                "state": state,
+                "progress": if state.is_terminal() { 100 } else { 5 },
+                "observed_generation": state.is_terminal().then_some(cmd.generation),
+                "observed_checkpoint_id": cmd.payload.as_ref().and_then(|p| p.get("checkpoint_id"))
+            }))
+            .unwrap()
+        };
+        hub.command_result(auth.clone(), result(&start, HubOperationState::Running))
+            .await
+            .unwrap();
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        assert!(hub.job_checkpoints("orders").await.unwrap().is_empty());
+        assert!(hub
+            .job("orders")
+            .await
+            .unwrap()
+            .unwrap()
+            .checkpoint_id
+            .is_none());
+
+        hub.command_result(auth.clone(), result(&start, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 1);
+        let capture = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+        assert_eq!(capture.operation, AgentOperation::JobCheckpoint);
+        assert_eq!(capture.generation, start.generation);
+        // A real capture failure after startup must remain visible.
+        hub.command_result(auth, result(&capture, HubOperationState::Failed))
+            .await
+            .unwrap();
+        let records = hub.job_checkpoints("orders").await.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].status, "failed");
+    }
+}
+
+#[tokio::test]
 async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
     // The periodic scheduler funnels through the same dispatch path as
     // operator triggers; only the latter is a mutation and may appear in
@@ -4648,17 +4730,18 @@ async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
         8,
     );
     let hub = Hub::with_storage(config(), storage);
-    hub.register(RegisterRequest {
-        data_address: None,
-        node_id: "compute-1".into(),
-        node_token: "node-secret".into(),
-        protocol_version: "v1".into(),
-        capabilities: vec!["job_runtime".into(), "state_backend".into()],
-        boot_id: None,
-        data_plane_max_connections: None,
-    })
-    .await
-    .unwrap();
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "compute-1".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec!["job_runtime".into(), "state_backend".into()],
+            boot_id: None,
+            data_plane_max_connections: None,
+        })
+        .await
+        .unwrap();
     hub.upsert_job(JobRecord {
             job_id: "orders".into(),
             version: 1,
@@ -4694,6 +4777,11 @@ async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
         })
         .await
         .unwrap();
+    let auth = AgentAuth {
+        node_id: session.node_id,
+        session_token: session.session_token,
+    };
+    assert!(succeed_command(&hub, &auth, "job_start").await.is_some());
     // One scheduling round dispatches the auto checkpoint; the second is
     // deduplicated by the pending record's created_at gate.
     let scheduled = hub.schedule_periodic_checkpoints().await.unwrap();
