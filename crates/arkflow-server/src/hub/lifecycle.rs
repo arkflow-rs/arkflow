@@ -117,6 +117,16 @@ impl Hub {
             return Err(HubError::Unauthorized);
         }
         node.bootstrap_unconfirmed = false;
+        // Invalidate while this authenticated boot is still locked.
+        // A delayed observation must never remove a new session's receipt.
+        if matches!(request.state.as_str(), "failed" | "stopped")
+            && node
+                .checkpoint_starts
+                .get(&request.job_id)
+                .is_some_and(|start| start.generation == request.generation)
+        {
+            node.checkpoint_starts.remove(&request.job_id);
+        }
         drop(nodes);
         // An authenticated session is not an assignment: a node may only
         // observe Jobs it was actually DISPATCHED at this generation. Without

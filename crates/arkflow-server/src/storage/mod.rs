@@ -38,6 +38,13 @@ fn current_job_recovery_failure_sql(alias: &str) -> String {
     )
 }
 
+// Move only the pin after a complete periodic dispatch. A concurrent
+// pause/stop/replacement or failed observation must win this race.
+const PIN_PERIODIC_CHECKPOINT: &str = "
+UPDATE cp_jobs SET checkpoint_id=?3, updated_at_ms=?4
+WHERE job_id=?1 AND generation=?2 AND desired_state='running'
+  AND observed_state='running' AND convergence='converged' AND pause_phase IS NULL";
+
 pub(crate) const JOB_OVERVIEW_LIMIT: usize = 40;
 
 // A manual-savepoint history has no retention ceiling. Read at most one
@@ -1406,6 +1413,11 @@ storage_ops! {
     ("upsert_job_checkpoint", UpsertJobCheckpoint, upsert_job_checkpoint) fenced () {
         record: JobCheckpointRecord as v,
     },
+    ("pin_periodic_checkpoint", PinPeriodicCheckpoint, pin_periodic_checkpoint) fenced bool {
+        job_id: String as s,
+        generation: u64 as v,
+        checkpoint_id: String as s,
+    },
     ("list_job_checkpoints", ListJobCheckpoints, list_job_checkpoints) plain Vec<JobCheckpointRecord> {
         job_id: String as s,
     },
@@ -2302,6 +2314,27 @@ pub enum ControlPlaneStore {
 }
 
 impl ControlPlaneStore {
+    async fn pin_periodic_checkpoint(
+        &self,
+        job_id: &str,
+        generation: u64,
+        checkpoint_id: &str,
+    ) -> Result<bool, StorageError> {
+        match self {
+            Self::Sqlite(backend) => backend.with_connection(|connection| {
+                Ok(connection.execute(
+                    PIN_PERIODIC_CHECKPOINT,
+                    rusqlite::params![job_id, generation, checkpoint_id, now_ms()],
+                )? == 1)
+            }),
+            Self::Postgres(backend) => {
+                backend
+                    .pin_periodic_checkpoint(job_id, generation, checkpoint_id)
+                    .await
+            }
+        }
+    }
+
     async fn job_overview_commands(
         &self,
         job_id: &str,

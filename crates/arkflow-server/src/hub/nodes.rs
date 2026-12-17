@@ -1064,6 +1064,7 @@ impl Hub {
             }
             _ => (VecDeque::new(), BTreeMap::new()),
         };
+        let same_boot = old.as_ref().filter(|_| !boot_changed);
         nodes.insert(
             request.node_id.clone(),
             NodeRecord {
@@ -1107,13 +1108,10 @@ impl Hub {
                 // A boot change invalidates the previous process's local Jobs
                 // (their start operations are marked unavailable below), so
                 // their metric snapshots must not survive the re-registration.
-                jobs: if boot_changed {
-                    BTreeMap::new()
-                } else {
-                    old.as_ref()
-                        .map(|record| record.jobs.clone())
-                        .unwrap_or_default()
-                },
+                jobs: same_boot.map(|r| r.jobs.clone()).unwrap_or_default(),
+                checkpoint_starts: same_boot
+                    .map(|r| r.checkpoint_starts.clone())
+                    .unwrap_or_default(),
                 // Version metadata lives in the node's durable store, so it
                 // survives re-registration like the redacted configuration.
                 config_versions: old
@@ -1123,13 +1121,7 @@ impl Hub {
                 // A re-registration must prove readiness with a new report,
                 // even when the same process reconnects.
                 job_task_identities: BTreeMap::new(),
-                job_tasks: if boot_changed {
-                    BTreeMap::new()
-                } else {
-                    old.as_ref()
-                        .map(|record| record.job_tasks.clone())
-                        .unwrap_or_default()
-                },
+                job_tasks: same_boot.map(|r| r.job_tasks.clone()).unwrap_or_default(),
                 // Registration re-hydrates labels from storage further down;
                 // the revision baseline comes from the record this insert
                 // replaced (or 0 for a fresh node).
@@ -1429,6 +1421,9 @@ impl Hub {
         } else {
             0
         };
+        if boot_changed {
+            node.checkpoint_starts.clear();
+        }
         node.jobs = bounded_job_snapshots(report.jobs);
         node.configuration = report.configuration;
         node.config_versions = bounded_config_versions(report.config_versions);

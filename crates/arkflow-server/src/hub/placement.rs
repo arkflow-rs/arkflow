@@ -1372,6 +1372,15 @@ impl Hub {
                         };
                         match record.state {
                             HubOperationState::Succeeded => {
+                                if let Some(node) = nodes.get_mut(&record.node_id) {
+                                    if node
+                                        .checkpoint_starts
+                                        .get(&job.job_id)
+                                        .is_some_and(|s| s.command_id == record.command_id)
+                                    {
+                                        node.checkpoint_starts.remove(&job.job_id);
+                                    }
+                                }
                                 record.state = HubOperationState::Superseded;
                                 record.superseded_generation = Some(job.generation);
                                 superseded.push(record.clone());
@@ -1488,8 +1497,9 @@ impl Hub {
             )));
         }
         let cohort_payload = auto_split.then(|| serde_json::json!(targets));
-        // Automatic durable splits already carry their own immutable cohort.
-        let mut capture_order = if operation == AgentOperation::JobStart && !auto_split {
+        // Keep the exact dispatch order even for automatic durable
+        // splits: a volatile Hub can lose every cohort row to ring churn.
+        let mut capture_order = if operation == AgentOperation::JobStart {
             self.stage_overview_dispatch(job, &targets).await
         } else {
             None
@@ -1626,6 +1636,7 @@ impl Hub {
                     None,
                     None,
                     actor,
+                    None,
                 )
                 .await?;
             if let Some((node_id, fingerprint)) = fingerprint {
