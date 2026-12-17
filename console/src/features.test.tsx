@@ -213,6 +213,67 @@ describe('rollout workflow', () => {
     expect(fetchMock.mock.calls.filter(([url]) => pathOf(url).endsWith('/rollouts'))).toHaveLength(1)
   })
 
+  it('keeps a newer detail after closing even if a stale history request completes later', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = ['live', 'rollouts']
+    const pending = {
+      rollout_id: 'r-1',
+      config_version_id: 'cfg-1',
+      state: 'pending',
+      batch_size: 1,
+      current_batch: 0,
+      total_targets: 1,
+      created_at_ms: 1,
+      updated_at_ms: 1,
+    }
+    const latest = { ...pending, state: 'converged', updated_at_ms: 3 }
+    client.setQueryData(key, pageOf([pending, { ...pending, rollout_id: 'r-2' }]))
+    let release!: () => void
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let list = [pending, { ...pending, rollout_id: 'r-3' }]
+    globalThis.fetch = vi.fn(async (url: string) => {
+      if (pathOf(url).endsWith('/rollouts')) {
+        const snapshot = pageOf(list)
+        await delayed
+        return { ok: true, json: async () => snapshot }
+      }
+      if (url.endsWith('/rollouts/r-1'))
+        return { ok: true, json: async () => ({ rollout: latest, targets: [] }) }
+      return { ok: true, json: async () => pageOf([]) }
+    }) as unknown as typeof fetch
+    render(
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <Rollouts onError={vi.fn()} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    )
+    const row = () => screen.getByRole('button', { name: /r-1/ })
+    expect(client.isFetching({ queryKey: key })).toBe(1)
+    fireEvent.click(row())
+    const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
+    await waitFor(() => expect(within(row()).getByTitle('converged')).toBeInTheDocument())
+    fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
+
+    // The late list still determines membership, not the status of r-1.
+    release()
+    await screen.findByRole('button', { name: /r-3/ })
+    expect(screen.queryByRole('button', { name: /r-2/ })).not.toBeInTheDocument()
+    expect(within(row()).getByTitle('converged')).toBeInTheDocument()
+
+    list = [{ ...latest, state: 'rolled_back', updated_at_ms: 4 }]
+    await client.invalidateQueries({ queryKey: key })
+    await waitFor(() => expect(within(row()).getByTitle('rolled_back')).toBeInTheDocument())
+
+    // An older timestamp from a different rollout identity must not be masked.
+    list = [{ ...pending, config_version_id: 'cfg-2' }]
+    await client.invalidateQueries({ queryKey: key })
+    await waitFor(() => expect(within(row()).getByText('cfg-2')).toBeInTheDocument())
+    expect(within(row()).getByTitle('pending')).toBeInTheDocument()
+  })
+
   it('never replaces a newer paused row with a stale successful detail or its actions', () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
     const current = {

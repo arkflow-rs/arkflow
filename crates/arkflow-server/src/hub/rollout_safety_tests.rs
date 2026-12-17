@@ -23,7 +23,7 @@ async fn enroll(hub: &Hub) -> AgentAuth {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -278,6 +278,68 @@ async fn report_startup(
 }
 
 #[tokio::test]
+async fn rollout_legacy_agent_joining_late_pauses_before_dispatch_and_can_upgrade() {
+    let store = ControlPlaneStore::contract("rollout_legacy_agent_late").await;
+    let storage = StorageActor::start(store, 8);
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let old = enroll_startup(&hub, "node-1", "  ", None).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let (rollout, targets) = hub.rollout(&id).await.unwrap().unwrap();
+    assert_eq!(rollout.state, "paused");
+    assert_eq!(targets[0].state, "failed");
+    assert!(targets[0].error.as_deref().unwrap().contains("boot_id"));
+    assert!(targets[0].attempt_id.is_none());
+    assert!(storage
+        .get_desired("node-1", "__configuration__")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(hub.reconcile_once("worker").await.unwrap().is_none());
+
+    let err = hub
+        .act_rollout(&id, "resume", None, None, None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("upgrade"));
+    assert_eq!(hub.rollout(&id).await.unwrap().unwrap().0.state, "paused");
+    let upgraded = enroll_startup(&hub, "node-1", "boot-new", Some(&old)).await;
+    hub.act_rollout(&id, "resume", None, None, None)
+        .await
+        .unwrap();
+    hub.reconcile_rollouts().await.unwrap();
+    assert!(hub.reconcile_once("worker").await.unwrap().is_some());
+    report_startup(&hub, &upgraded, "boot-new", 1, Some("cfg-safety")).await;
+    hub.reconcile_rollouts().await.unwrap();
+    assert_eq!(
+        hub.rollout(&id).await.unwrap().unwrap().0.state,
+        "converged"
+    );
+}
+
+#[tokio::test]
+async fn rollout_legacy_agent_does_not_inherit_an_unleased_apply() {
+    let store = ControlPlaneStore::contract("rollout_legacy_agent_downgrade").await;
+    let hub = Hub::with_storage(hub_config(), StorageActor::start(store, 8));
+    let current = enroll_startup(&hub, "node-1", "boot-a", None).await;
+    // A fresh sequenced report with no configuration is compatible.
+    report_startup(&hub, &current, "boot-a", 1, None).await;
+    let id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    assert!(hub.reconcile_once("worker").await.unwrap().is_some());
+    let legacy = enroll_startup(&hub, "node-1", "", Some(&current)).await;
+    let auth = |session: RegisterResponse| AgentAuth {
+        node_id: session.node_id,
+        session_token: session.session_token,
+    };
+    assert!(hub.commands(auth(current)).await.is_err());
+    assert!(hub.commands(auth(legacy)).await.unwrap().is_empty());
+    hub.reconcile_rollouts().await.unwrap();
+    assert_eq!(hub.rollout(&id).await.unwrap().unwrap().0.state, "paused");
+}
+
+#[tokio::test]
 async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop() {
     let store = ControlPlaneStore::contract(
         "boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop",
@@ -375,7 +437,19 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
         hub.reconcile_rollouts().await.unwrap();
         report_startup(&hub, &a, "boot-a-first", 1, Some("cfg-fleet")).await;
         hub.reconcile_rollouts().await.unwrap();
+        // A later downgrade of an already completed target must not rewind
+        // the batch or prevent B from resuming. Final freshness still applies.
+        enroll_startup(&hub, "node-a", "", Some(&a)).await;
+        for action in ["pause", "resume"] {
+            hub.act_rollout(&roll.rollout_id, action, None, None, None)
+                .await
+                .unwrap();
+        }
         hub.reconcile_rollouts().await.unwrap();
+        let (next, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
+        assert_eq!(next.current_batch, 1);
+        assert_eq!(targets[0].state, "succeeded");
+        assert_eq!(targets[1].state, "applying");
         let fresh_a = enroll_startup(&hub, "node-a", "boot-a-second", Some(&a)).await;
         assert_eq!(
             fresh_a

@@ -1770,6 +1770,80 @@ async fn desired_state_route_persists_offline_intent_and_rejects_stale_generatio
 }
 
 #[tokio::test]
+async fn rollout_legacy_agent_is_visible_but_cannot_accept_a_durable_configuration() {
+    let store = storage::ControlPlaneStore::contract("rollout_legacy_agent_api").await;
+    let storage = storage::StorageActor::start(store, 8);
+    let hub = hub::Hub::with_storage(storage_hub_config(), storage.clone());
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let old = register_hub_node(&app, "node-old").await;
+    report_node_raw(&app, agent_report_body(&old)).await;
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/nodes/node-old/configuration/apply",
+        "operator",
+        serde_json::json!({"format": "json", "content": "{\"streams\":[]}"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_configuration");
+    for text in ["node-old", "upgrade", "boot_id", "report_seq"] {
+        assert!(body["message"].as_str().unwrap().contains(text), "{body}");
+    }
+    assert!(hub.rollouts().await.unwrap().is_empty());
+
+    let current = register_hub_node_with_boot(&app, "node-new", Some("boot-new")).await;
+    hub.create_rollout_with_content(
+        "cfg-seed".into(),
+        "{}".into(),
+        vec!["node-new".into()],
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/rollouts",
+        "operator",
+        serde_json::json!({"config_version": "cfg-seed", "node_ids": ["node-new", "node-old"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_rollout");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/nodes/node-old/configuration/rollback/cfg-seed",
+        "operator",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_configuration");
+    assert_eq!(hub.rollouts().await.unwrap().len(), 1);
+    assert!(storage
+        .get_desired("node-old", "__configuration__")
+        .await
+        .unwrap()
+        .is_none());
+
+    // A declared boot alone cannot make an unsequenced version authoritative.
+    hub.reconcile_rollouts().await.unwrap();
+    let mut report = agent_report_body(&current);
+    report["configuration_version"] = serde_json::json!("cfg-seed");
+    report_node_raw(&app, report).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let rollouts = hub.rollouts().await.unwrap();
+    assert_eq!(rollouts[0].state, "paused");
+    let (_, targets) = hub.rollout(&rollouts[0].rollout_id).await.unwrap().unwrap();
+    let id = targets[0].attempt_id.as_deref().unwrap();
+    assert_ne!(
+        storage.get_intent(id).await.unwrap().unwrap().state,
+        "converged"
+    );
+}
+
+#[tokio::test]
 async fn configuration_apply_persists_target_and_reconciles_offline_write() {
     let store = storage::ControlPlaneStore::in_memory().unwrap();
     let storage = storage::StorageActor::start(store, 8);
@@ -1818,7 +1892,7 @@ async fn configuration_apply_persists_target_and_reconciles_offline_write() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -1866,7 +1940,7 @@ async fn configuration_apply_persists_target_and_reconciles_offline_write() {
         configuration_version: Some(config_version),
         config_versions: Vec::new(),
         job_tasks: Default::default(),
-        boot_id: Some(session.session_token.clone()),
+        boot_id: Some("boot-a".into()),
         connected_hub: None,
         report_seq: 1,
     })
@@ -4718,7 +4792,7 @@ async fn rollout_routes_manage_staged_configuration_rollouts() {
         storage::StorageActor::start(store.clone(), 8),
     );
     let app = hub_router(hub.clone(), &ServerConfig::default());
-    register_hub_node(&app, "node-a").await;
+    register_hub_node_with_boot(&app, "node-a", Some("boot-a")).await;
 
     // Validation failures.
     let (status, body) = post_json(
@@ -5113,8 +5187,10 @@ async fn hub_metrics_and_operational_status_cover_fleet_and_rollout_state() {
     let store = storage::ControlPlaneStore::in_memory().unwrap();
     let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
     let app = hub_router(hub.clone(), &ServerConfig::default());
-    let session = register_hub_node(&app, "node-a").await;
+    let session = register_hub_node_with_boot(&app, "node-a", Some("boot-a")).await;
     let mut report = agent_report_body(&session);
+    report["boot_id"] = serde_json::json!("boot-a");
+    report["report_seq"] = serde_json::json!(1);
     report["capabilities"] = serde_json::json!(["job_runtime", "metrics"]);
     report["metrics"] = serde_json::json!({"input_batches": 5.0});
     report["jobs"] = serde_json::json!({
@@ -8547,7 +8623,7 @@ async fn oversized_rollout_target_list_rejects_with_stable_code() {
     let store = storage::ControlPlaneStore::in_memory().unwrap();
     let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
     let app = hub_router(hub.clone(), &ServerConfig::default());
-    register_hub_node(&app, "node-a").await;
+    register_hub_node_with_boot(&app, "node-a", Some("boot-a")).await;
     hub.create_rollout_with_content(
         "cfg-bounded".into(),
         "{}".into(),
@@ -8601,7 +8677,7 @@ async fn oversized_approval_target_list_rejects_with_stable_code() {
     config.approval_required = true;
     let hub = hub::Hub::with_storage(config, storage::StorageActor::start(store, 8));
     let app = hub_router(hub.clone(), &ServerConfig::default());
-    register_hub_node(&app, "node-a").await;
+    register_hub_node_with_boot(&app, "node-a", Some("boot-a")).await;
     hub.create_rollout_with_content(
         "cfg-bounded".into(),
         "{}".into(),

@@ -151,6 +151,8 @@ pub(crate) struct NodeRecord {
     bootstrap_unconfirmed: bool,
     bootstrap_rotation_pending: bool,
     boot_id: Option<String>,
+    /// A generated session identity is not proof the Agent can sequence reports.
+    registered_with_boot_id: bool,
     report_seq: u64,
     commands: VecDeque<AgentCommand>,
     /// Commands returned by the poll endpoint remain leased until a terminal

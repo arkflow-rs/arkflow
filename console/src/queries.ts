@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   keepPreviousData,
+  replaceEqualDeep,
   useMutation,
   useQuery,
   useQueryClient,
@@ -206,6 +207,23 @@ export function useRollouts() {
   return useQuery<Page<Rollout>>({
     queryKey: ['live', 'rollouts'],
     queryFn: () => fetchAllPages<Rollout>((page) => api.rollouts(page, FLEET_PAGE_SIZE)),
+    // A detail poll may have advanced a row while the list was in flight.
+    // Compare at cache write time, but keep the server's membership and order.
+    structuralSharing: (previous, incoming) => {
+      if (!previous) return incoming
+      const cached = new Map((previous as Page<Rollout>).items.map((row) => [row.rollout_id, row]))
+      const page = incoming as Page<Rollout>
+      const items = page.items.map((row) => {
+        const known = cached.get(row.rollout_id)
+        return known &&
+          known.created_at_ms === row.created_at_ms &&
+          known.config_version_id === row.config_version_id &&
+          known.updated_at_ms > row.updated_at_ms
+          ? known
+          : row
+      })
+      return replaceEqualDeep(previous, { ...page, items })
+    },
     ...live,
   })
 }

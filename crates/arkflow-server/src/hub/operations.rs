@@ -427,6 +427,10 @@ impl Hub {
         let rollout_id = if matches!(operation, AgentOperation::ApplyConfiguration)
             && resource_id == "__configuration__"
         {
+            // Registration can change between reconciliation and enqueue.
+            if let Some(reason) = node.rollout_incompatibility() {
+                return Err(HubError::Invalid(reason));
+            }
             self.rollouts
                 .read()
                 .await

@@ -85,18 +85,46 @@ impl OperationStore {
     pub async fn find_or_create(
         &self,
         operation: impl Into<String>,
-        resource_type: impl Into<String>,
-        resource_id: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> OperationRecord {
+        let mut rows = self.operations.write().await;
+        Self::get_or_queue(&mut rows, operation, kind, id, correlation_id)
+    }
+
+    /// Check admission and claim in one critical section: no orphaned
+    /// Queued record if the lease lapses while waiting for the store.
+    pub(crate) async fn admit_lifecycle(
+        &self,
+        operation: &str,
+        id: &str,
+        correlation_id: Option<String>,
+        lease_valid: impl FnOnce() -> bool,
+    ) -> Result<(OperationRecord, bool), Error> {
+        let mut rows = self.operations.write().await;
+        if !lease_valid() {
+            return Err(Error::Timeout);
+        }
+        let record = Self::get_or_queue(&mut rows, operation, "stream", id, correlation_id);
+        let claimed = Self::claim_locked(&mut rows, &record.id);
+        Ok((record, claimed))
+    }
+
+    fn get_or_queue(
+        operations: &mut BTreeMap<String, OperationRecord>,
+        operation: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
         correlation_id: Option<String>,
     ) -> OperationRecord {
         let operation = operation.into();
-        let resource_type = resource_type.into();
-        let resource_id = resource_id.into();
-        let mut operations = self.operations.write().await;
+        let kind = kind.into();
+        let id = id.into();
         if let Some(active) = operations.values().find(|record| {
             record.operation == operation
-                && record.resource_type == resource_type
-                && record.resource_id == resource_id
+                && record.resource_type == kind
+                && record.resource_id == id
                 && matches!(
                     record.state,
                     OperationState::Queued | OperationState::Running
@@ -104,29 +132,22 @@ impl OperationStore {
         }) {
             return active.clone();
         }
-        let now = now_ms();
-        let id = format!("op-{}", OPERATION_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let record = OperationRecord {
-            id: id.clone(),
-            operation,
-            resource_type,
-            resource_id,
-            state: OperationState::Queued,
-            progress: 0,
-            created_at_ms: now,
-            started_at_ms: None,
-            finished_at_ms: None,
-            correlation_id,
-            error: None,
-            result: None,
-        };
-        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
-        operations.insert(id, record.clone());
-        record
+        Self::queue(operations, operation, kind, id, correlation_id)
     }
 
     pub async fn create(
         &self,
+        operation: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> OperationRecord {
+        let mut rows = self.operations.write().await;
+        Self::queue(&mut rows, operation, kind, id, correlation_id)
+    }
+
+    fn queue(
+        operations: &mut BTreeMap<String, OperationRecord>,
         operation: impl Into<String>,
         resource_type: impl Into<String>,
         resource_id: impl Into<String>,
@@ -148,8 +169,7 @@ impl OperationStore {
             error: None,
             result: None,
         };
-        let mut operations = self.operations.write().await;
-        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
+        evict_terminal_to_capacity(operations, MAX_OPERATIONS);
         operations.insert(id, record.clone());
         record
     }
@@ -159,6 +179,10 @@ impl OperationStore {
     /// it; only the caller that wins this CAS executes it.
     pub async fn claim_for_dispatch(&self, id: &str) -> bool {
         let mut operations = self.operations.write().await;
+        Self::claim_locked(&mut operations, id)
+    }
+
+    fn claim_locked(operations: &mut BTreeMap<String, OperationRecord>, id: &str) -> bool {
         let Some(record) = operations.get_mut(id) else {
             return false;
         };

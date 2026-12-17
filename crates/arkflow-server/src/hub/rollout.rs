@@ -29,7 +29,36 @@ fn rollout_observation(
     Some(version.as_deref())
 }
 
+impl super::NodeRecord {
+    pub(super) fn rollout_incompatibility(&self) -> Option<String> {
+        (!self.registered_with_boot_id
+            || (self.last_report_at_ms != 0 && self.configuration_observation.is_none()))
+            .then(|| format!(
+                "node '{}': upgrade the Agent and re-register with a stable boot_id and increasing report_seq before rolling out configuration",
+                self.resource.id
+            ))
+    }
+}
+
 impl Hub {
+    /// Unknown targets are still allowed: a Hub restart may leave a durable
+    /// fleet temporarily unregistered. Recheck when reconciling those targets.
+    pub(super) async fn validate_rollout_agents(
+        &self,
+        node_ids: &[String],
+    ) -> Result<(), HubError> {
+        let nodes = self.nodes.read().await;
+        for id in node_ids {
+            if let Some(reason) = nodes
+                .get(id)
+                .and_then(super::NodeRecord::rollout_incompatibility)
+            {
+                return Err(HubError::Invalid(reason));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn create_rollout(
         &self,
         config_version_id: String,
@@ -55,6 +84,16 @@ impl Hub {
                 MAX_ROLLOUT_TARGETS
             )));
         }
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        if storage
+            .get_config_version_content(config_version_id.clone())
+            .await
+            .map_err(HubError::from)?
+            .is_none()
+        {
+            return Err(HubError::Invalid("configuration version not found".into()));
+        }
+        self.validate_rollout_agents(&node_ids).await?;
         let now = now_ms();
         let rollout = RolloutRecord {
             rollout_id: format!("rollout-{}", HUB_SEQUENCE.fetch_add(1, Ordering::Relaxed)),
@@ -82,15 +121,6 @@ impl Hub {
                 updated_at_ms: now,
             })
             .collect::<Vec<_>>();
-        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
-        if storage
-            .get_config_version_content(rollout.config_version_id.clone())
-            .await
-            .map_err(HubError::from)?
-            .is_none()
-        {
-            return Err(HubError::Invalid("configuration version not found".into()));
-        }
         storage
             .create_rollout(rollout.clone(), targets)
             .await
@@ -135,6 +165,8 @@ impl Hub {
                 "single-node rollout requires exactly one node".into(),
             ));
         }
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        self.validate_rollout_agents(&node_ids).await?;
         let now = now_ms();
         let rollout = RolloutRecord {
             rollout_id: format!("rollout-{}", HUB_SEQUENCE.fetch_add(1, Ordering::Relaxed)),
@@ -158,7 +190,6 @@ impl Hub {
             observed_config_version: None,
             updated_at_ms: now,
         }];
-        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         storage
             .create_rollout_with_content(rollout.clone(), targets, content, actor.clone())
             .await
@@ -280,6 +311,22 @@ impl Hub {
                 })
             }
             "resume" => {
+                let targets = storage
+                    .list_rollout_targets(rollout_id.to_owned())
+                    .await
+                    .map_err(HubError::from)?;
+                let ids = targets
+                    .into_iter()
+                    .filter(|target| {
+                        target.ordinal / rollout.batch_size == rollout.current_batch
+                            && matches!(
+                                target.state.as_str(),
+                                "pending" | "paused" | "failed" | "applying"
+                            )
+                    })
+                    .map(|target| target.node_id)
+                    .collect::<Vec<_>>();
+                self.validate_rollout_agents(&ids).await?;
                 if !storage
                     .resume_rollout(rollout_id, now)
                     .await
@@ -483,6 +530,42 @@ impl Hub {
                 .list_rollout_targets(rollout.rollout_id.clone())
                 .await
                 .map_err(HubError::from)?;
+            // A previously unknown target may have joined on a legacy Agent,
+            // or a target may have downgraded after admission. Pause for an
+            // explicit retry rather than waiting for an impossible observation.
+            let incompatible = {
+                let nodes = self.nodes.read().await;
+                targets.iter().find_map(|target| {
+                    if target.ordinal / rollout.batch_size != rollout.current_batch
+                        || !matches!(target.state.as_str(), "pending" | "applying")
+                    {
+                        return None;
+                    }
+                    let reason = nodes.get(&target.node_id)?.rollout_incompatibility()?;
+                    Some((target, reason))
+                })
+            };
+            if let Some((target, reason)) = incompatible {
+                let now = now_ms();
+                storage
+                    .update_rollout_target(RolloutTargetUpdate {
+                        rollout_id: rollout.rollout_id.clone(),
+                        node_id: target.node_id.clone(),
+                        state: "failed".into(),
+                        attempt_id: target.attempt_id.clone(),
+                        error: Some(reason),
+                        observed_config_version: None,
+                        updated_at_ms: now,
+                    })
+                    .await
+                    .map_err(HubError::from)?;
+                storage
+                    .update_rollout(&rollout.rollout_id, "paused", rollout.current_batch, now)
+                    .await
+                    .map_err(HubError::from)?;
+                changes += 2;
+                continue;
+            }
             let batch_start = rollout.current_batch * rollout.batch_size;
             let batch_end = batch_start + rollout.batch_size;
             let mut batch_failed = false;

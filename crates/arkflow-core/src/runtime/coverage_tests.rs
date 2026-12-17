@@ -423,6 +423,88 @@ async fn replace_config_registers_and_starts_brand_new_streams() {
 }
 
 #[tokio::test]
+async fn expired_lifecycle_never_queues_or_claims_after_admission_waits() {
+    let manager = RuntimeManager::new();
+    let cp = crate::control_plane::ControlPlane::new(engine_config(vec![]), manager.clone());
+    manager
+        .register("orders".into(), stream_config())
+        .await
+        .unwrap();
+    let store = cp.operation_store();
+    for action in ["start", "stop", "restart"] {
+        let valid = AtomicBool::new(true);
+        let gate = manager.registration_gate.write().await;
+        let store_lock = store.operations.write().await;
+        let mut command = Box::pin(
+            cp.lifecycle_with_lease("orders", action, None, || valid.load(Ordering::SeqCst)),
+        );
+        assert!(futures::poll!(&mut command).is_pending());
+        drop(gate);
+        // Even a check just after acquiring the registration gate would
+        // miss expiry during this additional wait for the operation store.
+        assert!(futures::poll!(&mut command).is_pending());
+        valid.store(false, Ordering::SeqCst);
+        drop(store_lock);
+        assert!(matches!(command.await, Err(Error::Timeout)));
+        assert!(cp.operations().await.is_empty());
+        let stream = cp.stream("orders").await.unwrap();
+        assert_eq!(stream.state, StreamState::Created);
+        assert!(stream.active_operation_id.is_none());
+    }
+}
+
+#[tokio::test]
+async fn renewal_during_rebuild_admits_once_and_expiry_after_claim_does_not_cancel() {
+    let manager = RuntimeManager::new();
+    let cp = crate::control_plane::ControlPlane::new(engine_config(vec![]), manager.clone());
+    manager
+        .register("orders".into(), stream_config())
+        .await
+        .unwrap();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let entry = manager.get("orders").await.unwrap();
+    let cancellation = {
+        let mut runtime = entry.lock().await;
+        runtime.state = StreamState::Running;
+        runtime.handle = Some(tokio::spawn(async move {
+            released.await.unwrap();
+            Ok(())
+        }));
+        runtime.cancellation.clone()
+    };
+    let valid = AtomicBool::new(false);
+    let gate = manager.registration_gate.write().await;
+    let mut command =
+        Box::pin(cp.lifecycle_with_lease("orders", "stop", None, || valid.load(Ordering::SeqCst)));
+    assert!(futures::poll!(&mut command).is_pending());
+    valid.store(true, Ordering::SeqCst);
+    drop(gate);
+    let id = command.await.unwrap().id;
+    valid.store(false, Ordering::SeqCst);
+    timeout(Duration::from_secs(5), async {
+        cancellation.cancelled().await;
+        let duplicate = cp.lifecycle("orders", "stop", None).await.unwrap();
+        assert_eq!(duplicate.id, id);
+        assert_eq!(duplicate.state, OperationState::Running);
+        release.send(()).unwrap();
+        while cp.operation(&id).await.unwrap().state == OperationState::Running {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("an admitted stop must settle");
+    assert_eq!(cp.operations().await.len(), 1);
+    assert_eq!(
+        cp.operation(&id).await.unwrap().state,
+        OperationState::Succeeded
+    );
+    assert_eq!(
+        cp.stream("orders").await.unwrap().state,
+        StreamState::Stopped
+    );
+}
+
+#[tokio::test]
 async fn newer_stop_waits_for_and_targets_the_replacement_registration() {
     let _ = crate::input::register_input_builder(
         "runtime-cov-pending-input",

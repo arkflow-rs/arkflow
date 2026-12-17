@@ -1941,7 +1941,7 @@ async fn rollout_dispatch_keeps_reference_when_secret_missing() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -1990,7 +1990,7 @@ async fn rollout_dispatch_preresolves_secret_references() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2054,7 +2054,7 @@ async fn reconcile_once_pre_resolution_failure_blocks_the_intent() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2136,7 +2136,7 @@ async fn rollout_reconciler_dispatches_only_the_current_batch() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some(format!("boot-{node_id}")),
             data_plane_max_connections: None,
         })
         .await
@@ -2187,7 +2187,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -2227,7 +2227,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
         jobs: BTreeMap::new(),
         configuration: None,
         configuration_version: Some("cfg-health".into()),
-        boot_id: Some(session.session_token.clone()),
+        boot_id: Some("boot-a".into()),
         connected_hub: None,
         report_seq: 1,
         config_versions: Vec::new(),
@@ -2264,7 +2264,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -2275,7 +2275,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-b".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2342,7 +2342,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         jobs: BTreeMap::new(),
         configuration: None,
         configuration_version: Some("cfg-state-a".into()),
-        boot_id: Some(node_a.session_token.clone()),
+        boot_id: Some("boot-a".into()),
         connected_hub: None,
         report_seq: 1,
         config_versions: Vec::new(),
@@ -2466,7 +2466,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
                 node_token: "node-secret".into(),
                 protocol_version: "v1".into(),
                 capabilities: vec!["configuration".into()],
-                boot_id: None,
+                boot_id: Some(format!("boot-{node_id}")),
                 data_plane_max_connections: None,
             })
             .await
@@ -2532,7 +2532,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
             jobs: BTreeMap::new(),
             configuration: None,
             configuration_version: Some("cfg-e2e".into()),
-            boot_id: Some(auth.session_token.clone()),
+            boot_id: Some(format!("boot-{node_id}")),
             connected_hub: None,
             report_seq: 1,
             config_versions: Vec::new(),
