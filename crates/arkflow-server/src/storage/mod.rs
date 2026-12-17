@@ -375,11 +375,15 @@ pub struct AppliedConfigPublication {
 // from succeeded to failed and resume with a different attempt. Walk only its
 // linked apply intents, following the retry keys written by reconcile_rollouts.
 // Decreasing generations bound the walk even for an inconsistent retry chain.
+// A dispatch can converge before its target pointer is persisted. Also check
+// the exact key reconcile_rollouts would recover, never a prefix match. For
+// retries the pointer must anchor a complete chain back to the original key.
 // Older confirmed targets without an intent timestamp retain their own proof.
 // Filter the requested version *before* the UI history limit.
 const APPLIED_CONFIG_PUBLICATIONS: &str = "
     WITH RECURSIVE targets AS (
-        SELECT r.config_version_id, t.attempt_id, r.rollout_id || ':' || t.node_id AS apply_key,
+        SELECT r.config_version_id, t.state AS target_state, t.attempt_id,
+               r.rollout_id || ':' || t.node_id AS apply_key,
                CASE WHEN t.state IN ('succeeded', 'applied', 'converged')
                       AND t.observed_config_version = r.config_version_id
                     THEN t.updated_at_ms END AS confirmed_at_ms
@@ -411,6 +415,22 @@ const APPLIED_CONFIG_PUBLICATIONS: &str = "
           AND (idempotency_key = apply_key OR
                substr(idempotency_key, 1, length(apply_key || ':retry:')) = apply_key || ':retry:')
         GROUP BY apply_key
+        UNION ALL
+        SELECT t.apply_key, i.converged_at_ms
+        FROM targets t JOIN cp_intents i
+          ON i.idempotency_key = CASE WHEN t.attempt_id IS NULL THEN t.apply_key
+                                      ELSE t.apply_key || ':retry:' || t.attempt_id END
+        WHERE t.target_state IN ('pending', 'paused', 'cancelled')
+          AND i.node_id = ?1 AND i.config_version_id = t.config_version_id
+          AND i.stream_id = '__configuration__' AND i.intent_type = 'apply_configuration'
+          AND i.desired_state = 'configured' AND i.state = 'converged'
+          AND i.convergence_state = 'in_sync' AND i.converged_at_ms IS NOT NULL
+          AND (t.attempt_id IS NULL OR EXISTS (
+              SELECT 1 FROM attempts a WHERE a.apply_key = t.apply_key
+              GROUP BY a.apply_key
+              HAVING MAX(a.generation) < i.generation
+                 AND COUNT(CASE WHEN a.idempotency_key = a.apply_key THEN 1 END) = 1
+          ))
     )
     SELECT t.config_version_id, MAX(COALESCE(c.applied_at_ms, t.confirmed_at_ms)) AS applied_at_ms
     FROM targets t LEFT JOIN confirmed c ON c.apply_key = t.apply_key
