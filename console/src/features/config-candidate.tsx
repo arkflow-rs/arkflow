@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { hubCandidateBody } from '../api'
 import { useT } from '../i18n'
 
 // A Hub candidate lives in this editor only; the global draft API belongs to standalone mode.
@@ -31,6 +32,10 @@ export function HubCandidateActions({
       if (input.current !== source || source.disabled) return
       if (!yaml.trim() || yaml.includes('\0')) {
         toast.error(t('config.invalidFile'))
+        return
+      }
+      if (hubCandidateBody({ format: 'yaml', content: yaml }) === undefined) {
+        toast.error(t('config.requestTooLarge'))
         return
       }
       onCreate(yaml)

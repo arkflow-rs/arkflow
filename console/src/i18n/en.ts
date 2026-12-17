@@ -321,6 +321,7 @@ export const en = {
     'This replaces the node configuration. Streams omitted from the candidate may stop.',
   'config.invalidFile': 'Choose a non-empty YAML text file.',
   'config.fileTooLarge': 'Choose a YAML file no larger than 1 MiB.',
+  'config.requestTooLarge': 'The configuration exceeds the 2 MiB Hub request limit after JSON encoding. Shorten it and try again.',
   'config.replaceMasked':
     'Replace redaction markers with the original values or secret references before validating.',
   'config.saveDraft': 'Save draft',
@@ -338,6 +339,7 @@ export const en = {
     'This Hub does not report verified release history. Local version IDs cannot be used for Hub rollback.',
   'config.noPublications': 'No confirmed releases for this node.',
   'config.validationIssues': '{count} validation issue(s)',
+  'config.invalidDocument': 'Check the candidate syntax before validating.',
   'config.document': 'document',
   'config.versionHistory': 'Version history',
   'config.comparing': 'Comparing {from} → {to}',

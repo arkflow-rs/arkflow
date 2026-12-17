@@ -13,17 +13,7 @@ import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
 import { useCopilot } from './copilot'
 import { HubCandidateActions } from './config-candidate'
-
-function hasRedactionMarker(content: string) {
-  const marker = /\*{6}|<redacted>|\[redacted\]/i
-  if (!marker.test(content)) return false
-  try {
-    // Ignore comments (including decorative lines); secrets can also be masked inside URLs.
-    return marker.test(JSON.stringify(parseYaml(content)))
-  } catch {
-    return true
-  }
-}
+import { candidateRedactionIssue } from './config-redaction'
 
 export function convertConfiguration(
   content: string,
@@ -260,8 +250,9 @@ function ConfigurationPane({
     if (!editable || !content.trim() || (isHub && !canMutate)) return
     setValidatedCandidate(undefined)
     // Masked fields and credentials in a copied snapshot are not usable secrets.
-    if (isHub && hasRedactionMarker(content)) {
-      setIssues([{ path: 'document', message: t('config.replaceMasked') }])
+    const issue = isHub && candidateRedactionIssue(content, format)
+    if (issue) {
+      setIssues([{ path: 'document', message: t(issue) }])
       return
     }
     const reqNode = nodeId ?? ''

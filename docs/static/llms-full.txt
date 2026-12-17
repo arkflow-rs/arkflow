@@ -13017,8 +13017,10 @@ and the runtime prompt is not used.
 
 1. In **Configuration**, select an online node. With the `configure` permission,
    choose **New blank YAML** and paste a complete configuration, or **Import YAML**
-   from a local file (up to 1 MiB). The active snapshot stays read-only: the console
-   never copies its masked values into the candidate.
+   from a local file (up to 1 MiB). The Hub accepts up to 2 MiB for the entire
+   UTF-8 JSON request, including escaped quotes and line breaks. A reverse proxy
+   may set a lower limit. The active snapshot stays read-only: the console never
+   copies its masked values into the candidate.
 2. Preview the candidate beside the active snapshot. The candidate is temporary:
    leaving the page or switching nodes discards it. Unlike a standalone draft,
    it is not saved on the Hub.

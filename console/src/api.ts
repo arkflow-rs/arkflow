@@ -708,6 +708,19 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T
 }
+// Hub candidate routes use Axum's Json extractor (2 MiB), inside the 4 MiB
+// transport limit. Count the UTF-8 bytes of the same JSON string we send.
+export function hubCandidateBody(candidate: ConfigCandidate): string | undefined {
+  const body = JSON.stringify(candidate)
+  return new TextEncoder().encode(body).length <= 2 * 1024 * 1024 ? body : undefined
+}
+
+async function postConfigCandidate<T>(path: string, candidate: ConfigCandidate, nodeId?: string) {
+  const body = nodeId ? hubCandidateBody(candidate) : JSON.stringify(candidate)
+  if (body === undefined) throw new Error(translate(currentLocale(), 'config.requestTooLarge'))
+  return request<T>(path, { method: 'POST', body })
+}
+
 export const api = {
   system: () => request<SystemResource>('/system'),
   status: () => request<EngineStatus>('/status'),
@@ -762,9 +775,10 @@ export const api = {
   saveDraft: (candidate: ConfigCandidate) =>
     request<ConfigCandidate>('/configuration/draft', { method: 'PUT', body: JSON.stringify(candidate) }),
   validateConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<ConfigValidationReport | Operation>(
+    postConfigCandidate<ConfigValidationReport | Operation>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/validate` : '/configuration/validate',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   diff: (from: string, to: string, nodeId?: string) => {
     const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
@@ -775,9 +789,10 @@ export const api = {
     )
   },
   applyConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<ConfigReceipt>(
+    postConfigCandidate<ConfigReceipt>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/apply` : '/configuration/apply',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   versions: (nodeId?: string) =>
     request<ConfigVersion[]>(
