@@ -290,6 +290,7 @@ export const zh = {
   'config.hubSelectNode': '请选择要管理的计算节点。',
   'config.hubFleetNotice': 'Hub 部署按节点管理配置；草稿是本地控制面功能。',
   'config.activeRedacted': '生效配置已脱敏且只读',
+  'config.readbackFailed': '变更已确认，但未能读取生效配置。重新获取只会刷新快照，不会重复提交。',
   'config.unsavedDraft': '草稿未保存',
   'config.draftSaved': '草稿已保存',
   'config.validateBeforePublish': ' · 发布前请先校验当前内容',

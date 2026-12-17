@@ -295,6 +295,8 @@ export const en = {
   'config.hubFleetNotice':
     'Hub deployments manage configuration per node. Drafts are a local-control-plane feature.',
   'config.activeRedacted': 'Active configuration is redacted and read-only',
+  'config.readbackFailed':
+    'Change confirmed, but the active configuration could not be loaded. Retry only refreshes the snapshot.',
   'config.unsavedDraft': 'Unsaved draft',
   'config.draftSaved': 'Draft is saved',
   'config.validateBeforePublish': ' · Validate current content before publishing',

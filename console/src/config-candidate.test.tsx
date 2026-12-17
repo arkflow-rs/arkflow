@@ -16,13 +16,17 @@ function mount(canMutate = true) {
   const requests: string[] = []
   const applied: unknown[] = []
   const rollout = { rollout_id: 'ro', node_id: 'edge-a', config_version_id: 'cfg' }
+  const read = vi.fn<() => unknown>(() => ok(snapshot))
   const validate = vi.fn<() => unknown>(() => ok({ valid: true, errors: [] }))
   const apply = vi.fn<() => unknown>(() => ok(rollout, 202))
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const path = url.replace('/api/v1', '').split('?')[0]
     requests.push(path)
     if (path === '/system') return ok({ id: 'arkflow-control-hub', capabilities: ['fleet_aggregation'] })
-    if (path.endsWith('/configuration')) return ok(snapshot)
+    if (path.endsWith('/configuration')) return read()
+    if (url.endsWith('/versions?source=hub'))
+      return ok({ source: 'hub', items: [{ id: 'cfg', applied_at_ms: 1 }] })
+    if (path === node + '/rollback/cfg') return ok(rollout, 202)
     if (path.endsWith('/versions')) return ok([])
     if (path === node + '/validate') return validate()
     if (path === node + '/apply') {
@@ -46,6 +50,7 @@ function mount(canMutate = true) {
   const { rerender } = render(view('edge-a', canMutate))
   return {
     requests,
+    read,
     applied,
     onError,
     validate,
@@ -62,7 +67,7 @@ afterEach(() => {
 
 describe('manual Hub configuration without Copilot', () => {
   it('never copies the redacted snapshot into a blank candidate and publishes only confirmed, validated content', async () => {
-    const { requests, applied, validate } = mount()
+    const { requests, applied, validate, read } = mount()
     const editor = await screen.findByDisplayValue(/\*{6}/)
     expect(editor).toHaveAttribute('readonly')
     expect(screen.queryByRole('button', { name: 'Save draft' })).not.toBeInTheDocument()
@@ -94,12 +99,62 @@ describe('manual Hub configuration without Copilot', () => {
     fireEvent.click(button('Publish'))
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Publish'))
     // Even a successful secret-only change can have an identical redacted readback.
-    await waitFor(() => expect(editor).toHaveAttribute('readonly'))
-    expect(editor).toHaveValue(JSON.stringify(snapshot, null, 2))
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    const current = await screen.findByDisplayValue(/\*{6}/)
+    expect(current).toHaveAttribute('readonly')
+    expect(current).toHaveValue(JSON.stringify(snapshot, null, 2))
     expect(applied).toEqual([{ format: 'yaml', content: yaml + '# ****** operator comment' }])
     expect(requests).toContain('/rollouts/ro')
     expect(requests.some((path) => path.startsWith('/configuration') || path.startsWith('/ai/'))).toBe(false)
   })
+
+  it.each(['Publish', 'Rollback'])(
+    'never shows the old snapshot after confirmed %s if readback fails; retry only reads',
+    async (action) => {
+      const { read, requests, onError } = mount()
+      const editor = await screen.findByDisplayValue(/\*{6}/)
+      if (action === 'Publish') {
+        fireEvent.click(button('New blank YAML'))
+        fireEvent.change(editor, { target: { value: yaml } })
+        fireEvent.click(button('Validate'))
+        await waitFor(() => expect(button('Publish')).toBeEnabled())
+      }
+      let finish!: (value: Response) => void
+      read.mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          finish = resolve
+        }),
+      )
+      fireEvent.click(button(action))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByText(action))
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText(/Active configuration is redacted/)).not.toBeInTheDocument()
+      expect(screen.queryByDisplayValue(/\*{6}/)).not.toBeInTheDocument()
+      await act(async () =>
+        finish(
+          new Response(
+            JSON.stringify({
+              message: 'Snapshot not ready',
+              correlation_id: 'node-read-17',
+            }),
+            { status: 503 },
+          ),
+        ),
+      )
+      expect(await screen.findByText(/Change confirmed/)).toBeVisible()
+      expect(screen.getByText(/Snapshot not ready.*node-read-17/)).toBeVisible()
+      expect(screen.queryByLabelText('Configuration editor')).not.toBeInTheDocument()
+      expect(onError).not.toHaveBeenCalled()
+      read.mockReturnValueOnce(ok({ streams: [], revision: 42 }))
+      fireEvent.click(button('Try again'))
+      expect(await screen.findByDisplayValue(/"revision": 42/)).toHaveAttribute('readonly')
+      expect(screen.queryByText(/Change confirmed/)).not.toBeInTheDocument()
+      expect(requests.filter((path) => path.endsWith('/apply') || path.includes('/rollback/'))).toEqual([
+        node + (action === 'Publish' ? '/apply' : '/rollback/cfg'),
+      ])
+      expect(read).toHaveBeenCalledTimes(3)
+    },
+  )
 
   it('imports a local file, keeps it on refresh, rejects stale validation and discards back to the latest snapshot', async () => {
     const { client, applied } = mount()

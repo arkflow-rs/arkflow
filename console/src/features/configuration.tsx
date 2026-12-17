@@ -120,6 +120,7 @@ function ConfigurationPane({
   const [diff, setDiff] = useState<ConfigDiff>()
   const [editable, setEditable] = useState(false)
   const [activeSnapshot, setActiveSnapshot] = useState(false)
+  const [awaitingReadback, setAwaitingReadback] = useState(false)
   const [showProposalDiff, setShowProposalDiff] = useState(false)
   const proposalLoadedForNodeRef = useRef<string | null>(null)
   const validationTokenRef = useRef({ nodeId: nodeId ?? '', generation: 0 })
@@ -163,6 +164,9 @@ function ConfigurationPane({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSaved(next.content)
     setSavedFormat(next.format)
+    // Keep the old editor hidden until this snapshot has hydrated, even if
+    // the redacted value happens to be identical to the previous one.
+    if (awaitingReadback) setAwaitingReadback(false)
     const pendingMatchesNode =
       Boolean(copilot.pendingConfigProposal) &&
       (!copilot.pendingConfigProposal?.proposal.node_id ||
@@ -183,6 +187,7 @@ function ConfigurationPane({
     setValidatedCandidate(undefined)
   }, [
     configQuery.data,
+    awaitingReadback,
     draftQuery.data,
     draftQuery.isPending,
     draftQuery.isError,
@@ -219,13 +224,23 @@ function ConfigurationPane({
   const reload = async (resetCandidate = true) => {
     if (resetCandidate) proposalLoadedForNodeRef.current = null
     const scope = nodeId ?? null
+    const snapshotKey = ['config', scope]
+    if (isHub) {
+      setAwaitingReadback(true)
+      setValidatedCandidate(undefined)
+    }
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['config', scope] }),
+      // A confirmed change invalidates the old snapshot itself, not just its
+      // freshness. A failed refetch must not leave it active on a later visit.
+      isHub
+        ? queryClient.resetQueries({ queryKey: snapshotKey, exact: true })
+        : queryClient.invalidateQueries({ queryKey: snapshotKey }),
       queryClient.invalidateQueries({ queryKey: ['config-versions', scope] }),
       ...(isHub
         ? [queryClient.invalidateQueries({ queryKey: ['config-publications', scope] })]
         : [queryClient.invalidateQueries({ queryKey: ['config-draft', null] })]),
     ])
+    return active.current && (!isHub || queryClient.getQueryState(snapshotKey)?.status === 'success')
   }
   const run = async (label: string, action: () => Promise<unknown>) => {
     try {
@@ -351,8 +366,7 @@ function ConfigurationPane({
       await waitForConfigChange(receipt, nodeId)
       // The redacted snapshot can be identical even though the secret changed.
       if (isHub && token === validationTokenRef.current) closeCandidate()
-      await reload()
-      toast.success(t('toast.accepted'))
+      if (await reload()) toast.success(t('toast.accepted'))
     })
   const rollbackSource = publicationsQuery.data
   const agentRollback = !isHub || rollbackSource?.source === 'agent'
@@ -382,8 +396,7 @@ function ConfigurationPane({
       )
         throw new Error(t('api.unconfirmed'))
       await waitForConfigChange(receipt, nodeId)
-      await reload(false)
-      if (!active.current) return
+      if (!(await reload(false))) return
       toast.success(
         !isHub && draftQuery.data?.content ? t('config.restoredWithDraft', { id }) : t('toast.accepted'),
       )
@@ -519,18 +532,25 @@ function ConfigurationPane({
   const hydratingHubSnapshot = isHub && configQuery.data !== undefined && !activeSnapshot && !editable
   const loading = configQuery.isPending || (usesDraft && draftQuery.isPending) || hydratingHubSnapshot
   const unavailable = (configQuery.isError && !configQuery.data) || (usesDraft && draftQuery.isError)
-  if ((loading || unavailable) && !showProposalDiff) {
+  if (awaitingReadback || ((loading || unavailable) && !showProposalDiff)) {
     return (
       <section className="panel work-pane config">
         <PaneTitle title={t('config.title')} />
-        {loading ? (
+        {loading || (awaitingReadback && !configQuery.isError) ? (
           <SkeletonRows rows={5} />
         ) : (
-          <Blank
-            icon="offline"
-            text={t('shell.unavailable')}
-            hint={errorMessage(configQuery.error ?? draftQuery.error)}
-          />
+          <>
+            <Blank
+              icon="offline"
+              text={t(awaitingReadback ? 'config.readbackFailed' : 'shell.unavailable')}
+              hint={errorMessage(configQuery.error ?? draftQuery.error)}
+            />
+            {awaitingReadback && (
+              <button type="button" onClick={() => void configQuery.refetch()}>
+                {t('shell.retry')}
+              </button>
+            )}
+          </>
         )}
       </section>
     )
