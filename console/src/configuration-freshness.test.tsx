@@ -67,24 +67,36 @@ describe('configuration query scope', () => {
       ).length
     render(<App />)
     await screen.findByText('A2', { selector: 'strong' })
-    expect(editor()).toHaveValue('{\n  "value": 2\n}')
+    // Agent history and active config are separate queries. Seeing a version
+    // row does not mean the matching snapshot is already rendered.
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 2\n}'))
     current.A = 3
+    const ordinary = fetch.getMockImplementation()!
+    const delayedSnapshot = deferred<Response>()
+    fetch.mockImplementation(async (url) =>
+      url.endsWith('/nodes/A/configuration') && current.A === 3 ? delayedSnapshot.promise : ordinary(url),
+    )
     const refresh = screen.getByRole('button', { name: /refresh/i })
     await waitFor(() => expect(refresh).toBeEnabled())
     fireEvent.click(refresh)
     await screen.findByText('A3', { selector: 'strong' })
-    expect(editor()).toHaveValue('{\n  "value": 3\n}')
+    await act(async () => {
+      delayedSnapshot.resolve(response({ value: 3 }))
+    })
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 3\n}'))
     expect(calls('A')).toBeGreaterThan(1)
     expect(calls('A', true)).toBeGreaterThan(1)
     expect(calls('B')).toBe(0)
     expect(fetch.mock.calls.some(([url]) => url.includes('/configuration/draft'))).toBe(false)
 
+    current.B = 6
     fireEvent.change(selected(), { target: { value: 'B' } })
-    await screen.findByText('B2', { selector: 'strong' })
+    await screen.findByText('B6', { selector: 'strong' })
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 6\n}'))
     current.A = 4
     fireEvent.change(selected(), { target: { value: 'A' } })
     await screen.findByText('A4', { selector: 'strong' })
-    expect(editor()).toHaveValue('{\n  "value": 4\n}')
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 4\n}'))
   })
 
   it('ignores late A results after A → B → A, and late B errors after leaving B', async () => {
