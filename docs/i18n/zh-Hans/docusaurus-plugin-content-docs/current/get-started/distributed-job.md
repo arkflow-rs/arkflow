@@ -103,14 +103,20 @@ curl -fsS "$J/detail" | jq --arg id "$CP" '{
   operations: [.operations[]
     | select(.checkpoint_id == $id and .node_id == "node-a")
     | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
-    | {node_id, generation, operation, state, error}]
+    | {id, node_id, generation, operation, state, error,
+       active: (.state == "queued" or .state == "dispatched" or
+                .state == "acknowledged" or .state == "running")}]
 }'
 status
 ```
 
-即使检查点仍为 `pending`，也要查看操作的 `state` 和 `error`，操作可能已经超时。`operations` 为空表示结果未知。重试前，先用本次 ID 核对 Hub 和 Agent 的日志。如果 Hub 受理请求时 `node-a` 离线，命令可能根本没有下发。Agent 重新连接后不会补发这条命令。
+**不要因为超时就重新 POST。** 命令租约到期后，Hub 可能用同一个检查点 ID（`CP`）重新排队。
 
-先排除故障，例如恢复 Agent 连接或修正检查点目录的写权限。确认 `node-a` 为 `online`，作业为 `running` 且已 `converged`，并持续输出新记录。如果原操作仍在执行，继续查原 ID，不要重复提交。确认失败或未下发后，重新执行一次 POST，再用 GET 跟踪新 ID。**只在当前跟踪的检查点为 `completed` 时执行暂停。**
+- 查看 `CP` 对应的**所有操作**，不要只看报错的那一条。只要有一条为 `active: true`（`queued`、`dispatched`、`acknowledged` 或 `running`），就只用原 ID 查询检查点，沿用上面的等待上限。
+- 原操作显示 `timed_out` 时，替代操作可能还没出现。等几秒，再执行一次 GET 和上面的诊断命令。若操作列表为空或结果仍不明确，先停下来，用 `CP` 核对 Hub 和 Agent 日志。Agent 离线时，命令可能根本没有下发。
+- 只有确认检查点已失败或命令从未下发，**并且没有进行中的操作**，才手动重试。先解决目录权限等问题，确认 `node-a` 为 `online`、作业为 `running` 且已 `converged`，并持续输出新记录。再次核对原 ID，仍需重试时只 POST 一次，再用 GET 跟踪新 ID。
+
+**只在当前跟踪的检查点为 `completed` 时执行暂停。**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq

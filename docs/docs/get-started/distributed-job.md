@@ -127,22 +127,29 @@ curl -fsS "$J/detail" | jq --arg id "$CP" '{
   operations: [.operations[]
     | select(.checkpoint_id == $id and .node_id == "node-a")
     | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
-    | {node_id, generation, operation, state, error}]
+    | {id, node_id, generation, operation, state, error,
+       active: (.state == "queued" or .state == "dispatched" or
+                .state == "acknowledged" or .state == "running")}]
 }'
 status
 ```
 
-Check `state` and `error` even when the checkpoint is still `pending`: an
-operation may have timed out. An empty `operations` list means the outcome
-is unknown. Look for the ID in the Hub and Agent logs before retrying.
-If `node-a` was offline, the Hub may have accepted the request without
-dispatching it. Reconnecting does not dispatch a missed request.
+**A timeout is not a reason to POST again.** When a command lease expires,
+the Hub can queue a replacement under the same checkpoint ID (`CP`).
 
-Fix the cause (for example, restore the Agent connection or correct directory
-write permissions). Check that `node-a` is `online`, the Job is `running`
-and `converged`, and fresh rows appear. If the original attempt is still
-running, check its ID again rather than submitting a duplicate. After a
-failure or missed dispatch, repeat the POST once and use the new ID for GET.
+- Check **all** operations for `CP`, not just the one showing an error. If
+  any has `active: true` (`queued`, `dispatched`, `acknowledged` or `running`),
+  use only the checkpoint GET with the original ID and the time limit above.
+- A `timed_out` operation may appear before its replacement. Wait a few
+  seconds, then repeat the GET and the diagnostics once. If the operations
+  list is empty or the outcome is unclear, stop and check both Hub and Agent
+  logs for `CP`. An offline Agent may have missed the command entirely.
+- Only retry manually if you confirm the checkpoint failed or was never
+  dispatched **and** no operation is active. Fix the cause, such as directory
+  permissions. Confirm `node-a` is `online`, the Job is `running` and
+  `converged`, and fresh rows appear. Recheck the original ID, then POST
+  once if a retry is still needed. Use the new ID for GET.
+
 **Pause only after the checkpoint you are tracking is `completed`.**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
