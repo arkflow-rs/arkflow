@@ -514,7 +514,10 @@ function ConfigurationPane({
     )
   }
   const usesDraft = !isHub && !nodeId
-  const loading = configQuery.isPending || (usesDraft && draftQuery.isPending)
+  // React Query can resolve before the editor hydration effect runs. Keep
+  // the skeleton visible rather than showing an empty YAML as the live config.
+  const hydratingHubSnapshot = isHub && configQuery.data !== undefined && !activeSnapshot && !editable
+  const loading = configQuery.isPending || (usesDraft && draftQuery.isPending) || hydratingHubSnapshot
   const unavailable = (configQuery.isError && !configQuery.data) || (usesDraft && draftQuery.isError)
   if ((loading || unavailable) && !showProposalDiff) {
     return (
