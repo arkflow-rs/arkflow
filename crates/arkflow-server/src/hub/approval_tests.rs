@@ -370,6 +370,48 @@ async fn pending_requests_survive_a_hub_restart_and_policy_toggle() {
     assert_eq!(decided.status, ConfigApprovalStatus::Rejected);
 }
 
+#[tokio::test]
+async fn rollback_checks_node_and_version_before_history_limits() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    store
+        .with_connection(|db| {
+            db.execute_batch(r#"
+                CREATE TEMP TABLE publications AS
+                WITH RECURSIVE seq(n) AS (
+                    SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < 1153
+                )
+                SELECT n, 'v-' || n AS version, 'r-' || n AS rollout,
+                       CASE WHEN n < 130 THEN 'node-a' ELSE 'node-b' END AS node
+                FROM seq;
+                INSERT INTO cp_config_versions (config_version_id, content_digest, content_ref, format, created_at_ms)
+                  SELECT version, 'digest', '{}', 'json', n FROM publications;
+                INSERT INTO cp_rollouts (rollout_id, config_version_id, state, batch_size, total_targets, created_at_ms, updated_at_ms)
+                  SELECT rollout, version, 'converged', 1, 1, n, n FROM publications;
+                INSERT INTO cp_rollout_targets (rollout_id, node_id, ordinal, state, observed_config_version, updated_at_ms)
+                  SELECT rollout, node, 0, 'succeeded', version, n FROM publications;
+            "#)
+        })
+        .unwrap();
+    let storage = StorageActor::start(store, 8);
+    let hub = Hub::with_storage(approval_config(), storage.clone());
+    let history = storage.applied_config_publications("node-a").await.unwrap();
+    assert_eq!(history.len(), 128);
+    assert_eq!(history[0].id, "v-129");
+    assert_eq!(history[127].id, "v-2");
+    // Both a visible publication older than the global rollout window and
+    // an exact ID outside the UI window still have proof on A, not B.
+    for version in ["v-129", "v-1"] {
+        assert!(hub
+            .version_was_applied_to(version, &["node-a".into()])
+            .await
+            .unwrap());
+        assert!(!hub
+            .version_was_applied_to(version, &["node-a".into(), "node-b".into()])
+            .await
+            .unwrap());
+    }
+}
+
 /// The rollback gate: under the approval policy a rollback may target only a
 /// version that was actually applied to the affected nodes; with the policy
 /// off the rollback behavior is unchanged (any existing version id).
