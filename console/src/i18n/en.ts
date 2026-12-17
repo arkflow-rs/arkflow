@@ -321,7 +321,8 @@ export const en = {
     'This replaces the node configuration. Streams omitted from the candidate may stop.',
   'config.invalidFile': 'Choose a non-empty YAML text file.',
   'config.fileTooLarge': 'Choose a YAML file no larger than 1 MiB.',
-  'config.requestTooLarge': 'The configuration exceeds the 2 MiB Hub request limit after JSON encoding. Shorten it and try again.',
+  'config.requestTooLarge':
+    'The configuration exceeds the 2 MiB Hub request limit after JSON encoding. Shorten it and try again.',
   'config.replaceMasked':
     'Replace redaction markers with the original values or secret references before validating.',
   'config.saveDraft': 'Save draft',
