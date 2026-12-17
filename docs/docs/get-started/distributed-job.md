@@ -112,22 +112,38 @@ result separate from automatic checkpoints.
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
-curl -fsS "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
+curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
 ```
 
-- `pending`: repeat only the GET (second command). Each POST starts a new attempt.
-- `failed`: stop polling. GET does not retry a failed checkpoint. Inspect
-  the matching operations below for the Agent's error.
-- `completed`: skip the diagnostic command and continue to pause.
+- `completed`: skip the diagnostics and continue to pause.
+- `pending`: repeat **only the GET** every 2 seconds for up to a minute.
+  This is a limit for the demo, not a cancellation. Each POST starts a new attempt.
+- If the status is `failed`, still `pending` after a minute, or the GET returns
+  no matching record, stop polling. Inspect the Agent and this ID's operations:
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -fsS "$J/detail" | jq --arg id "$CP" '.operations[] | select(.checkpoint_id == $id) | {node_id, operation, state, error}'
+curl -fsS "$J/detail" | jq --arg id "$CP" '{
+  agent: [.nodes[] | select(.id == "node-a") | {id, state, last_seen_at_ms}],
+  operations: [.operations[]
+    | select(.checkpoint_id == $id and .node_id == "node-a")
+    | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
+    | {node_id, generation, operation, state, error}]
+}'
+status
 ```
 
-After a failure, correct the cause (for example, check that the Agent can
-write to the checkpoint directory). Confirm the Job is running, then rerun
-the POST and GET above to track the new ID. **Pause only after that
-checkpoint is `completed`.**
+Check `state` and `error` even when the checkpoint is still `pending`: an
+operation may have timed out. An empty `operations` list means the outcome
+is unknown. Look for the ID in the Hub and Agent logs before retrying.
+If `node-a` was offline, the Hub may have accepted the request without
+dispatching it. Reconnecting does not dispatch a missed request.
+
+Fix the cause (for example, restore the Agent connection or correct directory
+write permissions). Check that `node-a` is `online`, the Job is `running`
+and `converged`, and fresh rows appear. If the original attempt is still
+running, check its ID again rather than submitting a duplicate. After a
+failure or missed dispatch, repeat the POST once and use the new ID for GET.
+**Pause only after the checkpoint you are tracking is `completed`.**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq

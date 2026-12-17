@@ -90,18 +90,27 @@ status
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
-curl -fsS "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
+curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
 ```
 
-- `pending`：只重复 GET（第二条命令）。每次 POST 都会发起新的检查点。
-- `failed`：停止轮询。GET 不会重试失败的检查点。用下面的命令查看本次操作中 Agent 返回的错误。
-- `completed`：跳过诊断命令，继续执行暂停操作。
+- `completed`：跳过诊断，继续执行暂停操作。
+- `pending`：**只重复 GET**，每 2 秒一次，最多等 1 分钟。这是示例的等待上限，不代表操作已取消。每次 POST 都会发起新的检查点。
+- 如果状态为 `failed`、1 分钟后仍为 `pending`，或 GET 查不到相应记录，停止轮询。检查 Agent 和这个 ID 对应的操作：
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -fsS "$J/detail" | jq --arg id "$CP" '.operations[] | select(.checkpoint_id == $id) | {node_id, operation, state, error}'
+curl -fsS "$J/detail" | jq --arg id "$CP" '{
+  agent: [.nodes[] | select(.id == "node-a") | {id, state, last_seen_at_ms}],
+  operations: [.operations[]
+    | select(.checkpoint_id == $id and .node_id == "node-a")
+    | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
+    | {node_id, generation, operation, state, error}]
+}'
+status
 ```
 
-如果失败，先排除故障（例如检查 Agent 能否写入检查点目录）。确认作业正在运行，再重新执行上面的 POST 和 GET，跟踪新的 ID。**只有本次检查点为 `completed` 时才执行暂停。**
+即使检查点仍为 `pending`，也要查看操作的 `state` 和 `error`，操作可能已经超时。`operations` 为空表示结果未知。重试前，先用本次 ID 核对 Hub 和 Agent 的日志。如果 Hub 受理请求时 `node-a` 离线，命令可能根本没有下发。Agent 重新连接后不会补发这条命令。
+
+先排除故障，例如恢复 Agent 连接或修正检查点目录的写权限。确认 `node-a` 为 `online`，作业为 `running` 且已 `converged`，并持续输出新记录。如果原操作仍在执行，继续查原 ID，不要重复提交。确认失败或未下发后，重新执行一次 POST，再用 GET 跟踪新 ID。**只在当前跟踪的检查点为 `completed` 时执行暂停。**
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
 curl -fsS -X POST "$J/actions/pause" | jq
