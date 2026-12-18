@@ -11,7 +11,7 @@
 /// against the serialized default), and — after secret resolution — never
 /// echoes resolved values in type errors.
 use crate::api::ServerConfig;
-use crate::hub::HubHaConfig;
+use crate::hub::{Hub, HubConfig, HubHaConfig};
 use arkflow_core::config::ConfigFormat;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +29,44 @@ pub struct HubStartupConfig {
     /// HA lease-election configuration.
     #[serde(default)]
     pub ha: HubHaConfig,
+}
+
+impl HubStartupConfig {
+    /// Runtime settings shared by the serving path and offline validation.
+    pub fn hub_config(&self) -> HubConfig {
+        HubConfig {
+            operator_token: self.hub.operator_token.clone(),
+            node_token: self.server.node_token.clone(),
+            insecure_local: self.server.insecure_local,
+            lease_ttl_ms: self.server.lease_ttl_ms,
+            poll_interval_ms: self.server.poll_interval_ms,
+            session_ttl_ms: self.server.session_ttl_ms,
+            approval_required: self.server.approval_required,
+            approval_ttl_ms: self.server.approval_ttl_ms,
+        }
+    }
+
+    /// Validate configured startup settings without opening storage, binding
+    /// sockets, starting telemetry, or contacting a remote service. Configured
+    /// local TLS material is parsed using the same code as actual startup.
+    pub fn check_offline(&self) -> Result<(), StartupConfigError> {
+        crate::bootstrap::validate_ha_config(&self.ha, &self.server).map_err(StartupConfigError)?;
+        let hub = Hub::new(self.hub_config());
+        let address = self.server.hub_bind_address().map_err(|_| {
+            StartupConfigError(
+                "invalid Hub bind address: address must be an IP address and port".into(),
+            )
+        })?;
+        self.server
+            .validate_hub_settings(&hub, self.server.hub_storage.is_some(), address)
+            .map_err(|error| StartupConfigError(error.to_string()))?;
+        crate::api::build_hub_tls_acceptor(&self.server).map_err(|_| {
+            StartupConfigError(
+                "Invalid Hub TLS settings: check tls_cert, tls_key, tls_ca, tls_client_auth and referenced PEM files".into(),
+            )
+        })?;
+        Ok(())
+    }
 }
 
 /// Hub-specific startup fields.
@@ -56,6 +94,21 @@ impl std::error::Error for StartupConfigError {}
 /// Loads and parses the startup configuration file (YAML/JSON/TOML by
 /// extension), resolving secret references.
 pub fn load_startup_config(path: &str) -> Result<HubStartupConfig, StartupConfigError> {
+    load_config(path, false)
+}
+
+/// A value-safe mode for command output. Parser errors may quote entire
+/// credential-bearing TOML or YAML lines, even without secret references.
+pub fn load_config_for_check(
+    path: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<HubStartupConfig, StartupConfigError> {
+    let mut startup = load_config(path, true)?;
+    apply_env_overrides_inner(&mut startup, env, true);
+    Ok(startup)
+}
+
+fn load_config(path: &str, offline: bool) -> Result<HubStartupConfig, StartupConfigError> {
     let content = std::fs::read_to_string(path).map_err(|error| {
         StartupConfigError(format!("Failed to read config file '{path}': {error}"))
     })?;
@@ -64,8 +117,11 @@ pub fn load_startup_config(path: &str) -> Result<HubStartupConfig, StartupConfig
             "Unsupported config file extension for '{path}' (expected .yaml, .yml, .json, or .toml)"
         ))
     })?;
-    let value = parse_document_value(&content, format)?;
+    let value = parse_document_value(&content, format, offline)?;
     check_unknown_keys(&value)?;
+    if offline {
+        check_section_keys(&value)?;
+    }
     // After secret resolution a type error would embed resolved values in
     // serde's message; use a fixed, value-independent message like the
     // engine loader (`parse_engine_config`) does. Without references the
@@ -76,6 +132,10 @@ pub fn load_startup_config(path: &str) -> Result<HubStartupConfig, StartupConfig
             StartupConfigError(
                 "Configuration error: validation failed after secret resolution".to_string(),
             )
+        } else if offline {
+            StartupConfigError(
+                "Configuration parsing error: a field has an invalid type or value".into(),
+            )
         } else {
             StartupConfigError(format!("Configuration parsing error: {error}"))
         }
@@ -84,23 +144,33 @@ pub fn load_startup_config(path: &str) -> Result<HubStartupConfig, StartupConfig
 
 /// Parses file content into a JSON value tree, resolving secret references
 /// when present (mirrors the engine loader's `resolve_document` path).
-fn parse_document_value(content: &str, format: ConfigFormat) -> Result<Value, StartupConfigError> {
+fn parse_document_value(
+    content: &str,
+    format: ConfigFormat,
+    offline: bool,
+) -> Result<Value, StartupConfigError> {
+    let diagnostic = |stage: &str, error: &dyn std::fmt::Display| {
+        StartupConfigError(if offline {
+            stage.to_owned()
+        } else {
+            format!("{stage}: {error}")
+        })
+    };
     let mut value: Value = match format {
         ConfigFormat::YAML => serde_yaml::from_str(content)
-            .map_err(|error| StartupConfigError(format!("YAML parsing error: {error}")))?,
+            .map_err(|error| diagnostic("YAML parsing error", &error))?,
         ConfigFormat::JSON => serde_json::from_str(content)
-            .map_err(|error| StartupConfigError(format!("JSON parsing error: {error}")))?,
+            .map_err(|error| diagnostic("JSON parsing error", &error))?,
         ConfigFormat::TOML => {
             let document: toml::Value = toml::from_str(content)
-                .map_err(|error| StartupConfigError(format!("TOML parsing error: {error}")))?;
+                .map_err(|error| diagnostic("TOML parsing error", &error))?;
             serde_json::to_value(document)
-                .map_err(|error| StartupConfigError(format!("TOML conversion error: {error}")))?
+                .map_err(|error| diagnostic("TOML conversion error", &error))?
         }
     };
     if content.contains("${") {
-        arkflow_core::secret::resolve_value(&mut value).map_err(|error| {
-            StartupConfigError(format!("Failed to resolve secret references: {error}"))
-        })?;
+        arkflow_core::secret::resolve_value(&mut value)
+            .map_err(|error| diagnostic("Failed to resolve secret references", &error))?;
     }
     Ok(value)
 }
@@ -138,14 +208,69 @@ fn check_unknown_keys(value: &Value) -> Result<(), StartupConfigError> {
     }
 }
 
+// These sections have closed schemas and serialize every field (including
+// None). Keep new deserialization aliases/omitted fields in sync here.
+// Do not recursively interpret arbitrary
+// values or maps as startup field names; the actual deserializer owns them.
+fn check_section_keys(value: &Value) -> Result<(), StartupConfigError> {
+    let defaults = serde_json::to_value(HubStartupConfig::default())
+        .map_err(|_| StartupConfigError("Cannot inspect default Hub settings".into()))?;
+    for section in [
+        "hub",
+        "ha",
+        "ai",
+        "rate_limit",
+        "logging",
+        "observability",
+        "observability.tracing",
+    ] {
+        let pointer = format!("/{}", section.replace('.', "/"));
+        if let (Some(actual), Some(known)) = (
+            value.pointer(&pointer).and_then(Value::as_object),
+            defaults.pointer(&pointer).and_then(Value::as_object),
+        ) {
+            if let Some(key) = actual.keys().find(|key| !known.contains_key(*key)) {
+                return Err(StartupConfigError(format!(
+                    "Unknown configuration key: {section}.{key}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Applies environment variables over the loaded configuration: a set
 /// variable overrides; an invalid value warns on stderr and keeps the
 /// underlying value (file value, or the built-in default when no file was
 /// loaded). With no file this reproduces the previous env-only binary
 /// behavior field by field (see the regression tests).
 pub fn apply_env_overrides(cfg: &mut HubStartupConfig, env: &dyn Fn(&str) -> Option<String>) {
+    apply_env_overrides_inner(cfg, env, false);
+}
+
+// Serving keeps its previous diagnostics. Only preflight suppresses the raw
+// value of malformed flags and numbers in case a credential was pasted there.
+fn warn_override(name: &str, value: &str, expected: &str, fallback: &str, redact: bool) {
+    if redact {
+        eprintln!("warning: {name} is not {expected}; {fallback}");
+    } else {
+        eprintln!("warning: {name}='{value}' is not {expected}; {fallback}");
+    }
+}
+
+fn apply_env_overrides_inner(
+    cfg: &mut HubStartupConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+    redact: bool,
+) {
     let warn = |name: &str, value: &str, expected: &str| {
-        eprintln!("warning: {name}='{value}' is not {expected}; keeping the underlying value");
+        warn_override(
+            name,
+            value,
+            expected,
+            "keeping the underlying value",
+            redact,
+        );
     };
     let text = |name: &str| env(name).filter(|value| !value.is_empty());
     // An invalid spelling warns and leaves the target untouched (the file
@@ -210,7 +335,7 @@ pub fn apply_env_overrides(cfg: &mut HubStartupConfig, env: &dyn Fn(&str) -> Opt
             cfg.server.approval_ttl_ms = value;
         }
     }
-    apply_rate_limit_overrides(&mut cfg.server.rate_limit, env);
+    apply_rate_limit_overrides(&mut cfg.server.rate_limit, env, redact);
 
     if let Some(value) = text("ARKFLOW_OPERATOR_TOKEN") {
         cfg.hub.operator_token = Some(value);
@@ -242,12 +367,22 @@ pub fn apply_env_overrides(cfg: &mut HubStartupConfig, env: &dyn Fn(&str) -> Opt
     if let Some(value) = text("ARKFLOW_OTEL_SERVICE_NAME") {
         cfg.server.observability.tracing.service_name = value;
     }
-    apply_ai_overrides(&mut cfg.server.ai, env);
+    apply_ai_overrides(&mut cfg.server.ai, env, redact);
 }
 
-fn apply_ai_overrides(cfg: &mut crate::AiCopilotConfig, env: &dyn Fn(&str) -> Option<String>) {
+fn apply_ai_overrides(
+    cfg: &mut crate::AiCopilotConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+    redact: bool,
+) {
     let warn = |name: &str, value: &str, expected: &str| {
-        eprintln!("warning: {name}='{value}' is not {expected}; keeping the underlying value");
+        warn_override(
+            name,
+            value,
+            expected,
+            "keeping the underlying value",
+            redact,
+        );
     };
     let text = |name: &str| env(name).filter(|value| !value.trim().is_empty());
     if let Some(value) = env("ARKFLOW_AI_ENABLED") {
@@ -304,9 +439,10 @@ fn apply_ai_overrides(cfg: &mut crate::AiCopilotConfig, env: &dyn Fn(&str) -> Op
 fn apply_rate_limit_overrides(
     cfg: &mut arkflow_core::config::RateLimitConfig,
     env: &dyn Fn(&str) -> Option<String>,
+    redact: bool,
 ) {
     let warn = |name: &str, value: &str, expected: &str| {
-        eprintln!("warning: {name}='{value}' is not {expected}; using the default");
+        warn_override(name, value, expected, "using the default", redact);
     };
     let flag = |name: &str, target: &mut bool| {
         if let Some(value) = env(name) {
