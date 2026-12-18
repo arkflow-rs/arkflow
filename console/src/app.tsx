@@ -164,9 +164,19 @@ function ConsoleShell() {
     return () => window.removeEventListener('arkflow-credential-changed', onCredentialChanged)
   }, [])
 
-  const refresh = useCallback(() => {
+  const refreshLive = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['live'] })
   }, [queryClient])
+  const refresh = () => {
+    refreshLive()
+    if (hubMode && selectedNode) {
+      // Refresh the selected node's read-only snapshot and history, not any
+      // candidate/draft, and never re-read them for every live event.
+      void queryClient.invalidateQueries({ queryKey: ['config', selectedNode] })
+      void queryClient.invalidateQueries({ queryKey: ['config-versions', selectedNode] })
+      void queryClient.invalidateQueries({ queryKey: ['config-publications', selectedNode] })
+    }
+  }
 
   useEffect(() => {
     // These routes exist only on the Hub. The local plane polls snapshots;
@@ -181,7 +191,7 @@ function ConsoleShell() {
     const controller = streamEvents(
       () => {
         window.clearTimeout(pending)
-        pending = window.setTimeout(() => refresh(), REFRESH_DEBOUNCE_MS)
+        pending = window.setTimeout(refreshLive, REFRESH_DEBOUNCE_MS)
       },
       (state) => setLive(state === 'connected'),
       selectedNode || undefined,
@@ -190,7 +200,7 @@ function ConsoleShell() {
       window.clearTimeout(pending)
       controller.abort()
     }
-  }, [refresh, selectedNode, credentialEpoch, hubMode])
+  }, [refreshLive, selectedNode, credentialEpoch, hubMode])
 
   // Query failures render in their own banner so they never clobber error
   // state from mutations and page callbacks; keepPreviousData placeholders on

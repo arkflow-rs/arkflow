@@ -370,6 +370,82 @@ pub struct AuditRecord {
     pub occurred_at_ms: u64,
 }
 
+/// A version the Hub confirmed on one node. Only metadata is read; this
+/// query must never expose stored configuration content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedConfigPublication {
+    pub id: String,
+    pub applied_at_ms: u64,
+}
+
+// History and rollback eligibility must use the same proof. A target can drift
+// from succeeded to failed and resume with a different attempt. Walk only its
+// linked apply intents, following the retry keys written by reconcile_rollouts.
+// Decreasing generations bound the walk even for an inconsistent retry chain.
+// A dispatch can converge before its target pointer is persisted. Also check
+// the exact key reconcile_rollouts would recover, never a prefix match. For
+// retries the pointer must anchor a complete chain back to the original key.
+// Older confirmed targets without an intent timestamp retain their own proof.
+// Filter the requested version *before* the UI history limit.
+const APPLIED_CONFIG_PUBLICATIONS: &str = "
+    WITH RECURSIVE targets AS (
+        SELECT r.config_version_id, t.state AS target_state, t.attempt_id,
+               r.rollout_id || ':' || t.node_id AS apply_key,
+               CASE WHEN t.state IN ('succeeded', 'applied', 'converged')
+                      AND t.observed_config_version = r.config_version_id
+                    THEN t.updated_at_ms END AS confirmed_at_ms
+        FROM cp_rollout_targets t
+        JOIN cp_rollouts r ON r.rollout_id = t.rollout_id
+        JOIN cp_config_versions v ON v.config_version_id = r.config_version_id
+        WHERE t.node_id = ?1 AND (?2 IS NULL OR r.config_version_id = ?2)
+    ), attempts AS (
+        SELECT t.config_version_id, t.apply_key, i.idempotency_key, i.generation,
+               i.state, i.converged_at_ms
+        FROM targets t JOIN cp_intents i ON i.intent_id = t.attempt_id
+        WHERE i.node_id = ?1 AND i.config_version_id = t.config_version_id
+          AND i.stream_id = '__configuration__' AND i.intent_type = 'apply_configuration'
+          AND i.desired_state = 'configured'
+        UNION ALL
+        SELECT a.config_version_id, a.apply_key, p.idempotency_key, p.generation,
+               p.state, p.converged_at_ms
+        FROM attempts a JOIN cp_intents p
+          ON p.intent_id = substr(a.idempotency_key, length(a.apply_key || ':retry:') + 1)
+         AND a.idempotency_key = a.apply_key || ':retry:' || p.intent_id
+         AND p.generation < a.generation
+        WHERE p.node_id = ?1 AND p.config_version_id = a.config_version_id
+          AND p.stream_id = '__configuration__' AND p.intent_type = 'apply_configuration'
+          AND p.desired_state = 'configured'
+    ), confirmed AS (
+        SELECT apply_key, MAX(converged_at_ms) AS applied_at_ms
+        FROM attempts
+        WHERE state = 'converged' AND converged_at_ms IS NOT NULL
+          AND (idempotency_key = apply_key OR
+               substr(idempotency_key, 1, length(apply_key || ':retry:')) = apply_key || ':retry:')
+        GROUP BY apply_key
+        UNION ALL
+        SELECT t.apply_key, i.converged_at_ms
+        FROM targets t JOIN cp_intents i
+          ON i.idempotency_key = CASE WHEN t.attempt_id IS NULL THEN t.apply_key
+                                      ELSE t.apply_key || ':retry:' || t.attempt_id END
+        WHERE t.target_state IN ('pending', 'paused', 'cancelled')
+          AND i.node_id = ?1 AND i.config_version_id = t.config_version_id
+          AND i.stream_id = '__configuration__' AND i.intent_type = 'apply_configuration'
+          AND i.desired_state = 'configured' AND i.state = 'converged'
+          AND i.convergence_state = 'in_sync' AND i.converged_at_ms IS NOT NULL
+          AND (t.attempt_id IS NULL OR EXISTS (
+              SELECT 1 FROM attempts a WHERE a.apply_key = t.apply_key
+              GROUP BY a.apply_key
+              HAVING MAX(a.generation) < i.generation
+                 AND COUNT(CASE WHEN a.idempotency_key = a.apply_key THEN 1 END) = 1
+          ))
+    )
+    SELECT t.config_version_id, MAX(COALESCE(c.applied_at_ms, t.confirmed_at_ms)) AS applied_at_ms
+    FROM targets t LEFT JOIN confirmed c ON c.apply_key = t.apply_key
+    WHERE c.applied_at_ms IS NOT NULL OR t.confirmed_at_ms IS NOT NULL
+    GROUP BY t.config_version_id
+    ORDER BY applied_at_ms DESC, t.config_version_id DESC
+    LIMIT 128";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RolloutRecord {
     pub rollout_id: String,
@@ -1516,6 +1592,10 @@ storage_ops! {
     ("list_rollout_targets", ListRolloutTargets, list_rollout_targets) plain Vec<RolloutTargetRecord> {
         rollout_id: String as s,
     },
+    ("applied_config_publications", AppliedConfigPublications, matching_config_publications) plain Vec<AppliedConfigPublication> {
+        node_id: String as s,
+        version_id: Option<String> as o,
+    },
     ("update_rollout", UpdateRollout, update_rollout) fenced () {
         rollout_id: String as s,
         state: String as s,
@@ -1680,6 +1760,13 @@ fn update_storage_queue_depth(probe: &mpsc::Sender<StorageCommand>) {
 }
 
 impl StorageActor {
+    pub async fn applied_config_publications(
+        &self,
+        node_id: impl Into<String>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        self.matching_config_publications(node_id, None).await
+    }
+
     pub fn start(store: ControlPlaneStore, capacity: usize) -> Self {
         let (sender, mut receiver) = mpsc::channel(capacity.max(1));
         let leadership_epoch = Arc::new(AtomicU64::new(UNFENCED));
@@ -1905,6 +1992,11 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         rollout_id: &str,
     ) -> Result<Vec<RolloutTargetRecord>, StorageError>;
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError>;
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -2863,6 +2955,20 @@ impl StorageBackend for ControlPlaneStore {
             }
             Self::Postgres(backend) => {
                 StorageBackend::list_rollout_targets(backend, rollout_id).await
+            }
+        }
+    }
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::matching_config_publications(backend, node_id, version_id).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::matching_config_publications(backend, node_id, version_id).await
             }
         }
     }
