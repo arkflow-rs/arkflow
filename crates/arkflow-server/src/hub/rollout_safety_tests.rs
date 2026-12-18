@@ -86,6 +86,51 @@ async fn rollout_safety_cancel_retires_outbox_and_already_buffered_commands() {
 }
 
 #[tokio::test]
+async fn operator_pause_records_withdrawal_and_resume_mints_a_fresh_attempt() {
+    let storage = StorageActor::start(
+        ControlPlaneStore::contract("rollout_pause_reissue").await,
+        8,
+    );
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let _session = enroll(&hub).await;
+    let id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let before = hub.rollout(&id).await.unwrap().unwrap().1.remove(0);
+    let old = before.attempt_id.unwrap();
+    let queued = hub.reconcile_once("worker").await.unwrap().unwrap();
+    hub.act_rollout(&id, "pause", None, None, None)
+        .await
+        .unwrap();
+    let (parent, paused) = hub.rollout(&id).await.unwrap().unwrap();
+    assert_eq!(parent.state, "paused");
+    assert_eq!(paused[0].state, "paused");
+    assert_eq!(paused[0].attempt_id.as_deref(), Some(old.as_str()));
+    assert_eq!(
+        storage.get_intent(&old).await.unwrap().unwrap().state,
+        "cancelled"
+    );
+    let receipt = hub.operation(&queued.id).await.unwrap();
+    assert_eq!(receipt.state, HubOperationState::Cancelled);
+    assert_eq!(receipt.failure_class.as_deref(), Some("rollout_paused"));
+    assert!(receipt
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("before dispatch"));
+    hub.act_rollout(&id, "resume", None, None, None)
+        .await
+        .unwrap();
+    hub.reconcile_rollouts().await.unwrap();
+    let fresh = hub.rollout(&id).await.unwrap().unwrap().1.remove(0);
+    assert_ne!(fresh.attempt_id.as_deref(), Some(old.as_str()));
+    assert_eq!(fresh.state, "applying");
+    assert_eq!(
+        storage.get_intent(&old).await.unwrap().unwrap().state,
+        "cancelled"
+    );
+}
+
+#[tokio::test]
 async fn rollout_safety_resume_creates_a_new_intent_after_failure() {
     let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
     let hub = Hub::with_storage(hub_config(), storage.clone());
@@ -120,6 +165,17 @@ async fn rollout_safety_resume_creates_a_new_intent_after_failure() {
     let (paused, failed) = hub.rollout(&rollout_id).await.unwrap().unwrap();
     assert_eq!(paused.state, "paused");
     assert_eq!(failed[0].state, "failed");
+
+    // A failed target can carry the requested version; that is not proof.
+    assert!(storage
+        .applied_config_publications("node-1")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!hub
+        .version_was_applied_to("cfg-safety", &["node-1".into()])
+        .await
+        .unwrap());
 
     hub.act_rollout(&rollout_id, "resume", None, None, None)
         .await
@@ -471,6 +527,10 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
         );
         assert_eq!(targets[1].state, "succeeded");
         if report_drift {
+            let storage = hub.storage().unwrap();
+            let before = storage.applied_config_publications("node-a").await.unwrap();
+            assert_eq!(before.len(), 1);
+            assert_eq!(before[0].id, "cfg-fleet");
             report_startup(&hub, &fresh_a, "boot-a-second", 1, None).await;
             hub.reconcile_rollouts().await.unwrap();
             let (paused, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
@@ -479,11 +539,24 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
             assert_eq!(targets[0].state, "failed");
             assert_eq!(targets[0].observed_config_version, None);
             assert_eq!(targets[1].state, "succeeded");
+            assert_eq!(
+                storage.applied_config_publications("node-a").await.unwrap(),
+                before
+            );
             // Resume retries only the stale batch, retaining B's completed work.
             hub.act_rollout(&roll.rollout_id, "resume", None, None, None)
                 .await
                 .unwrap();
             hub.reconcile_rollouts().await.unwrap();
+            // Replacing attempt_id must not lose A's earlier confirmation.
+            assert_eq!(
+                storage.applied_config_publications("node-a").await.unwrap(),
+                before
+            );
+            assert!(hub
+                .version_was_applied_to("cfg-fleet", &["node-a".into(), "node-b".into()])
+                .await
+                .unwrap());
         }
         report_startup(&hub, &fresh_a, "boot-a-second", 2, Some("cfg-fleet")).await;
         hub.reconcile_rollouts().await.unwrap();

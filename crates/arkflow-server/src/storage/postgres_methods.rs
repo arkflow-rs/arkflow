@@ -59,6 +59,61 @@ fn row_to_session_pg(row: &Row<'_>) -> Result<SessionRecord, StorageError> {
     })
 }
 
+impl PostgresBackend {
+    async fn interrupt_config_delivery(
+        &self,
+        rollout_id: &str,
+        batch: Option<u32>,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        let mut transaction = self.begin().await?;
+        let changed = match batch {
+            Some(batch) => {
+                transaction
+                    .execute(
+                        super::PAUSE_ROLLOUT_PARENT,
+                        binds![rollout_id, now_ms, batch],
+                    )
+                    .await?
+            }
+            None => {
+                transaction
+                    .execute(super::CANCEL_ROLLOUT_PARENT, binds![rollout_id, now_ms])
+                    .await?
+            }
+        };
+        if changed == 0 {
+            transaction.commit().await?;
+            return Ok(None);
+        }
+        let ids = transaction
+            .query_all(super::ROLLOUT_ATTEMPT_IDS, binds![rollout_id], |row| {
+                row.get(0)
+            })
+            .await?;
+        let (reason, target_sql) = match batch {
+            Some(_) => ("rollout_paused", super::PAUSE_ROLLOUT_TARGETS),
+            None => ("rollout_cancelled", super::CANCEL_ROLLOUT_TARGETS),
+        };
+        transaction
+            .execute(super::RETIRE_ROLLOUT_OUTBOX, binds![rollout_id, now_ms])
+            .await?;
+        for sql in [
+            super::RETIRE_ROLLOUT_ATTEMPTS,
+            super::RETIRE_ROLLOUT_INTENTS,
+        ] {
+            transaction
+                .execute(sql, binds![rollout_id, now_ms, reason])
+                .await?;
+        }
+        transaction
+            .execute(target_sql, binds![rollout_id, now_ms])
+            .await?;
+        transaction.commit().await?;
+        Ok(Some(ids))
+    }
+}
+
 #[async_trait]
 impl StorageBackend for PostgresBackend {
 
@@ -1608,6 +1663,23 @@ impl StorageBackend for PostgresBackend {
     }
 
 
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        let mut connection = self.lease().await?;
+        connection
+            .query_all(&q(APPLIED_CONFIG_PUBLICATIONS), binds![node_id, version_id], |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })
+            .await
+    }
+
+
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -1650,29 +1722,17 @@ impl StorageBackend for PostgresBackend {
         rollout_id: &str,
         now_ms: u64,
     ) -> Result<Option<Vec<String>>, StorageError> {
-        let mut transaction = self.begin().await?;
-        if transaction
-            .execute(super::CANCEL_ROLLOUT_PARENT, binds![rollout_id, now_ms])
-            .await? == 0
-        {
-            transaction.commit().await?;
-            return Ok(None);
-        }
-        let ids = transaction
-            .query_all(super::ROLLOUT_ATTEMPT_IDS, binds![rollout_id], |row| row.get(0))
-            .await?;
-        for sql in [
-            super::CANCEL_ROLLOUT_OUTBOX,
-            super::CANCEL_ROLLOUT_ATTEMPTS,
-            super::CANCEL_ROLLOUT_INTENTS,
-            super::CANCEL_ROLLOUT_TARGETS,
-        ] {
-            transaction.execute(sql, binds![rollout_id, now_ms]).await?;
-        }
-        transaction.commit().await?;
-        Ok(Some(ids))
+        self.interrupt_config_delivery(rollout_id, None, now_ms).await
     }
 
+    async fn pause_rollout(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.interrupt_config_delivery(rollout_id, Some(batch), now_ms).await
+    }
 
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
         {

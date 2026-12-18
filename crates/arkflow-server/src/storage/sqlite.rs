@@ -4033,6 +4033,50 @@ fn sqlite_suffix_max(
     Ok(max)
 }
 
+impl SqliteBackend {
+    async fn interrupt_config_delivery(
+        &self,
+        rollout_id: &str,
+        batch: Option<u32>,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.immediate_transaction(|transaction| {
+            let args = rusqlite::params![rollout_id, now_ms];
+            let changed = match batch {
+                Some(batch) => transaction.execute(
+                    super::PAUSE_ROLLOUT_PARENT,
+                    rusqlite::params![rollout_id, now_ms, batch],
+                )?,
+                None => transaction.execute(super::CANCEL_ROLLOUT_PARENT, args)?,
+            };
+            if changed == 0 {
+                return Ok(None);
+            }
+            let ids = {
+                let mut statement = transaction.prepare(super::ROLLOUT_ATTEMPT_IDS)?;
+                let rows = statement.query_map([rollout_id], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<String>>>()?
+            };
+            let (reason, target_sql) = match batch {
+                Some(_) => ("rollout_paused", super::PAUSE_ROLLOUT_TARGETS),
+                None => ("rollout_cancelled", super::CANCEL_ROLLOUT_TARGETS),
+            };
+            transaction.execute(
+                super::RETIRE_ROLLOUT_OUTBOX,
+                rusqlite::params![rollout_id, now_ms],
+            )?;
+            for sql in [
+                super::RETIRE_ROLLOUT_ATTEMPTS,
+                super::RETIRE_ROLLOUT_INTENTS,
+            ] {
+                transaction.execute(sql, rusqlite::params![rollout_id, now_ms, reason])?;
+            }
+            transaction.execute(target_sql, rusqlite::params![rollout_id, now_ms])?;
+            Ok(Some(ids))
+        })
+    }
+}
+
 #[async_trait]
 impl StorageBackend for SqliteBackend {
     async fn set_desired(&self, mutation: DesiredMutation) -> Result<IntentRecord, StorageError> {
@@ -4321,6 +4365,22 @@ impl StorageBackend for SqliteBackend {
     ) -> Result<Vec<RolloutTargetRecord>, StorageError> {
         self.list_rollout_targets(rollout_id)
     }
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(super::APPLIED_CONFIG_PUBLICATIONS)?;
+            let rows = statement.query_map((node_id, version_id), |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -4346,26 +4406,18 @@ impl StorageBackend for SqliteBackend {
         rollout_id: &str,
         now_ms: u64,
     ) -> Result<Option<Vec<String>>, StorageError> {
-        self.immediate_transaction(|transaction| {
-            let args = rusqlite::params![rollout_id, now_ms];
-            if transaction.execute(super::CANCEL_ROLLOUT_PARENT, args)? == 0 {
-                return Ok(None);
-            }
-            let ids = {
-                let mut statement = transaction.prepare(super::ROLLOUT_ATTEMPT_IDS)?;
-                let rows = statement.query_map([rollout_id], |row| row.get(0))?;
-                rows.collect::<rusqlite::Result<Vec<String>>>()?
-            };
-            for sql in [
-                super::CANCEL_ROLLOUT_OUTBOX,
-                super::CANCEL_ROLLOUT_ATTEMPTS,
-                super::CANCEL_ROLLOUT_INTENTS,
-                super::CANCEL_ROLLOUT_TARGETS,
-            ] {
-                transaction.execute(sql, rusqlite::params![rollout_id, now_ms])?;
-            }
-            Ok(Some(ids))
-        })
+        self.interrupt_config_delivery(rollout_id, None, now_ms)
+            .await
+    }
+
+    async fn pause_rollout(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.interrupt_config_delivery(rollout_id, Some(batch), now_ms)
+            .await
     }
 
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {

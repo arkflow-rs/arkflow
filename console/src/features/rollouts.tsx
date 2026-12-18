@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, AuditRecord, errorMessage, formatTime, type Page, Rollout, RolloutDetail } from '../api'
+import { api, errorMessage, type Page, Rollout, RolloutDetail } from '../api'
 import { useLocale, useT } from '../i18n'
+import { RolloutAuditHistory } from './rollout-audit-history'
 import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Glyph } from './console-icons'
 import { Note, PaneTitle, SearchBox, useReveal } from './workbench'
@@ -364,22 +365,6 @@ function RolloutDetailPanel({
   const t = useT()
   const locale = useLocale()
   const pane = useReveal<HTMLElement>(detail.rollout.rollout_id)
-  const [audit, setAudit] = useState<AuditRecord[]>()
-  const [auditError, setAuditError] = useState(false)
-  useEffect(() => {
-    let current = true
-    void api
-      .audit({ resource_id: detail.rollout.rollout_id })
-      .then((page) => {
-        if (current) setAudit(page.items)
-      })
-      .catch(() => {
-        if (current) setAuditError(true)
-      })
-    return () => {
-      current = false
-    }
-  }, [detail.rollout.rollout_id])
   // Role gating disables actions; it never hides them (control-plane-console
   // spec: unauthorized entries stay visible with their permission named).
   // Only a terminal rollout has no actions to show at all.
@@ -450,24 +435,7 @@ function RolloutDetailPanel({
           </div>
         ))}
       </div>
-      <h4>{t('rollouts.auditHistory')}</h4>
-      {auditError ? (
-        <Blank icon="offline" text={t('shell.unavailable')} />
-      ) : !audit ? (
-        <SkeletonRows rows={2} />
-      ) : audit.length ? (
-        audit.map((item) => (
-          <div className="event-row" key={item.event_id}>
-            <strong>{item.action}</strong>
-            <span>
-              {item.outcome} · {item.actor ?? t('rollouts.unknownActor')}
-            </span>
-            <small>{formatTime(item.occurred_at_ms)}</small>
-          </div>
-        ))
-      ) : (
-        <p className="empty">{t('rollouts.noAuditRecords')}</p>
-      )}
+      <RolloutAuditHistory rolloutId={detail.rollout.rollout_id} />
     </section>
   )
 }

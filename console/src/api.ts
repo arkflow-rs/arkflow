@@ -274,6 +274,9 @@ export type ConfigVersion = {
   format: ConfigCandidate['format']
   parent_id?: string
 }
+export type ConfigPublication = { id: string; applied_at_ms: number }
+export type ConfigRollbackHistory = { source: 'agent' } | { source: 'hub'; items: ConfigPublication[] }
+
 export type ConfigDiff = {
   from: string
   to: string
@@ -705,6 +708,19 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T
 }
+// Hub candidate routes use Axum's Json extractor (2 MiB), inside the 4 MiB
+// transport limit. Count the UTF-8 bytes of the same JSON string we send.
+export function hubCandidateBody(candidate: ConfigCandidate): string | undefined {
+  const body = JSON.stringify(candidate)
+  return new TextEncoder().encode(body).length <= 2 * 1024 * 1024 ? body : undefined
+}
+
+async function postConfigCandidate<T>(path: string, candidate: ConfigCandidate, nodeId?: string) {
+  const body = nodeId ? hubCandidateBody(candidate) : JSON.stringify(candidate)
+  if (body === undefined) throw new Error(translate(currentLocale(), 'config.requestTooLarge'))
+  return request<T>(path, { method: 'POST', body })
+}
+
 export const api = {
   system: () => request<SystemResource>('/system'),
   status: () => request<EngineStatus>('/status'),
@@ -759,9 +775,10 @@ export const api = {
   saveDraft: (candidate: ConfigCandidate) =>
     request<ConfigCandidate>('/configuration/draft', { method: 'PUT', body: JSON.stringify(candidate) }),
   validateConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<ConfigValidationReport | Operation>(
+    postConfigCandidate<ConfigValidationReport | Operation>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/validate` : '/configuration/validate',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   diff: (from: string, to: string, nodeId?: string) => {
     const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
@@ -772,14 +789,31 @@ export const api = {
     )
   },
   applyConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<ConfigReceipt>(
+    postConfigCandidate<ConfigReceipt>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/apply` : '/configuration/apply',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   versions: (nodeId?: string) =>
     request<ConfigVersion[]>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/versions` : '/configuration/versions',
     ),
+  configRollbackHistory: async (nodeId: string): Promise<ConfigRollbackHistory | null> => {
+    const history = await request<Partial<ConfigRollbackHistory> | null>(
+      `/nodes/${encodeURIComponent(nodeId)}/configuration/versions?source=hub`,
+    )
+    if (history?.source === 'agent') return { source: 'agent' }
+    if (
+      history?.source === 'hub' &&
+      Array.isArray(history.items) &&
+      history.items.every((item) => hasId(item?.id) && Number.isFinite(item?.applied_at_ms))
+    ) {
+      return { source: 'hub', items: history.items }
+    }
+    // Older Hubs ignore the source query and return an Agent-local array.
+    // There is no safe fallback ID without knowing the Hub is volatile.
+    return null
+  },
   rollback: (id: string, nodeId?: string) =>
     request<ConfigReceipt>(
       nodeId

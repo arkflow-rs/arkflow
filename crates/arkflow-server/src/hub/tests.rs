@@ -2326,6 +2326,8 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         .await
         .unwrap();
     assert_eq!(resumed.state, "applying");
+    // Resume is an explicit new application, not a replay of a pre-pause attempt.
+    hub.reconcile_rollouts().await.unwrap();
 
     hub.report(NodeReport {
         auth: AgentAuth {

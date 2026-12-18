@@ -550,5 +550,9 @@ Registration and polling do not make an Agent eligible for a **configuration rol
 The Agent must register with a nonempty process `boot_id` and send reports with
 an increasing `report_seq`. The Hub rejects a new rollout targeting a known
 incompatible Agent. If a target joins later with an incompatible Agent, the Hub
-pauses the rollout before dispatching its configuration. Upgrade that Agent,
-let it re-register and report, then resume the existing rollout.
+pauses the rollout before dispatching its configuration. Before restarting an
+already-enrolled Agent, verify that its per-node credential will survive the
+restart (for example, in the file configured by `ARKFLOW_NODE_CREDENTIAL_FILE`).
+If the credential was not saved, follow [Node identity and per-node credentials](#node-identity-and-per-node-credentials)
+to provision a replacement; the shared bootstrap token is not a replacement.
+Resume the existing rollout only after the upgraded Agent re-registers and reports.

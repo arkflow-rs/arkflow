@@ -270,31 +270,8 @@ impl Hub {
         let now = now_ms();
         match action {
             "pause" => {
-                storage
-                    .update_rollout(rollout_id, "paused", rollout.current_batch, now)
-                    .await
-                    .map_err(HubError::from)?;
-                let targets = storage
-                    .list_rollout_targets(rollout_id.to_owned())
-                    .await
-                    .map_err(HubError::from)?;
-                for target in targets
-                    .into_iter()
-                    .filter(|target| target.state == "pending")
-                {
-                    storage
-                        .update_rollout_target(RolloutTargetUpdate {
-                            rollout_id: rollout_id.to_owned(),
-                            node_id: target.node_id,
-                            state: "paused".into(),
-                            attempt_id: target.attempt_id,
-                            error: target.error,
-                            observed_config_version: target.observed_config_version,
-                            updated_at_ms: now,
-                        })
-                        .await
-                        .map_err(HubError::from)?;
-                }
+                self.pause_configuration_delivery(rollout_id, rollout.current_batch, now)
+                    .await?;
                 self.record_rollout_audit(
                     &rollout,
                     "rollout.pause",
@@ -357,54 +334,8 @@ impl Hub {
                 else {
                     return Err(HubError::Invalid("rollout is already terminal".into()));
                 };
-                let attempt_ids: BTreeSet<_> = attempt_ids.into_iter().collect();
-                // An Agent may already have received a leased command. This
-                // cannot undo its effects; it stops delivery and re-delivery
-                // of any remaining command for the cancelled intents.
-                {
-                    let mut nodes = self.nodes.write().await;
-                    for node in nodes.values_mut() {
-                        node.commands.retain(|command| {
-                            command
-                                .attempt_id
-                                .as_ref()
-                                .is_none_or(|id| !attempt_ids.contains(id))
-                        });
-                        node.leased_commands.retain(|_, command| {
-                            command
-                                .attempt_id
-                                .as_ref()
-                                .is_none_or(|id| !attempt_ids.contains(id))
-                        });
-                    }
-                }
-                let cancelled: Vec<_> = self
-                    .operations
-                    .write()
-                    .await
-                    .values_mut()
-                    .filter(|operation| {
-                        !operation.state.is_terminal()
-                            && operation
-                                .attempt_id
-                                .as_ref()
-                                .is_some_and(|id| attempt_ids.contains(id))
-                    })
-                    .map(|operation| {
-                        operation.state = HubOperationState::Cancelled;
-                        operation.finished_at_ms = Some(now);
-                        operation.next_retry_at_ms = None;
-                        operation.error = Some("rollout cancelled by operator".into());
-                        operation.failure_class = Some("rollout_cancelled".into());
-                        operation.intent_state = Some("cancelled".into());
-                        operation.clone()
-                    })
-                    .collect();
-                for operation in cancelled {
-                    if let Err(error) = persist_operation(storage, &operation).await {
-                        tracing::warn!(%error, operation_id = %operation.id, "failed to persist cancelled rollout operation");
-                    }
-                }
+                self.retire_rollout_commands(attempt_ids, false, now)
+                    .await?;
                 if let Some(cached) = self.rollouts.write().await.get_mut(rollout_id) {
                     cached.state = "cancelled".into();
                     cached.updated_at_ms = now;
@@ -487,6 +418,100 @@ impl Hub {
         }
     }
 
+    /// Called under the exclusive rollout gate, shared by outbox workers
+    /// and Agent polls. A pause/cancel cannot interleave with dispatch.
+    async fn retire_rollout_commands(
+        &self,
+        attempt_ids: Vec<String>,
+        paused: bool,
+        now: u64,
+    ) -> Result<(), HubError> {
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        let attempt_ids: BTreeSet<_> = attempt_ids.into_iter().collect();
+        // An Agent may already have received a leased command. This
+        // cannot undo its effects; it stops delivery and re-delivery
+        // of any remaining command for the cancelled intents.
+        {
+            let mut nodes = self.nodes.write().await;
+            for node in nodes.values_mut() {
+                node.commands.retain(|command| {
+                    command
+                        .attempt_id
+                        .as_ref()
+                        .is_none_or(|id| !attempt_ids.contains(id))
+                });
+                node.leased_commands.retain(|_, command| {
+                    command
+                        .attempt_id
+                        .as_ref()
+                        .is_none_or(|id| !attempt_ids.contains(id))
+                });
+            }
+        }
+        let mut cancelled = Vec::new();
+        {
+            let mut operations = self.operations.write().await;
+            for op in operations.values_mut() {
+                if op.state.is_terminal()
+                    || !op
+                        .attempt_id
+                        .as_ref()
+                        .is_some_and(|id| attempt_ids.contains(id))
+                {
+                    continue;
+                }
+                let message = match (paused, op.dispatched_at_ms) {
+                    (false, _) => "rollout cancelled by operator",
+                    (true, None) => "Configuration delivery withdrawn before dispatch because rollout was paused.",
+                    (true, Some(_)) => "Rollout paused after dispatch; Agent outcome is not confirmed.",
+                };
+                op.state = HubOperationState::Cancelled;
+                op.finished_at_ms = Some(now);
+                op.next_retry_at_ms = None;
+                op.error = Some(message.into());
+                op.failure_class = Some(
+                    if paused {
+                        "rollout_paused"
+                    } else {
+                        "rollout_cancelled"
+                    }
+                    .into(),
+                );
+                op.intent_state = Some("cancelled".into());
+                cancelled.push(op.clone());
+            }
+        }
+        for operation in cancelled {
+            if let Err(error) = persist_operation(storage, &operation).await {
+                tracing::warn!(%error, operation_id = %operation.id, "failed to persist cancelled rollout operation");
+            }
+        }
+        Ok(())
+    }
+
+    async fn pause_configuration_delivery(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now: u64,
+    ) -> Result<(), HubError> {
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        let Some(ids) = storage
+            .pause_rollout(rollout_id, batch, now)
+            .await
+            .map_err(HubError::from)?
+        else {
+            return Err(HubError::Invalid("only an active rollout can pause".into()));
+        };
+        self.retire_rollout_commands(ids, true, now).await?;
+        if let Some(cached) = self.rollouts.write().await.get_mut(rollout_id) {
+            cached.state = "paused".into();
+            cached.current_batch = batch;
+            cached.updated_at_ms = now;
+        }
+        Ok(())
+    }
+
     async fn record_rollout_audit(
         &self,
         rollout: &RolloutRecord,
@@ -518,12 +543,22 @@ impl Hub {
     }
 
     pub async fn reconcile_rollouts(&self) -> Result<usize, HubError> {
-        let _gate = self.rollout_gate.read().await;
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         let active = storage.recover_rollouts().await.map_err(HubError::from)?;
         let mut changes = 0;
-        for rollout in active {
-            if rollout.state == "paused" {
+        for snapshot in active {
+            if snapshot.state == "paused" {
+                continue;
+            }
+            let _gate = self.rollout_gate.write().await;
+            let Some(rollout) = storage
+                .get_rollout(snapshot.rollout_id)
+                .await
+                .map_err(HubError::from)?
+            else {
+                continue;
+            };
+            if !matches!(rollout.state.as_str(), "pending" | "applying") {
                 continue;
             }
             let targets = storage
@@ -559,10 +594,8 @@ impl Hub {
                     })
                     .await
                     .map_err(HubError::from)?;
-                storage
-                    .update_rollout(&rollout.rollout_id, "paused", rollout.current_batch, now)
-                    .await
-                    .map_err(HubError::from)?;
+                self.pause_configuration_delivery(&rollout.rollout_id, rollout.current_batch, now)
+                    .await?;
                 changes += 2;
                 continue;
             }
@@ -712,15 +745,12 @@ impl Hub {
                 .filter(|target| target.ordinal >= batch_start && target.ordinal < batch_end)
                 .collect::<Vec<_>>();
             if batch_failed {
-                storage
-                    .update_rollout(
-                        &rollout.rollout_id,
-                        "paused",
-                        rollout.current_batch,
-                        now_ms(),
-                    )
-                    .await
-                    .map_err(HubError::from)?;
+                self.pause_configuration_delivery(
+                    &rollout.rollout_id,
+                    rollout.current_batch,
+                    now_ms(),
+                )
+                .await?;
             } else if !current_batch.is_empty()
                 && current_batch
                     .iter()
@@ -774,10 +804,9 @@ impl Hub {
                         }
                     }
                     if let Some(batch) = first_drift_batch {
-                        storage
-                            .update_rollout(&rollout.rollout_id, "paused", batch, now)
-                            .await
-                            .map_err(HubError::from)?;
+                        drop(nodes);
+                        self.pause_configuration_delivery(&rollout.rollout_id, batch, now)
+                            .await?;
                         changes += 1;
                     } else if !waiting {
                         // A node re-registration cannot invalidate observations
