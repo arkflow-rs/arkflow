@@ -344,6 +344,10 @@ export const zh = {
   'components.noMatches': '没有匹配的组件。',
   'components.example': '示例',
   'components.schema': '配置模式',
+  'components.allowedValues': '可选值',
+  'components.defaultValue': '默认值',
+  'components.noDefault': '未声明默认值',
+  'components.requiredInParent': '父对象内必填',
   'components.selectPrompt': '请选择一个组件以查看其配置。',
 
   'events.title': '事件',
