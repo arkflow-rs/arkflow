@@ -355,6 +355,10 @@ export const en = {
   'components.noMatches': 'No matching components.',
   'components.example': 'Example',
   'components.schema': 'Configuration schema',
+  'components.allowedValues': 'Allowed values',
+  'components.defaultValue': 'Default',
+  'components.noDefault': 'No declared default',
+  'components.requiredInParent': 'Required in parent',
   'components.selectPrompt': 'Select a component to inspect its configuration.',
 
   // Events

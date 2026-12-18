@@ -112,6 +112,21 @@ pub trait Processor: Send + Sync {
     /// Turn off the processor
     async fn close(&self) -> Result<(), Error>;
 
+    /// Opt into row isolation for an explicit `drop` without an error
+    /// sink. Return true only for a known bad record and when replaying
+    /// sub-batches is safe. `Error::Process` alone is not proof: it can
+    /// also represent a failed query, remote request or configuration.
+    fn can_isolate_record_error(&self, _batch: &MessageBatchRef, _error: &Error) -> bool {
+        false
+    }
+
+    /// Does this processor mark individual failed rows for standalone
+    /// `drop`? Ordinary data columns must not opt a processor in. A marker
+    /// producer can reject reserved-name collisions before processing.
+    fn standalone_row_errors(&self, _input: &MessageBatchRef) -> Result<bool, Error> {
+        Ok(false)
+    }
+
     /// Learn the operator's error policy after build (structured-dlq). The
     /// adapter invokes this once after build, before the processor is
     /// shared, so implementations MUST use interior mutability (for example

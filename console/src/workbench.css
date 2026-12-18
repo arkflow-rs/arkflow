@@ -407,16 +407,44 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.field-guide {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .field-guide > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
-  gap: 10px;
   border-top: 1px solid var(--border);
   padding: 9px 0;
-  font-size: 12px;
 }
-.field-guide span {
+.field-guide dt,
+.field-guide-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.field-guide dt > code {
+  color: var(--nav);
+  font-weight: 600;
+}
+.field-guide dt > span,
+.field-guide dt > small,
+.field-guide-meta {
   color: var(--muted);
+}
+.field-guide dd {
+  margin: 4px 0 0;
+}
+.field-guide p {
+  margin: 0 0 4px;
+}
+.field-guide .field-guide {
+  border-inline-start: 2px solid var(--border);
+  padding-inline-start: 12px;
+  margin-top: 6px;
+}
+.field-guide .field-guide > div:first-child {
+  border-top: 0;
 }
 .catalog-empty {
   display: grid;
