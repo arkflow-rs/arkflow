@@ -112,6 +112,12 @@ async fn operator_pause_records_withdrawal_and_resume_mints_a_fresh_attempt() {
     let receipt = hub.operation(&queued.id).await.unwrap();
     assert_eq!(receipt.state, HubOperationState::Cancelled);
     assert_eq!(receipt.failure_class.as_deref(), Some("rollout_paused"));
+    // A status lookup by the target's intent ID must agree with the
+    // operation receipt rather than showing withdrawn work as queued.
+    let by_intent = hub.operation(&old).await.unwrap();
+    assert_eq!(by_intent.state, receipt.state);
+    assert_eq!(by_intent.intent_state.as_deref(), Some("cancelled"));
+    assert_eq!(by_intent.failure_class, receipt.failure_class);
     assert!(receipt
         .error
         .as_deref()
@@ -128,6 +134,12 @@ async fn operator_pause_records_withdrawal_and_resume_mints_a_fresh_attempt() {
         storage.get_intent(&old).await.unwrap().unwrap().state,
         "cancelled"
     );
+    for id in [&queued.id, &old] {
+        assert_eq!(
+            hub.operation(id).await.unwrap().state,
+            HubOperationState::Cancelled
+        );
+    }
 }
 
 #[tokio::test]

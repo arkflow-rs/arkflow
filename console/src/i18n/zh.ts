@@ -715,6 +715,7 @@ export const zh = {
   'rollouts.pause': '暂停',
   'rollouts.cancel': '取消',
   'rollouts.rollback': '回滚',
+  'rollouts.detailUnconfirmed': '发布历史与详情暂时无法确认同一状态。两者一致后才能操作。',
   'rollouts.liveProgressPaused': '实时进度已暂停，当前显示最后一组已知目标。{error}',
   'rollouts.batchSize': '批次大小 {size}',
   'rollouts.targetNotObserved': '目标尚未观测到版本',

@@ -35,13 +35,25 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   // new selection. Treat a mismatched identity as "still loading".
   const summary = rollouts.find((row) => row.rollout_id === selectedId)
   const observed = detailQuery.data?.rollout
-  const selected =
-    observed &&
+  // The Hub timestamp is not a durable revision. Tied observations which
+  // disagree on the fields used to present progress cannot authorize actions;
+  // a detail behind the list cannot either. Do not infer which state won.
+  const sameRollout =
+    !!summary &&
+    !!observed &&
     observed.rollout_id === selectedId &&
-    (!summary ||
-      (summary.created_at_ms === observed.created_at_ms &&
-        summary.config_version_id === observed.config_version_id &&
-        summary.updated_at_ms <= observed.updated_at_ms))
+    summary.created_at_ms === observed.created_at_ms &&
+    summary.config_version_id === observed.config_version_id
+  const detailUnconfirmed =
+    sameRollout &&
+    (observed.updated_at_ms < summary.updated_at_ms ||
+      (observed.updated_at_ms === summary.updated_at_ms &&
+        (observed.state !== summary.state ||
+          observed.current_batch !== summary.current_batch ||
+          observed.batch_size !== summary.batch_size ||
+          observed.total_targets !== summary.total_targets)))
+  const selected =
+    observed && observed.rollout_id === selectedId && (!summary || (sameRollout && !detailUnconfirmed))
       ? detailQuery.data
       : undefined
 
@@ -307,7 +319,13 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
       </section>
       {selectedId && !selected && (
         <section className="panel" aria-live="polite">
-          {pollError ? <Blank icon="offline" text={pollError} /> : <SkeletonRows rows={3} />}
+          {pollError ? (
+            <Blank icon="offline" text={pollError} />
+          ) : detailUnconfirmed ? (
+            <div className="warning">{t('rollouts.detailUnconfirmed')}</div>
+          ) : (
+            <SkeletonRows rows={3} />
+          )}
         </section>
       )}
       {selected && (

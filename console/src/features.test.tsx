@@ -309,6 +309,47 @@ describe('rollout workflow', () => {
     expect(screen.queryByTitle('converged')).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['equal timestamp, different state', 'converged', 0, 4],
+    ['equal timestamp, different batch', 'applying', 1, 4],
+    ['detail timestamp behind history', 'converged', 0, 2],
+  ])('withholds unconfirmed detail and actions: %s', async (_, state, batch, time) => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    const row = {
+      rollout_id: 'r-1',
+      config_version_id: 'cfg-1',
+      state: 'applying',
+      batch_size: 1,
+      current_batch: 0,
+      total_targets: 2,
+      created_at_ms: 1,
+      updated_at_ms: 4,
+    }
+    const detailKey = ['live', 'rollout-detail', row.rollout_id]
+    client.setQueryData(['live', 'rollouts'], pageOf([row]))
+    client.setQueryData(detailKey, {
+      rollout: { ...row, state, current_batch: batch, updated_at_ms: time },
+      targets: [],
+    })
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => pageOf([]) }))
+    globalThis.fetch = fetch as unknown as typeof globalThis.fetch
+    render(
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <Rollouts onError={vi.fn()} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /r-1/ }))
+    expect(screen.getByText(/Cannot confirm the current rollout state/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'ROLLOUT DETAIL' })).not.toBeInTheDocument()
+    // A matching read, not a mutation or reload, makes the detail usable again.
+    client.setQueryData(detailKey, { rollout: row, targets: [] })
+    const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
+    expect(within(detail).getByTitle('applying')).toBeInTheDocument()
+    expect(screen.queryByText(/Cannot confirm the current rollout state/)).not.toBeInTheDocument()
+  })
+
   it('creates a bounded rollout from selected nodes', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (pathOf(url).endsWith('/rollouts') && init?.method === 'POST')

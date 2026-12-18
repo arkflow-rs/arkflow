@@ -41,7 +41,18 @@ pub(crate) const MAX_JOB_OPERATION_RETRIES: u32 = 3;
 #[path = "job_actor_tests.rs"]
 mod job_actor_tests;
 
+fn terminal_intent_operation_state(intent_state: &str) -> Option<HubOperationState> {
+    match intent_state {
+        "converged" => Some(HubOperationState::Succeeded),
+        "blocked" => Some(HubOperationState::Failed),
+        "superseded" => Some(HubOperationState::Superseded),
+        "cancelled" => Some(HubOperationState::Cancelled),
+        _ => None,
+    }
+}
+
 fn apply_intent_metadata(operation: &mut HubOperation, intent: IntentRecord) {
+    let terminal_state = terminal_intent_operation_state(&intent.state);
     operation.intent_id = Some(intent.intent_id);
     operation.generation = intent.generation;
     operation.config_version_id = intent.config_version_id;
@@ -55,24 +66,17 @@ fn apply_intent_metadata(operation: &mut HubOperation, intent: IntentRecord) {
     operation.created_at_ms = intent.created_at_ms;
     operation.observed_generation = intent.observed_generation;
     operation.observed_state = intent.observed_state;
-    if operation.intent_state.as_deref() == Some("converged") {
-        operation.state = HubOperationState::Succeeded;
-        operation.progress = 100;
-    } else if operation.intent_state.as_deref() == Some("blocked") {
-        operation.state = HubOperationState::Failed;
-    } else if operation.intent_state.as_deref() == Some("superseded") {
-        operation.state = HubOperationState::Superseded;
+    if let Some(state) = terminal_state {
+        operation.state = state;
+        if state == HubOperationState::Succeeded {
+            operation.progress = 100;
+        }
     }
 }
 
 fn operation_from_intent(intent: IntentRecord) -> HubOperation {
     let intent_id = intent.intent_id.clone();
-    let state = match intent.state.as_str() {
-        "converged" => HubOperationState::Succeeded,
-        "blocked" => HubOperationState::Failed,
-        "superseded" => HubOperationState::Superseded,
-        _ => HubOperationState::Queued,
-    };
+    let state = terminal_intent_operation_state(&intent.state).unwrap_or(HubOperationState::Queued);
     HubOperation {
         id: intent_id.clone(),
         actor: None,
