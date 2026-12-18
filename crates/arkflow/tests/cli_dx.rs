@@ -182,6 +182,37 @@ fn test_runs_a_local_pipeline_in_memory() {
 
 #[test]
 fn trial_json_reports_totals_not_just_sample_size() {
+    use std::time::{Duration, Instant};
+
+    fn run_bounded(args: &[&str]) -> std::process::Output {
+        let stdout = tempfile::NamedTempFile::new().unwrap();
+        let stderr = tempfile::NamedTempFile::new().unwrap();
+        let mut child = Command::new(bin())
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(stdout.reopen().unwrap())
+            .stderr(stderr.reopen().unwrap())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("arkflow test exceeded 60s: {args:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        std::process::Output {
+            status,
+            stdout: std::fs::read(stdout.path()).unwrap(),
+            stderr: std::fs::read(stderr.path()).unwrap(),
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let config = r#"streams:
   - id: trial
@@ -197,7 +228,7 @@ fn trial_json_reports_totals_not_just_sample_size() {
     let input: String = (1..=25).map(|n| format!("{{\"value\":{n}}}\n")).collect();
     let sample = write_config(&dir, "sample.jsonl", &input);
     let args = ["test", "-c", &path, "--input", &sample, "--max-rows", "2"];
-    let output = run(&args);
+    let output = run_bounded(&args);
     assert!(output.status.success(), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("output sample: 2 of 25 rows (truncated)")
@@ -205,7 +236,7 @@ fn trial_json_reports_totals_not_just_sample_size() {
 
     let mut args = args.to_vec();
     args.extend(["--format", "json"]);
-    let output = run(&args);
+    let output = run_bounded(&args);
     assert!(output.status.success(), "{output:?}");
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(result["schema_version"], 1);
@@ -227,7 +258,7 @@ fn trial_json_reports_totals_not_just_sample_size() {
     }));
 
     std::fs::write(&sample, "{\"value\":0}\n").unwrap();
-    let output = run(&args);
+    let output = run_bounded(&args);
     assert!(output.status.success(), "{output:?}");
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let stream = &result["streams"][0];

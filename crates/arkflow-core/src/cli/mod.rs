@@ -416,7 +416,20 @@ fn handle_test_subcommand(
         .transpose()
         .map_err(|error| crate::Error::Config(format!("cannot read --input sample: {error}")))?;
 
-    let reports = test_engine::run_test(&config, input.as_deref(), max_rows)?;
+    let run = || test_engine::run_test(&config, input.as_deref(), max_rows);
+    // The native binary dispatches this synchronous command inside #[tokio::main].
+    // A nested plain executor cannot return a SQL cooperative yield to its
+    // outer Tokio task. Mark only this command as blocking so SQL can progress.
+    #[cfg(not(target_family = "wasm"))]
+    let reports = if tokio::runtime::Handle::try_current()
+        .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(run)
+    } else {
+        run()
+    }?;
+    #[cfg(target_family = "wasm")]
+    let reports = run()?;
     // A fatal run still carries a partial report. Keep its captured rows
     // visible, but don't let a failed trial pass an automated check.
     let json = matches
