@@ -19,8 +19,26 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import CodeBlock from '@theme/CodeBlock';
 import {ArrowRight, CircleAlert, CircleCheck, Play} from 'lucide-react';
+import presets from '@site/src/data/playground-presets.json';
 import {playgroundUrl} from '../playground/configHash';
 import styles from './FirstPipeline.module.css';
+
+// Read the same validated preset as the runner. Never embed pasted input
+// in a link: the URL carries only the public example configuration.
+export function QuickstartSql(): ReactNode {
+  const {i18n} = useDocusaurusContext();
+  const base = useBaseUrl('/');
+  const sample = presets.find((preset) => preset.id === 'sql-select');
+  if (!sample) throw new Error('Quickstart requires the sql-select preset');
+  return (
+    <p className={styles.actions}>
+      <a className={styles.open} href={playgroundUrl(base, sample.yaml)} data-testid="quickstart-sql-open">
+        <Play size={15} fill="currentColor" aria-hidden="true" />
+        {i18n.currentLocale === 'zh-Hans' ? '在 Playground 打开 SQL 示例' : 'Open SQL example in Playground'}
+      </a>
+    </p>
+  );
+}
 
 // One fixture for the landing page, the guide, the copy button and the
 // Playground URL. The preview describes an expectation, not a local run.
@@ -78,7 +96,7 @@ export default function FirstPipeline({guide = false}: {guide?: boolean}): React
               {zh ? '打开 Playground' : 'Open Playground'}
             </a>
             {!guide && (
-              <Link className={styles.guide} to="/docs/get-started/quickstart">
+              <Link className={styles.guide} to="/docs/get-started/quickstart#repair">
                 {zh ? '分步指南' : 'Step-by-step guide'} <ArrowRight size={15} aria-hidden="true" />
               </Link>
             )}
