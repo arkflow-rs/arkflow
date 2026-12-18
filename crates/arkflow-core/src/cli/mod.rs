@@ -135,6 +135,14 @@ fn build_cli_command() -> Command {
                             .help("JSONL sample file that replaces the stream's source (e.g. samples.jsonl)."),
                     )
                     .arg(
+                        Arg::new("format")
+                            .long("format")
+                            .value_name("FORMAT")
+                            .value_parser(["text", "json"])
+                            .default_value("text")
+                            .help("Trial report format: text or json."),
+                    )
+                    .arg(
                         Arg::new("max-rows")
                             .long("max-rows")
                             .value_name("N")
@@ -411,15 +419,67 @@ fn handle_test_subcommand(
     let reports = test_engine::run_test(&config, input.as_deref(), max_rows)?;
     // A fatal run still carries a partial report. Keep its captured rows
     // visible, but don't let a failed trial pass an automated check.
+    let json = matches
+        .get_one::<String>("format")
+        .is_some_and(|value| value == "json");
+    if json {
+        print_test_report_json(&reports, max_rows)?;
+    }
     let mut exit_code = 0;
     for report in &reports {
-        print_test_report(report);
+        if !json {
+            print_test_report(report);
+        }
         if let Some(error) = &report.error {
             eprintln!("error: stream {}: {error}", report.stream_id);
             exit_code = 1;
         }
     }
     Ok(exit_code)
+}
+
+/// Keep one versioned JSON document on stdout, including on a reported trial
+/// failure. Borrow captured data instead of duplicating potentially large rows.
+fn print_test_report_json(
+    reports: &[StreamTestReport],
+    max_rows: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write;
+
+    #[derive(serde::Serialize)]
+    struct Stream<'a> {
+        #[serde(flatten)]
+        report: &'a StreamTestReport,
+        sampled_rows: usize,
+        partial: bool,
+    }
+
+    #[derive(serde::Serialize)]
+    struct Trial<'a> {
+        schema_version: u8,
+        max_rows: usize,
+        streams: Vec<Stream<'a>>,
+    }
+
+    let streams = reports
+        .iter()
+        .map(|report| Stream {
+            report,
+            sampled_rows: report.outputs.len(),
+            partial: report.error.is_some(),
+        })
+        .collect();
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(
+        &mut stdout,
+        &Trial {
+            schema_version: 1,
+            max_rows,
+            streams,
+        },
+    )?;
+    writeln!(stdout)?;
+    Ok(())
 }
 
 fn print_test_report(report: &StreamTestReport) {
@@ -430,6 +490,16 @@ fn print_test_report(report: &StreamTestReport) {
         report.rows_out,
         report.dlq.len()
     );
+    if report.error.is_some() {
+        println!("  partial results: trial stopped before completion");
+    }
+    if report.truncated {
+        println!(
+            "  output sample: {} of {} rows (truncated)",
+            report.outputs.len(),
+            report.rows_out
+        );
+    }
     for line in &report.outputs {
         println!("  out: {line}");
     }
