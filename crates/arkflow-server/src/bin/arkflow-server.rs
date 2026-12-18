@@ -21,6 +21,8 @@ Usage:
       Snapshot the control-plane store to a new SQLite-format file.
       <store> is a SQLite path or a postgres:// URL; the snapshot file
       must not exist.
+  arkflow-server backup inspect --from <snapshot-file>
+      Inspect a standalone SQLite snapshot: schema and stored row counts, no restore.
   arkflow-server restore --from <snapshot-file> --to <store>
       Restore a snapshot into an EMPTY control-plane store. Stop every
       Hub instance against the target first.
@@ -79,6 +81,13 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error + Send +
             let mut stderr = |message: String| eprintln!("{message}");
             let code = match subcommand.as_deref() {
                 Some("migrate") => bootstrap::run_migrate(&rest, &mut stderr).await?,
+                Some("backup") if rest.first().is_some_and(|arg| arg == "inspect") => {
+                    bootstrap::run_backup_inspect(
+                        &rest[1..],
+                        &mut |line| println!("{line}"),
+                        &mut stderr,
+                    )
+                }
                 Some("backup") => bootstrap::run_backup(&rest, &mut stderr).await?,
                 _ => bootstrap::run_restore(&rest, &mut stderr).await?,
             };

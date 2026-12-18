@@ -44,7 +44,18 @@ arkflow-server backup --from postgres://user:pass@db/hub \
 - **PostgreSQL**——每张表都在同一个 `REPEATABLE READ` 事务中读取，因此快照
   反映单一时间点。长读会持有 MVCC 快照；请安排在低峰期备份。
 
-信任快照之前先校验：
+使用与存储模式版本一致的 Hub 二进制文件，**离线**检查已经生成的备份：
+
+```bash
+arkflow-server backup inspect --from /backups/hub-2026-12-05.sqlite
+```
+
+该命令只读检查 SQLite 文件，列出存储模式版本和备份工具复制的各表行数，不输出
+任何行内容。请传入独立快照文件，不要传入运行中的数据库或数据库 URL。
+非零退出码表示检查失败；检查成功只说明可以读取，**不代表恢复成功**。
+请按下文在空存储中演练恢复。
+
+也可以单独检查 SQLite 完整性：
 
 ```bash
 sqlite3 /backups/hub-2026-12-05.sqlite 'PRAGMA integrity_check;'
