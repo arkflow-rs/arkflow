@@ -120,7 +120,7 @@ Next steps:
 纯内存试跑一条流——不碰 Kafka、数据库、socket：
 
 ```bash
-arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|json]
 ```
 
 | 选项 | 描述 |
@@ -128,6 +128,16 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
 | `-c, --config <FILE>` | 要编译并试跑的单流配置（`-` 读 stdin）。 |
 | `--input <FILE>` | JSONL 样本文件，替代流的 source。省略时由本地 source 组件（`generate`、`memory`）驱动。 |
 | `--max-rows <N>` | 捕获输出行数上限（默认 20）。 |
+| `--format <FORMAT>` | `text`（默认）或 `json`（一份机器可读的试跑报告）。 |
+
+使用 `--format json` 时，标准输出只有一份 JSON 文档，包含 `schema_version: 1`、
+`max_rows` 和 `streams` 数组。每条流的 `rows_out` 是到达**试跑**末端的总行数，
+`sampled_rows` 是 `outputs` 中的样本字符串数。只有 `stdout` 输出会保留样本。
+产出 25 行、设置 `--max-rows 2` 时，`stdout` 的两项计数分别是 25 和 2，且
+`truncated: true`；换用 `drop` 则分别是 25 和 0，且 `truncated: false`。过滤后为零行不代表失败。
+试跑中途失败时，报告保留已产生的结果，设置 `partial: true` 并填写 `error`，
+进程仍以 1 退出。配置无效等发生在生成报告之前的错误只写标准错误，不输出 JSON。
+使用时请检查 `skipped`：试跑结果不代表真实外部系统已读写成功。
 
 执行器用引擎自身的编译器编译流，把行喂给真实的处理器，并报告捕获的输出行与死信行（与引擎相同的七列 DLQ 信封）。需要外部服务的组件会**诚实地跳过并点名**（`test skipped: requires external service (kafka, source)`）——绝不假装执行。kafka source 配合 `--input` 时，管道对样本执行，同时明示该跳过。
 
