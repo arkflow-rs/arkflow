@@ -18470,8 +18470,9 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|
 For automation, `--format json` writes one document to stdout, with
 `schema_version: 1`, `max_rows`, and a `streams` array. For each stream,
 `rows_out` counts rows that reached the end of the **trial**; `sampled_rows`
-counts the strings in `outputs`. With 25 output rows and `--max-rows 2`,
-these counts are 25 and 2, with `truncated: true`. A successful filter can
+counts the strings in `outputs`. Only a `stdout` sink captures samples. With 25 output
+rows and `--max-rows 2`, `stdout` reports 25 and 2 with `truncated: true`;
+a `drop` sink instead reports 25 and 0 with `truncated: false`. A successful filter can
 return zero rows. A fatal trial sets `partial: true` and `error`, keeps
 earlier results, and still exits 1. Errors before a report exists (such as
 an invalid config) go to stderr without a JSON document. Always inspect

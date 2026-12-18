@@ -132,8 +132,9 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|
 
 使用 `--format json` 时，标准输出只有一份 JSON 文档，包含 `schema_version: 1`、
 `max_rows` 和 `streams` 数组。每条流的 `rows_out` 是到达**试跑**末端的总行数，
-`sampled_rows` 是 `outputs` 中的样本字符串数。产出 25 行、设置 `--max-rows 2` 时，
-两者分别是 25 和 2，且 `truncated: true`。过滤后为零行不代表失败。
+`sampled_rows` 是 `outputs` 中的样本字符串数。只有 `stdout` 输出会保留样本。
+产出 25 行、设置 `--max-rows 2` 时，`stdout` 的两项计数分别是 25 和 2，且
+`truncated: true`；换用 `drop` 则分别是 25 和 0，且 `truncated: false`。过滤后为零行不代表失败。
 试跑中途失败时，报告保留已产生的结果，设置 `partial: true` 并填写 `error`，
 进程仍以 1 退出。配置无效等发生在生成报告之前的错误只写标准错误，不输出 JSON。
 使用时请检查 `skipped`：试跑结果不代表真实外部系统已读写成功。
