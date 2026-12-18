@@ -2,11 +2,11 @@
 
 This optional black-box check sends only the bundled synthetic ten-line dataset to a fresh, unsigned-in Chromium session on the published ArkFlow Playground; the CLI trial is local. It does not run by default in CI and does not deploy anything. Both runtimes receive the same YAML (memory input with JSON codec, SQL, stdout) and byte-identical input. A passing test does not imply equal batch boundaries or full SQL/connector parity.
 
-Use Python 3.11+, Playwright for Python with Chromium installed, and an ArkFlow binary whose help lists the **test** subcommand. If using a published container, record the immutable platform manifest and OCI revision: the version string alone can be identical in different builds. The report fingerprints the binary, Chromium version and loaded artifact URLs (SHA-256 taken from the browser cache). On a controlled network, the optional ARKFLOW_TEST_BROWSER_PROXY must be an authorized endpoint; configure a trusted CA in your test profile as needed. Keep TLS verification on.
+Use Python 3.11+, Playwright for Python with Chromium installed, and an ArkFlow binary whose help lists the **test** subcommand. If using a published container, record the immutable platform manifest and OCI revision: the version string alone can be identical in different builds. The report records the binary SHA-256 and Chromium version. Each browser case uses a fresh context and fingerprints the loaded JS and WASM asset URLs (SHA-256 from its own browser cache); a missing asset or mismatched case fingerprint fails the check. On a controlled network, the optional ARKFLOW_TEST_BROWSER_PROXY must be an authorized endpoint; configure a trusted CA in your test profile as needed. Keep TLS verification on.
 
     python ci/quickstart-parity/parity.py --binary /absolute/path/to/arkflow --browser --out ./fresh-evidence
 
-Omit either runtime flag to check only the other runtime. To use an already-installed Chromium add --chromium /absolute/path/to/chromium. The output directory must not exist. The native text reporter is intentionally used; no JSON report mode is required. Do not run with Python optimization enabled.
+Omit either runtime flag to check only the other runtime. To use an already-installed Chromium add --chromium /absolute/path/to/chromium. The output directory must not exist. The native text reporter is intentionally used; no JSON report mode is required. Parity checks remain active under Python optimization. Run the offline checks with `python -O -m unittest discover -s ci/quickstart-parity`.
 
 | Input | Predicate | Expected result |
 | --- | --- | --- |
