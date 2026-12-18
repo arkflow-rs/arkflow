@@ -4,28 +4,12 @@ import { api, errorMessage } from '../api'
 import type { Component } from '../api'
 import { useT } from '../i18n'
 import { ComponentBrowserControls, ComponentKind, filterComponents } from './component-browser'
+import { ComponentFieldGuide } from './component-field-guide'
 import { Glyph } from './console-icons'
 import { PaneTitle } from './workbench'
 import { Blank, SkeletonRows } from './shared'
 
 const emptyCatalog: Component[] = []
-
-function fieldsOf(schema: unknown) {
-  if (!schema || typeof schema !== 'object' || !('properties' in schema)) return []
-  const props = schema.properties
-  if (!props || typeof props !== 'object' || Array.isArray(props)) return []
-  const required = 'required' in schema && Array.isArray(schema.required) ? schema.required : []
-  return Object.entries(props).map(([name, spec]) => ({
-    name,
-    type:
-      typeof spec?.type === 'string'
-        ? spec.type
-        : Array.isArray(spec?.type)
-          ? spec.type.filter((item: unknown) => typeof item === 'string').join(' | ')
-          : '—',
-    required: required.includes(name),
-  }))
-}
 
 export function Components({ onError }: { onError: (message: string) => void }) {
   const t = useT()
@@ -51,7 +35,6 @@ export function Components({ onError }: { onError: (message: string) => void }) 
       setSelected(visible[0] && `${visible[0].kind}:${visible[0].name}`)
   }, [visible, selected])
   const current = visible.find((item) => `${item.kind}:${item.name}` === selected)
-  const fields = fieldsOf(current?.schema)
   return (
     <section className="panel work-pane component-catalogue">
       <PaneTitle
@@ -107,22 +90,7 @@ export function Components({ onError }: { onError: (message: string) => void }) 
                   <pre className="schema">{JSON.stringify(current.example, null, 2)}</pre>
                 </details>
               )}
-              {fields.length > 0 && (
-                <details open>
-                  <summary>
-                    {t('work.fields')} · {fields.length}
-                  </summary>
-                  <div className="field-guide">
-                    {fields.map((field) => (
-                      <div key={field.name}>
-                        <code>{field.name}</code>
-                        <small>{field.type}</small>
-                        <span>{t(field.required ? 'work.required' : 'work.optional')}</span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
+              <ComponentFieldGuide schema={current.schema} />
               <details>
                 <summary>{t('components.schema')}</summary>
                 {current.schema !== undefined ? (
