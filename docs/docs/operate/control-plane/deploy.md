@@ -545,3 +545,10 @@ session TTL (`health_check.agent_session_ttl_ms`, one hour by default) bounds
 how long a leaked session credential can authenticate; Agents re-register
 transparently when it elapses, so keep it comfortably above the longest
 expected command (for example a long checkpoint) to avoid result resubmission.
+
+Registration and polling do not make an Agent eligible for a **configuration rollout**.
+The Agent must register with a nonempty process `boot_id` and send reports with
+an increasing `report_seq`. The Hub rejects a new rollout targeting a known
+incompatible Agent. If a target joins later with an incompatible Agent, the Hub
+pauses the rollout before dispatching its configuration. Upgrade that Agent,
+let it re-register and report, then resume the existing rollout.

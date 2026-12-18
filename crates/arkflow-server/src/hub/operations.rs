@@ -314,6 +314,7 @@ impl Hub {
                 command_id_override,
                 attempt_id,
                 actor,
+                None,
             )
             .await?;
         Ok(record)
@@ -334,6 +335,7 @@ impl Hub {
         command_id_override: Option<String>,
         attempt_id: Option<String>,
         actor: &str,
+        expected_start: Option<&str>,
     ) -> Result<(HubOperation, bool), HubError> {
         let job_start_cohort = if operation == AgentOperation::JobStart {
             payload
@@ -405,6 +407,18 @@ impl Hub {
         let node = nodes
             .get_mut(&node_id)
             .expect("node presence checked above");
+        // A boot change or a failed observation can race the database
+        // write between periodic preflight and enqueue. Recheck that
+        // specific receipt under the same lock that publishes the command.
+        if let Some(id) = expected_start {
+            if node.session_expires_at_ms <= now
+                || !node.checkpoint_starts.get(&resource_id).is_some_and(|s| {
+                    s.generation == generation && s.succeeded && s.command_id == id
+                })
+            {
+                return Err(HubError::NodeUnavailable);
+            }
+        }
         let terminal_stop =
             permits_terminal_stop_while_in_maintenance(&operation, payload.as_ref());
         if !command_session_is_live(&node.resource, now)
@@ -720,6 +734,31 @@ impl Hub {
                     .map_err(HubError::from)?;
             }
         }
+        if matches!(
+            command.operation,
+            AgentOperation::JobStart | AgentOperation::JobStop | AgentOperation::JobRestart
+        ) && self
+            .jobs
+            .read()
+            .await
+            .get(&command.resource_id)
+            .is_some_and(|job| job.generation == generation)
+        {
+            // Replace a previous success at enqueue, not only after a
+            // replacement result: Running is a pre-start lease renewal.
+            if command.operation == AgentOperation::JobStart {
+                node.checkpoint_starts.insert(
+                    command.resource_id.clone(),
+                    super::checkpoint::CheckpointStart {
+                        generation,
+                        command_id: command.id.clone(),
+                        succeeded: false,
+                    },
+                );
+            } else {
+                node.checkpoint_starts.remove(&command.resource_id);
+            }
+        }
         node.commands.push_back(command);
         if let Some(oldest) = eviction {
             let evicted_command = operations
@@ -905,7 +944,24 @@ impl Hub {
             // the validated, applied result — an acknowledged/running report
             // or a foreign-id replay never releases the lease.
             if let Some(node) = nodes.get_mut(&auth.node_id) {
-                node.leased_commands.remove(&result.command_id);
+                let leased = node.leased_commands.remove(&result.command_id);
+                if leased.is_some()
+                    && !already_terminal
+                    && operation.operation == AgentOperation::JobStart
+                    && result.state == HubOperationState::Succeeded
+                    && result.failure_class.is_none()
+                    && result
+                        .observed_generation
+                        .is_none_or(|g| g == operation.generation)
+                {
+                    if let Some(start) = node.checkpoint_starts.get_mut(&operation.resource_id) {
+                        if start.command_id == result.command_id
+                            && start.generation == operation.generation
+                        {
+                            start.succeeded = true;
+                        }
+                    }
+                }
             }
         }
         if !already_terminal {

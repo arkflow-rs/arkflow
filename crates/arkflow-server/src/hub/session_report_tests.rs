@@ -826,6 +826,7 @@ fn rank_candidates_is_deterministic_and_prefers_headroom() {
             config_versions: Vec::new(),
             job_tasks: BTreeMap::new(),
             job_task_identities: BTreeMap::new(),
+            checkpoint_starts: BTreeMap::new(),
             labels_rev: 0,
             commands: VecDeque::new(),
             leased_commands: BTreeMap::new(),
