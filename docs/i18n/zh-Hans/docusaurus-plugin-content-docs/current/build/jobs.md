@@ -13,7 +13,7 @@ description: Write and run streaming jobs — from a local YAML job to a Hub-man
 | 本地作业 | `jobs:` | 单进程 | 带显式时间、状态、检查点、恢复设置的有状态 DAG 作业。 |
 | 分布式作业 | Hub API / 控制台 | 多计算节点 | 水平扩展、savepoint、集中式运维。 |
 
-三层共享同一份作业规格，本地调好的作业可以原样提交给 Hub。流也编译进同一个内核——运行时契约见[分布式作业](./distributed-jobs.md)。
+本地和 Hub 使用相同的 JobSpec 结构，但组件适配与存储路径可能不同。向 Hub 提交前，请参考[单机 Agent 示例](../get-started/distributed-job.md)。运行时契约见[分布式作业](./distributed-jobs.md)。
 
 ## 什么时候写作业（以及什么时候别写）
 
@@ -45,7 +45,7 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
 ```
 
 ## 最小可跑：一个本地作业
@@ -79,6 +79,8 @@ jobs:
           context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
           interval: 100ms
           batch_size: 10
+        codec:
+          type: json
         time:
           mode: event_time
           timestamp_field: ts
@@ -92,28 +94,29 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
-      durability: durable
-      root: ./data/arkflow-state
       ttl_ms: 3600000
       format_version: 1
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 这份示例维护在 [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml)。逐字段参考：[顶层配置 → job](/zh-Hans/docs/reference/configuration#job)。
 
 ```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
+./target/release/arkflow --config examples/jobs_local.yaml --validate
+./target/release/arkflow --config examples/jobs_local.yaml
 ```
 
-校验与启动执行同一套深度构建检查——未知组件、不支持的状态后端、非法图边，都在任何东西运行之前失败。`./target/release/arkflow schema` 输出整个配置的 JSON Schema（含全部 `jobs` 字段），供编辑器补全。
+`--validate` 能发现未知组件、不支持的状态后端和非法图边，但不会处理真实记录。运行时应持续看到含 `sensor`、`value` 和 `ts` 的 JSON 行。输入解码后才有 `ts` 列，输出也要配置 JSON 编码。示例没有窗口算子，不会打印聚合结果。`./target/release/arkflow schema` 可导出配置的 JSON Schema。
 
 要点：
 

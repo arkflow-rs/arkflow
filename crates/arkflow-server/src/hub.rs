@@ -169,6 +169,9 @@ pub(crate) struct NodeRecord {
     /// Consecutive reports over the fleet pressure predicate; reset by any
     /// under-threshold (or gauge-less) report. Drives opt-in rebalancing.
     pressure_streak: u32,
+    /// At most one command receipt per admitted Job on this boot. The
+    /// global operation history is neither a runtime registry nor a fence.
+    checkpoint_starts: BTreeMap<String, checkpoint::CheckpointStart>,
     /// Most recent per-Job kernel snapshots reported by the Agent.
     jobs: BTreeMap<String, arkflow_core::executor::metrics::KernelMetricsSnapshot>,
     configuration: Option<serde_json::Value>,

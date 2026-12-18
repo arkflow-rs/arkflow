@@ -13,7 +13,7 @@ description: 在浏览器中用 SQL 过滤三条传感器读数，再换成自�
 
 ## 1. 30 秒跑通 SQL 过滤 {#check-output}
 
-三条传感器读数里，哪些不低于 10？用新标签页打开示例，方便回来复制样本。点击**运行**，手机上可切到**结果**查看输出。
+三条传感器读数里，哪些不低于 10？用新标签页打开 [SQL 过滤预设](https://arkflow-rs.com/zh-Hans/playground#config=c3RyZWFtczoKICAtIGlkOiBzZWxlY3RlZAogICAgaW5wdXQ6CiAgICAgIHR5cGU6IG1lbW9yeQogICAgICBjb2RlYzoge3R5cGU6IGpzb259CiAgICAgIG1lc3NhZ2VzOgogICAgICAgIC0gJ3sic2Vuc29yIjoibm9ydGgiLCJ2YWx1ZSI6MjEuNX0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJ3ZXN0IiwidmFsdWUiOjkuOH0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJzb3V0aCIsInZhbHVlIjoxNC4yfScKICAgIHBpcGVsaW5lOgogICAgICBwcm9jZXNzb3JzOgogICAgICAgIC0gdHlwZTogc3FsCiAgICAgICAgICBxdWVyeTogU0VMRUNUIHNlbnNvciwgdmFsdWUgQVMgcmVhZGluZyBGUk9NIGZsb3cgV0hFUkUgdmFsdWUgPj0gMTAKICAgIG91dHB1dDoKICAgICAgdHlwZTogc3Rkb3V0CiAgICAgIGNvZGVjOiB7dHlwZToganNvbn0K)，方便回来复制样本。点击**运行**，手机上可切到**结果**查看输出。
 
 <QuickstartSql />
 
