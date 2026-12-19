@@ -7,6 +7,11 @@ on:
     # Review gh actions docs if you want to further define triggers, paths, etc
     # https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#on
 
+# Finish the running Pages publish; replace only an older pending publish.
+concurrency:
+  group: arkflow-docs-pages-production
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build Docusaurus
