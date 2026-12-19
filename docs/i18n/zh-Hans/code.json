@@ -28,7 +28,7 @@
     "message": "SCHEMAS"
   },
   "af.apiwb.staticNote": {
-    "message": "静态参考——在线执行将在控制面接入后开放(S3)。请求/响应 Schema 与示例已从 openapi.json 内联渲染于上方。"
+    "message": "静态参考——在线执行将在控制面接入后开放（S3）。请求/响应 Schema 与示例已从 openapi.json 内联渲染于上方。"
   },
   "af.blog.back": {
     "description": "Blog post back link",
@@ -125,7 +125,7 @@
     "message": "错误码表"
   },
   "af.explorer.aliases": {
-    "message": "别名: {list}"
+    "message": "别名：{list}"
   },
   "af.explorer.allCaps": {
     "message": "全部能力"
@@ -134,7 +134,7 @@
     "message": "全部类别"
   },
   "af.explorer.count": {
-    "message": "共 {total} 个组件,匹配 {count} 个"
+    "message": "共 {total} 个组件，匹配 {count} 个"
   },
   "af.explorer.empty": {
     "message": "没有组件命中当前筛选——清除搜索词或筛选条件再试。"
@@ -166,15 +166,15 @@
   },
   "af.palette.aliasPrefix": {
     "description": "Alias pill prefix in palette results",
-    "message": "别名"
+    "message": "别名：{alias}"
   },
   "af.palette.chip.all": {
     "description": "Command palette chip: everything",
-    "message": "All"
+    "message": "全部"
   },
   "af.palette.chip.api": {
     "description": "Command palette chip: API & CLI space",
-    "message": "API"
+    "message": "API 与 CLI"
   },
   "af.palette.chip.cli": {
     "description": "Command palette chip: CLI reference",
@@ -182,7 +182,7 @@
   },
   "af.palette.chip.components": {
     "description": "Command palette chip: Components space",
-    "message": "Components"
+    "message": "组件"
   },
   "af.palette.chip.errors": {
     "description": "Command palette chip: error codes",
@@ -190,11 +190,11 @@
   },
   "af.palette.chip.learn": {
     "description": "Command palette chip: Learn space",
-    "message": "Learn"
+    "message": "学习"
   },
   "af.palette.chip.operate": {
     "description": "Command palette chip: Operate space",
-    "message": "Operate"
+    "message": "运维"
   },
   "af.palette.chip.sql": {
     "description": "Command palette chip: SQL space",
@@ -309,6 +309,21 @@
   },
   "af.playground.export": {
     "message": "导出 YAML"
+  },
+  "af.playground.emptyDlq": {
+    "message": "没有输出。请切到 DLQ 查看被拒绝的记录。"
+  },
+  "af.playground.emptyOutput": {
+    "message": "运行完成，没有输出。请检查输入值和过滤条件。"
+  },
+  "af.playground.rejectedLine": {
+    "message": "JSONL 第 {line} 行解析失败，请检查这一行的输入。"
+  },
+  "af.playground.inputLine": {
+    "message": "JSONL 第 {line} 行"
+  },
+  "af.playground.usingJsonl": {
+    "message": "正在使用下方的 JSONL 数据。清空输入框即可恢复 YAML 中的数据。"
   },
   "af.playground.inputHint": {
     "message": "每行一条消息，替换单一输入源的数据。留空则使用 YAML 中的输入。分享链接不含这里的数据。"
@@ -506,19 +521,19 @@
     "message": "施加背压"
   },
   "af.scope.counter.accepted": {
-    "message": "已接受: {n}"
+    "message": "已接受：{n}"
   },
   "af.scope.counter.deadLetters": {
-    "message": "死信: {n}"
+    "message": "死信：{n}"
   },
   "af.scope.counter.deduped": {
-    "message": "已吸收重复: {n}"
+    "message": "已吸收重复：{n}"
   },
   "af.scope.counter.drained": {
     "message": "已排空"
   },
   "af.scope.counter.dropped": {
-    "message": "已丢弃: {n}"
+    "message": "已丢弃：{n}"
   },
   "af.scope.counter.held": {
     "message": "在途被持有"
@@ -527,7 +542,7 @@
     "message": "seen-set: order#7"
   },
   "af.scope.counter.written": {
-    "message": "已写入: {n}"
+    "message": "已写入：{n}"
   },
   "af.scope.deterministic": {
     "message": "确定性动画"
@@ -624,7 +639,7 @@
   },
   "af.tracks.completed": {
     "description": "Track card CTA when every page is visited",
-    "message": "已完成 ✓"
+    "message": "重新查看 →"
   },
   "af.tracks.continue": {
     "description": "Track card CTA when the track is partially read",
@@ -640,23 +655,23 @@
   },
   "docs.space.components.description": {
     "description": "L2 space bar description for the Components space",
-    "message": "Components — 输入、处理器、输出与编解码"
+    "message": "组件 · 输入、处理器、输出与编解码"
   },
   "docs.space.learn.description": {
     "description": "L2 space bar description for the Learn space",
-    "message": "Learn — 教程、概念与任务实战"
+    "message": "学习 · 教程、概念与任务实战"
   },
   "docs.space.operate.description": {
     "description": "L2 space bar description for the Operate space",
-    "message": "Operate — 部署、控制面与运维"
+    "message": "运维 · 部署、控制面与运维"
   },
   "docs.space.reference.description": {
     "description": "L2 space bar description for the API & CLI space",
-    "message": "API & CLI — 接口参考与扩展开发"
+    "message": "API 与 CLI · 接口参考与扩展开发"
   },
   "docs.space.sql.description": {
     "description": "L2 space bar description for the SQL space",
-    "message": "SQL — 流式 SQL 语言参考"
+    "message": "SQL · 流式 SQL 语言参考"
   },
   "home.badge.experimental": {
     "description": "Python SDK status badge",
@@ -1094,6 +1109,30 @@
     "description": "Footer docs column",
     "message": "快速开始"
   },
+  "home.hero.aurora.action": {
+    "message": "用 SQL 实时筛选和转换事件。"
+  },
+  "home.hero.aurora.explore": {
+    "message": "探索数据流"
+  },
+  "home.hero.aurora.eyebrow": {
+    "message": "开源流处理引擎"
+  },
+  "home.hero.aurora.foundation": {
+    "message": "用 YAML 连接数据源和输出。"
+  },
+  "home.hero.aurora.playground": {
+    "message": "在线体验"
+  },
+  "home.hero.aurora.stages": {
+    "message": "按处理阶段浏览组件"
+  },
+  "home.hero.aurora.title1": {
+    "message": "实时流处理，"
+  },
+  "home.hero.aurora.title2": {
+    "message": "从一份配置开始。"
+  },
   "home.hero.config": {
     "message": "一份配置"
   },
@@ -1269,7 +1308,7 @@
   },
   "home.meta.description": {
     "description": "Homepage meta description",
-    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源和输出，用 SQL 实时筛选和转换事件。"
   },
   "home.meta.title": {
     "description": "Homepage browser tab title",
@@ -1940,11 +1979,19 @@
   },
   "theme.docs.versions.unmaintainedVersionLabel": {
     "description": "The label used to tell the user that he's browsing an unmaintained doc version",
-    "message": "此为 {siteTitle} {versionLabel} 版的文档，现已不再积极维护。"
+    "message": "此为 {versionLabel} 版的文档，现已不再积极维护。"
   },
   "theme.docs.versions.unreleasedVersionLabel": {
-    "description": "The label used to tell the user that he's browsing an unreleased doc version",
-    "message": "此为 {siteTitle} {versionLabel} 版尚未发行的文档。"
+    "description": "Next-version banner: how the development docs relate to the latest stable release",
+    "message": "本页面是跟踪 main 分支、面向下一个版本的开发中文档。"
+  },
+  "theme.docs.versions.stableSuggestionLabel": {
+    "description": "Banner suggestion: where the officially released docs live",
+    "message": "最新正式发布版本为 {version}——大多数读者请阅读 {stableDocs}。"
+  },
+  "theme.docs.versions.stableDocsLinkLabel": {
+    "description": "Link label pointing at the stable docs snapshot",
+    "message": "稳定版文档"
   },
   "theme.lastUpdated.atDate": {
     "description": "The words used to describe on which date a page has been last updated",
@@ -1989,5 +2036,23 @@
   "theme.tags.tagsPageTitle": {
     "description": "The title of the tag list page",
     "message": "标签"
+  },
+  "af.playground.stale": {
+    "message": "配置已修改——结果可能过期，Run 后刷新。"
+  },
+  "af.playground.runHint": {
+    "message": "运行流水线（{shortcut}）"
+  },
+  "af.playground.tableFoot": {
+    "message": "显示前 {shown} 行，共 {total} 行——可在表内滚动查看更多。"
+  },
+  "af.playground.dagstat": {
+    "message": "运行完成——捕获 {rows} 行，死信 {dlq} 条。"
+  },
+  "af.playground.dagRows": {
+    "message": "输出 {rows} 行"
+  },
+  "af.playground.dagInputTruncated": {
+    "message": "重放输入已截断"
   }
 }

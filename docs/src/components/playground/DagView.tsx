@@ -14,12 +14,18 @@
 
 import type {ReactNode} from 'react';
 import clsx from 'clsx';
-import type {WasmDag, WasmDagNode} from './wasmClient';
+import {translate} from '@docusaurus/Translate';
+import type {WasmDag, WasmDagNode, WasmRunResponse} from './wasmClient';
 
 // Compiled-DAG view (SPEC §4.1): renders the REAL `export_dag` payload as
 // a vertical TopologyCard chain — the same card family as docs figures
 // (SPEC §1.4). Deliberately no state dots: the L1 sandbox compiles but
 // never executes, so a green "running" glyph would be a fabricated fact.
+// When an L2 run response exists, nodes may surface ONLY numbers the
+// engine actually returned: the sandbox executes a single-stream plan, so
+// the response's stream id equals the DAG id and its row count belongs to
+// the sink; `input_truncated` belongs to the source. Nodes without a
+// derivable number stay hover-quiet — nothing is invented (D9).
 
 const KIND_TAGS: Record<string, string> = {
   source: 'SOURCE',
@@ -87,21 +93,56 @@ function nodeMeta(node: WasmDagNode): string {
   return bits.join(' · ');
 }
 
-export default function DagView({dag}: {dag: WasmDag}): ReactNode {
+export default function DagView({
+  dag,
+  response,
+}: {
+  dag: WasmDag;
+  response?: WasmRunResponse | null;
+}): ReactNode {
   const {main, errorLane} = orderNodes(dag);
+  // Row counts the engine actually returned (single-stream sandbox: the
+  // response's stream id IS the dag id).
+  const sinkOutput = response?.outputs?.[dag.id];
+  const inputTruncated = response?.input_truncated === true;
   return (
     <div className="af-dagview">
       <div className="af-dagview__chain">
-        {main.map((node, i) => (
-          <div key={node.id} className="af-dagview__step">
-            {i > 0 && <div className="af-topology-edge" aria-hidden="true"><span className="af-topology-edge__line" /></div>}
-            <div className={clsx('af-topology-card', 'af-dagview__card')}>
-              <div className="af-topology-card__type">{KIND_TAGS[node.kind] ?? node.kind.toUpperCase()}</div>
-              <div className="af-topology-card__name">{node.label}</div>
-              <div className="af-topology-card__desc">{nodeMeta(node)}</div>
+        {main.map((node, i) => {
+          const isSink = sinkOutput != null && i === main.length - 1 && node.kind === 'sink';
+          const isSource = i === 0 && node.kind === 'source';
+          return (
+            <div key={node.id} className="af-dagview__step">
+              {i > 0 && <div className="af-topology-edge" aria-hidden="true"><span className="af-topology-edge__line" /></div>}
+              <div className={clsx('af-topology-card', 'af-dagview__card')}>
+                <div className="af-topology-card__type">{KIND_TAGS[node.kind] ?? node.kind.toUpperCase()}</div>
+                <div className="af-topology-card__name">{node.label}</div>
+                <div className="af-topology-card__desc">{nodeMeta(node)}</div>
+                {isSink && (
+                  <div className="af-dagview__stat" data-kind="rows">
+                    {translate(
+                      {
+                        id: 'af.playground.dagRows',
+                        message: '{rows} rows out',
+                        description: 'Playground DAG sink node hover stat: rows the run captured',
+                      },
+                      {rows: sinkOutput.rows},
+                    )}
+                  </div>
+                )}
+                {isSource && inputTruncated && (
+                  <div className="af-dagview__stat" data-kind="truncated">
+                    {translate({
+                      id: 'af.playground.dagInputTruncated',
+                      message: 'replay input truncated',
+                      description: 'Playground DAG source node hover stat when the replay input was capped',
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {errorLane.length > 0 && (
         <div className="af-dagview__errorlane">

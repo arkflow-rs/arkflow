@@ -24,8 +24,8 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 const sidebars: SidebarsConfig = {
   learn: [
     'index',
-    {type: 'category', label: 'Get Started', link: {type: 'doc', id: 'get-started/install'}, items: [
-      'get-started/install', 'get-started/quickstart', 'get-started/durable-pipeline',
+    {type: 'category', label: 'Get Started', collapsed: false, link: {type: 'doc', id: 'get-started/quickstart'}, items: [
+      'get-started/quickstart', 'get-started/install', 'get-started/durable-pipeline',
       'get-started/python-sdk', 'get-started/control-plane-fleet', 'get-started/distributed-job',
     ]},
     {type: 'category', label: 'Build', link: {type: 'doc', id: 'build/index'}, items: [

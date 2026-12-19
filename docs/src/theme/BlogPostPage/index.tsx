@@ -21,7 +21,9 @@ import {
   BlogPostProvider,
   useBlogPost,
 } from '@docusaurus/plugin-content-blog/client';
-import BlogLayout from '@theme/BlogLayout';
+import Layout from '@theme/Layout';
+import TOC from '@theme/TOC';
+import {DesktopOutline, MobileOutline} from '@site/src/components/reading/ReadingOutline';
 import BlogPostItem from '@theme/BlogPostItem';
 import BlogPostPaginator from '@theme/BlogPostPaginator';
 import BlogPostPageMetadata from '@theme/BlogPostPage/Metadata';
@@ -30,26 +32,42 @@ import ContentVisibility from '@theme/ContentVisibility';
 import type {Props} from '@theme/BlogPostPage';
 
 function BlogPostPageContent({children}: {children: ReactNode}): ReactNode {
-  const {metadata} = useBlogPost();
-  const {nextItem, prevItem} = metadata;
+  const {metadata, toc} = useBlogPost();
+  const {nextItem, prevItem, frontMatter} = metadata;
+  const outline = {
+    toc,
+    minHeadingLevel: frontMatter.toc_min_heading_level,
+    maxHeadingLevel: frontMatter.toc_max_heading_level,
+  };
+  const showOutline = !frontMatter.hide_table_of_contents && toc.length > 0;
   return (
-    <BlogLayout>
-      <ContentVisibility metadata={metadata} />
-      <div className="af-blog-post">
-        <Link className="af-blog-back" to="/blog">
-          ←{' '}
-          {translate({
-            id: 'af.blog.back',
-            message: 'Back to Blog',
-            description: 'Blog post back link',
-          })}
-        </Link>
-        <BlogPostItem>{children}</BlogPostItem>
-        {(nextItem || prevItem) && (
-          <BlogPostPaginator nextItem={nextItem} prevItem={prevItem} />
+    <Layout>
+      <main className="af-blog-post af-blog-container">
+        <div className="af-blog-reading">
+          <ContentVisibility metadata={metadata} />
+          <Link className="af-blog-back" to="/blog">
+            ←{' '}
+            {translate({
+              id: 'af.blog.back',
+              message: 'Back to Blog',
+              description: 'Blog post back link',
+            })}
+          </Link>
+          <BlogPostItem>
+            {showOutline && <MobileOutline key={metadata.permalink} {...outline} />}
+            {children}
+          </BlogPostItem>
+          {(nextItem || prevItem) && (
+            <BlogPostPaginator nextItem={nextItem} prevItem={prevItem} />
+          )}
+        </div>
+        {showOutline && (
+          <DesktopOutline>
+            <TOC {...outline} />
+          </DesktopOutline>
         )}
-      </div>
-    </BlogLayout>
+      </main>
+    </Layout>
   );
 }
 

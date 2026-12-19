@@ -11,89 +11,49 @@ ArkFlow runs as a standalone executable. Install it by building from source
 (Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
 pipeline, and covers the deployment shapes production uses.
 
-## When to use which path
+## Stable or Next?
 
-**Build from source** when you want the smallest possible image, a custom
-feature set (see [build profiles](#build-profiles-feature-gating) below), or
-you are developing on the engine. Use Rust ≥ 1.97 and the native build
-dependencies for your enabled features. The full Linux build uses a C/C++
-toolchain (including Clang and CMake), `pkg-config`, and development packages
-for OpenSSL, SQLite, Python, and libcurl. See the [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)
-for the exact Debian package list used by the container build.
+- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.6.0`. This release has a Linux amd64 engine image, but no prebuilt binary archives attached to GitHub Releases.
+- **Next**: build a specific commit from `main` to try unreleased features. Newer features such as coordinated recovery for durable split Jobs are not in `v0.6.0`. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
 
-**Use the container image** for Docker or Kubernetes. A released image uses
-the Git tag including its `v`, for example `ghcr.io/arkflow-rs/arkflow:v0.6.0`.
-That image is Linux amd64 only; on ARM64 use Docker emulation or build the
-native image from source.
+## Build the stable CLI from source
 
-Don't overthink a first install: a plain `cargo build --release` gives you the
-full-featured binary. The one habit to avoid is floating `:latest` in
-production — pin a released tag (or digest) so a redeploy never silently picks
-up a different engine.
-
-## Minimal runnable example
+Use Rust 1.97 or later. A full Linux build needs a C/C++ toolchain (including
+Clang and CMake), `pkg-config`, `protoc`, and development packages for OpenSSL, SQLite,
+Python, and libcurl. See the [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)
+for the Debian build dependencies used by the published image.
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-cargo build --release          # the binary lands at ./target/release/arkflow
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
 
-After creating `config.yaml` from the next section, validate it before running:
-
-```bash
-./target/release/arkflow --config config.yaml --validate
-```
-
-Success is silent (exit code 0); a bad config prints the reason and exits 1:
-
-```text
-Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
-```
-
-Validation compiles the config through the real engine kernel: YAML syntax,
-stream id syntax and uniqueness, unknown component types, missing required
-fields, job graph references, and engine-level settings all fail here — with
-the failing stream named — before any data flows.
+If you build an unreleased commit instead, check out that exact commit before
+building and record `git rev-parse HEAD` with your deployment.
 
 ## Verify with the four-stage pipeline
 
-The install check is the same four-stage pipeline the
-[quickstart](./2-quickstart.md) teaches: `generate` → `json_to_arrow` → `sql`
-→ `stdout`. Run it once after installing; if it prints filtered rows, your
-toolchain, binary, and config loader all work.
+Copy `readings-sql.yaml` from the [terminal quickstart](./2-quickstart.md#run-the-same-filter-from-a-terminal).
+Run these commands from the checkout:
 
-```bash title="config.yaml"
-cat > config.yaml <<'EOF'
-logging:
-  level: info
-streams:
-  - input:
-      type: generate
-      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-    pipeline:
-      processors:
-        - type: json_to_arrow
-        - type: sql
-          query: "SELECT * FROM flow WHERE value >= 10"
-    output:
-      type: stdout
-      codec:
-        type: json
-EOF
-./target/release/arkflow --config config.yaml --validate
-./target/release/arkflow --config config.yaml
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate
+./target/release/arkflow --config readings-sql.yaml
 ```
 
-Continue to the [Quickstart](./2-quickstart.md) for what each stage does.
+The filter should print the `north` and `south` readings, but not `west`.
+Press Ctrl+C to stop. Validation checks the configuration with the installed
+binary; it does not prove broker access, storage permissions, or delivery to
+a real destination. For containers, see the [Docker guide](../operate/docker.md).
 
 ## Production deployment shapes
 
 ### Build profiles (feature gating)
 
-Connector families are gated behind cargo features. A default build enables
+These build features are **Next only**; `v0.6.0` does not provide them.
+Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
 

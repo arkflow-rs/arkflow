@@ -12,7 +12,7 @@
  *    limitations under the License.
  */
 
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {translate} from '@docusaurus/Translate';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
@@ -37,8 +37,11 @@ import type {
   WasmCapabilities,
   WasmDag,
   WasmDlqEntry,
+  WasmOutputSample,
+  WasmRunError,
   WasmRunResponse,
 } from './wasmClient';
+import {attachOverflowFade} from '@site/src/components/overflowFade';
 import DagView from './DagView';
 
 export interface PresetEntry {
@@ -216,23 +219,98 @@ function formatCell(value: unknown): string {
   return String(value);
 }
 
-function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
-  const outputs = response.outputs ?? {};
-  const streamIds = Object.keys(outputs);
-  // Structured errors render even without partial outputs (pre-flight
-  // rejections carry none).
-  const errorView = response.error ? (
+// Epoch-ms columns render as ISO-8601 instead of a bare 13-digit number
+// (D4); the raw value stays available as the cell's title attribute.
+const TS_COLUMN_RE = /^(ts|time|timestamp)$|_(ts|time|timestamp|at)$/;
+const TS_VALUE_MIN = 1e12; // 2001-09-09 in ms — below this it's not an epoch ms column
+const TS_VALUE_MAX = 1e14; // well beyond plausible timestamps
+
+function isEpochMillis(column: string, value: unknown): value is number {
+  return (
+    TS_COLUMN_RE.test(column) &&
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= TS_VALUE_MIN &&
+    value <= TS_VALUE_MAX
+  );
+}
+
+function formatEpoch(value: number): string {
+  return new Date(value).toISOString().replace('T', ' ').replace('Z', ' UTC');
+}
+
+// Replay counts non-empty records, not lines in the input editor. Preserve
+// the engine's row reference and map it back to a visible location. Do not
+// allocate an array per blank line or try to decode the input a second time.
+function inputLocations(jsonl: string, run: WasmRunResponse | null) {
+  const lines = new Map<number, number>();
+  const rejected = run?.error?.code === 'SOURCE_ERROR'
+    ? /^source codec rejected row (\d+):/.exec(run.error.message)
+    : null;
+  const rejectedRow = rejected ? Number(rejected[1]) : undefined;
+  if (jsonl && (rejectedRow || run?.dlq?.length)) {
+    let start = 0;
+    for (let line = 1; start < jsonl.length; line++) {
+      const end = jsonl.indexOf('\n', start);
+      const text = jsonl.slice(start, end === -1 ? undefined : end);
+      if (/\P{White_Space}/u.test(text)) lines.set(lines.size + 1, line);
+      if (end === -1 || lines.size === rejectedRow) break;
+      start = end + 1;
+    }
+  }
+  return {lines, rejectedLine: rejectedRow ? lines.get(rejectedRow) : undefined};
+}
+
+function RunErrorView({error, rejectedLine}: {error: WasmRunError; rejectedLine?: number}): ReactNode {
+  return (
     <div className="af-playground__runerror" role="alert">
-      <strong>{response.error.code}</strong> {response.error.message}
-      {response.error.line != null && (
+      {rejectedLine != null ? (
+        <>
+          <strong>{translate(
+            {id: 'af.playground.rejectedLine', message: 'Input rejected at JSONL line {line}.'},
+            {line: rejectedLine},
+          )}</strong>
+          <details>
+            <summary>{error.code}</summary>
+            {error.message}
+          </details>
+        </>
+      ) : (
+        <><strong>{error.code}</strong> {error.message}</>
+      )}
+      {error.line != null && (
         <span className="af-playground__enginelabel">
           {' '}
-          (line {response.error.line}
-          {response.error.col != null ? `:${response.error.col}` : ''})
+          (line {error.line}
+          {error.col != null ? `:${error.col}` : ''})
         </span>
       )}
     </div>
-  ) : null;
+  );
+}
+
+function RunOutputView({response, rejectedLine}: {
+  response: WasmRunResponse;
+  rejectedLine?: number;
+}): ReactNode {
+  const outputs = response.outputs ?? {};
+  const streamIds = Object.keys(outputs);
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  // Edge fades on the sample table (D4): the wrapper carries data-overflow
+  // flags so custom.css only paints gradients when content actually
+  // continues beyond the visible box.
+  useEffect(() => {
+    const el = tableWrapRef.current;
+    if (!el) {
+      return undefined;
+    }
+    return attachOverflowFade(el);
+  }, [streamIds.join(',')]);
+  // Pre-flight rejections carry no output. Preserve any partial output
+  // supplied by other errors and show the same location on both tabs.
+  const errorView = response.error
+    ? <RunErrorView error={response.error} rejectedLine={rejectedLine} />
+    : null;
   if (streamIds.length === 0) {
     return errorView;
   }
@@ -275,27 +353,62 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
                     )
                   : ''}
             </p>
+            {output.rows === 0 && response.status === 'ok' && !response.input_truncated && (
+              <p className="af-playground__panelnote" role="status">
+                {response.dlq?.length
+                  ? translate({id: 'af.playground.emptyDlq', message: 'No output. Check the DLQ tab for rejected records.'})
+                  : translate({id: 'af.playground.emptyOutput', message: 'Run completed with no output. Check the input values and filter conditions.'})}
+              </p>
+            )}
             {sample.length > 0 && (
-              <div className="af-playground__tablewrap">
-                <table className="af-playground__table">
-                  <thead>
-                    <tr>
-                      {columns.map((column) => (
-                        <th key={column}>{column}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sample.map((row, index) => (
-                      <tr key={index}>
-                        {columns.map((column) => (
-                          <td key={column}>{formatCell(row[column])}</td>
+              <>
+                <div className="af-playground__tablefade">
+                  <div className="af-playground__tablewrap" ref={tableWrapRef}>
+                    <table className="af-playground__table">
+                      <thead>
+                        <tr>
+                          {columns.map((column) => (
+                            <th key={column}>{column}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sample.map((row, index) => (
+                          <tr key={index}>
+                            {columns.map((column) => {
+                              const value = row[column];
+                              const epoch = isEpochMillis(column, value);
+                              return (
+                                <td
+                                  key={column}
+                                  title={epoch ? String(value) : undefined}>
+                                  {epoch
+                                    ? formatEpoch(value as number)
+                                    : formatCell(value)}
+                                </td>
+                              );
+                            })}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                {output.truncated && (
+                  <p className="af-playground__tablefoot">
+                    {translate(
+                      {
+                        id: 'af.playground.tableFoot',
+                        message:
+                          'Showing the first {shown} of {total} rows — scroll the table for more.',
+                        description:
+                          'Playground output tab: table footnote when the sample is truncated',
+                      },
+                      {shown: sample.length, total: output.rows},
+                    )}
+                  </p>
+                )}
+              </>
             )}
           </div>
         );
@@ -304,17 +417,17 @@ function RunOutputView({response}: {response: WasmRunResponse}): ReactNode {
   );
 }
 
-function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
+function RunDlqView({response, locations}: {
+  response: WasmRunResponse;
+  locations: ReturnType<typeof inputLocations>;
+}): ReactNode {
+  const {lines, rejectedLine} = locations;
   const dlq = response.dlq ?? [];
   if (dlq.length === 0) {
     // A failed run has no dead letters because it never routed rows —
     // surface the structured error instead of a misleading all-clear.
     if (response.error) {
-      return (
-        <div className="af-playground__runerror" role="alert">
-          <strong>{response.error.code}</strong> {response.error.message}
-        </div>
-      );
+      return <RunErrorView error={response.error} rejectedLine={rejectedLine} />;
     }
     return (
       <p className="af-playground__panelnote">
@@ -340,15 +453,15 @@ function RunDlqView({response}: {response: WasmRunResponse}): ReactNode {
         </code>
       </td>
       <td className="af-playground__dlqmsg">{entry.message}</td>
-      <td>{entry.row_ref ?? ''}</td>
+      <td>{entry.row_ref != null && lines.has(entry.row_ref)
+        ? translate({id: 'af.playground.inputLine', message: 'JSONL line {line}'}, {line: lines.get(entry.row_ref)!})
+        : entry.row_ref ?? ''}</td>
     </tr>
   ));
   return (
     <>
       {response.status === 'error' && response.error && (
-        <div className="af-playground__runerror" role="alert">
-          <strong>{response.error.code}</strong> {response.error.message}
-        </div>
+        <RunErrorView error={response.error} rejectedLine={rejectedLine} />
       )}
       {dlq.length > 1000 && (
         <p className="af-playground__panelnote">
@@ -403,6 +516,7 @@ export default function PlaygroundInner({
   const controller = useRef<AbortController | null>(null);
   const [blocker, setBlocker] = useState<string | null>(null);
   const [jsonl, setJsonl] = useState('');
+  const [editorYaml, setEditorYaml] = useState(initialConfig);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [errors, setErrors] = useState<DiagItem[]>([]);
   const [dag, setDag] = useState<WasmDag | null>(null);
@@ -412,6 +526,9 @@ export default function PlaygroundInner({
   const [mobilePane, setMobilePane] = useState<'editor' | 'result'>('editor');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [activePreset, setActivePreset] = useState(() => presets?.findIndex((p) => p.yaml === initialConfig) ?? -1);
+  // D9: runSeq re-keys the DAG panel so each success replays the subtle
+  // pop-in transition.
+  const [runSeq, setRunSeq] = useState(0);
 
   const clearResult = useCallback(() => {
     controller.current?.abort();
@@ -435,6 +552,9 @@ export default function PlaygroundInner({
 
   // Create the editor once. This component only mounts after the lazy
   // chunk loads, so this is the exact point CodeMirror 6 enters the page.
+  // Mod-Enter runs the pipeline (D5); the closure reads the latest run
+  // through a ref so the one-shot extension stays current.
+  const runRef = useRef<() => void>((): void => {});
   useEffect(() => {
     if (!editorHostRef.current || viewRef.current) {
       return;
@@ -445,6 +565,15 @@ export default function PlaygroundInner({
         extensions: [
           lineNumbers(),
           history(),
+          keymap.of([
+            {
+              key: 'Mod-Enter',
+              run: () => {
+                runRef.current();
+                return true;
+              },
+            },
+          ]),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           yaml(),
           diagnosticsField,
@@ -453,6 +582,7 @@ export default function PlaygroundInner({
           editorTheme,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;
+            setEditorYaml(update.state.doc.toString());
             clearResult();
             if (fullscreen && onConfigChange) {
               clearTimeout(changeTimer.current);
@@ -534,12 +664,15 @@ export default function PlaygroundInner({
       setStatus(run?.status === 'error' ? 'failed' : 'succeeded');
       setResultTab(run ? 'output' : 'dag');
       setMobilePane('result');
+      // D9: re-key the DAG panel so each success replays the pop-in.
+      setRunSeq((value) => value + 1);
     } catch (error) {
       if (!mountedRef.current || current.signal.aborted) return;
       setEngineError(error instanceof Error ? error.message : String(error));
       setStatus('failed');
     }
   }, [baseUrl, currentDoc, jsonl, clearResult, applyDiags]);
+  runRef.current = run;
 
   const selectPreset = useCallback((index: number) => {
     setActivePreset(index);
@@ -569,10 +702,18 @@ export default function PlaygroundInner({
     });
   }, [currentDoc]);
 
+  // Keep the reset target independent of the live sample label. Editing
+  // the query or overriding its rows invalidates the sample's explanation.
+  const exactPreset = presets?.findIndex((p) => p.yaml === editorYaml) ?? -1;
+  const preview = presets?.[exactPreset];
+  const locations = useMemo(() => inputLocations(jsonl, runResponse), [jsonl, runResponse]);
   const busy = status === 'running';
   const gz = wasmManifest.available
     ? `${(wasmManifest.gzipBytes / 1024 / 1024).toFixed(2)} MB gz`
     : null;
+  // ⌘⏎ on Apple keyboards, Ctrl+⏎ elsewhere (D5 button affordance).
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
 
   const runLabel =
     busy
@@ -590,9 +731,9 @@ export default function PlaygroundInner({
             <select
               className="af-playground__preset"
               aria-label={translate({id: 'af.playground.examples', message: 'Sample pipeline'})}
-              value={activePreset}
+              value={exactPreset}
               onChange={(event) => selectPreset(Number(event.target.value))}>
-              {activePreset === -1 && <option value="-1">config.yaml</option>}
+              {exactPreset === -1 && <option value="-1" disabled>config.yaml</option>}
               {presets.map((preset, i) => (
                 <option key={preset.id} value={i}>
                   {translate({id: preset.labelKey, message: preset.label, description: 'Playground sample preset name'})}
@@ -620,14 +761,22 @@ export default function PlaygroundInner({
             className="af-playground__runbtn"
             data-status={status}
             onClick={run}
-            disabled={busy}>
+            disabled={busy}
+            title={translate({
+              id: 'af.playground.runHint',
+              message: 'Run the pipeline ({shortcut})',
+              description: 'Playground Run button tooltip with the keyboard shortcut',
+            }, {shortcut: isMac ? '⌘⏎' : 'Ctrl+⏎'})}>
             {busy && <span className="af-playground__spinner" aria-hidden="true" />}
             {runLabel}
+            <kbd className="af-playground__runkbd">{isMac ? '⌘⏎' : 'Ctrl ⏎'}</kbd>
           </button>
         </div>
-        {presets?.[activePreset] && (
+        {fullscreen && (jsonl.trim() || preview) && (
           <p className="af-playground__presetdesc">
-            {translate({id: presets[activePreset].descKey, message: presets[activePreset].desc})}
+            {jsonl.trim()
+              ? translate({id: 'af.playground.usingJsonl', message: 'Using the JSONL below instead of the YAML input. Clear it to switch back.'})
+              : preview && translate({id: preview.descKey, message: preview.desc})}
           </p>
         )}
         <div
@@ -768,9 +917,31 @@ export default function PlaygroundInner({
             </div>
           </div>
         ) : resultTab === 'dag' ? (
-          <div className="af-playground__panel" role="tabpanel">
+          <div
+            className="af-playground__panel"
+            role="tabpanel"
+            key={dag ? `dag-${runSeq}` : 'dag-static'}>
             {dag ? (
-              <DagView dag={dag} />
+              <>
+                <DagView dag={dag} response={runResponse} />
+                {runResponse && !runResponse.error && runResponse.outputs && (
+                  <p className="af-playground__dagstat">
+                    {translate(
+                      {
+                        id: 'af.playground.dagstat',
+                        message: 'Run complete — {rows} rows captured, {dlq} dead letters.',
+                        description: 'Playground DAG tab: honest run summary line under the topology',
+                      },
+                      {
+                        rows: Object.values(
+                          runResponse.outputs as Record<string, WasmOutputSample>,
+                        ).reduce((sum, output) => sum + output.rows, 0),
+                        dlq: runResponse.dlq?.length ?? 0,
+                      },
+                    )}
+                  </p>
+                )}
+              </>
             ) : status === 'failed' ? (
               <p className="af-playground__panelnote">
                 {translate({
@@ -792,9 +963,9 @@ export default function PlaygroundInner({
           // output sample / dead-letter rows it returned.
           <div className="af-playground__panel" role="tabpanel">
             {resultTab === 'output' ? (
-              <RunOutputView response={runResponse} />
+              <RunOutputView response={runResponse} rejectedLine={locations.rejectedLine} />
             ) : (
-              <RunDlqView response={runResponse} />
+              <RunDlqView response={runResponse} locations={locations} />
             )}
           </div>
         ) : !dag ? (

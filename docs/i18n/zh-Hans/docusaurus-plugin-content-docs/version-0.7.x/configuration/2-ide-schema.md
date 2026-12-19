@@ -1,5 +1,5 @@
 ---
-title: IDE schema(已迁移)
+title: IDE schema（已迁移）
 description: 本页已迁移至 reference/ide-schema。
 ---
 # IDE schema 已迁移

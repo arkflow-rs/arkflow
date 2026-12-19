@@ -136,10 +136,64 @@ impl Engine {
         &self,
         token: CancellationToken,
     ) -> Result<(), Box<dyn Error>> {
-        let ids = self.config.stream_ids()?;
-        self.config.job_specs()?; // validate declared jobs up front
-        let validation = crate::configuration::validate_config(&self.config);
+        self.run_with_managed_stream_startup(token, None).await
+    }
+
+    /// In CLI Agent mode, defer Stream startup until the Hub supplies a
+    /// durable baseline. Existing standalone/embedded engines are unchanged.
+    pub async fn run_with_managed_stream_startup(
+        &self,
+        token: CancellationToken,
+        startup: Option<tokio::sync::oneshot::Receiver<crate::control_plane::ManagedStreamStartup>>,
+    ) -> Result<(), Box<dyn Error>> {
+        if token.is_cancelled() {
+            return Ok(());
+        }
+        // SIGTERM must also work while a cold Agent waits for a Hub.
+        let managed = startup.is_some();
+        if managed && self.signal_watchers {
+            spawn_signal_watchers(token.clone());
+        }
+        let startup = if let Some(startup) = startup {
+            Some(tokio::select! {
+                _ = token.cancelled() => return Ok(()),
+                plan = startup => plan.map_err(|_| crate::Error::Process(
+                    "Agent exited before receiving managed Stream startup state".into()
+                ))?,
+            })
+        } else {
+            None
+        };
+        let mut config = self.config.clone();
+        if let Some(configuration) = startup.as_ref().and_then(|s| s.plan.configuration.as_ref()) {
+            let candidate = configuration.candidate.parse().map_err(|_| {
+                // Configuration parsing errors can contain resolved values.
+                // Do not include the payload in startup diagnostics.
+                crate::Error::Config("Hub Stream startup configuration could not be parsed".into())
+            })?;
+            if serde_json::to_value(&candidate.jobs)? != serde_json::to_value(&config.jobs)? {
+                return Err(crate::Error::Config(
+                    "Hub Stream startup configuration cannot replace local YAML Jobs".into(),
+                )
+                .into());
+            }
+            // A node rollout is for Streams. Do not replace the bootstrap
+            // listener, credentials, process logging, or Agent identity.
+            config.streams = candidate.streams;
+        }
+        let ids = config.stream_ids()?;
+        config.job_specs()?; // validate declared jobs up front
+        let validation = crate::configuration::validate_config(&config);
         if !validation.valid {
+            if startup
+                .as_ref()
+                .is_some_and(|s| s.plan.configuration.is_some())
+            {
+                return Err(crate::Error::Config(
+                    "applied Hub Stream configuration failed startup validation".into(),
+                )
+                .into());
+            }
             let details = validation
                 .errors
                 .iter()
@@ -150,7 +204,7 @@ impl Engine {
                 "Configuration validation failed: {details}"
             ))));
         }
-        for (index, stream_config) in self.config.streams.iter().enumerate() {
+        for (index, stream_config) in config.streams.iter().enumerate() {
             let id = ids[index].clone();
             if stream_config.id.is_none() {
                 tracing::warn!(stream_id = %id, "Stream has no explicit id; assign one to keep control-plane identity stable");
@@ -166,15 +220,9 @@ impl Engine {
             let _ = self.runtime_manager.stop_all().await;
             return Ok(());
         }
-        // Install signal handling BEFORE component startup: a SIGTERM that
-        // arrives while a connector is still connecting must cancel startup
-        // instead of waiting for it to finish. Embedders may suppress the
-        // watchers (`with_signal_watchers(false)`) and own signal semantics
-        // themselves; shutdown stays token-driven either way.
-        if self.signal_watchers {
+        if !managed && self.signal_watchers {
             spawn_signal_watchers(token.clone());
         }
-
         let start_result = tokio::select! {
             _ = token.cancelled() => {
                 let _ = self.runtime_manager.stop_all().await;
@@ -182,12 +230,41 @@ impl Engine {
                     "engine cancelled during stream startup".into(),
                 )));
             }
-            result = self.runtime_manager.start_all() => result,
+            result = async {
+                let Some(startup) = startup.as_ref() else {
+                    return self.runtime_manager.start_all().await;
+                };
+                use crate::control::DesiredState;
+                for id in &ids {
+                    let target = startup.plan.targets.get(id);
+                    let desired = target.map(|t| t.state).unwrap_or(DesiredState::Running);
+                    if desired == DesiredState::Running {
+                        self.runtime_manager.start(id).await?;
+                    }
+                    self.runtime_manager.observe_stream_target(
+                        id,
+                        desired,
+                        target.map(|t| t.generation).unwrap_or_default(),
+                        target.and_then(|t| t.config_version.clone()),
+                    ).await;
+                }
+                Ok(())
+            } => result,
         };
         if let Err(error) = start_result {
             token.cancel();
             let _ = self.runtime_manager.stop_all().await;
             return Err(Box::new(error));
+        }
+
+        if let Some(startup) = startup {
+            if let Some(configuration) = startup.plan.configuration {
+                self.runtime_manager
+                    .set_observed_config_version(configuration.version)
+                    .await;
+                self.control_plane.set_startup_configuration(config).await;
+            }
+            let _ = startup.ready.send(());
         }
 
         // Local Jobs declared in YAML run on the unified kernel alongside the

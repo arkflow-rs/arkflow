@@ -1,217 +1,156 @@
 ---
 title: Quickstart
 sidebar_position: 2
+pagination_next: get-started/install
+description: Filter three sensor readings with SQL, try ten lines of your own JSONL, and tell an empty result from an input error.
 ---
 
 <TrackMark track="quickstart" />
 
 # Quickstart
 
-This guide runs a real pipeline end to end: data arrives as JSON, becomes
-Arrow columns, gets filtered with SQL, and lands on your console. By the end
-you will have validated a config through the engine kernel, fed it varied
-data, and watched each stage transform it.
+Use a browser with WebAssembly. No account or local installation needed.
 
-**When to start here:** you are evaluating ArkFlow, or adding a new pipeline
-and want the core loop in your head before wiring real sources. **When to
-skip ahead:** if you already know stream processing and only need the
-deployment side, go straight to [Install](./1-install.md) and
-[Durable pipeline](./3-durable-pipeline.md). This is not the page for
-production hardening — every claim here is revisited with the safety rails on
-in [production configuration](#production-configuration).
+## 1. Filter three readings in 30 seconds {#check-output}
 
-<ScrollTutorial
-  tryInPlayground
-  nodes={[
-    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
-    {type: 'PROCESSOR', name: 'json_to_arrow', desc: 'bytes → Arrow columns'},
-    {type: 'PROCESSOR', name: 'sql', desc: 'value >= 10'},
-    {type: 'SINK', name: 'stdout', desc: 'console', accent: true},
-  ]}
->
+Which sensors reported a value of at least 10? Open the [SQL filter preset](https://arkflow-rs.com/playground#config=c3RyZWFtczoKICAtIGlkOiBzZWxlY3RlZAogICAgaW5wdXQ6CiAgICAgIHR5cGU6IG1lbW9yeQogICAgICBjb2RlYzoge3R5cGU6IGpzb259CiAgICAgIG1lc3NhZ2VzOgogICAgICAgIC0gJ3sic2Vuc29yIjoibm9ydGgiLCJ2YWx1ZSI6MjEuNX0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJ3ZXN0IiwidmFsdWUiOjkuOH0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJzb3V0aCIsInZhbHVlIjoxNC4yfScKICAgIHBpcGVsaW5lOgogICAgICBwcm9jZXNzb3JzOgogICAgICAgIC0gdHlwZTogc3FsCiAgICAgICAgICBxdWVyeTogU0VMRUNUIHNlbnNvciwgdmFsdWUgQVMgcmVhZGluZyBGUk9NIGZsb3cgV0hFUkUgdmFsdWUgPj0gMTAKICAgIG91dHB1dDoKICAgICAgdHlwZTogc3Rkb3V0CiAgICAgIGNvZGVjOiB7dHlwZToganNvbn0K) in a new tab
+so you can keep this guide handy. Press **Run**. On a phone, tap **Result**.
 
-```yaml validate=fragment wrap=engine title=config.yaml
-logging:
-  level: info
+<QuickstartSql />
 
-streams:
-  - input:
-      type: "generate"
-      context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-      count: 10
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: "json_to_arrow"
-        - type: "sql"
-          query: "SELECT sensor, value FROM flow WHERE value >= 10"
-    output:
-      type: "stdout"
-      codec:
-        type: json
-    error_output:
-      type: "stdout"
+```sql
+SELECT sensor, value AS reading FROM flow WHERE value >= 10
 ```
 
-<TutorialStep title="Create a config" focusLines={[5, 6, 7, 8, 9, 10]} litNodes={[0]}>
+**Output** should show two rows: `north` (21.5) and `south` (14.2).
+The query labels the input `value` as `reading`. The `west` reading (9.8)
+is valid but below the threshold, so the **DLQ** is empty.
 
-Save this as `config.yaml`, or press **Try in Playground** to run the
-single-table SQL filter in your browser. To see a mix of accepted and
-filtered readings, choose **SQL filter** in the [Playground](/playground).
-You can paste one JSON message per line under **Input data** to replace
-the source without editing YAML. Shared links contain the YAML, not the
-separate input data. Remove secrets first.
+## 2. Try ten lines of your own JSONL {#local-sql}
 
-What this does:
+Copy the ten lines below. In Playground, expand **Input data** under the
+editor and paste them there, not in the YAML. Leave the SQL unchanged and press
+**Run**. Expect **6 rows**: sensors `s05` through `s10`, with readings 10 through 15.
 
-- `generate` emits ten synthetic JSON records. Remove `count` to generate continuously.
-- `json_to_arrow` parses the raw bytes into Arrow columns so SQL can read them.
-- `sql` keeps only rows where `value >= 10`.
-- `stdout` writes each batch to the console; `error_output` captures failures.
-
-</TutorialStep>
-
-<TutorialStep title="Validate" focusLines={[13, 14, 15, 16]} litNodes={[1, 2]}>
-
-```bash
-./target/release/arkflow --config config.yaml --validate
+```text title="readings.jsonl"
+{"sensor":"s01","value":6}
+{"sensor":"s02","value":7}
+{"sensor":"s03","value":8}
+{"sensor":"s04","value":9}
+{"sensor":"s05","value":10}
+{"sensor":"s06","value":11}
+{"sensor":"s07","value":12}
+{"sensor":"s08","value":13}
+{"sensor":"s09","value":14}
+{"sensor":"s10","value":15}
 ```
 
-Validation compiles the stream through the real engine kernel — a typo in a
-component type (`kafak`) or a missing required field fails here, with the
-failing stream named, before any data flows. Success is silent.
+- **No matches:** In the YAML query, change `value >= 10` to `value >= 25`.
+  The run succeeds with **0 rows**. None of the ten readings is that high.
+- **Bad input:** Replace line 7 with `not-json` and run again. This time the
+  input decoder stops the run and reports **line 7**. Blank lines count toward
+  line numbers, not records. Restore `{"sensor":"s07","value":12}` and
+  `value >= 10` to get six rows again.
 
-</TutorialStep>
+Now replace the sample with ten anonymized records, one JSON object per line,
+not an array. If your fields differ, update the SQL after `query:` in the YAML.
+For `{"order_id":"A1","amount":26}`, try
+`SELECT order_id, amount FROM flow WHERE amount >= 10`.
+Check the IDs and values against your input, not just the row count.
 
-<TutorialStep title="Run" focusLines={[17, 18, 19, 20, 21, 22]} litNodes={[3]}>
+Clear **Input data** to use the YAML sample again. **Reset** also restores the
+original query. The share link and exported YAML exclude the separate input.
+Keep secrets out of the YAML itself.
 
-```bash
-./target/release/arkflow --config config.yaml
-```
+## 3. Keep valid rows and inspect a rejected one {#repair}
 
-The filtered JSON rows appear on the console. If you removed `count`, stop
-with `Ctrl+C`. The pipeline holds no state, so restarting begins a new run.
+To continue past a bad reading, try this separate example. It moves JSON
+decoding to a processor and configures an error output.
 
-</TutorialStep>
+<FirstPipeline guide />
 
-</ScrollTutorial>
+Open **Playground** above with the original inputs, then press **Run**.
+On a phone, open **Result** to see the tabs.
 
-## The same data, four stages
+- **Output** shows two rows for `readings`: `north` (21.5) and `south` (14.2).
+- **DLQ** shows one dead letter: row 2, stage `processor:json_to_arrow`,
+  code `transform_error`. The YAML is valid. The second message isn’t JSON.
 
-`generate` repeats one row — fine for mechanics, but filtering gets
-interesting when rows differ. Replace the source with the built-in HTTP
-input and POST four readings yourself:
+[Memory](/docs/components/inputs/memory) supplies three strings.
+[json_to_arrow](/docs/components/processors/json) turns valid JSON into
+Arrow columns. [stdout](/docs/components/outputs/stdout) receives the good
+rows. This example uses `error_output: {type: drop}`: Playground can show
+the failure, but this sink **does not store it** for later recovery.
 
-```yaml validate=fragment wrap=input title=feed-it-yourself.yaml
-input:
-  type: http
-  address: "127.0.0.1:8080"
-  path: "/data"
-```
-
-Run the stream, then POST four readings (two warm, one cold, one warm):
-
-```bash
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000000000, "sensor": "temp_1", "value": 21.5}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000001000, "sensor": "temp_2", "value": 23.1}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000002000, "sensor": "temp_1", "value": 9.8}' \
-  http://127.0.0.1:8080/data
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"timestamp": 1757000003000, "sensor": "temp_2", "value": 24.6}' \
-  http://127.0.0.1:8080/data
-```
-
-The four stages, with the data at each:
-
-| Stage | Component | What the data looks like |
-| --- | --- | --- |
-| 1. Ingest | `http` | Four JSON strings arrive; requests without `Content-Type: application/json` are rejected at the door |
-| 2. Decode | `json_to_arrow` | Strings become columns: `sensor` (Utf8), `value` (Float64), `timestamp` (Int64) |
-| 3. Filter | `sql` | `WHERE value >= 10` drops the 9.8 reading; output order is not guaranteed without `ORDER BY` |
-| 4. Deliver | `stdout` | One JSON line per surviving row |
-
-Stage 4 prints these rows as JSON lines (order may vary):
+In the editor, replace `'not-a-reading'` with the following string, keeping
+the list marker (`-`) and the single quotes:
 
 ```text
-{"sensor":"temp_1","value":21.5}
-{"sensor":"temp_2","value":23.1}
-{"sensor":"temp_2","value":24.6}
+'{"sensor":"west","value":9.8}'
 ```
 
-Change the query to `SELECT sensor, avg(value) FROM flow GROUP BY sensor` and
-run the four POSTs again to compute per-sensor averages within each input batch.
-The SQL processor does not accumulate results across requests; use a stateful
-window for cross-batch aggregation. Every component
-page under [Components](/docs/components) shows the same four-stage walkthrough
-with its own data.
+Press **Run** again. Expect **3 output rows** including `west` and **0 DLQ
+rows**. To compare the two configurations, come back here, choose **Replace
+row 2 with valid JSON**, then expand the YAML.
 
-## Production configuration
+If you still see a dead letter, confirm the second entry is a quoted string,
+not a YAML object. If the editor shows a different stream, reopen the example
+from this page and check the stream ID is `readings`.
 
-The tutorial stream holds no state and talks plaintext. A production-shaped
-version of the same pipeline adds a WAL (crash-safe ingestion), a dead-letter
-policy (poison records instead of a dead stream), and TLS on network hops.
-The complete annotated config lives in [Streams → Production
-configuration](/docs/build/streams#production-configuration); the one-minute
-version of the idea:
+:::note[Playground versus the native engine]
+Expand **Component support** below the runner. **Browser replay** and
+**Batch SQL** execute in the browser; **Structure only** does not run the
+pipeline. The SQL in step 1 selects columns and filters the current in-memory
+batch. Bounded aggregation and self-join presets also run in the browser,
+but this is not the full native SQL runtime. The example does not connect
+to external brokers or test native persistence and recovery; use the matching
+native engine for those checks.
+:::
 
-```yaml validate=fragment wrap=stream title=the-three-rails.yaml
-durability:
-  enabled: true
-  path: "./data/wal"
-  sync: "group_commit"
-error_output:
-  type: stdout
-dlq:
-  max_payload_bytes: 65536
+## Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
+
+**Optional.** To use the [native build](./1-install.md), save the following
+configuration as `readings-sql.yaml` in the repository root. It adds the same
+filter after `json_to_arrow` and names the result `reading`, just like step 1.
+
+```yaml validate=full title="readings-sql.yaml"
+streams:
+  - id: readings
+    input:
+      type: memory
+      messages:
+        - '{"sensor":"north","value":21.5}'
+        - '{"sensor":"west","value":9.8}'
+        - '{"sensor":"south","value":14.2}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value AS reading FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+      codec:
+        type: json
+      append_newline: true
 ```
 
-With `durability` set, a message is fsynced to the WAL before processing and
-the source acknowledges only after the output confirms — a crash replays
-instead of losing. Walk the full setup in
-[Durable pipeline](./3-durable-pipeline.md) (15 minutes, kill -9 included).
-
-## Three first-day failures (and their fixes)
-
-**1. `SQL ... Invalid column reference` right after adding the query.**
-The SQL processor received raw JSON bytes — the query runs on Arrow columns,
-which only exist after `json_to_arrow`. Stage 2 exists in this pipeline for
-exactly this reason.
-
-```diff
-     processors:
-+      - type: json_to_arrow
-       - type: sql
-         query: "SELECT * FROM flow WHERE value >= 10"
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate &&
+  ./target/release/arkflow --config readings-sql.yaml
 ```
 
-**2. `Expected request with Content-Type: application/json` and your POST
-vanishes.**
-The HTTP input enforces the media type before the handler runs; `curl -d`
-alone sends `application/x-www-form-urlencoded` and gets rejected at the
-door. The message never entered the stream — nothing is lost or half-sent,
-but nothing was processed either.
+The second command runs only if validation succeeds. Look for `north` (21.5)
+and `south` (14.2) in the JSON output, in either order. Stop with `Ctrl+C` once both appear. `west` (9.8) is
+**filtered out**, not rejected. [SQL](/docs/components/processors/sql)
+reads the current Arrow batch as `flow`. If `value` is missing, check that
+`json_to_arrow` comes before `sql`.
 
-```diff
--curl -X POST -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
-+curl -X POST -H 'Content-Type: application/json' \
-+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
-```
+## Before you use real data {#production-configuration}
 
-**3. You killed the engine mid-run, restarted, and the counter jumped.**
-Nothing is haunted — at-least-once is the contract. In-flight messages that
-had not been acknowledged replay after a restart, so downstream may see
-duplicates. Make sinks idempotent (keyed upserts), or use a transactional
-Kafka output for exactly-once — see [delivery semantics](/docs/build/delivery-semantics).
-
-## Where to go next
-
-- [Durable pipeline](./3-durable-pipeline.md) — the same pipeline, crash-proofed.
-- [Streams](/docs/build/streams) — the anatomy behind every step you just ran.
-- [Components](/docs/components) — all 53 registered inputs, processors, outputs.
+- Replace the in-memory sample with an [HTTP input](/docs/components/inputs/http)
+  or a [Kafka consumer](/docs/components/inputs/kafka).
+- Send rejected records to a [dead-letter queue](/docs/build/dead-letter-queues)
+  you can inspect. Do not keep `drop` for records you need to recover.
+- [Build a durable pipeline](./3-durable-pipeline.md) to test crash recovery.
+  Check [delivery semantics](/docs/build/delivery-semantics) before assuming
+  a downstream write can’t be repeated.

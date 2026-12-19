@@ -12,22 +12,27 @@
  *    limitations under the License.
  */
 
-import {createElement, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {ReactNode} from 'react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import Link from '@docusaurus/Link';
 import {translate} from '@docusaurus/Translate';
 import {useLocation} from '@docusaurus/router';
+import {Activity, Database, Layers, Network, Rocket, Workflow, type LucideIcon} from 'lucide-react';
 
 import {TRACKS, trackProgressKey, type Track} from '@site/src/data/tracks';
 
-// Learning Tracks for the Docs Home (SPEC §3.1): six task-scenario cards
-// (2×3 grid at >=1024px, two columns at 768, single column at 390). Each
-// card shows the honest meta line (minutes · steps · runnable configs) and
-// a real reading-progress bar driven by <TrackMark> visits recorded in
-// localStorage — unstarted tracks show only the CTA, per spec.
+const trackIcons: Record<string, LucideIcon> = {
+  quickstart: Rocket,
+  'kafka-to-iceberg': Layers,
+  'iot-windowing': Activity,
+  'cdc-warehouse': Database,
+  'ai-rag': Network,
+  'unattended-ops': Workflow,
+};
 
+// Visits are not task completions: resume at the first unvisited document.
 function readProgress(track: Track): Set<string> {
   if (typeof window === 'undefined') {
     return new Set();
@@ -35,7 +40,7 @@ function readProgress(track: Track): Set<string> {
   try {
     const raw = window.localStorage.getItem(trackProgressKey(track.id));
     const list = raw ? (JSON.parse(raw) as string[]) : [];
-    return new Set(list);
+    return new Set(track.pages.map((page) => page.path).filter((path) => list.includes(path)));
   } catch {
     return new Set();
   }
@@ -54,15 +59,16 @@ function TrackCard({track}: {track: Track}): ReactNode {
     return () => window.removeEventListener('storage', onStorage);
   }, [track]);
 
+  const Icon = trackIcons[track.id] ?? Workflow;
   const total = track.pages.length;
   const done = visited.size;
   const started = done > 0;
-  const complete = done >= total;
+  const next = track.pages.find((page) => !visited.has(page.path));
   const title = zh ? track.title.zh : track.title.en;
   const description = zh ? track.description.zh : track.description.en;
 
-  const cta = complete
-    ? translate({id: 'af.tracks.completed', message: 'Completed ✓', description: 'Track card CTA when every page is visited'})
+  const cta = !next
+    ? translate({id: 'af.tracks.completed', message: 'Review →', description: 'Track card CTA when every page is visited'})
     : started
       ? translate({
           id: 'af.tracks.continue',
@@ -71,28 +77,23 @@ function TrackCard({track}: {track: Track}): ReactNode {
         }, {done, total})
       : translate({id: 'af.tracks.start', message: 'Start →', description: 'Track card CTA when the track is not started'});
 
-  const runnableLabel = zh ? '含可跑配置' : 'runnable configs';
-  const minutesLabel = zh ? `≈${track.minutes} 分钟` : `≈${track.minutes} min`;
-  const stepsLabel = zh ? `${total} 步` : `${total} steps`;
-
   return (
-    <Link className="af-track" to={track.pages[0].path} data-testid={`af-track-${track.id}`}>
+    <Link className="af-track" to={(next ?? track.pages[0]).path} data-testid={`af-track-${track.id}`}>
+      <Icon className="af-track__icon" aria-hidden="true" size={20} />
       <h3 className="af-track__title">{title}</h3>
+      <span className="af-track__cta">{cta}</span>
       <p className="af-track__desc">{description}</p>
-      <div className="af-track__meta">
-        {minutesLabel} · {stepsLabel} · {track.runnable ? runnableLabel : translate({id: 'af.tracks.guide', message: 'guide', description: 'Track meta label when a track has no runnable configs'})}
-      </div>
       {started && (
         <div
           className="af-track__bar"
           role="progressbar"
+          aria-label={zh ? `${title}：已浏览页数` : `${title}: pages visited`}
           aria-valuemin={0}
           aria-valuemax={total}
-          aria-valuenow={Math.min(done, total)}>
-          <i style={{width: `${Math.min(100, (done / total) * 100)}%`}} />
+          aria-valuenow={done}>
+          <i style={{width: `${(done / total) * 100}%`}} />
         </div>
       )}
-      <span className="af-track__cta">{cta}</span>
     </Link>
   );
 }
@@ -100,12 +101,7 @@ function TrackCard({track}: {track: Track}): ReactNode {
 export default function TrackGrid(): ReactNode {
   return (
     <div className="af-tracks">
-      {TRACKS.map((track) =>
-        // createElement keeps the list key out of the component's prop type
-        // (React 19 types no longer fold `key` into JSX props for bare
-        // function components).
-        createElement(TrackCard, {key: track.id, track}),
-      )}
+      {TRACKS.map((track) => <TrackCard key={track.id} track={track} />)}
     </div>
   );
 }

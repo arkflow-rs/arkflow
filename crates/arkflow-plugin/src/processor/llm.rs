@@ -179,6 +179,18 @@ struct ChatMessage {
 
 #[async_trait]
 impl Processor for LlmProcessor {
+    fn standalone_row_errors(&self, input: &MessageBatchRef) -> Result<bool, Error> {
+        if input.column_by_name(ROW_ERROR_COLUMN).is_some()
+            || self.config.target_field == ROW_ERROR_COLUMN
+            || self.config.tool_calls_column.as_deref() == Some(ROW_ERROR_COLUMN)
+        {
+            return Err(Error::Config(format!(
+                "llm processor: '{ROW_ERROR_COLUMN}' is reserved for row errors"
+            )));
+        }
+        Ok(true)
+    }
+
     async fn process(&self, msg_batch: MessageBatchRef) -> Result<ProcessResult, Error> {
         let rows = msg_batch.num_rows();
         if rows == 0 {
@@ -1600,13 +1612,14 @@ mod streaming_tests {
             }
         });
         let processor = build(json!({"retry_count": 0}), api.addr);
+        let input = text_batch(vec![Some("a"), Some("sentinel")]);
+        assert!(processor.standalone_row_errors(&input).unwrap());
+        let conflict = build(json!({"target_field": ROW_ERROR_COLUMN}), api.addr);
+        assert!(conflict.standalone_row_errors(&input).is_err());
         processor
             .set_error_policy(arkflow_core::processor::ProcessorOnError::Drop)
             .unwrap();
-        let batch = processor
-            .process(text_batch(vec![Some("a"), Some("sentinel")]))
-            .await
-            .unwrap();
+        let batch = processor.process(input).await.unwrap();
         let ProcessResult::Single(output) = batch else {
             panic!("expected a single output batch");
         };

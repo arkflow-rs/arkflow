@@ -52,6 +52,26 @@ OIDC bindings, issue or rotate per-user credentials (the plaintext token is
 shown once), revoke a single credential, and revoke all of a user's
 sessions/tokens.
 
+## Job readiness and recovery history
+
+On a Hub, select a job in **Jobs** or open `/jobs?job_id=orders`. The
+**Overview** tab reads `GET /api/v1/jobs/{id}/overview` for the selected job
+only. The list shows the last observed state, not proof that tasks are ready.
+A successful start command alone is not a readiness signal. Current task
+evidence must match the job version, generation and assigned owner. An idle
+job does not need throughput to be ready.
+
+The overview shows the latest compatible completed checkpoint or savepoint
+for this version, separate from the configured restore pointer. Open
+**Recovery** (`/jobs?job_id=orders&job_tab=recovery`) for up to 40 retained
+operation and recovery-point records, newest first. Missing generations are
+not inferred from the current job. This is not an exhaustive audit log,
+and reports after a recovery start do not prove state or output correctness.
+
+Older Hubs can still serve the original job details. A missing overview,
+expired snapshot, failed refresh, or mismatched generation does not show a
+ready verdict. Refresh retries the reads; it never replays a job command.
+
 ## Checks
 
 CI runs the full gate for every change under `console/`
@@ -66,8 +86,8 @@ npm run build        # tsc -b && vite build
 
 ## UI conventions
 
-- Navigation deep-links through `?page=` (and `?node_id=` for the node
-  filter), so views survive reloads and can be bookmarked.
+- Navigation uses paths (such as `/jobs`) and query parameters for selected
+  resources (such as `node_id` and `job_id`). Legacy `?page=` links redirect.
 - Live SSE events coalesce into one debounced snapshot refresh
   (`REFRESH_DEBOUNCE_MS`) instead of triggering a full fan-out per event;
   polling cadences live as constants in `src/api.ts` and the Settings view

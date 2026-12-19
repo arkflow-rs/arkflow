@@ -1,0 +1,30 @@
+x-worker: &worker
+  image: "${ARKFLOW_COLD_IMAGE:?build the fixture image first}"
+  pull_policy: never
+  init: true
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: "no"
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
+  volumes:
+    - checkpoints:/handoff
+  networks: [isolated]
+services:
+  worker-0:
+    <<: *worker
+    command: ["0"]
+  worker-1:
+    <<: *worker
+    command: ["1"]
+  worker-2:
+    <<: *worker
+    command: ["2"]
+networks:
+  isolated:
+    driver: bridge
+    internal: true
+volumes:
+  checkpoints:

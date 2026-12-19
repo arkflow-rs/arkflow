@@ -5,9 +5,9 @@ description: 通过控制平面 Hub 将流处理作业灰度发布到机群。
 
 <TrackMark track="unattended-ops" />
 
-# 操作指南:通过控制平面灰度发布作业
+# 操作指南：通过控制平面灰度发布作业
 
-把你在本地调试好的同一份声明式作业,运行到由控制平面 Hub 管理的计算节点机群上。
+先在本地检查作业的真实输出，再用 Hub 管理计算节点上的作业。
 
 **前提条件**
 
@@ -19,7 +19,7 @@ description: 通过控制平面 Hub 将流处理作业灰度发布到机群。
     {type: 'OPERATOR', name: 'you', desc: 'submit desired state'},
     {type: 'HUB', name: 'control plane', desc: 'store · lease · reconcile', accent: true},
     {type: 'AGENT', name: 'agent', desc: 'one per compute node'},
-    {type: 'KERNEL', name: 'execution kernel', desc: 'same JobSpec as local'},
+    {type: 'KERNEL', name: 'execution kernel', desc: 'execute assigned tasks'},
   ]}
 >
 
@@ -64,6 +64,9 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
@@ -72,13 +75,13 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 <TutorialStep title="在本地调试作业" focusLines={[1, 2, 3, 4]} litNodes={[0, 3]}>
 
-先在本地校验并运行这条作业——这正是 Hub 将分发的 `JobSpec`。本地验证过的作业无需修改即可跑在集群上,因为两条路径编译经过同一个统一内核。
+本地应持续打印含 `sensor`、`value` 和 `ts` 的 JSON 行。校验成功不代表 Agent 能原样运行这份事件时间配置。
 
 ```bash title="terminal"
 ./target/release/arkflow --config examples/jobs_local.yaml --validate
@@ -89,11 +92,12 @@ jobs:
 
 <TutorialStep title="启动 Hub 并注册 Agent" focusLines={[24, 25, 26, 27]} litNodes={[1, 2]}>
 
-Hub 是独立的 `arkflow-server` 二进制。安全启动在没有持久化存储(`ARKFLOW_HUB_STORAGE`)与操作员/节点凭据(`ARKFLOW_OPERATOR_TOKEN`、`ARKFLOW_NODE_TOKEN`)时会拒绝绑定;节点令牌必须与各 Agent 的 `node_token` 一致(见[部署文档](./control-plane/deploy.md))。
+Hub 是独立的 `arkflow-server` 二进制。安全启动在没有持久化存储（`ARKFLOW_HUB_STORAGE`）与操作员/节点凭据（`ARKFLOW_OPERATOR_TOKEN`、`ARKFLOW_NODE_TOKEN`）时会拒绝绑定；节点令牌必须与各 Agent 的 `node_token` 一致（见[部署文档](./control-plane/deploy.md)）。
 
 ```bash title="terminal"
 # 终端 1 —— Hub(安全启动:持久化存储 + 操作员/节点凭据)
-ARKFLOW_HUB_STORAGE=sqlite:/tmp/arkflow-hub.sqlite \
+ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
+ARKFLOW_HUB_STORAGE=./arkflow-hub.sqlite \
 ARKFLOW_OPERATOR_TOKEN=replace-with-operator-token \
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 
@@ -103,18 +107,18 @@ ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 
 :::tip
 
-纯本地开发回路可用 `ARKFLOW_HUB_INSECURE_LOCAL=1`(Hub 绑定回环地址)放宽守卫,允许易失状态与省略凭据——见
+纯本地开发回路可用 `ARKFLOW_HUB_INSECURE_LOCAL=1`（Hub 绑定回环地址）放宽守卫，允许易失状态与省略凭据——见
 [Hub 启动安全](../reference/configuration.md#独立-hub-的启动安全)。
 
 :::
 
-预期结果:每个 Agent 以租约节点的形式出现在 Hub 的 fleet API(`/api/v1`)里。失联节点仍会出现在 fleet 中,但在租约刷新前不再接收新的分配。
+预期结果：每个 Agent 以租约节点的形式出现在 Hub 的 fleet API（`/api/v1`）里。失联节点仍会出现在 fleet 中，但在租约刷新前不再接收新的分配。
 
 </TutorialStep>
 
 <TutorialStep title="提交作业并验证" focusLines={[5, 6, 7, 8]} litNodes={[1, 2, 3]}>
 
-通过控制面 HTTP API 提交作业 spec。期望状态由 Hub 存储;Agent 领取分配、经内核运行作业,并回报观测状态。想观察调谐,直接杀掉一个 Agent:Hub 会察觉过期租约,把作业重新分配给健康节点。
+按[单机 Agent 教程](../get-started/distributed-job.md)生成处理时间版本，给请求加上操作员 Bearer 令牌。先确认节点在线，再校验、以停止态提交并启动。对照节点实际输出与 Hub 观测状态。多机恢复需要所有目标节点均能访问的检查点存储，不能用单机目录演练。
 
 操作员细节——部署、定点投放节点、完整 HTTP API——见[控制面总览](./control-plane/overview.md)与[运维指南](./control-plane/operations.md)。
 
@@ -129,5 +133,5 @@ ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 
 ## 故障排查
 
-- **作业一直处于 pending** —— 没有健康的 Agent 持有租约;检查 Agent 日志与机群列表。
-- **更新时版本冲突** —— 作业版本是单调递增的;提交时请将 `version` 递增。
+- **作业一直处于 pending** —— 没有健康的 Agent 持有租约；检查 Agent 日志与机群列表。
+- **更新时版本冲突** —— 作业版本是单调递增的；提交时请将 `version` 递增。

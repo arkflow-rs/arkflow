@@ -1,15 +1,19 @@
 ---
+title: Distributed job
 sidebar_position: 6
 description: Tutorial — debug a job locally, then submit it to a Hub fleet.
 ---
 
 # Tutorial: your first distributed job
 
-Debug a stateful, event-time Job locally, then submit the **same spec** to a
-Hub and watch it land on compute nodes. Takes about 20 minutes.
+Check JSON output from a local event-time Job, then use the same sensor data
+to exercise deployment, pause and resume on one Agent. Allow about 20 minutes.
 
-**Prerequisites.** Completed the [fleet tutorial](/docs/get-started/control-plane-fleet)
-(Hub running, one Agent node registered); built `arkflow`.
+**Prerequisites.** Use the loopback development Hub from the
+[fleet tutorial](/docs/get-started/control-plane-fleet) with SQLite storage
+and `node-a` online. Run from the repository root with `arkflow`, Python 3,
+PyYAML, curl and jq available. Use a separate local test environment. On an
+authenticated Hub, add an operator Bearer token to every request.
 
 ## 1. Write the job
 
@@ -24,10 +28,12 @@ arkflow --config examples/jobs_local.yaml --validate
 arkflow --config examples/jobs_local.yaml
 ```
 
-**Expected result:** validation passes (the same deep build as startup), and
-the local run prints windowed aggregates with the `__arkflow_window_update`
-re-emissions when late rows arrive (the example uses `late_event_policy:
-update`).
+**Expected result:** records like `{"sensor":"temp_1","value":10,"ts":1757000000000}`
+keep appearing. The source decodes JSON to expose the time column; stdout
+encodes the columns back to JSON. There is no window operator or aggregate.
+Press Ctrl+C after checking the output. Validation alone processes no records.
+The shutdown `processed` counter covers Stream inputs only; verify these Job
+rows directly.
 
 ## 2. Understand the spec you will submit
 
@@ -41,67 +47,146 @@ Key fields (full reference:
 | `time` | Event-time mode, timestamp field, watermark, late policy. |
 | `state` / `checkpoint` / `recovery` | Embedded KV state, checkpoint cadence and retention, and the recovery policy. |
 
-Because the same JobSpec shape is what the Hub distributes, nothing changes
-between local and fleet execution except placement.
+**Do not submit the local example unchanged.** The current Agent Job adapter
+does not apply source or sink `codec` settings. Event time can therefore fail
+with a missing `ts` column even after validation. The following example passes
+raw JSON through in **processing time**, retains stdout's `config: {}` and
+uses a separate ID and store. It does not test event-time semantics.
 
 ## 3. Submit to the Hub
 
-The API carries the Job spec as a **JSON object** in the `spec` field of the
-request body (`{"spec": {...}, "desired_state": "..."}`) — convert the YAML
-example once, then validate and create the Job stopped:
+The Agent needs a writable, absolute checkpoint URI. Generate `file:///…`
+on this host, not `file://./data/checkpoints`. Multiple hosts need storage
+accessible to all target nodes.
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-SPEC=$(python3 -c "import json,yaml;print(json.dumps(yaml.safe_load(open('examples/jobs_local.yaml'))['jobs'][0]))")
-curl -s -H 'Content-Type: application/json' \
-  -d "{\"spec\": $SPEC}" \
-  http://127.0.0.1:8080/api/v1/jobs/validate | jq
-curl -s -H 'Content-Type: application/json' \
-  -d "{\"spec\": $SPEC, \"desired_state\": \"stopped\"}" \
-  http://127.0.0.1:8080/api/v1/jobs | jq
+H=http://127.0.0.1:8080/api/v1
+J=$H/jobs/sensor-hub-demo
+BODY=$(python3 - <<'PY'
+import json
+from pathlib import Path
+import yaml
+
+spec = yaml.safe_load(Path("examples/jobs_local.yaml").read_text())["jobs"][0]
+spec["id"] = "sensor-hub-demo"
+spec["sources"][0].pop("codec")
+spec["sources"][0]["time"] = {"mode": "processing_time"}
+spec["sinks"][0].pop("codec")
+store = Path("data/hub-checkpoints").resolve()
+store.mkdir(parents=True, exist_ok=True)
+spec["checkpoint"]["object_store_uri"] = store.as_uri()
+print(json.dumps({"spec": spec, "node_ids": ["node-a"]}))
+PY
+)
+curl -fsS -H 'Content-Type: application/json' -d "$BODY" "$H/jobs/validate" | jq
 ```
 
-The workbench in the console does the same: **Jobs → New**, paste the spec,
-validate, then submit.
+Check that `valid` is `true` and that `nodes` includes a compatible `node-a`.
+An empty node list is not a pass. Use a fresh development Hub to avoid
+replacing a job with the same ID, then create the Job stopped:
 
-**Expected result:** validation reports the compiled plan and node
-capabilities; creation answers with the Job record.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -H 'Content-Type: application/json' \
+  -d "$(printf '%s' "$BODY" | jq -c '.desired_state = "stopped"')" "$H/jobs" | jq
+```
 
 ## 4. Inspect detail, then start
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -s http://127.0.0.1:8080/api/v1/jobs/<job-id>/detail | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/start | jq
+curl -fsS "$J/detail" | jq
+curl -fsS -X POST "$J/actions/start" | jq
+status() {
+  curl -fsS "$J" | jq '{generation, desired_state, observed_state, convergence, pause_phase, last_error}'
+}
+status
 ```
 
-**Expected result:** `detail` shows the planned tasks and placement; after
-`start`, the job detail shows tasks observed `running` on the node, and the
-node's stdout prints the aggregates.
+Repeat `status` until `observed_state` is `running` and `convergence` is
+`converged`. Check for a steady stream of `temp_1` rows on the Agent's stdout
+before continuing. HTTP 200 or 202 only means the request was accepted.
 
 ## 5. Checkpoint, pause, resume
 
+Trigger one manual checkpoint and save its ID in `CP`. This keeps the
+result separate from automatic checkpoints.
+
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/checkpoints | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/pause | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/resume | jq
+CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
 ```
 
-Pause captures a recovery artifact before stopping; resume bumps the
-generation and restores from it. Events processed after the artifact replay —
-exactly-once for transactional sinks, at-least-once otherwise.
+If the POST fails or returns no usable ID, stop here. The Hub may have accepted
+the request. Do not submit another checkpoint. Give the operator the Job ID
+and request time, skip pause and resume, and hand off cleanup as described in step 6.
 
-## 6. Kill a node (failure drill)
+With a saved `CP`, use this read-only command to check that exact checkpoint:
 
-Stop the node process mid-run. **Expected behavior:** the job reports
-reconciling; when the node rejoins, it restores from the latest checkpoint and
-continues (incremental re-placement if the node stays gone). Watch
-`GET /api/v1/jobs/<job-id>` and the event stream.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
+```
 
-## What you learned
+- `completed`: skip the diagnostics and continue to pause.
+- `pending`: repeat **only the GET** every 2 seconds for up to a minute.
+  This is a limit for the demo, not a cancellation. Each POST starts a new attempt.
+- If the status is `failed`, still `pending` after a minute, or the GET fails or returns
+  no matching record, stop polling. Inspect the Agent and this ID's operations:
 
-- The same JobSpec runs locally and fleet-wide.
-- Validate → submit stopped → inspect detail → start is the safe sequence.
-- Pause/resume are recovery-artifact based; node failure converges without
-  operator intervention.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS "$J/detail" | jq --arg id "$CP" '{
+  agent: [.nodes[] | select(.id == "node-a") | {id, state, last_seen_at_ms}],
+  operations: [.operations[]
+    | select(.checkpoint_id == $id and .node_id == "node-a")
+    | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
+    | {id, node_id, generation, operation, state, error,
+       active: (.state == "queued" or .state == "dispatched" or
+                .state == "acknowledged" or .state == "running")}]
+}'
+status
+```
+
+**Do not submit another checkpoint.** The Hub marks an expired command
+`timed_out` before it can queue a replacement for the same `CP`. Waiting longer,
+seeing no active operation, or seeing an empty list does not rule out a replacement.
+
+Read all operations for `CP` on `node-a`. Their states describe individual
+commands, not the final outcome of the checkpoint. **Continue to pause only
+when the checkpoint GET shows `completed` for the original `CP`.** Otherwise
+stop the walkthrough. Give the operator the Job ID, `CP`, the node and
+operation IDs (if present), and the relevant Hub and Agent logs. These
+diagnostics are not a manual retry procedure. Skip pause and resume and hand off
+cleanup as described in step 6.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/pause" | jq
+status
+```
+
+Repeat `status` until `pause_phase` is `paused` and `observed_state` is
+`stopped`. Check that sensor output stops. If the Job returns to `running`
+with `pause_savepoint_failed`, the pause failed: check the storage URI and
+the Agent's write permissions before proceeding.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/resume" | jq
+status
+```
+
+Confirm a new generation, convergence to `running` and fresh sensor output.
+Stdout is not transactional; repeated samples cannot prove exactly-once delivery.
+
+## 6. Stop the test job
+
+Leaving the walkthrough does not stop the Job. If you stopped in step 5, the
+operator should confirm the target is the disposable `sensor-hub-demo` on the
+development Hub. When it is safe to stop that Job, use the stop action below
+and verify the result. Do not apply this cleanup to a production Job.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/stop" | jq
+status
+```
+
+Wait for `observed_state: stopped` and `convergence: converged`. Verify that
+`temp_1` rows stop. Other streams on this Agent may still print records.
 
 ## Next steps
 

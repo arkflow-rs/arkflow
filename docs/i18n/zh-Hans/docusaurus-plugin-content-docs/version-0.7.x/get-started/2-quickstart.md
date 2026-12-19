@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # 快速入门
 
-本指南运行一条小小的流水线:生成模拟 JSON 读数,用 SQL 过滤,然后把结果打印到控制台。
+本指南运行一条小小的流水线：生成模拟 JSON 读数，用 SQL 过滤，然后把结果打印到控制台。
 
 ## 1. 创建配置
 
@@ -34,12 +34,12 @@ streams:
       type: "stdout"
 ```
 
-这段配置的作用:
+这段配置的作用：
 
 - `generate` 每秒生成一批模拟 JSON 数据。
-- `json_to_arrow` 把原始字节解析为 Arrow 列,让 SQL 可以直接读取。
+- `json_to_arrow` 把原始字节解析为 Arrow 列，让 SQL 可以直接读取。
 - `sql` 只保留 `value >= 10` 的行。
-- `stdout` 把每一批写到控制台;`error_output` 捕获失败的数据。
+- `stdout` 把每一批写到控制台；`error_output` 捕获失败的数据。
 
 ## 2. 校验
 

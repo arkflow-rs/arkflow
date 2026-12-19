@@ -1032,6 +1032,10 @@ impl Hub {
             data_plane_max_connections: request.data_plane_max_connections,
             labels,
         };
+        let wants_stream_startup = resource
+            .capabilities
+            .iter()
+            .any(|capability| capability == super::MANAGED_STREAM_STARTUP_CAPABILITY);
         let mut nodes = self.nodes.write().await;
         if let Some(reclaim_id) = find_reclaimable_node(&nodes, &request.node_id, now)? {
             nodes.remove(&reclaim_id);
@@ -1060,6 +1064,7 @@ impl Hub {
             }
             _ => (VecDeque::new(), BTreeMap::new()),
         };
+        let same_boot = old.as_ref().filter(|_| !boot_changed);
         nodes.insert(
             request.node_id.clone(),
             NodeRecord {
@@ -1079,10 +1084,13 @@ impl Hub {
                 pressure_streak: 0,
                 commands,
                 leased_commands,
-                streams: old
-                    .as_ref()
-                    .map(|record| record.streams.clone())
-                    .unwrap_or_default(),
+                streams: if boot_changed {
+                    Vec::new()
+                } else {
+                    old.as_ref()
+                        .map(|record| record.streams.clone())
+                        .unwrap_or_default()
+                },
                 operations: old
                     .as_ref()
                     .map(|record| record.operations.clone())
@@ -1091,30 +1099,29 @@ impl Hub {
                     .as_ref()
                     .map(|record| record.events.clone())
                     .unwrap_or_default(),
-                configuration: old.as_ref().and_then(|record| record.configuration.clone()),
+                configuration: if boot_changed {
+                    None
+                } else {
+                    old.as_ref().and_then(|record| record.configuration.clone())
+                },
+                configuration_observation: None,
                 // A boot change invalidates the previous process's local Jobs
                 // (their start operations are marked unavailable below), so
                 // their metric snapshots must not survive the re-registration.
-                jobs: if boot_changed {
-                    BTreeMap::new()
-                } else {
-                    old.as_ref()
-                        .map(|record| record.jobs.clone())
-                        .unwrap_or_default()
-                },
+                jobs: same_boot.map(|r| r.jobs.clone()).unwrap_or_default(),
+                checkpoint_starts: same_boot
+                    .map(|r| r.checkpoint_starts.clone())
+                    .unwrap_or_default(),
                 // Version metadata lives in the node's durable store, so it
                 // survives re-registration like the redacted configuration.
                 config_versions: old
                     .as_ref()
                     .map(|record| record.config_versions.clone())
                     .unwrap_or_default(),
-                job_tasks: if boot_changed {
-                    BTreeMap::new()
-                } else {
-                    old.as_ref()
-                        .map(|record| record.job_tasks.clone())
-                        .unwrap_or_default()
-                },
+                // A re-registration must prove readiness with a new report,
+                // even when the same process reconnects.
+                job_task_identities: BTreeMap::new(),
+                job_tasks: same_boot.map(|r| r.job_tasks.clone()).unwrap_or_default(),
                 // Registration re-hydrates labels from storage further down;
                 // the revision baseline comes from the record this insert
                 // replaced (or 0 for a fresh node).
@@ -1122,10 +1129,10 @@ impl Hub {
                 metrics: old.map(|record| record.metrics).unwrap_or_default(),
             },
         );
-        drop(nodes);
         let invalidated_job_starts = self
             .invalidate_job_starts_on_boot_change(&request.node_id, boot_changed, now)
             .await;
+        drop(nodes);
         if let Some(storage) = self.storage.as_ref() {
             storage
                 .upsert_node(NodeMutation {
@@ -1247,6 +1254,9 @@ impl Hub {
                 self.reconcile_job(&job).await?;
             }
         }
+        let stream_startup = self
+            .stream_startup(&request.node_id, wants_stream_startup)
+            .await?;
         Ok(RegisterResponse {
             node_id: request.node_id,
             session_token,
@@ -1255,6 +1265,7 @@ impl Hub {
             poll_interval_ms: self.config.poll_interval_ms,
             protocol_version: default_protocol_version(),
             node_credential: minted_credential,
+            stream_startup,
         })
     }
 
@@ -1333,6 +1344,20 @@ impl Hub {
     }
 
     pub async fn report(&self, report: NodeReport) -> Result<(), HubError> {
+        self.report_with_identities(super::VersionedNodeReport {
+            report,
+            job_task_identities: BTreeMap::new(),
+        })
+        .await
+    }
+
+    pub(crate) async fn report_with_identities(
+        &self,
+        super::VersionedNodeReport {
+            report,
+            job_task_identities,
+        }: super::VersionedNodeReport,
+    ) -> Result<(), HubError> {
         let reported_streams = report.streams.clone();
         let reported_configuration = report.configuration.clone();
         let mut nodes = self.nodes.write().await;
@@ -1396,10 +1421,32 @@ impl Hub {
         } else {
             0
         };
+        if boot_changed {
+            node.checkpoint_starts.clear();
+        }
         node.jobs = bounded_job_snapshots(report.jobs);
         node.configuration = report.configuration;
         node.config_versions = bounded_config_versions(report.config_versions);
         node.job_tasks = bounded_job_tasks(report.job_tasks);
+        // Keep this in the *same* critical section and behind the same
+        // session/boot/sequence fence as the task list. An unsequenced
+        // legacy report cannot confirm readiness or reuse an earlier stamp.
+        node.job_task_identities = if report.boot_id.as_deref().is_some_and(|id| !id.is_empty())
+            && report.report_seq > 0
+        {
+            job_task_identities
+                .into_iter()
+                .filter(|(id, _)| node.job_tasks.contains_key(id))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let (sequenced_configuration, observed_version) = node.observe_stream_configuration(
+            report.boot_id.as_deref(),
+            report.report_seq,
+            report.configuration_version.clone(),
+            now,
+        );
         let persisted_version = node.resource.version.clone();
         let persisted_state = format!("{:?}", node.resource.state).to_lowercase();
         let persisted_capabilities =
@@ -1407,10 +1454,10 @@ impl Hub {
         let persisted_boot_id = node.boot_id.clone();
         let persisted_report_seq = Some(node.report_seq);
         let persisted_lease = node.resource.lease_expires_at_ms;
-        drop(nodes);
         let invalidated_job_starts = self
             .invalidate_job_starts_on_boot_change(&report.auth.node_id, boot_changed, now)
             .await;
+        drop(nodes);
         if let Some(storage) = self.storage.as_ref() {
             for operation in &invalidated_job_starts {
                 persist_operation(storage, operation)
@@ -1482,20 +1529,21 @@ impl Hub {
                 .await
                 .map_err(HubError::from)?
             {
-                let observed_version = report.configuration_version.clone().or_else(|| {
-                    reported_streams
-                        .iter()
-                        .find_map(|stream| stream.observed_config_version.clone())
-                });
-                if observed_version.is_some() {
+                if sequenced_configuration || observed_version.is_some() {
+                    let matches_target = observed_version.is_some()
+                        && observed_version == config_target.config_version_id;
                     storage
                         .record_observed(ObservedMutation {
                             node_id: report.auth.node_id.clone(),
                             stream_id: "__configuration__".into(),
                             boot_id: report.boot_id.clone(),
                             report_seq: report.report_seq,
-                            observed_generation: Some(config_target.generation),
-                            observed_state: "configured".into(),
+                            observed_generation: matches_target.then_some(config_target.generation),
+                            observed_state: if observed_version.is_some() {
+                                "configured".into()
+                            } else {
+                                "unknown".into()
+                            },
                             config_version_id: observed_version,
                             action_id: None,
                             snapshot_json: serde_json::to_string(&reported_configuration)
@@ -1523,19 +1571,89 @@ impl Hub {
 
     pub async fn commands(&self, auth: AgentAuth) -> Result<Vec<AgentCommand>, HubError> {
         let rollout_gate = self.rollout_gate.read().await;
+        let split_gate = self.split_recovery_gate.read().await;
         let mut nodes = self.nodes.write().await;
         let node = authenticated_node(&mut nodes, &auth)?;
         let now = now_ms();
         let mut commands = Vec::new();
         let mut expired = Vec::new();
-        while let Some(command) = node.commands.pop_front() {
-            if command.expires_at_ms > now {
+        let mut fenced = Vec::new();
+        if !node.commands.is_empty() {
+            // Final fence at lease time: a tick can pass placement checks,
+            // then race a boot change or a recovery CAS before it enqueues.
+            // Lock order matches registration and enqueue (nodes -> operations).
+            // No storage I/O until these locks and the split gate are released.
+            let mut operations = self.operations.write().await;
+            let has_start = node
+                .commands
+                .iter()
+                .any(|c| c.operation == AgentOperation::JobStart);
+            let jobs = if has_start {
+                Some(self.jobs.read().await)
+            } else {
+                None
+            };
+            let runtime_fences = if has_start {
+                Some(self.split_runtime_fences.read().await)
+            } else {
+                None
+            };
+            let mut deferred = VecDeque::new();
+            while let Some(command) = node.commands.pop_front() {
+                if command.expires_at_ms <= now {
+                    expired.push(command);
+                    continue;
+                }
+                if command.operation == AgentOperation::JobStart {
+                    if let Some(job) = jobs
+                        .as_ref()
+                        .and_then(|jobs| jobs.get(&command.resource_id))
+                    {
+                        let fallback = runtime_fences
+                            .as_ref()
+                            .and_then(|fences| fences.get(&command.resource_id))
+                            .filter(|fence| fence.generation == command.generation);
+                        let pending = fallback.is_some_and(|fence| fence.pending.is_some());
+                        let invalidated = job.generation != command.generation
+                            || fallback.is_some_and(|fence| fence.pending.is_none())
+                            || operations.values().any(|op| {
+                                op.operation == AgentOperation::JobStart
+                                    && op.resource_id == command.resource_id
+                                    && op.generation == command.generation
+                                    && op.failure_class.as_deref() == Some("recovery_required")
+                            });
+                        let stale_job =
+                            job.generation != command.generation || job.desired_state != "running";
+                        if stale_job
+                            || ((invalidated || pending)
+                                && serde_json::from_str(&job.spec_json)
+                                    .is_ok_and(|spec| super::placement::coordinated_split(&spec)))
+                        {
+                            if !stale_job && !invalidated {
+                                deferred.push_back(command);
+                                continue;
+                            }
+                            if let Some(op) = operations.get_mut(&command.operation_id) {
+                                op.state = HubOperationState::Superseded;
+                                op.superseded_generation = Some(job.generation);
+                                op.finished_at_ms = Some(now);
+                                op.error =
+                                    Some("Job start was fenced before command delivery".into());
+                                fenced.push(op.clone());
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Some(operation) = operations.get_mut(&command.operation_id) {
+                    operation.state = HubOperationState::Dispatched;
+                    operation.dispatched_at_ms = Some(now);
+                }
                 node.leased_commands
                     .insert(command.id.clone(), command.clone());
                 commands.push(command);
-            } else {
-                expired.push(command);
             }
+            node.commands.extend(deferred);
         }
         let expired_leases = node
             .leased_commands
@@ -1549,6 +1667,7 @@ impl Hub {
             }
         }
         drop(nodes);
+        drop(split_gate);
         // A queued command is leased even before an Agent receives it. Do not
         // silently discard an expired lease while leaving its operation in an
         // active deduplication state: mark it retryable/terminal so the normal
@@ -1586,17 +1705,8 @@ impl Hub {
                 }
             }
         }
-        if !commands.is_empty() {
-            let mut operations = self.operations.write().await;
-            for command in &commands {
-                if let Some(operation) = operations.get_mut(&command.operation_id) {
-                    operation.state = HubOperationState::Dispatched;
-                    operation.dispatched_at_ms = Some(now);
-                }
-            }
-        }
         if let Some(storage) = self.storage.as_ref() {
-            for operation in &expired_operations {
+            for operation in expired_operations.iter().chain(&fenced) {
                 persist_operation(storage, operation)
                     .await
                     .map_err(HubError::from)?;

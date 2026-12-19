@@ -4,15 +4,15 @@ description: 从示例 manifest 生成的 ArkFlow 端到端示例目录。
 
 # 示例目录
 
-这些示例随仓库一起维护。依赖外部服务的示例需要对应的本地服务;学习配置
-形态时请先使用快速入门。三个端到端案例走完整流程:
+这些示例随仓库一起维护。依赖外部服务的示例需要对应的本地服务；学习配置
+形态时请先使用快速入门。三个端到端案例走完整流程：
 
 - **[向量 RAG](/zh-Hans/docs/build/recipes/vector-rag-pipeline)**——embedding、
-  存储、检索与回答(recipes `vector-rag-pipeline` / `semantic-search`)。
+  存储、检索与回答（recipes `vector-rag-pipeline` / `semantic-search`）。
 - **[CDC 进数仓](/zh-Hans/docs/build/recipes/case-cdc-warehouse)**——Debezium CDC
-  写入 UPSERT 数仓表(recipe `cdc-warehouse`)。
+  写入 UPSERT 数仓表（recipe `cdc-warehouse`）。
 - **[舰队 rollout](/zh-Hans/docs/get-started/control-plane-fleet)**——Hub +
-  Agent,提交并发布分布式 Job(教程)。
+  Agent，提交并发布分布式 Job（教程）。
 
 <!-- EXAMPLES_GALLERY:START -->
 
@@ -89,7 +89,7 @@ description: 从示例 manifest 生成的 ArkFlow 端到端示例目录。
 
 <!-- EXAMPLES_GALLERY:END -->
 
-对每个依赖服务的示例,在共享环境中运行之前请先校验凭据与端点。
+对每个依赖服务的示例，在共享环境中运行之前请先校验凭据与端点。
 
 ## 相关页面
 

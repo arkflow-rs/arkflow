@@ -1,13 +1,17 @@
 ---
 description: unnest 等针对数组、map 与 struct 的展开函数。
+toc_max_heading_level: 2
 ---
 
-# 特殊函数(Special Functions)
+# 特殊函数（Special Functions）
 
-## 展开函数(Expansion Functions)
+## 展开函数（Expansion Functions）
 
-- [unnest](#unnest)
-- [unnest(struct)](#unnest-struct)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`unnest`](#unnest) | `—` | 将数组或映射展开为行。 |
+| [`unnest(struct)`](#unnest-struct) | `—` | 将 struct 的字段展开为独立的列。 |
+
 
 ### `unnest`
 
@@ -16,7 +20,7 @@ description: unnest 等针对数组、map 与 struct 的展开函数。
 #### 参数
 
 - **array**: 要展开的数组表达式。
-  可以是常量、列或函数,以及任意数组运算符的组合。
+  可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -58,7 +62,7 @@ description: unnest 等针对数组、map 与 struct 的展开函数。
 #### 参数
 
 - **struct**: 要展开的对象表达式。
-  可以是常量、列或函数,以及任意对象运算符的组合。
+  可以是常量、列或函数，以及任意对象运算符的组合。
 
 #### 示例
 

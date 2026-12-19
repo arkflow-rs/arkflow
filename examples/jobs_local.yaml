@@ -1,15 +1,12 @@
-# Local streaming job example.
-#
-# A `job` is a declarative operator DAG with explicit event-time, state,
-# checkpoint, and recovery settings. Jobs run locally through the same
-# unified execution kernel as streams, and the same JobSpec shape is what
-# the Hub distributes to compute nodes — so a job you debug locally can be
-# submitted to the control plane unchanged.
-#
-# Validate first (deep checks are the same as startup):
+# Local event-time Job: generate -> stdout. There is no window operator.
+# The source decodes JSON for the ts field; stdout encodes the columns back
+# to one JSON object per row. After validation, run and check actual output:
 #   ./target/release/arkflow --config examples/jobs_local.yaml --validate
-# Then run:
 #   ./target/release/arkflow --config examples/jobs_local.yaml
+#
+# Local paths are relative to the working directory. For a Hub-managed
+# processing-time demo with an absolute checkpoint URI, see
+# docs/docs/get-started/distributed-job.md; do not submit this file as-is.
 
 streams: []
 
@@ -53,6 +50,9 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
@@ -61,5 +61,5 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint

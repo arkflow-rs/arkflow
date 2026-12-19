@@ -46,6 +46,45 @@ struct JsonToArrowProcessor {
 
 #[async_trait]
 impl Processor for JsonToArrowProcessor {
+    fn can_isolate_record_error(&self, batch: &MessageBatchRef, error: &Error) -> bool {
+        if !matches!(error, Error::Process(_)) {
+            return false;
+        }
+        let name = self
+            .config
+            .value_field
+            .as_deref()
+            .unwrap_or(DEFAULT_BINARY_VALUE_FIELD);
+        let Ok(payloads) = batch.to_binary(name) else {
+            // A missing or mistyped field is a configuration error.
+            return false;
+        };
+        // Confirm malformed data with the same value parser as inference.
+        // Never discard a whole multi-record payload, a NULL payload, or
+        // a valid object because schema inference/projection failed.
+        payloads.len() == batch.num_rows()
+            && payloads.into_iter().any(|payload| {
+                let mut lines = payload
+                    .split(|&b| b == b'\n')
+                    .filter(|line| !line.iter().all(u8::is_ascii_whitespace));
+                let Some(line) = lines.next() else {
+                    return false;
+                };
+                if lines.next().is_some() {
+                    return false;
+                }
+                !matches!(
+                    std::str::from_utf8(line)
+                        .ok()
+                        .and_then(|line| serde_json::from_str::<component::json::CowValue>(
+                            line.trim()
+                        )
+                        .ok()),
+                    Some(component::json::CowValue::Object(_))
+                )
+            })
+    }
+
     async fn process(&self, msg_batch: MessageBatchRef) -> Result<ProcessResult, Error> {
         let rows = msg_batch.num_rows();
         let result = msg_batch.to_binary(
@@ -428,6 +467,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn standalone_drop_recognizes_only_invalid_single_record_payloads() -> Result<(), Error> {
+        let processor = to_arrow_processor(None);
+        let error = Error::Process("decode failed".into());
+        for (payload, expected) in [
+            ("not json", true),
+            ("[1,2]", true),
+            (r#"{"a":1}"#, false),
+            ("{\"a\":1}\nnot json", false),
+        ] {
+            let input = Arc::new(MessageBatch::new_binary(vec![payload.as_bytes().to_vec()])?);
+            assert_eq!(processor.can_isolate_record_error(&input, &error), expected);
+            assert!(!processor.can_isolate_record_error(&input, &Error::Timeout));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn test_json_to_arrow_invalid_input() -> Result<(), Error> {
         let config = Some(json!({
             "value_field": "data",
@@ -445,8 +501,9 @@ mod tests {
         let invalid_json = b"not a json object";
         let msg_batch = MessageBatch::new_binary(vec![invalid_json.to_vec()])?;
 
-        let result = processor.process(Arc::new(msg_batch)).await;
-        assert!(result.is_err());
+        let batch = Arc::new(msg_batch);
+        let error = processor.process(batch.clone()).await.unwrap_err();
+        assert!(!processor.can_isolate_record_error(&batch, &error));
         Ok(())
     }
 

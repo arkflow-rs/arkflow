@@ -18,18 +18,23 @@ import type {ReactNode} from 'react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import {translate} from '@docusaurus/Translate';
+import {SPACES} from './spaces';
 
 // Semantic ⌘K command palette (SPEC §3.2). Index: build-time
 // static/search-index.json.gz (generate-search-index.mjs, gz ≤ 200 KB
 // hard gate), decompressed in the browser on first open and filtered in
 // memory — hits are well under the 50ms budget for a few hundred pages.
-// Stub/redirect pages are not in the index by construction (the generator
-// only walks real markdown).
+// Entries carry a locale tag (`l`, N2) and localIndex() below collapses the
+// two locale shards into exactly one destination per document, localized
+// first — the EN site never offers a zh destination when an EN page exists
+// and vice versa. Stub/redirect pages are not in the index by construction
+// (the generator only walks real markdown).
 
 interface IndexEntry {
   t: string;
   u: string;
   s: string;
+  l?: 'en' | 'zh';
   d: string;
   h?: string[];
   a?: string[];
@@ -37,23 +42,15 @@ interface IndexEntry {
 
 type Index = {v: number; entries: IndexEntry[]};
 
-const SPACE_LABELS: Record<string, string> = {
-  learn: 'Learn',
-  components: 'Components',
-  sql: 'SQL',
-  operate: 'Operate',
-  reference: 'API',
-};
+function spaceLabel(id: string): string {
+  return SPACES.find((space) => space.id === id)?.label() ?? id;
+}
 
 // Chips per SPEC: the five spaces plus the two high-traffic pseudo-spaces.
 const CHIPS: {id: string; label: () => string}[] = [
   {id: 'all', label: () => translate({id: 'af.palette.chip.all', message: 'All', description: 'Command palette chip: everything'})},
-  {id: 'learn', label: () => translate({id: 'af.palette.chip.learn', message: 'Learn', description: 'Command palette chip: Learn space'})},
-  {id: 'components', label: () => translate({id: 'af.palette.chip.components', message: 'Components', description: 'Command palette chip: Components space'})},
-  {id: 'sql', label: () => translate({id: 'af.palette.chip.sql', message: 'SQL', description: 'Command palette chip: SQL space'})},
-  {id: 'operate', label: () => translate({id: 'af.palette.chip.operate', message: 'Operate', description: 'Command palette chip: Operate space'})},
-  {id: 'reference', label: () => translate({id: 'af.palette.chip.api', message: 'API', description: 'Command palette chip: API & CLI space'})},
-  {id: 'errors', label: () => translate({id: 'af.palette.chip.errors', message: '错误码', description: 'Command palette chip: error codes'})},
+  ...SPACES.map(({id, label}) => ({id, label})),
+  {id: 'errors', label: () => translate({id: 'af.palette.chip.errors', message: 'Error codes', description: 'Command palette chip: error codes'})},
   {id: 'cli', label: () => translate({id: 'af.palette.chip.cli', message: 'CLI', description: 'Command palette chip: CLI reference'})},
 ];
 
@@ -100,7 +97,7 @@ interface Hit {
 
 function search(entries: IndexEntry[], query: string, chip: string): Hit[] {
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) {
+  if (tokens.length === 0 && chip === 'all') {
     return [];
   }
   const hits: Hit[] = [];
@@ -170,17 +167,26 @@ function pushRecent(path: string): void {
 
 const GROUP_LIMIT = 8;
 
-// Space home paths for the empty-query list (SPEC §3.2: Recent 3 + 空间入口).
-const SPACE_HOMES = [
-  '/docs/',
-  '/docs/components',
-  '/docs/sql',
-  '/docs/operate/overview',
-  '/docs/reference/cli',
-];
+// The index includes translations. Search either title but offer exactly
+// one destination per document, including Docusaurus's fallback translation.
+function localIndex(index: Index, baseUrl: string, zh: boolean): Index {
+  const pages = new Map<string, IndexEntry>();
+  for (const entry of index.entries) {
+    const key = entry.u.replace(/^\/zh-Hans\//, '/');
+    const other = pages.get(key);
+    const localized = entry.u === (zh ? '/zh-Hans' : '') + key;
+    const preferred = localized || !other ? entry : other;
+    const aliases = new Set([...(other?.a ?? []), ...(entry.a ?? []), entry.t]);
+    if (other) aliases.add(other.t);
+    aliases.delete(preferred.t);
+    pages.set(key, {...preferred, u: baseUrl + key.slice(1), a: [...aliases]});
+  }
+  return {...index, entries: [...pages.values()]};
+}
 
 export default function CommandPalette(): ReactNode {
-  const {siteConfig} = useDocusaurusContext();
+  const {siteConfig, i18n} = useDocusaurusContext();
+  const zh = i18n.currentLocale === 'zh-Hans';
   const baseUrl = useBaseUrl('/');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -189,6 +195,7 @@ export default function CommandPalette(): ReactNode {
   const [recent, setRecent] = useState<string[]>([]);
   const [selected, setSelected] = useState(0);
   const [flash, setFlash] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -219,18 +226,23 @@ export default function CommandPalette(): ReactNode {
     }
     setQuery('');
     setSelected(0);
+    setChip('all');
     setRecent(recentPaths());
+    setUnavailable(false);
     loadIndex(baseUrl)
-      .then(setIndex)
-      .catch(() => setIndex({v: 1, entries: []}));
+      .then((data) => setIndex(localIndex(data, baseUrl, zh)))
+      .catch(() => {
+        indexPromise = undefined; // retry when reopened
+        setUnavailable(true);
+      });
     // Focus after the dialog mounts.
     requestAnimationFrame(() => inputRef.current?.focus());
     const previouslyFocused = document.activeElement as HTMLElement | null;
     return () => previouslyFocused?.focus?.();
-  }, [open, baseUrl]);
+  }, [open, baseUrl, zh]);
 
   const hits = useMemo(
-    () => (index && query.trim() ? search(index.entries, query, chip) : []),
+    () => (index && (query.trim() || chip !== 'all') ? search(index.entries, query, chip) : []),
     [index, query, chip],
   );
 
@@ -239,7 +251,7 @@ export default function CommandPalette(): ReactNode {
     if (!index) {
       return [];
     }
-    if (query.trim()) {
+    if (query.trim() || chip !== 'all') {
       const groups = new Map<string, IndexEntry[]>();
       for (const {entry} of hits) {
         const list = groups.get(entry.s) ?? [];
@@ -254,8 +266,8 @@ export default function CommandPalette(): ReactNode {
       .map((path) => index.entries.find((candidate) => candidate.u === path))
       .filter((entry): entry is IndexEntry => entry !== undefined)
       .slice(0, 3);
-    const spaceEntries = SPACE_HOMES.map((path) =>
-      index.entries.find((candidate) => candidate.u === path),
+    const spaceEntries = SPACES.map(({href}) =>
+      index.entries.find((candidate) => candidate.u === baseUrl + href.slice(1).replace(/\/$/, '')),
     ).filter((entry): entry is IndexEntry => entry !== undefined);
     const seen = new Set<string>();
     return [...recentEntries, ...spaceEntries].filter((entry) => {
@@ -265,12 +277,18 @@ export default function CommandPalette(): ReactNode {
       seen.add(entry.u);
       return true;
     });
-  }, [index, query, hits, recent]);
+  }, [index, query, hits, recent, baseUrl, chip]);
 
   const recentCount = useMemo(
-    () => Math.min(recent.length, 3),
-    [recent],
+    () => Math.min(flat.filter((entry) => recent.includes(entry.u)).length, 3),
+    [flat, recent],
   );
+
+  useEffect(() => {
+    if (open) {
+      dialogRef.current?.querySelector('#af-palette-active')?.scrollIntoView({block: 'nearest'});
+    }
+  }, [open, selected, query, chip]);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -281,12 +299,30 @@ export default function CommandPalette(): ReactNode {
 
   // Palette keyboard flow: ↑↓ move / ↵ open / ⌘↑↓ chips / ⌘C copy / Esc.
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Tab') {
+      const stops = dialogRef.current?.querySelectorAll<HTMLElement>('input,button');
+      if (stops?.length) {
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        if (event.shiftKey && event.target === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && event.target === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       close();
       return;
     }
+    if (event.target !== inputRef.current) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c') {
+      if (inputRef.current?.selectionStart !== inputRef.current?.selectionEnd) return;
       const selection = window.getSelection()?.toString() ?? '';
       if (!selection && flat[selected]) {
         event.preventDefault();
@@ -305,6 +341,7 @@ export default function CommandPalette(): ReactNode {
     }
     if ((event.metaKey || event.ctrlKey) && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
       event.preventDefault();
+      setSelected(0);
       setChip((current) => {
         const i = CHIPS.findIndex((candidate) => candidate.id === current);
         const next = event.key === 'ArrowDown' ? (i + 1) % CHIPS.length : (i - 1 + CHIPS.length) % CHIPS.length;
@@ -314,7 +351,7 @@ export default function CommandPalette(): ReactNode {
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setSelected((value) => Math.min(value + 1, flat.length - 1));
+      setSelected((value) => Math.max(0, Math.min(value + 1, flat.length - 1)));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setSelected((value) => Math.max(value - 1, 0));
@@ -332,14 +369,14 @@ export default function CommandPalette(): ReactNode {
   }
 
   const renderGroups = (): ReactNode => {
-    if (query.trim() && hits.length === 0) {
+    if ((query.trim() || chip !== 'all') && hits.length === 0) {
       return (
         <div className="af-palette__empty">
           {translate({id: 'af.palette.noResults', message: 'No matches — try a component name, SQL keyword or error code.', description: 'Command palette empty state'})}
         </div>
       );
     }
-    if (query.trim()) {
+    if (query.trim() || chip !== 'all') {
       const groups = new Map<string, IndexEntry[]>();
       for (const {entry} of hits) {
         const list = groups.get(entry.s) ?? [];
@@ -352,7 +389,7 @@ export default function CommandPalette(): ReactNode {
       return [...groups.entries()].map(([space, entries]) => (
         <div key={space} className="af-palette__group">
           <div className="af-palette__group-title">
-            {SPACE_LABELS[space] ?? space} · {entries.length}
+            {spaceLabel(space)} · {entries.length}
           </div>
           {entries.map((entry) => {
             const i = running++;
@@ -421,6 +458,12 @@ export default function CommandPalette(): ReactNode {
         <div className="af-palette__input-row">
           <input
             ref={inputRef}
+            role="combobox"
+            aria-label={zh ? '搜索 Next 版文档' : 'Search Next documentation'}
+            aria-controls="af-palette-results"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-activedescendant={flat[selected] ? 'af-palette-active' : undefined}
             className="af-palette__input"
             value={query}
             onChange={(e) => {
@@ -429,17 +472,19 @@ export default function CommandPalette(): ReactNode {
             }}
             placeholder={translate({
               id: 'af.palette.placeholder',
-              message: '搜索文档、组件、SQL、错误码…',
+              message: 'Search docs, components, SQL and error codes…',
               description: 'Command palette input placeholder',
             })}
             spellCheck={false}
           />
-          <span className="af-palette__esc">Esc</span>
+          <button type="button" className="af-palette__esc" onClick={close}
+            aria-label={zh ? '关闭搜索' : 'Close search'}>{zh ? '关闭' : 'Close'}</button>
         </div>
         <div className="af-palette__chips">
           {CHIPS.map((candidate) => (
             <button
               key={candidate.id}
+              aria-pressed={chip === candidate.id}
               type="button"
               className={`af-palette__chip${chip === candidate.id ? ' af-palette__chip--on' : ''}`}
               onClick={() => {
@@ -450,11 +495,15 @@ export default function CommandPalette(): ReactNode {
             </button>
           ))}
         </div>
-        <div className="af-palette__results">
-          {!index && (
+        <div className="af-palette__results" id="af-palette-results" role="listbox"
+          aria-label={zh ? '搜索结果' : 'Search results'}>
+          {unavailable ? (
+            <div className="af-palette__empty" role="status">
+              {zh ? '索引加载失败，请重新打开搜索。' : 'Index unavailable. Reopen search to retry.'}
+            </div>
+          ) : index ? renderGroups() : (
             <div className="af-palette__empty">…</div>
           )}
-          {index && renderGroups()}
         </div>
         <div className="af-palette__footer">
           <span>↑↓ {translate({id: 'af.palette.hintMove', message: 'move', description: 'Palette hint: move'})}</span>
@@ -463,7 +512,7 @@ export default function CommandPalette(): ReactNode {
           <span>Esc {translate({id: 'af.palette.hintClose', message: 'close', description: 'Palette hint: close'})}</span>
           {flash && <span className="af-palette__flash">{flash}</span>}
           <span className="af-palette__count">
-            {index ? translate({id: 'af.palette.indexCount', message: 'index {count} docs', description: 'Palette footer index size'}, {count: index.entries.length}) : ''}
+            Next · {index ? translate({id: 'af.palette.indexCount', message: 'index {count} docs', description: 'Palette footer index size'}, {count: index.entries.length}) : ''}
           </span>
         </div>
       </div>
@@ -491,14 +540,21 @@ const MemoRow = memo(function Row({
       onMouseEnter={onHover}
       onClick={onPick}
       role="option"
+      id={selected ? 'af-palette-active' : undefined}
       aria-selected={selected}>
-      <span className="af-palette__badge">{SPACE_LABELS[entry.s] ?? entry.s}</span>
+      <span className="af-palette__badge">{spaceLabel(entry.s)}</span>
       <span className="af-palette__row-title">{entry.t}</span>
       {entry.d && <span className="af-palette__row-desc">— {entry.d}</span>}
       {matchedAlias && (
         <span className="af-palette__alias">
-          {translate({id: 'af.palette.aliasPrefix', message: '别名', description: 'Alias pill prefix in palette results'})}
-          : {matchedAlias}
+          {translate(
+            {
+              id: 'af.palette.aliasPrefix',
+              message: 'alias: {alias}',
+              description: 'Alias pill in palette results ({alias} is the matched synonym)',
+            },
+            {alias: matchedAlias},
+          )}
         </span>
       )}
     </div>
