@@ -11555,7 +11555,7 @@ URL: https://arkflow-rs.com/docs/get-started/control-plane-fleet
 
 Practice on **one disposable local node**, without Copilot. The same two inputs should produce two rows on A, one on B and two again after rollback. Do **not** use a production node: publishing replaces its stream configuration.
 
-Use the **same repository checkout** for the Hub, Agent and console. You need the [source-build prerequisites](./1-install.md), Node.js/npm, Bash, curl, jq and openssl; keep local ports 8080, 5173 and 18991 free. Except for the console command, use one Bash terminal at the repository root.
+Use the **same repository checkout** for the Hub, Agent and console. You need the [source-build prerequisites](/docs/get-started/install/), Node.js 24.x with its bundled npm, Bash, curl, jq and openssl; keep local ports 8080, 5173 and 18991 free. Except for the console command, use one Bash terminal at the repository root.
 
 ## 1. Start one Hub and one Agent
 
@@ -11608,7 +11608,7 @@ Open `http://127.0.0.1:5173`. If prompted, run `printf '%s\n' "$OP"` in the firs
 
 ## 3. Publish version A without Copilot
 
-Open **Configuration**, select online **node-a**, choose **New blank YAML**, and paste the complete candidate below. The diff removes the bootstrap stream intentionally. **Validate**, **Publish**, then confirm the target. See the [step-by-step screenshots](../operate/control-plane/console.md#publish-a-node-configuration-without-copilot) for the controls.
+Open **Configuration**, select online **node-a**, choose **New blank YAML**, and paste the complete candidate below. The diff removes the bootstrap stream intentionally. **Validate**, **Publish**, then confirm the target. See the [step-by-step screenshots](/docs/operate/control-plane/console/#publish-a-node-configuration-without-copilot) for the controls.
 
 ```yaml validate=full
 streams:
@@ -11648,7 +11648,7 @@ send_sample && show_rows
 
 Start a new blank candidate. Paste the same complete configuration and change only `value >= 20` to `value >= 30`. Validate, publish and confirm again. Record the new configuration version as B; it must differ from A. Wait for node-a to report B, then run `send_sample && show_rows`.
 
-In the configuration publication history for node-a, select the **recorded version A** and choose Rollback. Confirm the target, open the newly created rollout and wait for the node to report A again. Run `send_sample && show_rows` once more. See the [illustrated rollback](../operate/control-plane/reconciliation.md).
+In the configuration publication history for node-a, select the **recorded version A** and choose Rollback. Confirm the target, open the newly created rollout and wait for the node to report A again. Run `send_sample && show_rows` once more. See the [illustrated rollback](/docs/operate/control-plane/reconciliation/).
 
 | Stage | Version actually reported by node-a | Fresh `[id,value]` rows |
 | --- | --- | --- |
@@ -11656,13 +11656,13 @@ In the configuration publication history for node-a, select the **recorded versi
 | Changed threshold | B | `[30,30]` |
 | Rollback | A | `[20,20]`, `[30,30]` |
 
-**Optional: target by label.** To extend the exercise, add a demo label to node-a in Overview. In Rollouts select the recorded version A and match the same label. Confirm that the preview contains only node-a before choosing whether to create the rollout; nodes joining later do not join an existing rollout. See [node labels and targeting](../operate/control-plane/node-labels-and-targeting.md).
+**Optional: target by label.** To extend the exercise, add a demo label to node-a in Overview. In Rollouts select the recorded version A and match the same label. Confirm that the preview contains only node-a before choosing whether to create the rollout; nodes joining later do not join an existing rollout. See [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting/).
 
 <ControlPlaneScreenshot step="rollout-targets" alt="Label targeting with a preview of the matched node before rollout" />
 
 ## 5. Stop the demo
 
-Stop the console with Ctrl+C in the second terminal. In the first, run `kill "$AGENT_PID" "$HUB_PID"` to stop this lab’s two processes. Its logs, SQLite store and node credentials remain in `"$LAB"`; do not share that directory. For multi-node selection see [node labels and targeting](../operate/control-plane/node-labels-and-targeting.md); for production use the [deployment guide](../operate/control-plane/deploy.md).
+Stop the console with Ctrl+C in the second terminal. In the first, run `kill "$AGENT_PID" "$HUB_PID"` to stop this lab’s two processes. Its logs, SQLite store and node credentials remain in `"$LAB"`; do not share that directory. For multi-node selection see [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting/); for production use the [deployment guide](/docs/operate/control-plane/deploy/).
 
 ---
 
@@ -12710,7 +12710,7 @@ The control plane turns a set of ArkFlow nodes into an operated fleet: a
 and report observations, and a **web console** gives operators one pane of
 glass.
 
-**New to the console?** Start with [your first publish and rollback](../get-started/control-plane-fleet.md): connect one node, publish manually, and verify rollback against its real output.
+**New to the console?** Start with [your first publish and rollback](/docs/get-started/control-plane-fleet/): connect one node, publish manually, and verify rollback against its real output.
 
 1. [Overview](./control-plane/overview.md) — architecture and the desired-state model.
 2. [Deployment](./control-plane/deploy.md) — run the Hub, agents, and console.
@@ -12721,7 +12721,7 @@ glass.
 Every console action is a documented HTTP route — see the
 [API reference](../reference/api.md).
 
-**Follow the screenshots:** [find a registered node](../get-started/control-plane-fleet.md), [edit, validate and publish a configuration](./control-plane/console.md#publish-a-node-configuration-without-copilot), [verify the node and roll back](./control-plane/reconciliation.md), or [trace an action](./control-plane/operations.md).
+**Follow the screenshots:** [find a registered node](/docs/get-started/control-plane-fleet/), [edit, validate and publish a configuration](./control-plane/console.md#publish-a-node-configuration-without-copilot), [verify the node and roll back](./control-plane/reconciliation.md), or [trace an action](./control-plane/operations.md).
 
 ---
 

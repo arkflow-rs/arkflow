@@ -8,7 +8,7 @@ description: 从空白 Hub 开始，连接一个 Agent，在控制台手动发�
 
 用一个一次性本地节点练习。发布 A 后，同一批输入应输出两行；改成 B 后只输出一行；回滚再得到原来的两行。全程不需要 Copilot。**不要在生产节点上做**：发布会替换完整的流配置。
 
-从同一个 ArkFlow 仓库检出版本运行 Hub、Agent 和控制台。需要[源码构建环境](./1-install.md)、Node.js/npm、Bash、curl、jq 和 openssl，并预留本地端口 8080、5173、18991。以下除控制台命令外都在仓库根目录的同一个 Bash 终端执行。
+从同一个 ArkFlow 仓库检出版本运行 Hub、Agent 和控制台。需要[源码构建环境](/zh-Hans/docs/get-started/install/)、Node.js 24.x（使用随附的 npm）、Bash、curl、jq 和 openssl，并预留本地端口 8080、5173、18991。以下除控制台命令外都在仓库根目录的同一个 Bash 终端执行。
 
 ## 1. 启动一个 Hub 和一个 Agent
 
@@ -61,7 +61,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ## 3. 不用 Copilot，手动发布 A 版
 
-打开「配置」→ 选择在线的 **node-a** →「新建空白 YAML」，粘贴下面这份完整的候选配置。差异中原来的 `bootstrap` 流会被移除，这在本练习中是预期的。点击「校验」→「发布」→ 确认目标节点。有疑问可对照[逐步截图](../operate/control-plane/console.md#publish-a-node-configuration-without-copilot)。
+打开「配置」→ 选择在线的 **node-a** →「新建空白 YAML」，粘贴下面这份完整的候选配置。差异中原来的 `bootstrap` 流会被移除，这在本练习中是预期的。点击「校验」→「发布」→ 确认目标节点。有疑问可对照[逐步截图](/zh-Hans/docs/operate/control-plane/console/#publish-a-node-configuration-without-copilot)。
 
 ```yaml validate=full
 streams:
@@ -101,7 +101,7 @@ send_sample && show_rows
 
 再次打开「新建空白 YAML」，粘贴同一份完整配置，只把 `value >= 20` 改成 `value >= 30`。重新校验、发布并确认。记下此次生成的配置版本为 B；它应不同于 A。按上一步等待 node-a 上报 B，再执行 `send_sample && show_rows`。
 
-在 node-a 的配置发布历史中选择**先前记下的 A 版**并回滚。确认目标节点，打开新生成的发布记录，等节点重新上报 A；再执行 `send_sample && show_rows`。参见[图解回滚](../operate/control-plane/reconciliation.md)。
+在 node-a 的配置发布历史中选择**先前记下的 A 版**并回滚。确认目标节点，打开新生成的发布记录，等节点重新上报 A；再执行 `send_sample && show_rows`。参见[图解回滚](/zh-Hans/docs/operate/control-plane/reconciliation/)。
 
 | 阶段 | node-a 上报的实际版本 | 本次输出 `[id,value]`（逐行） |
 | --- | --- | --- |
@@ -109,10 +109,10 @@ send_sample && show_rows
 | 更改阈值 | B | `[30,30]` |
 | 回滚 | A | `[20,20]`、`[30,30]` |
 
-**可选：按标签定向发布。** 若需要继续练习，在「总览」给 node-a 添加一个演示标签，再到「发布」选择记录过的 A 版和相同的标签选择器。确认匹配列表只包含 node-a，再决定是否创建发布；稍后加入的节点不会自动加入已有发布。详见[节点标签与定向](../operate/control-plane/node-labels-and-targeting.md)。
+**可选：按标签定向发布。** 若需要继续练习，在「总览」给 node-a 添加一个演示标签，再到「发布」选择记录过的 A 版和相同的标签选择器。确认匹配列表只包含 node-a，再决定是否创建发布；稍后加入的节点不会自动加入已有发布。详见[节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting/)。
 
 <ControlPlaneScreenshot step="rollout-targets" alt="按标签选择目标并在发布前核对匹配的节点" />
 
 ## 5. 关闭演示环境
 
-用 Ctrl+C 停止第二个终端的控制台。在第一个终端执行 `kill "$AGENT_PID" "$HUB_PID"`，停掉本次的两个进程。本次日志、SQLite 数据库与节点凭证留在 `"$LAB"`，不要分享此目录。多节点按标签发布请另看[节点标签与定向](../operate/control-plane/node-labels-and-targeting.md)；生产环境请按[部署指南](../operate/control-plane/deploy.md)配置。
+用 Ctrl+C 停止第二个终端的控制台。在第一个终端执行 `kill "$AGENT_PID" "$HUB_PID"`，停掉本次的两个进程。本次日志、SQLite 数据库与节点凭证留在 `"$LAB"`，不要分享此目录。多节点按标签发布请另看[节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting/)；生产环境请按[部署指南](/zh-Hans/docs/operate/control-plane/deploy/)配置。
