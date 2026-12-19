@@ -102,6 +102,7 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
               key={value || 'all'}
               type="button"
               className={`chip ${outcome === value ? 'active' : ''} ${value === 'failed' ? 'chip-failed' : ''}`}
+              aria-pressed={outcome === value}
               onClick={() => setParam('outcome', value)}
             >
               {label}
@@ -152,7 +153,12 @@ function AuditSummary({ rows }: { rows: AuditSummaryRow[] }) {
   const failedTotal = list.filter((row) => row.outcome === 'failed').reduce((sum, row) => sum + row.count, 0)
   return (
     <div className="audit-summary" data-testid="audit-summary">
-      <button type="button" className="link-button" onClick={() => setOpen((value) => !value)}>
+      <button
+        type="button"
+        className="link-button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
         {t('audit.summaryToggle', { count: failedTotal })}
       </button>
       {open && (
@@ -192,12 +198,17 @@ function AuditRow({ record }: { record: AuditRecord }) {
           <Glyph name="users" size={14} />
           {record.actor ?? t('audit.unknownActor')}
         </span>
-        <StateBadge state={record.outcome} />
-        {(record.sample_count ?? 1) > 1 && (
-          <span className="sample-badge" title={t('audit.sampledCount', { count: record.sample_count ?? 1 })}>
-            {t('audit.sampledCount', { count: record.sample_count ?? 1 })}
-          </span>
-        )}
+        <span className="audit-result">
+          <StateBadge state={record.outcome} />
+          {(record.sample_count ?? 1) > 1 && (
+            <span
+              className="sample-badge"
+              title={t('audit.sampledCount', { count: record.sample_count ?? 1 })}
+            >
+              {t('audit.sampledCount', { count: record.sample_count ?? 1 })}
+            </span>
+          )}
+        </span>
         <TimeStamp value={record.occurred_at_ms} />
         <Glyph name="chevron" size={15} />
       </summary>

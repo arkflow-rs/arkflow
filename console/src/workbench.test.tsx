@@ -68,12 +68,46 @@ describe('Console menu workspaces', () => {
     await waitFor(() => expect(window.location.search).toBe('?node_id=edge-1&page_size=25'))
   })
 
+  it('reflects the active audit outcome after navigating to or changing a filter', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => ok(page([]))),
+    )
+    renderPage(<Audit onError={vi.fn()} />, '/audit?outcome=failed')
+    expect(screen.getByRole('button', { name: 'Failed', pressed: true })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'All', pressed: false }))
+    expect(screen.getByRole('button', { name: 'All', pressed: true })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Failed', pressed: false })).toBeVisible()
+    expect(new URLSearchParams(window.location.search).has('outcome')).toBe(false)
+  })
+
+  it('announces the aggregate button state as the table opens and closes', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        ok(
+          url.includes('/audit/summary') ? [{ action: 'job.pause', outcome: 'failed', count: 2 }] : page([]),
+        ),
+      ),
+    )
+    renderPage(<Audit onError={vi.fn()} />)
+    const toggle = await screen.findByRole('button', { name: /Failure aggregate/, expanded: false })
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('cell', { name: 'job.pause' })).toBeVisible()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
   it('exposes recorded audit details without fetching another page or mutating anything', async () => {
     const fetch = vi.fn(() =>
       ok(
         page([
           {
             event_id: 35,
+            sample_count: 3,
             actor: 'operator',
             action: 'job.pause',
             resource_id: 'cart',
@@ -89,6 +123,12 @@ describe('Console menu workspaces', () => {
     vi.stubGlobal('fetch', fetch)
     renderPage(<Audit onError={vi.fn()} />)
     const action = await screen.findByText('job.pause')
+    const row = action.closest('summary')!
+    const outcome = screen.getByTitle('failed')
+    expect(screen.getByText('3 of the same kind').parentElement).toBe(outcome.parentElement)
+    expect(row.children[3]).toBe(outcome.parentElement)
+    expect(row.children[4].tagName).toBe('TIME')
+    expect(row.children).toHaveLength(6)
     expect(screen.getByText('missing_checkpoint')).not.toBeVisible()
     fireEvent.click(action.closest('summary')!)
     expect(screen.getByText('missing_checkpoint')).toBeVisible()

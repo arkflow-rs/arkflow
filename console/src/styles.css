@@ -2788,7 +2788,6 @@ button.primary,
   border-color: var(--danger, #f85149);
 }
 .sample-badge {
-  margin-left: 8px;
   padding: 1px 8px;
   border-radius: 99px;
   background: rgb(248 81 73 / 0.15);
