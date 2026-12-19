@@ -19,14 +19,14 @@ import BlogPostItemHeaderTitle from '@theme/BlogPostItem/Header/Title';
 import BlogPostItemHeaderInfo from '@theme/BlogPostItem/Header/Info';
 import BlogPostItemHeaderAuthors from '@theme/BlogPostItem/Header/Authors';
 
-// Direction-D post header: the post's tags sit above the title (the stock
-// footer no longer renders them on the post page, see ../Footer).
+// Keep article topics above the title, not in the post footer.
 export default function BlogPostItemHeader(): ReactNode {
   const {metadata, isBlogPostPage} = useBlogPost();
   return (
     <header>
       {isBlogPostPage && metadata.tags.length > 0 ? (
         <div className="af-blog-tags">
+          <span className="af-reading-mark" aria-hidden="true" />
           {metadata.tags.map((tag) => (
             <Link key={tag.permalink} className="af-blog-tag" to={tag.permalink}>
               {tag.label}

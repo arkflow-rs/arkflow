@@ -1,5 +1,6 @@
 ---
 sidebar_position: 1
+pagination_next: about/comparison
 description: What ArkFlow is, why it exists, and where it fits.
 ---
 

@@ -16,16 +16,27 @@ description: 以 Docker 容器方式运行 ArkFlow。
 
 ```bash
 docker run --platform linux/amd64 -d --name arkflow \
-  -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
   -v arkflow-data:/app/data \
   ghcr.io/arkflow-rs/arkflow:v0.6.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
 ```
 
-- **`-p 8080:8080`** 暴露 HTTP 健康服务(`/health`、`/readiness`、`/liveness`——见[运维概览](/zh-Hans/docs/operate/overview)),供容器健康检查使用。
-- **`-v arkflow-data:/app/data`** 持久化默认相对路径在工作目录(`/app`)下写入的所有内容:WAL 目录、内嵌状态根目录与 `file://` 检查点存储。把 `durability.path`、`state.root` 与 `checkpoint.object_store_uri` 指向该卷之下的路径,重建容器后即走恢复而不是冷启动。
+- **`-v arkflow-data:/app/data`** 只持久化 `/app/data` 下的文件。把本地 WAL、嵌入式状态及本地 checkpoint 存储指向这个卷；写到其他目录的文件不会保留。
+
+默认情况下，容器内的探针只监听自己的 `127.0.0.1:8080`，只加 Docker 端口映射不能使它可达。主机需要访问探针时，在挂载的私有配置中设置如下字段。把占位值替换为高强度随机令牌，不要提交到源码：
+
+```yaml validate=fragment wrap=engine
+health_check:
+  enabled: true
+  address: "0.0.0.0:8080"
+  api_token: "<replace-with-a-random-token>"
+```
+
+使用 `-p 127.0.0.1:8080:8080` 在 Docker 主机的回环地址发布，然后运行 `curl -fsS http://127.0.0.1:8080/readiness`。健康端点与控制 API 共用监听地址，请保留令牌，不要将此端口直接发布到公网。
 
 ### 分布式作业
+
+请使用相互兼容的引擎与 Hub/Agent。`v0.6.0` 支持基础 split 放置；持久化 split Job 的协调恢复仅在 Next 支持。请固定镜像摘要或源码提交。
 
 参与 `split` 放置的节点必须发布可路由的数据面:设置 `health_check.data_port` 与 `health_check.data_host`(对端拨号的局域网地址,而不是 `0.0.0.0`),并用 `-p <data_port>:<data_port>` 发布端口。未设置 `data_port` 的节点保持共置放置行为,也不宣告 `network_shuffle` 能力——参见[分布式 Job](/zh-Hans/docs/build/distributed-jobs)。
 

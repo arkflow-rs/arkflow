@@ -14,6 +14,8 @@
 
 import type {ReactNode} from 'react';
 import Link from '@docusaurus/Link';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import {Archive, ArrowRight, Rss} from 'lucide-react';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Translate, {translate} from '@docusaurus/Translate';
 import Layout from '@theme/Layout';
@@ -22,8 +24,6 @@ import SearchMetadata from '@theme/SearchMetadata';
 import BlogListPageStructuredData from '@theme/BlogListPage/StructuredData';
 import type {Props} from '@theme/BlogListPage';
 
-// Direction-D blog index: gradient hero, real tag cloud, one featured post in
-// a window-chrome card and the rest as a two-column grid.
 type BlogPostMetadata = Props['items'][number]['content']['metadata'];
 
 function formatDate(locale: string, date: string): string {
@@ -31,6 +31,7 @@ function formatDate(locale: string, date: string): string {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
+    timeZone: 'UTC',
   }).format(new Date(date));
 }
 
@@ -61,65 +62,37 @@ function Tags({post}: {post: BlogPostMetadata}): ReactNode {
   );
 }
 
-function Author({post}: {post: BlogPostMetadata}): ReactNode {
-  return <>{post.authors[0]?.name ?? translate({id: 'af.blog.team', message: 'ArkFlow team', description: 'Fallback blog author name'})}</>;
-}
-
-function Featured({post}: {post: BlogPostMetadata}): ReactNode {
+function PostCard({post, featured}: {post: BlogPostMetadata; featured: boolean}): ReactNode {
   const {i18n} = useDocusaurusContext();
+  const read = translate({id: 'af.blog.read', message: 'Read', description: 'Blog card read link'});
   return (
-    <article className="af-blog-featured">
-      <div className="af-blog-featured-bar">
-        <span className="af-blog-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="af-blog-featured-name">arkflow / blog</span>
-        <span className="af-blog-featured-label">
-          {translate({id: 'af.blog.featured', message: 'FEATURED', description: 'Featured blog post label'})}
-        </span>
-      </div>
-      <div className="af-blog-featured-body">
-        <Tags post={post} />
-        <time className="af-blog-date" dateTime={post.date}>
-          {formatDate(i18n.currentLocale, post.date)}
-        </time>
-        <h2 className="af-blog-title">
-          <Link to={post.permalink}>{post.title}</Link>
-        </h2>
-        <p className="af-blog-desc">{post.description}</p>
-        <div className="af-blog-meta">
-          <span>
-            <Author post={post} />
+    <article className={featured ? 'af-blog-featured' : 'af-blog-card'}>
+      <div className="af-blog-byline">
+        {featured && (
+          <span className="af-blog-featured-label">
+            {translate({id: 'af.blog.featured', message: 'FEATURED', description: 'Featured blog post label'})}
           </span>
-          <span aria-hidden="true">·</span>
-          <span>{minRead(post.readingTime)}</span>
-          <Link className="af-blog-read" to={post.permalink}>
-            {translate({id: 'af.blog.read', message: 'Read', description: 'Blog card read link'})} →
-          </Link>
-        </div>
+        )}
+        <span>
+          <time dateTime={post.date}>{formatDate(i18n.currentLocale, post.date)}</time>
+          {' · '}{minRead(post.readingTime)}
+        </span>
       </div>
-    </article>
-  );
-}
-
-function PostCard({post}: {post: BlogPostMetadata}): ReactNode {
-  const {i18n} = useDocusaurusContext();
-  return (
-    <article className="af-blog-card">
-      <Tags post={post} />
-      <time className="af-blog-date" dateTime={post.date}>
-        {formatDate(i18n.currentLocale, post.date)}
-      </time>
-      <h3 className="af-blog-title">
+      <h2 className="af-blog-title">
         <Link to={post.permalink}>{post.title}</Link>
-      </h3>
-      <p className="af-blog-desc">{post.description}</p>
+      </h2>
+      {post.description && <p className="af-blog-desc">{post.description}</p>}
       <div className="af-blog-meta">
-        <span>{minRead(post.readingTime)}</span>
-        <Link className="af-blog-read" to={post.permalink}>
-          {translate({id: 'af.blog.read', message: 'Read', description: 'Blog card read link'})} →
+        <Tags post={post} />
+        {featured && (
+          <span>{post.authors[0]?.name ?? translate({
+            id: 'af.blog.team',
+            message: 'ArkFlow team',
+            description: 'Fallback blog author name',
+          })}</span>
+        )}
+        <Link className="af-blog-read" to={post.permalink} aria-label={read + ' ' + post.title}>
+          {read} <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
     </article>
@@ -128,12 +101,10 @@ function PostCard({post}: {post: BlogPostMetadata}): ReactNode {
 
 export default function BlogListPage(props: Props): ReactNode {
   const {metadata, items} = props;
-  const {i18n} = useDocusaurusContext();
+  const feed = useBaseUrl('/blog/rss.xml');
   const posts = items.map((item) => item.content.metadata);
-  const [featured, ...rest] = posts;
 
-  // Real tag counts across the posts rendered on this page (the blog fits on
-  // one page today); sorted by frequency like the prototype's topics card.
+  // Counts describe the current page, not the entire archive.
   const tagCounts = new Map<string, {label: string; permalink: string; count: number}>();
   for (const post of posts) {
     for (const tag of post.tags) {
@@ -154,12 +125,12 @@ export default function BlogListPage(props: Props): ReactNode {
     <Layout title={metadata.blogTitle} description={metadata.blogDescription}>
       <SearchMetadata tag="blog_posts_list" />
       <BlogListPageStructuredData {...props} />
-      <div className="af-blog-page">
-        <div className="af-blog-container">
-          <header className="af-blog-hero">
+      <main className="af-blog-page">
+        <header className="af-blog-hero af-reading-sky">
+          <div className="af-blog-container">
             <div className="af-blog-hero-copy">
               <p className="af-blog-kicker">
-                <span className="af-blog-kicker-num" aria-hidden="true" />
+                <span className="af-reading-mark" aria-hidden="true" />
                 {translate({id: 'af.blog.kicker', message: 'BLOG', description: 'Blog page kicker'})}
               </p>
               <h1 className="af-blog-hero-title">
@@ -189,35 +160,44 @@ export default function BlogListPage(props: Props): ReactNode {
                 })}
               </p>
             </div>
+          </div>
+        </header>
+        <div className="af-blog-container">
+          <nav className="af-blog-topics" aria-label={translate({id: 'af.blog.topics', message: 'Topics', description: 'Blog topics card title'})}>
             {topics.length > 0 && (
-              <aside className="af-blog-topics" aria-label={translate({id: 'af.blog.topics', message: 'Topics', description: 'Blog topics card title'})}>
-                <p className="af-blog-topics-title">
+              <div className="af-blog-topics-list">
+                <span className="af-blog-topics-title">
                   {translate({id: 'af.blog.topicsTitle', message: 'TOPICS', description: 'Blog topics card heading'})}
-                </p>
-                <div className="af-blog-topics-list">
-                  {topics.map((topic) => (
-                    <Link key={topic.permalink} className="af-blog-topic" to={topic.permalink}>
-                      {topic.label} <b>{topic.count}</b>
-                    </Link>
-                  ))}
-                </div>
-              </aside>
+                </span>
+                {topics.map((topic) => (
+                  <Link key={topic.permalink} className="af-blog-topic" to={topic.permalink}>
+                    {topic.label} <span>{topic.count}</span>
+                  </Link>
+                ))}
+              </div>
             )}
-          </header>
-
-          {featured && <Featured post={featured} />}
-
-          {rest.length > 0 && (
-            <div className="af-blog-grid">
-              {rest.map((post) => (
-                <PostCard key={post.permalink} post={post} />
-              ))}
+            <div className="af-blog-links">
+              <Link to="/blog/archive">
+                <Archive size={16} aria-hidden="true" />
+                {translate({
+                  id: 'theme.blog.archive.title',
+                  message: 'Archive',
+                  description: 'The page & hero title of the blog archive page',
+                })}
+              </Link>
+              <a href={feed} type="application/rss+xml">
+                <Rss size={16} aria-hidden="true" /> RSS
+              </a>
             </div>
-          )}
-
+          </nav>
+          <div className="af-blog-grid">
+            {posts.map((post, index) => (
+              <PostCard key={post.permalink} post={post} featured={metadata.page === 1 && index === 0} />
+            ))}
+          </div>
           <BlogListPaginator metadata={metadata} />
         </div>
-      </div>
+      </main>
     </Layout>
   );
 }

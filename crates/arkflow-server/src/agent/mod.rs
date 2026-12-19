@@ -1,16 +1,19 @@
 //! Compute-node Agent client for the Hub pull protocol.
 
 mod checkpoint;
+#[cfg(all(test, target_os = "linux"))]
+mod cold_rescale;
 mod commands;
 mod config;
 mod kernel;
 mod resources;
 mod session;
+mod split_restore;
 #[cfg(test)]
 mod tests;
 
 pub use config::NodeAgentConfig;
-pub use session::run;
+pub use session::{run, run_managed};
 
 // Paths referenced by `crate::hub`.
 pub(crate) use checkpoint::{

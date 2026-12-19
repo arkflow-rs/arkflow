@@ -1,4 +1,5 @@
 ---
+description: See how PyArrow passes data between Rust and Python, and where to run a model in a streaming pipeline.
 slug: arkflow-python-easy-real-time-ai
 tags: [python, ai]
 ---

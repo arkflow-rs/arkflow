@@ -210,6 +210,55 @@ where
     .unwrap_or_else(|_| panic!("two-node smoke condition {wait_index} timed out"));
 }
 
+// Exercise the public route with actual Agent-generated identities and
+// reports. A succeeded command can precede the first post-start report.
+async fn read_overview(
+    address: std::net::SocketAddr,
+    job_id: &str,
+    expected: usize,
+    wait_for_initial_reports: bool,
+) -> serde_json::Value {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("http://{address}/api/v1/jobs/{job_id}/overview");
+    let mut last = serde_json::Value::Null;
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let response = client.get(&url).send().await.unwrap();
+            if response.status() != reqwest::StatusCode::CONFLICT {
+                last = response.error_for_status().unwrap().json().await.unwrap();
+                if !wait_for_initial_reports || last["status"] == "running" {
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(result.is_ok(), "runtime evidence never converged: {last}");
+    assert_eq!(last["job_id"], job_id);
+    assert_eq!(last["expected_tasks"], expected);
+    let confirmed = last["confirmed_tasks"].as_array().unwrap();
+    let pending = last["pending_tasks"].as_array().unwrap();
+    assert_eq!(last["observed_tasks"], confirmed.len());
+    assert_eq!(confirmed.len() + pending.len(), expected);
+    if last["status"] == "running" {
+        assert_eq!(last["reason"], "tasks_confirmed");
+        assert!(pending.is_empty());
+        let owners = confirmed
+            .iter()
+            .map(|task| task["node_id"].as_str().unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(owners, BTreeSet::from(["node-a", "node-b"]));
+    }
+    assert!(last["latest_checkpoint"]["checkpoint_id"].is_string());
+    assert!(last["timeline"].as_array().unwrap().iter().any(|event| {
+        event["kind"] == "checkpoint_completed"
+            && event["checkpoint_id"] == last["latest_checkpoint"]["checkpoint_id"]
+            && event["generation"] == 1
+    }));
+    last
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn two_node_hub_agent_checkpoint_and_restart_recover() {
     let _serial = ONE_AT_A_TIME.lock().await;
@@ -414,6 +463,8 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
         "checkpoint never completed even with periodic re-triggering"
     );
 
+    let before = read_overview(address, &job_id, 4, true).await;
+    assert_eq!(before["status"], "running");
     // Kill node-a, then boot a fresh Agent identity on the same node. The Hub
     // must fence the old start attempt, dispatch the checkpoint recovery, and
     // converge both assignments again.
@@ -486,6 +537,42 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
         Duration::from_secs(180),
     )
     .await;
+
+    // This barrier proves the replacement command succeeded, NOT that
+    // both kernels have reported again. Read the timeline at this exact
+    // point; do not count a partial observation as a recovered job.
+    let after = read_overview(address, &job_id, 4, false).await;
+    let events = after["timeline"].as_array().unwrap();
+    // A placement reconciliation can supersede the old assignment before
+    // the replacement Agent invalidates its boot. Preserve the actual
+    // outcome in either order; never invent a boot-failure event. Compare
+    // with the pre-shutdown snapshot, since the post-shutdown operations
+    // list may already have superseded the successful first assignment.
+    let previous = before["timeline"].as_array().unwrap();
+    assert!(
+        events.iter().any(|e| {
+            e["node_id"] == "node-a"
+                && previous.iter().any(|prior| {
+                    prior["id"] == e["id"]
+                        && prior["kind"] == "job_start"
+                        && prior["state"] == "succeeded"
+                })
+                && (e["kind"] == "recovery_required" || e["state"] == "superseded")
+        }),
+        "before: {before}; after: {after}"
+    );
+    assert!(
+        events.iter().any(|e| {
+            e["kind"] == "job_start"
+                && e["node_id"] == "node-a"
+                && e["state"] == "succeeded"
+                && e["checkpoint_id"] == before["latest_checkpoint"]["checkpoint_id"]
+        }),
+        "before: {before}; after: {after}"
+    );
+    // Only A was restarted. B may have acknowledged an idempotent start
+    // targeting the same cut. Do not claim a coordinated restore for B.
+    assert_ne!(after["reason"], "recovery_confirmed");
 
     cancel_a_restart.cancel();
     cancel_b.cancel();
@@ -747,6 +834,8 @@ async fn split_job_runs_across_nodes_and_aggregates_checkpoint() {
         "checkpoint never completed even with periodic re-triggering"
     );
 
+    let split = read_overview(address, &job_id, 2, true).await;
+    assert_eq!(split["generation"], 1);
     cancel_a.cancel();
     cancel_b.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(5), &mut agent_a).await;
@@ -853,24 +942,7 @@ async fn wait_for_running_rows(
     fixture.assert_rows(count);
 }
 
-async fn exercise_two_node_pause_resume(recovery: RecoveryPolicy) {
-    let _serial = ONE_AT_A_TIME.lock().await;
-    arkflow_plugin::initialize().unwrap();
-    let (kind, artifact_kind) = match recovery {
-        RecoveryPolicy::LatestCheckpoint => ("checkpoint", RecoveryArtifactKind::Checkpoint),
-        RecoveryPolicy::LatestSavepoint => ("savepoint", RecoveryArtifactKind::Savepoint),
-        RecoveryPolicy::Fail => unreachable!("pause requires a recovery policy"),
-    };
-    let directory = tempfile::tempdir().unwrap();
-    let sqlite_path = directory.path().join("hub.sqlite");
-    let job_id = format!("two-node-pause-{kind}-{}", std::process::id());
-    let fixture = ReplayFixture::register(&job_id);
-    let mut spec = two_component_job(
-        JobId::new(&job_id).unwrap(),
-        format!("file://{}", directory.path().display()),
-        directory.path().join("state").display().to_string(),
-    );
-    spec.recovery = recovery;
+fn attach_replay_processors(spec: &mut JobSpec, fixture: &ReplayFixture) {
     for source in &mut spec.sources {
         source.input_type = fixture.input_type.clone();
         source.config = serde_json::json!({"source": source.operator_id});
@@ -900,6 +972,27 @@ async fn exercise_two_node_pause_resume(recovery: RecoveryPolicy) {
             partitioned: false,
         });
     }
+}
+
+async fn exercise_two_node_pause_resume(recovery: RecoveryPolicy) {
+    let _serial = ONE_AT_A_TIME.lock().await;
+    arkflow_plugin::initialize().unwrap();
+    let (kind, artifact_kind) = match recovery {
+        RecoveryPolicy::LatestCheckpoint => ("checkpoint", RecoveryArtifactKind::Checkpoint),
+        RecoveryPolicy::LatestSavepoint => ("savepoint", RecoveryArtifactKind::Savepoint),
+        RecoveryPolicy::Fail => unreachable!("pause requires a recovery policy"),
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sqlite_path = directory.path().join("hub.sqlite");
+    let job_id = format!("two-node-pause-{kind}-{}", std::process::id());
+    let fixture = ReplayFixture::register(&job_id);
+    let mut spec = two_component_job(
+        JobId::new(&job_id).unwrap(),
+        format!("file://{}", directory.path().display()),
+        directory.path().join("state").display().to_string(),
+    );
+    spec.recovery = recovery;
+    attach_replay_processors(&mut spec, &fixture);
     let plan = JobPlan::compile(spec.clone()).unwrap();
     let planned_tasks = plan
         .tasks
@@ -1214,4 +1307,148 @@ async fn two_node_pause_resume_latest_checkpoint_survives_sqlite_hub_restart() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn two_node_pause_resume_latest_savepoint_survives_sqlite_hub_restart() {
     exercise_two_node_pause_resume(RecoveryPolicy::LatestSavepoint).await;
+}
+
+#[path = "support/split_recovery.rs"]
+mod split_recovery;
+
+#[path = "support/split_handoff.rs"]
+mod split_handoff;
+#[path = "support/split_topology.rs"]
+mod split_topology;
+
+/// With spare node C online, hold A's stop before delivery. B can retire
+/// first, but A must continue producing until its own stop completes. The
+/// control plane must then publish Stopped without waiting for unused C.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn multi_node_stop_waits_for_real_owners_but_not_unused_candidates() {
+    let _serial = ONE_AT_A_TIME.lock().await;
+    arkflow_plugin::initialize().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("hub.sqlite");
+    let id = "sqlite-three-candidate-stop";
+    let fixture = ReplayFixture::register(id);
+    let mut spec = two_component_job(
+        JobId::new(id).unwrap(),
+        format!("file://{}", dir.path().display()),
+        dir.path().join("state").display().to_string(),
+    );
+    attach_replay_processors(&mut spec, &fixture);
+    let plan = JobPlan::compile(spec.clone()).unwrap();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let gate = Arc::new(pause_resume::CommandDeliveryGate::new(
+        "node-a",
+        arkflow_server::hub::AgentOperation::JobStop,
+    ));
+    let server = HubHarness::start_with_gates(
+        &db,
+        "127.0.0.1:0".parse().unwrap(),
+        commands.clone(),
+        vec![gate.clone()],
+    )
+    .await;
+    let agents = pause_resume::start_named_agents(&server.url, &["node-a", "node-b", "node-c"]);
+    wait_until(|| async { server.hub.nodes().await.len() == 3 }).await;
+    let job = server
+        .hub
+        .upsert_job(
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "version": 1, "spec_json": serde_json::to_string(&spec).unwrap(),
+                "desired_state": "running", "observed_state": "validated", "convergence": "pending",
+                "generation": 1, "node_ids": ["node-a", "node-b", "node-c"], "updated_at_ms": 0
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    fixture.publish_through(8);
+    wait_for_running_rows(&server.hub, &plan, job.generation, &fixture, 8).await;
+
+    gate.arm();
+    let stop = server
+        .hub
+        .update_job_desired_state(id, "stopped", job.generation)
+        .await
+        .unwrap()
+        .unwrap();
+    gate.wait_until_entered().await;
+    wait_for_pause_resume(
+        &server.hub,
+        id,
+        &fixture,
+        "B stopped while A remains live",
+        || async {
+            server.hub.operations(None).await.iter().any(|op| {
+                op.resource_id == id
+                    && op.operation == arkflow_server::hub::AgentOperation::JobStop
+                    && op.generation == stop.generation
+                    && op.node_id == "node-b"
+                    && op.state == HubOperationState::Succeeded
+            })
+        },
+    )
+    .await;
+    fixture.publish_through(12);
+    wait_for_pause_resume(&server.hub, id, &fixture, "A still writing", || async {
+        fixture.diagnostics()["source-a"]["rows"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 12
+    })
+    .await;
+    assert_eq!(
+        fixture.diagnostics()["source-b"]["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+    assert_ne!(
+        server.hub.job(id).await.unwrap().unwrap().observed_state,
+        "stopped"
+    );
+
+    gate.release();
+    wait_for_pause_resume(
+        &server.hub,
+        id,
+        &fixture,
+        "two real owners fully stopped",
+        || async {
+            let job = server.hub.job(id).await.unwrap().unwrap();
+            job.observed_state == "stopped"
+                && job.convergence == "converged"
+                && server.hub.observed_job_tasks(id).await.is_empty()
+        },
+    )
+    .await;
+    let db = arkflow_server::storage::ControlPlaneStore::open(db.to_str().unwrap())
+        .await
+        .unwrap();
+    let stored = arkflow_server::storage::StorageBackend::get_job(&db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.generation, stop.generation);
+    assert_eq!(stored.desired_state, "stopped");
+    assert_eq!(stored.observed_state, "stopped");
+    assert_eq!(stored.convergence, "converged");
+    assert!(commands
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|cmd| cmd.resource_id == id
+            && cmd.operation == arkflow_server::hub::AgentOperation::JobStop)
+        .all(|cmd| cmd.node_id != "node-c"));
+
+    fixture.publish_through(16);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let final_rows = fixture.diagnostics();
+    assert_eq!(final_rows["source-a"]["rows"].as_array().unwrap().len(), 12);
+    assert_eq!(final_rows["source-b"]["rows"].as_array().unwrap().len(), 8);
+    for agent in agents {
+        agent.shutdown().await;
+    }
+    server.shutdown().await;
 }

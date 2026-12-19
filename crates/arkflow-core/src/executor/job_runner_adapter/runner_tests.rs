@@ -2394,3 +2394,5 @@ async fn restore_event_time_watermarks_fans_out_legacy_progress() {
         "a taken gate must stay untouched"
     );
 }
+
+mod rescale;

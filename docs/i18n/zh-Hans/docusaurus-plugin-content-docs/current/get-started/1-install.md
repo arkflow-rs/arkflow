@@ -9,71 +9,40 @@ sidebar_position: 1
 
 ArkFlow 以独立可执行程序运行。安装方式两种：在受支持的平台用 Cargo 从源码构建，或拉取已发布的容器镜像。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
 
-## 各自适用的场景
+## 选稳定版还是 Next？
 
-**从源码构建**：想要最小的镜像、自定义特性集（见下文[构建 profile（特性门禁）](#构建-profile特性门禁)），或者参与引擎开发。使用 Rust ≥ 1.97，并根据启用的特性安装对应的原生构建依赖。Linux 全量构建需要 C/C++ 工具链（含 Clang 和 CMake）、`pkg-config`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。容器构建使用的 Debian 软件包清单见 [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)。
+- **稳定版**：从 [GitHub 最新发布页](https://github.com/arkflow-rs/arkflow/releases/latest)选版本，并在文档版本菜单中选择对应版本。本页命令使用 `v0.6.0`。它提供 Linux amd64 引擎镜像，但 GitHub 发布页没有附加预编译二进制包。
+- **Next**：如需试用未发布功能，固定 `main` 上的某个提交。`v0.6.0` 不包含持久化 split Job 的协调恢复等新功能。请记录源码提交：稳定版和预览构建的 `arkflow --version` 可能显示同一版本号。
 
-**用容器镜像**：适用于 Docker 或 Kubernetes。已发布镜像的标签含 `v` 前缀，例如 `ghcr.io/arkflow-rs/arkflow:v0.6.0`。该版本镜像只有 Linux amd64；ARM64 上请使用 Docker 模拟或从源码构建原生镜像。
+## 从源码构建稳定版 CLI
 
-第一次安装别想太多：一次普通的 `cargo build --release` 就给你全功能二进制。唯一要避免的习惯是生产环境用浮动标签 `:latest`——请固定 release tag（或 digest），重新部署时才不会悄悄换掉引擎。
-
-## 最小可跑
+使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)。
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-cargo build --release          # 产物在 ./target/release/arkflow
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
 
-用下一节的示例创建 `config.yaml` 后，先校验再运行：
-
-```bash
-./target/release/arkflow --config config.yaml --validate
-```
-
-成功时静默（退出码 0）；配置有问题则打印原因并退出 1：
-
-```text
-Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
-```
-
-校验会把配置穿过真实引擎内核编译：YAML 语法、流 id 的语法与唯一性、未知组件类型、缺失必填字段、作业图引用、引擎级设置——全都在这里失败，并指名出错的流，此时还没有任何数据流动。
+如果要构建未发布版本，先切换到选定的提交，并把 `git rev-parse HEAD` 的结果记入部署记录。
 
 ## 用四阶段管道验收
 
-与[快速上手](./2-quickstart.md)中预先写好的样本不同，这里每秒生成一批数据：`generate` → `json_to_arrow` → `sql` → `stdout`。装完跑一次；能打印过滤后的行，就说明工具链、二进制、配置加载器全部正常。
+从[终端快速上手](./2-quickstart.md#run-the-same-filter-from-a-terminal)复制 `readings-sql.yaml`。在源码仓库根目录运行：
 
-```bash title="config.yaml"
-cat > config.yaml <<'EOF'
-logging:
-  level: info
-streams:
-  - input:
-      type: generate
-      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-    pipeline:
-      processors:
-        - type: json_to_arrow
-        - type: sql
-          query: "SELECT * FROM flow WHERE value >= 10"
-    output:
-      type: stdout
-      codec:
-        type: json
-EOF
-./target/release/arkflow --config config.yaml --validate
-./target/release/arkflow --config config.yaml
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate
+./target/release/arkflow --config readings-sql.yaml
 ```
 
-按 `Ctrl+C` 停止。想对比被过滤的记录和解析失败的记录，见[快速上手](./2-quickstart.md)。
+过滤后应只输出 `north` 和 `south`，不输出 `west`。按 Ctrl+C 停止。校验以你安装的二进制检查配置，但不能确认消息代理可连通、存储目录有权限，或结果能送达真实目标。容器用法见 [Docker 指南](../operate/docker.md)。
 
 ## 生产部署形态
 
 ### 构建 profile（特性门禁）
 
-连接器家族由 cargo 特性门禁控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
+以下构建特性只适用于 **Next**，`v0.6.0` 不提供这些特性。连接器家族由 Cargo 特性控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
 
 | 特性 | 组件 |
 | --- | --- |
