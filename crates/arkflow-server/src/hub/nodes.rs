@@ -1077,6 +1077,7 @@ impl Hub {
                 boot_id: Some(registered_boot_id.clone()),
                 registered_with_boot_id: declared_boot_id.is_some(),
                 report_seq: 0,
+                initial_unsequenced_report: false,
                 last_report_at_ms: 0,
                 // Pressure history is deliberately not carried across
                 // registrations: a reconnecting node re-earns its streak
@@ -1371,9 +1372,15 @@ impl Hub {
                 Some(current) if current == boot_id => {
                     // Same session: the sequence cursor rejects replays.
                     if report.report_seq <= node.report_seq {
+                        // With no accepted sequence yet, zero identifies an
+                        // unsequenced Agent, not fresh node state.
+                        if node.registered_with_boot_id && node.report_seq == 0 {
+                            node.initial_unsequenced_report = true;
+                        }
                         return Ok(());
                     }
                     node.report_seq = report.report_seq;
+                    node.initial_unsequenced_report = false;
                 }
                 Some(_) => {
                     // A delayed report from an older session (the node has

@@ -32,6 +32,7 @@ fn rollout_observation(
 impl super::NodeRecord {
     pub(super) fn rollout_incompatibility(&self) -> Option<String> {
         (!self.registered_with_boot_id
+            || self.initial_unsequenced_report
             || (self.last_report_at_ms != 0 && self.configuration_observation.is_none()))
             .then(|| format!(
                 "node '{}': upgrade the Agent and re-register with a stable boot_id and increasing report_seq before rolling out configuration",

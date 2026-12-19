@@ -579,6 +579,82 @@ async fn rollout_legacy_agent_does_not_inherit_an_unleased_apply() {
 }
 
 #[tokio::test]
+async fn rollout_initial_unsequenced_report_pauses_and_can_recover() {
+    let store = ControlPlaneStore::in_memory().unwrap();
+    let storage = StorageActor::start(store, 8);
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let session = enroll_startup(&hub, "node-1", "boot-a", None).await;
+    let node_ids = [session.node_id.clone()];
+
+    // An older boot is not evidence about this session's report protocol.
+    report_startup(&hub, &session, "boot-old", 0, Some("cfg-stale")).await;
+    let id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    assert!(hub.reconcile_once("worker").await.unwrap().is_some());
+    let attempt = hub.rollout(&id).await.unwrap().unwrap().1[0]
+        .attempt_id
+        .clone()
+        .unwrap();
+
+    report_startup(&hub, &session, "boot-a", 0, Some("cfg-stale")).await;
+    assert!(hub
+        .validate_rollout_agents(&node_ids)
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("report_seq"));
+    {
+        let nodes = hub.nodes.read().await;
+        let node = &nodes["node-1"];
+        assert_eq!(node.last_report_at_ms, 0);
+        assert_eq!(node.report_seq, 0);
+        assert!(node.configuration_observation.is_none());
+    }
+
+    // The existing compatibility pause withdraws the buffered command.
+    hub.reconcile_rollouts().await.unwrap();
+    let (paused, targets) = hub.rollout(&id).await.unwrap().unwrap();
+    assert_eq!(paused.state, "paused");
+    assert_eq!(targets[0].state, "failed");
+    assert_eq!(
+        storage.get_intent(&attempt).await.unwrap().unwrap().state,
+        "cancelled"
+    );
+    assert!(hub
+        .commands(AgentAuth {
+            node_id: session.node_id.clone(),
+            session_token: session.session_token.clone(),
+        })
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(hub
+        .act_rollout(&id, "resume", None, None, None)
+        .await
+        .is_err());
+
+    // Valid sequencing restores eligibility; a later replay cannot revoke
+    // it or replace the accepted observation. Resuming is still explicit.
+    report_startup(&hub, &session, "boot-a", 1, None).await;
+    report_startup(&hub, &session, "boot-a", 0, Some("cfg-stale")).await;
+    hub.validate_rollout_agents(&node_ids).await.unwrap();
+    {
+        let nodes = hub.nodes.read().await;
+        let node = &nodes["node-1"];
+        assert_eq!(node.report_seq, 1);
+        assert_eq!(node.configuration_observation.as_ref().unwrap().1, None);
+    }
+    assert_eq!(hub.rollout(&id).await.unwrap().unwrap().0.state, "paused");
+    hub.act_rollout(&id, "resume", None, None, None)
+        .await
+        .unwrap();
+    hub.reconcile_rollouts().await.unwrap();
+    let (resumed, targets) = hub.rollout(&id).await.unwrap().unwrap();
+    assert_eq!(resumed.state, "applying");
+    assert_ne!(targets[0].attempt_id.as_deref(), Some(attempt.as_str()));
+}
+
+#[tokio::test]
 async fn boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop() {
     let store = ControlPlaneStore::contract(
         "boot_restores_last_converged_configuration_not_cancelled_work_and_keeps_stop",

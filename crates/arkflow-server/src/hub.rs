@@ -154,6 +154,9 @@ pub(crate) struct NodeRecord {
     /// A generated session identity is not proof the Agent can sequence reports.
     registered_with_boot_id: bool,
     report_seq: u64,
+    /// The declared boot reported before it could provide a positive sequence.
+    /// Kept separate from accepted report timestamps and observations.
+    initial_unsequenced_report: bool,
     commands: VecDeque<AgentCommand>,
     /// Commands returned by the poll endpoint remain leased until a terminal
     /// result arrives. Keeping the lease separately from the queue lets the
