@@ -11,6 +11,8 @@ The control plane turns a set of ArkFlow nodes into an operated fleet: a
 and report observations, and a **web console** gives operators one pane of
 glass.
 
+**New to the console?** Start with [your first publish and rollback](../get-started/control-plane-fleet.md): connect one node, publish manually, and verify rollback against its real output.
+
 1. [Overview](./control-plane/overview.md) — architecture and the desired-state model.
 2. [Deployment](./control-plane/deploy.md) — run the Hub, agents, and console.
 3. [Web console](./control-plane/console.md) — a tour of every console view.
