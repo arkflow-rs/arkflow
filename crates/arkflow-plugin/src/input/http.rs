@@ -63,6 +63,7 @@ pub struct HttpInputConfig {
 pub struct HttpInput {
     input_name: Option<String>,
     config: HttpInputConfig,
+    address: SocketAddr,
     #[allow(clippy::type_complexity)]
     server_handle: Arc<Mutex<Option<tokio::task::JoinHandle<Result<(), Error>>>>>,
     sender: Arc<Sender<MessageBatch>>,
@@ -109,12 +110,41 @@ impl HttpInput {
         config: HttpInputConfig,
         codec: Option<Arc<dyn Codec>>,
     ) -> Result<Self, Error> {
+        let address = config.address.parse::<SocketAddr>().map_err(|error| {
+            Error::Config(format!(
+                "http input: invalid address {:?}: {error}",
+                config.address
+            ))
+        })?;
+        // Axum's Router::route panics on invalid input. Check its
+        // leading-slash and legacy-segment rules, then use the same matcher
+        // to check templates without rejecting valid captures or wildcards.
+        if !config.path.starts_with('/')
+            || config
+                .path
+                .split('/')
+                .any(|part| part.starts_with([':', '*']))
+        {
+            return Err(Error::Config(format!(
+                "http input: path {:?} must start with '/' and use braces for route parameters",
+                config.path
+            )));
+        }
+        matchit::Router::new()
+            .insert(config.path.as_str(), ())
+            .map_err(|error| {
+                Error::Config(format!(
+                    "http input: invalid path {:?}: {error}",
+                    config.path
+                ))
+            })?;
         let (sender, receiver) = flume::bounded::<MessageBatch>(DELIVERY_CHANNEL_CAPACITY);
         let auth = config.auth.clone();
 
         Ok(Self {
             input_name: name.map(str::to_string),
             config,
+            address,
             server_handle: Arc::new(Mutex::new(None)),
             connected: AtomicBool::new(false),
             sender: Arc::new(sender),
@@ -152,9 +182,10 @@ impl HttpInput {
                 Err(_) => return StatusCode::BAD_REQUEST,
             };
 
-        let _ = state.sender.send_async(msg).await;
-
-        StatusCode::OK
+        match state.sender.send_async(msg).await {
+            Ok(()) => StatusCode::OK,
+            Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+        }
     }
 }
 
@@ -182,7 +213,6 @@ impl Input for HttpInput {
         }
 
         let path = self.config.path.clone();
-        let address = self.config.address.clone();
 
         let app_state = Arc::new(AppStateInner {
             sender: self.sender.as_ref().clone(),
@@ -200,9 +230,7 @@ impl Input for HttpInput {
             app
         };
 
-        let addr: SocketAddr = address
-            .parse()
-            .map_err(|e| Error::Config(format!("Invalid address {}: {}", address, e)))?;
+        let addr = self.address;
 
         // Bind inside connect so a port conflict fails THIS call: a bind
         // panic in a detached listener task would leave the input silently
@@ -450,6 +478,42 @@ mod tests {
     /// itself — pre-fix, the bind panicked inside a detached listener task
     /// and connect still reported success, leaving the input silently
     /// "connected" with no server behind it.
+    #[test]
+    fn invalid_listener_config_is_rejected_during_build() {
+        let builder = HttpInputBuilder;
+        let resource = Resource {
+            temporary: Default::default(),
+            input_names: Default::default(),
+        };
+        for (address, path) in [
+            ("not-an-address", "/data"),
+            ("127.0.0.1:0", ""),
+            ("127.0.0.1:0", "data"),
+            ("127.0.0.1:0", "/:id"),
+            ("127.0.0.1:0", "/{bad"),
+        ] {
+            let config = serde_json::json!({"address": address, "path": path});
+            assert!(matches!(
+                builder.build(None, &Some(config), None, &resource),
+                Err(Error::Config(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn valid_route_patterns_still_bind() {
+        for path in ["/data/{id}", "/data/{*rest}"] {
+            let config = parse_config(
+                &Some(serde_json::json!({"address": "127.0.0.1:0", "path": path})),
+                "HTTP input test",
+            )
+            .unwrap();
+            let input = HttpInput::new(None, config, None).unwrap();
+            input.connect().await.unwrap();
+            input.close().await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn port_conflict_fails_connect_instead_of_silent_panic() {
         let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

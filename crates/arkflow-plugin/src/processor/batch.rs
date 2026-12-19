@@ -119,7 +119,7 @@ impl Ack for HeldAcksAck {
 pub struct BatchProcessor {
     config: BatchProcessorConfig,
     held: Arc<RwLock<Vec<HeldDelivery>>>,
-    last_batch_time: Arc<Mutex<std::time::Instant>>,
+    last_batch_time: Arc<Mutex<web_time::Instant>>,
 }
 
 /// Who owns the newest delivery's acknowledgement when a flush's merge
@@ -150,7 +150,7 @@ impl BatchProcessor {
             // here (capacity overflow) or pinned gigabytes before the first
             // row ever arrived. Vec growth amortizes.
             held: Arc::new(RwLock::new(Vec::new())),
-            last_batch_time: Arc::new(Mutex::new(std::time::Instant::now())),
+            last_batch_time: Arc::new(Mutex::new(web_time::Instant::now())),
         })
     }
 
@@ -205,7 +205,7 @@ impl BatchProcessor {
 
         {
             let mut last_batch_time = self.last_batch_time.lock().await;
-            *last_batch_time = std::time::Instant::now();
+            *last_batch_time = web_time::Instant::now();
         }
 
         let acks: Vec<Arc<dyn Ack>> = deliveries.into_iter().filter_map(|d| d.ack).collect();
@@ -253,7 +253,7 @@ impl BatchProcessor {
         // never reaches the count threshold gets flushed mid-flow.
         {
             let mut last_batch_time = self.last_batch_time.lock().await;
-            *last_batch_time = std::time::Instant::now();
+            *last_batch_time = web_time::Instant::now();
         }
 
         // Check if the batch should be refreshed

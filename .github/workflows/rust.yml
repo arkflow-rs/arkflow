@@ -34,7 +34,7 @@ env:
 jobs:
   fmt:
     name: Rustfmt (check)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
 
   clippy:
     name: Clippy (deny warnings)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -100,7 +100,7 @@ jobs:
   # the default build.
   feature-matrix:
     name: Feature Matrix (${{ matrix.features }})
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +167,7 @@ jobs:
 
   build-and-test:
     name: Build and Test (fast)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     # Keep PR builds fast by default (debug). Add a separate release job for pushes/tags if needed.
     strategy:
       matrix:
@@ -259,5 +259,5 @@ jobs:
           # daemon is reachable.
           ARKFLOW_REQUIRE_DOCKER: "1"
         run: |
-          cargo nextest run --locked --workspace --all-targets -E 'not package(arkflow-plugin)'
+          cargo nextest run --no-fail-fast --locked --workspace --all-targets -E 'not package(arkflow-plugin)'
           cargo test --locked -p arkflow-plugin

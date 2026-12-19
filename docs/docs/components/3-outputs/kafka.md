@@ -7,6 +7,55 @@ description: ArkFlow documentation page.
 
 The Kafka output produces messages to an Apache Kafka topic using librdkafka. It supports key-based partitioning, compression, configurable acknowledgments, and optional exactly-once transactional production.
 
+## When to use it (and when not to)
+
+The Kafka output is the paired answer to the Kafka input: processed data
+lands back on the bus for downstream consumers, with key-based partitioning
+preserving per-key order and — with `exactly_once` — producer transactions
+closing the duplicate window. Use it when downstream systems already speak
+Kafka; use the [SQL output](/docs/components/outputs/sql) when the
+destination is a database, and [HTTP](/docs/components/outputs/http) when it
+is a webhook-style API.
+
+One boundary to know before designing keys: a `key` expression must yield a
+**non-null string for every row** — a NULL key on any row fails the batch.
+Deterministic keys (`COALESCE(expr, 'fallback')`) are the pattern; the
+anti-pattern is keying on a field that is only sometimes present.
+
+## Minimal runnable example
+
+```yaml validate=fragment wrap=output
+output:
+  type: "kafka"
+  brokers:
+    - "localhost:9092"
+  topic:
+    type: "value"
+    value: "my-topic"
+  key:
+    type: "value"
+    value: "my-key"
+  compression: "snappy"
+```
+
+Consume the topic from another terminal (`kafka-console-consumer.sh`) while
+the stream runs and watch the processed rows arrive.
+
+## The same data, four stages
+
+Paid orders flowing to a per-region topic:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Arrive | pipeline | An Arrow batch: `order_id`, `region`, `amount` |
+| 2. Encode | codec / `value_field` | Each row becomes its message payload (default: codec encoding of the batch) |
+| 3. Route | `topic` / `key` expressions | Per row: topic from `region`, key from `order_id` — partitioning derives from the key |
+| 4. Produce | librdkafka | Messages sent; broker acks per `acks` (default `all` semantics via librdkafka when unset); with `exactly_once`, inside a producer transaction |
+
+Stage 4 is where the delivery knobs live: `acks` trades latency against
+durability, and the transactional mode is what makes a crash between produce
+and upstream ack invisible downstream.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |
@@ -149,6 +198,33 @@ output:
   offset_commit_group: "orders-copy-group"
   acks: "all"
 ```
+
+## Three Kafka-output incidents (and their fixes)
+
+**1. Batches fail with "expression ... NULL result" under load.**
+The `key` (or `topic`) expression evaluated to NULL for one row — every row
+must produce a non-null string. Wrap the expression:
+
+```diff
+   key:
+     type: expr
+-    expr: customer_id
++    expr: "COALESCE(customer_id, 'unknown')"
+```
+
+**2. After a redeploy, consumers see re-sent messages despite
+`exactly_once`.**
+The transactional identity broke: `transactional_id` must be **stable across
+redeploys** of the same logical producer — a new id makes the broker treat
+the producer as a different one, and previously prepared (uncommitted)
+transactions from the old id stall detection. Pin the id per job, not per
+host.
+
+**3. Sink throughput is a fraction of the source rate.**
+The output exposes no producer-side batching knobs by design — the lever it
+does expose is `compression` (`none`/`gzip`/`snappy`/`lz4`). Uncompressed
+small messages cost the most broker bandwidth; enable `snappy` (or `lz4`)
+and compare against the source rate before adding brokers.
 
 ## Notes
 

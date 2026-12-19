@@ -11,6 +11,16 @@ it renders the manifests below with safe defaults already wired in. Use this
 page when you need to understand or hand-manage the individual objects the
 chart generates.
 
+## What runs in the cluster (and what doesn't)
+
+One Deployment per engine node, one ConfigMap per node's config, one Service
+for the health/API listener — ArkFlow's Kubernetes story is deliberately
+boring: the engine is a single static binary, so the manifests wrap a
+process, not a cluster of special-purpose roles. Statefulness is the one
+part Kubernetes cannot default for you: WAL, state, and checkpoint paths
+must live on a PersistentVolume (or an S3 object store), or every pod
+restart starts cold.
+
 ## Prerequisites
 
 - Kubernetes cluster (version >= 1.27)
@@ -190,6 +200,27 @@ volumeMounts:
 - name: data
   mountPath: /app/data
 ```
+
+## Three Kubernetes incidents (and their fixes)
+
+**1. Pod CrashLoopBackOff with `port is already in use`.**
+The ConfigMap hard-codes a listen port that the Service or another container
+in the pod already binds (or two replicas of a stream whose input binds the
+same fixed address). Streams with fixed listen addresses (HTTP input) need
+one replica per address — scale via Kafka partitions instead.
+
+**2. After a node drain, the pipeline lost its windows/state.**
+EmptyDir (or no volume at all) for the durable paths. Mount a PVC and point
+`durability.path`, `state.root`, and `checkpoint.object_store_uri` at it —
+or use the S3 WAL backend so the pod's disk is not load-bearing at all
+(see [Persistent Storage](#persistent-storage-optional) below).
+
+**3. Readiness probe fails while the pod logs look healthy.**
+The default manifests probe the observability listener (`/ready` on the
+dedicated listener) — if the config disabled `health_check` or moved
+`observability.ready_path`, the probe probes a dead port. Align the probe
+path with the config's `health_check.observability` block, or re-enable the
+listener.
 
 ## Troubleshooting
 

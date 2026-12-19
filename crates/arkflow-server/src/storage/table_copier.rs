@@ -272,10 +272,8 @@ fn sqlite_value(value: &PgVal) -> rusqlite::types::Value {
     }
 }
 
-/// Insert rows into a SQLite database. `INSERT OR IGNORE` mirrors the
-/// PostgreSQL copy's `ON CONFLICT DO NOTHING`: an empty target never
-/// conflicts, and a defensive re-run stays idempotent instead of aborting
-/// on the first duplicate primary key.
+/// SQLite targets are expected to be empty. Retain the existing conflict
+/// handling and verify the count before accepting a snapshot or restore.
 pub(crate) fn sqlite_insert_chunk(
     connection: &rusqlite::Connection,
     table: &str,
@@ -422,36 +420,81 @@ fn coerce_rows_for_postgres(
         .collect()
 }
 
-/// Insert already-coerced rows into a PostgreSQL table on the given
-/// connection, with no transaction of its own: the caller decides the commit
-/// granularity (`migrate` commits per chunk; `restore` inserts everything on
-/// one transaction so a failure rolls the whole restore back).
-async fn pg_insert_rows(
-    connection: &mut sqlx::PgConnection,
+/// Resolve both primary keys once per table. A secondary unique key
+/// (e.g. cp_outbox.event_key) must never select a different row for update.
+/// Use the caller's connection when restore holds exclusive table locks.
+async fn pg_copy_sql(
+    source: &SqliteBackend,
+    executor: impl sqlx::Executor<'_, Database = Postgres>,
     table: &str,
     columns: &[String],
-    rows: &[Vec<PgVal>],
-) -> Result<(), StorageError> {
-    let column_list = columns.join(", ");
-    // Existing target rows must take the SOURCE values: `DO NOTHING` kept
-    // stale values while the row-count check still passed. DO UPDATE makes
-    // the copy idempotent and source-of-truth for every key.
-    let update_list = columns
+) -> Result<String, StorageError> {
+    let source_key = source.with_connection(|connection| {
+        let mut stmt = connection
+            .prepare("SELECT name FROM pragma_table_info(?1) WHERE pk > 0 ORDER BY pk")?;
+        let names = stmt.query_map([table], |row| row.get::<_, String>(0))?;
+        names.collect::<Result<Vec<_>, _>>()
+    })?;
+    let target_key: Vec<String> = sqlx::query_scalar(
+        "SELECT a.attname::text FROM pg_catalog.pg_constraint c \
+         CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, pos) \
+         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
+         WHERE c.conrelid = to_regclass($1) AND c.contype = 'p' ORDER BY k.pos",
+    )
+    .bind(table)
+    .fetch_all(executor)
+    .await?;
+    pg_upsert_sql(table, columns, &source_key, &target_key)
+}
+
+fn pg_upsert_sql(
+    table: &str,
+    columns: &[String],
+    source_key: &[String],
+    target_key: &[String],
+) -> Result<String, StorageError> {
+    if source_key.is_empty()
+        || source_key != target_key
+        || target_key.iter().any(|key| !columns.contains(key))
+    {
+        return Err(StorageError::Encoding(format!(
+            "table {table}: missing or incompatible primary key (source: {source_key:?}, target: {target_key:?})"
+        )));
+    }
+    // Table names come from TABLE_ORDER; quote schema-derived identifiers.
+    let quote = |name: &String| format!("\"{}\"", name.replace('"', "\"\""));
+    let column_list = columns.iter().map(quote).collect::<Vec<_>>().join(", ");
+    let conflict_target = target_key.iter().map(quote).collect::<Vec<_>>().join(", ");
+    let placeholders = (1..=columns.len())
+        .map(|i| format!("${i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Migrate may be retried against a partial copy. Refresh all non-key
+    // values: DO NOTHING would pass row-count verification with stale data.
+    let updates = columns
         .iter()
+        .filter(|column| !target_key.contains(column))
+        .map(quote)
         .map(|column| format!("{column} = EXCLUDED.{column}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let conflict_clause = if update_list.is_empty() {
-        "ON CONFLICT DO NOTHING".to_string()
+    let action = if updates.is_empty() {
+        "DO NOTHING".to_string()
     } else {
-        format!("ON CONFLICT DO UPDATE SET {update_list}")
+        format!("DO UPDATE SET {updates}")
     };
+    Ok(format!(
+        "INSERT INTO {table} ({column_list}) VALUES ({placeholders}) ON CONFLICT ({conflict_target}) {action}"
+    ))
+}
+
+/// The caller owns the transaction: one chunk for migrate, all tables for restore.
+async fn pg_insert_rows(
+    connection: &mut sqlx::PgConnection,
+    sql: &str,
+    rows: &[Vec<PgVal>],
+) -> Result<(), StorageError> {
     for values in rows {
-        let placeholders: Vec<String> = (1..=columns.len()).map(|i| format!("${i}")).collect();
-        let sql = format!(
-            "INSERT INTO {table} ({column_list}) VALUES ({}) {conflict_clause}",
-            placeholders.join(", ")
-        );
         let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         for value in values {
             query = match value {
@@ -470,17 +513,6 @@ async fn pg_insert_rows(
         query.execute(&mut *connection).await?;
     }
     Ok(())
-}
-
-/// `migrate`'s copy granularity: per-chunk transactions, matching the
-/// historical behavior of committing bounded batches as it goes.
-async fn pg_insert_chunk(
-    connection: &mut sqlx::PgConnection,
-    table: &str,
-    columns: &[String],
-    rows: &[Vec<PgVal>],
-) -> Result<(), StorageError> {
-    pg_insert_rows(connection, table, columns, rows).await
 }
 
 async fn pg_count(
@@ -560,9 +592,10 @@ pub async fn copy_sqlite_to_postgres(
             )));
         }
         let rows = coerce_rows_for_postgres(rows, &columns, &target_columns, table)?;
+        let sql = pg_copy_sql(source, pool, table, &columns).await?;
         for chunk in rows.chunks(CHUNK) {
             let mut transaction = pool.begin().await?;
-            pg_insert_chunk(&mut transaction, table, &columns, chunk).await?;
+            pg_insert_rows(&mut transaction, &sql, chunk).await?;
             transaction.commit().await?;
         }
         verify_count(&mut report, table, rows.len(), pg_count(pool, table).await?)?;
@@ -742,7 +775,8 @@ pub async fn restore_postgres_target(
             )));
         }
         let rows = coerce_rows_for_postgres(rows, &columns, &target_columns, table)?;
-        pg_insert_rows(&mut tx, table, &columns, &rows).await?;
+        let sql = pg_copy_sql(source, &mut *tx, table, &columns).await?;
+        pg_insert_rows(&mut tx, &sql, &rows).await?;
         verify_count(
             &mut report,
             table,
@@ -803,6 +837,23 @@ fn verify_count(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upsert_targets_the_complete_primary_key_and_only_updates_values() {
+        let columns = ["job_id".into(), "version".into(), "spec_json".into()];
+        let key = &columns[..2];
+        let sql = pg_upsert_sql("cp_job_versions", &columns, key, key).unwrap();
+        assert!(sql.ends_with(
+            r#"ON CONFLICT ("job_id", "version") DO UPDATE SET "spec_json" = EXCLUDED."spec_json""#
+        ));
+        let single = &columns[..1];
+        assert!(pg_upsert_sql("cp_jobs", single, single, single)
+            .unwrap()
+            .ends_with(r#"ON CONFLICT ("job_id") DO NOTHING"#));
+        assert!(pg_upsert_sql("cp_job_versions", &columns, &[], &[]).is_err());
+        assert!(pg_upsert_sql("cp_job_versions", &columns, key, single).is_err());
+        assert!(pg_upsert_sql("cp_job_versions", single, key, key).is_err());
+    }
 
     #[test]
     fn self_referencing_rows_copy_parents_first() {
@@ -1153,6 +1204,78 @@ mod tests {
             .unwrap_or_else(|| panic!("{table} missing from report"))
     }
 
+    #[tokio::test]
+    async fn postgres_migration_refreshes_stale_values_and_rejects_secondary_conflicts() {
+        if std::env::var("ARKFLOW_TEST_POSTGRES_URL").is_err() {
+            eprintln!("skipping: ARKFLOW_TEST_POSTGRES_URL not set");
+            return;
+        }
+        let url = super::super::contract_database_url("copier_retry").await;
+        let target = super::super::postgres::PostgresBackend::open(&url)
+            .await
+            .unwrap();
+        let pool = target.pool();
+        let source = SqliteBackend::in_memory().unwrap();
+        source.with_connection(|conn| conn.execute_batch(
+            "INSERT INTO cp_job_versions (job_id, version, spec_json, plan_json, created_at_ms)
+             VALUES ('job', 1, '{}', '[]', 11), ('job', 2, '{}', '[]', 22);
+             INSERT INTO cp_outbox (outbox_id, event_key, event_type, node_id, available_at_ms, created_at_ms)
+             VALUES (8, 'a', 'first', 'n', 1, 1), (9, 'b', 'second', 'n', 2, 2);"
+        )).unwrap();
+        let report = copy_sqlite_to_postgres(&source, pool).await.unwrap();
+        assert_eq!(report.total_rows(), 4);
+        sqlx::query("UPDATE cp_job_versions SET created_at_ms = 0")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE cp_outbox SET event_type = 'stale', processed_at_ms = 1")
+            .execute(pool)
+            .await
+            .unwrap();
+        let retry = copy_sqlite_to_postgres(&source, pool).await.unwrap();
+        assert_eq!(retry.rows_per_table, report.rows_per_table);
+        let versions: Vec<(i64, i64)> =
+            sqlx::query_as("SELECT version, created_at_ms FROM cp_job_versions ORDER BY version")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        assert_eq!(versions, [(1, 11), (2, 22)]);
+        let events: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
+            "SELECT outbox_id, event_type, processed_at_ms FROM cp_outbox ORDER BY outbox_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            events,
+            [(8, "first".into(), None), (9, "second".into(), None)]
+        );
+
+        // The second event now occupies a different primary key. Its unique
+        // event_key collision must abort the chunk, not update that other row.
+        sqlx::query("UPDATE cp_outbox SET outbox_id = 10 WHERE outbox_id = 9")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE cp_outbox SET event_type = 'stale'")
+            .execute(pool)
+            .await
+            .unwrap();
+        let err = copy_sqlite_to_postgres(&source, pool).await.unwrap_err();
+        assert!(
+            matches!(err, StorageError::Pool(sqlx::Error::Database(ref e))
+            if e.code().as_deref() == Some("23505")),
+            "{err}"
+        );
+        let stale: Vec<i64> = sqlx::query_scalar(
+            "SELECT outbox_id FROM cp_outbox WHERE event_type = 'stale' ORDER BY outbox_id",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(stale, [8, 10]);
+    }
+
     /// (sqlite → sqlite): restore a seeded store's snapshot into an empty
     /// SQLite target and verify the contract-level round trip.
     #[tokio::test]
@@ -1257,9 +1380,37 @@ mod tests {
         };
         let target_pool = target_backend.pool().clone();
         let snapshot_backend = SqliteBackend::open(&snapshot_path).unwrap();
+        // Force a failure at the final table. No earlier inserts or session
+        // invalidation may escape a failed restore. A retry must then work.
+        sqlx::query(
+            "INSERT INTO cp_sessions (session_hash, principal_json, created_at_ms, expires_at_ms)
+             VALUES ('existing', '{}', 0, 1)",
+        )
+        .execute(&target_pool)
+        .await
+        .unwrap();
+        sqlx::query("ALTER TABLE cp_outbox ADD CONSTRAINT reject_copy CHECK (FALSE)")
+            .execute(&target_pool)
+            .await
+            .unwrap();
+        let err = restore_postgres_target(&snapshot_backend, &target_pool)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StorageError::Pool(sqlx::Error::Database(ref e))
+            if e.code().as_deref() == Some("23514")),
+            "{err}"
+        );
+        assert_eq!(pg_count(&target_pool, "cp_jobs").await.unwrap(), 0);
+        assert_eq!(pg_count(&target_pool, "cp_sessions").await.unwrap(), 1);
+        sqlx::query("ALTER TABLE cp_outbox DROP CONSTRAINT reject_copy")
+            .execute(&target_pool)
+            .await
+            .unwrap();
         let restore_report = restore_postgres_target(&snapshot_backend, &target_pool)
             .await
             .unwrap();
+        assert_eq!(pg_count(&target_pool, "cp_sessions").await.unwrap(), 0);
         assert_eq!(
             restore_report.rows_per_table, backup_report.rows_per_table,
             "every table must round-trip with identical counts"

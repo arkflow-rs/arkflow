@@ -328,11 +328,17 @@ struct ComponentExportEntry {
     config_schema: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     config_example: Option<serde_json::Value>,
+    /// Cargo feature gating this component family (e.g. `connectors-kafka`),
+    /// derived from the registered missing-feature hints; absent for
+    /// components compiled into every build.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feature: Option<String>,
 }
 
 /// Serialize the full component registry as a deterministic JSON document:
-/// format `version` 2 with one entry per registered component carrying its
-/// kind, name, description, configuration schema, and example.
+/// format `version` 3 with one entry per registered component carrying its
+/// kind, name, description, configuration schema, example, and (for
+/// feature-gated families) the cargo feature that provides it.
 ///
 /// The output backs `components list --format json`, the committed
 /// documentation inventory, and its snapshot test, so all three consumers
@@ -343,6 +349,11 @@ pub fn export_registry() -> serde_json::Value {
         .into_iter()
         .map(|(kind, m)| ComponentExportEntry {
             kind,
+            feature: feature_hints::feature_hint(&m.name).and_then(|hint| {
+                // Hints read "requires the '<feature>' feature" (see the
+                // plugin's feature-hint table); extract the quoted name.
+                hint.split('\'').nth(1).map(str::to_string)
+            }),
             name: m.name.clone(),
             description: m.description.clone(),
             config_optional: m.config_optional,
@@ -351,7 +362,7 @@ pub fn export_registry() -> serde_json::Value {
         })
         .collect();
     serde_json::json!({
-        "version": 2,
+        "version": 3,
         "components": components
     })
 }
@@ -531,6 +542,49 @@ pub fn build_config_schema() -> serde_json::Value {
                 "type": "array",
                 "description": "Local Jobs declared directly in the configuration; they execute on the unified kernel without a Hub.",
                 "items": {"$ref": "#/$defs/job"}
+            },
+            "job_failure_policy": {
+                "description": "Failure isolation policy for the local Jobs above. `fail_fast` (default) tears the engine down with an error when any local Job fails at startup or runtime; `isolate` marks only the failing Job terminally Failed and keeps siblings running; `restart` restarts the failing Job with bounded exponential backoff. The string shorthand picks the defaults of `restart` (max_restarts 5, initial_backoff_ms 1000, max_backoff_ms 30000); the object form tunes them.",
+                "oneOf": [
+                    {
+                        "type": "string",
+                        "enum": ["fail_fast", "isolate", "restart"],
+                        "default": "fail_fast"
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["mode"],
+                        "properties": {
+                            "mode": {
+                                "type": "string",
+                                "enum": ["fail_fast", "isolate", "restart"],
+                                "description": "Policy mode; restart parameters are only valid with mode 'restart'."
+                            },
+                            "max_restarts": {
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 1,
+                                "default": 5,
+                                "description": "Consecutive restart attempts allowed before the Job becomes terminally Failed."
+                            },
+                            "initial_backoff_ms": {
+                                "type": "integer",
+                                "format": "uint64",
+                                "minimum": 1,
+                                "default": 1000,
+                                "description": "First restart backoff in milliseconds; doubled per consecutive failure."
+                            },
+                            "max_backoff_ms": {
+                                "type": "integer",
+                                "format": "uint64",
+                                "minimum": 1,
+                                "default": 30000,
+                                "description": "Backoff ceiling in milliseconds; also the healthy-run window that resets the backoff step."
+                            }
+                        }
+                    }
+                ]
             }
         },
         // Streams and jobs are both optional individually (serde defaults),
@@ -618,7 +672,7 @@ pub fn build_config_schema() -> serde_json::Value {
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["input", "output", "pipeline"],
+            "required": ["input", "output"],
             "properties": {
                 "id": {
                     "type": "string",
@@ -643,13 +697,24 @@ pub fn build_config_schema() -> serde_json::Value {
                             "type": "integer",
                             "minimum": 1,
                             "description": "Consecutive disposed records that trip an operator's circuit breaker. Omit to disable the breaker."
+                        },
+                        "sink_retry_max_attempts": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 30,
+                            "description": "How many attempts a failing error-sink write may take before the write failure surfaces."
+                        },
+                        "sink_retry_max_backoff_ms": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 5000,
+                            "description": "Backoff ceiling in milliseconds between error-sink retries."
                         }
                     }
                 },
                 "pipeline": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["processors"],
                     "properties": {
                         "thread_num": {
                             "type": "integer",
@@ -1320,7 +1385,7 @@ mod tests {
         let second = export_registry();
         assert_eq!(first, second, "export must be deterministic");
 
-        assert_eq!(first["version"], 2);
+        assert_eq!(first["version"], 3);
         let components = first["components"].as_array().unwrap();
 
         // Entries appear in canonical kind order (input .. temporary) and
@@ -1348,6 +1413,8 @@ mod tests {
             .expect("temporary component exported");
         assert_eq!(temp["kind"], "temporary");
         assert!(temp.get("config_example").is_none());
+        // Ungated test components carry no cargo feature field.
+        assert!(temp.get("feature").is_none());
 
         let proc = components
             .iter()
@@ -1459,5 +1526,77 @@ mod schema_tests {
         });
         let parsed: Result<crate::config::EngineConfig, _> = serde_json::from_value(jobs_only);
         assert!(parsed.is_ok(), "jobs-only deserializes: {parsed:?}");
+    }
+
+    /// The `job_failure_policy` top-level property mirrors the serde
+    /// contract: string shorthand and the restart-tuning object.
+    #[test]
+    fn engine_schema_describes_job_failure_policy() {
+        let schema = build_config_schema();
+        let policy = &schema["properties"]["job_failure_policy"];
+        let variants = policy["oneOf"].as_array().expect("oneOf variants");
+        assert!(
+            variants.iter().any(|variant| {
+                variant["type"] == "string"
+                    && variant["enum"]
+                        .as_array()
+                        .is_some_and(|values| values == &["fail_fast", "isolate", "restart"])
+            }),
+            "string shorthand is enumerated: {policy}"
+        );
+        let object = variants
+            .iter()
+            .find(|variant| variant["type"] == "object")
+            .expect("restart tuning object variant");
+        assert_eq!(object["required"], serde_json::json!(["mode"]));
+        assert_eq!(object["additionalProperties"], false);
+        for field in [
+            "mode",
+            "max_restarts",
+            "initial_backoff_ms",
+            "max_backoff_ms",
+        ] {
+            assert!(
+                object["properties"].get(field).is_some(),
+                "restart object exposes '{field}'"
+            );
+        }
+        // Deserialization agrees with the schema for both accepted shapes,
+        // and rejects restart parameters under non-restart modes.
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<crate::config::EngineConfig>(value)
+                .map(|config| config.job_failure_policy)
+        };
+        let engine = serde_json::json!({"streams": []});
+        assert_eq!(
+            parse(engine.clone()).unwrap(),
+            crate::config::JobFailurePolicy::FailFast
+        );
+        assert_eq!(
+            parse(serde_json::json!({"streams": [], "job_failure_policy": "restart"})).unwrap(),
+            crate::config::JobFailurePolicy::Restart(Default::default())
+        );
+        let parsed = parse(serde_json::json!({
+            "streams": [],
+            "job_failure_policy": {"mode": "restart", "max_restarts": 3, "initial_backoff_ms": 100, "max_backoff_ms": 250}
+        }))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            crate::config::JobFailurePolicy::Restart(crate::config::LocalJobRestartConfig {
+                max_restarts: 3,
+                initial_backoff_ms: 100,
+                max_backoff_ms: 250
+            })
+        );
+        assert!(
+            parse(serde_json::json!({
+                "streams": [],
+                "job_failure_policy": {"mode": "isolate", "max_restarts": 3}
+            }))
+            .is_err(),
+            "restart parameters under isolate are rejected"
+        );
+        assert!(parse(serde_json::json!({"streams": [], "job_failure_policy": "nope"})).is_err());
     }
 }

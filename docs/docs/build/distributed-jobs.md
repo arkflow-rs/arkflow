@@ -173,10 +173,28 @@ jobs do not produce recovery artifacts at all — manifest sealing rejects an
 empty state snapshot, and local recovery selection applies only to plans
 with durable state — so they simply compile under the new parallelism.
 
-Declaring `rescale: true` on the JobSpec opts into redistribution instead —
-supported for task-set changes that keep every operator represented in the
-saved state present in the new plan (parallelism changes qualify; removing
-a stateful operator does not, and fails explicitly):
+Use `rescale: true` for a **cold change of parallelism**. Keep the logical
+program (including key fields, input/output configuration and
+`max_parallelism`) unchanged. A placement rebalance only moves tasks between
+nodes; it does not change their number.
+
+**Split jobs (Next).** Before changing width, stop input at a known boundary,
+confirm a completed checkpoint, then stop the old workers. Retain the aggregate
+manifest and **all** referenced state objects in storage accessible to every
+replacement. New workers can start with empty local working roots. Recovery
+checks the original task set, plan fingerprint and previous key-group/node
+owners before installing redistributed state. When a fingerprint is present,
+it must match even at the same width. A new working directory or checkpoint
+storage endpoint is fine; a new state namespace, TTL or key field is not.
+If an older checkpoint lacks the fingerprint,
+restart with the original specification and parallelism on updated workers,
+then write a fresh checkpoint. Never discard the last good cut to force a start.
+
+Only keyed state with partitioned inputs moves. A checkpoint containing source
+offsets or event-time progress bound to tasks cannot be restored at a different
+width. Stay at the original parallelism in that case. The following Kafka
+fragment illustrates configuration syntax only: it does **not** demonstrate
+migration of Kafka offsets or online rescaling.
 
 ```yaml validate=fragment wrap=engine
 jobs:
@@ -228,12 +246,7 @@ recognized fails recovery explicitly rather than being assigned by guesswork.
 The same redistribution applies to local Jobs and distributed Hub–Agent
 deployments: in the distributed path every node reads the whole artifact,
 redistributes the entries, and restores only those whose new owner is one of
-its own assignments — each entry lands on exactly one node. Keep
-`max_parallelism` unchanged across the rescale so key-group ownership stays
-stable. Rescaling is a recovery-time operation — it takes effect on the
-restore path (stop → change `parallelism` → start), not on a topology change
-of a running job (use
-[placement rebalance](#resource-aware-placement-and-rebalancing) for that).
+its own assignments — each entry lands on exactly one node.
 
 ## Control plane and compatibility
 
@@ -257,26 +270,22 @@ session's observation snapshot. Long checkpoints run in the background while
 heartbeats, reports, and cancellation polls continue; command failures return
 a terminal `Failed` result with correlation metadata.
 
-**Partial node failure is an incremental re-placement.** When one of several
-dispatched nodes of an automatically placed Job goes offline (or the opt-in
-rebalance policy evicts it), the reconciler keeps the remembered dispatch
-order and replaces only the failed slot in place: every surviving node keeps
-its exact task set — no restart, no re-dispatch for survivors — and a
-replacement candidate (shuffle-capable for split placements) inherits exactly
-the failed node's tasks. With no candidate available, a surviving node
-concentrates the failed slot's tasks instead of reshuffling every task across
-the reduced node set. Two guards keep this honest: a successful start only
-satisfies the dispatch skip while its recorded assignment matches the current
-mapping (a drifted claim is superseded and re-dispatched — this also covers a
-Hub restart, which re-dispatches once as an assignment confirmation), and a
-node's **failed observation invalidates its successful start** so a crashed
-kernel — for example after a remote edge exhausted its reconnect budget —
-restarts from a recovery artifact without an operator-driven restart. Under
-`placement: colocated` (the default) a surviving node's kernel is untouched by
-a peer's failure; under `placement: split` a survivor's remote edges to the
-failed node still follow the fail-closed wire protocol (bounded transparent
-reconnect, then failure), after which the guard above restarts it with the
-stable mapping.
+**How partial failure recovers.** With the default colocated placement,
+a peer's failure does not restart the healthy node's kernel. Split Jobs
+outside coordinated recovery still use bounded transparent reconnect;
+if reconnect is exhausted the affected task fails and enters recovery.
+
+**Durable split Jobs (Next only).** A running Job using `placement: split`,
+durable operator state, and checkpoints cannot replace a failed kernel with
+an old-generation start while its peers keep running newer state. After an
+already-started kernel fails or a dispatched cohort needs replacement, the Hub
+attempts a new generation for the whole Job. All tasks restore from the same
+completed, compatible artifact selected by its recovery policy. A partial
+checkpoint does not qualify. Without a valid artifact the Hub does not
+take over with empty state. Watch the Job's `generation`, `checkpoint_id`,
+`last_error`, and Agent reports. Verification used a real Hub and two separate
+Agent processes on one host, not a physical multi-host HA test.
+Non-transactional outputs can repeat writes after the selected cut.
 
 Partition edges select the downstream task by the JobPlan's key-group range
 rather than by modulo over physical source subtasks, so the same key arriving
@@ -323,8 +332,9 @@ creating a new Job version.
 **Replay boundary.** Resume bumps the generation and starts the ordinary
 recovery path from the pause artifact. Events processed after the artifact's
 barrier and before teardown completed are replayed from the recovered source
-positions: exactly-once for transactional sinks, at-least-once for
-non-transactional sinks. A Job whose spec declares no checkpoint configuration
+positions. Non-transactional sinks can see repeated writes; see the
+[supported Kafka transactional pairing](./exactly-once.md) for when offsets
+and output writes commit together. A Job whose spec declares no checkpoint configuration
 has no artifact to capture — pause stops it directly and resume is a cold
 start. A capture failure or the capture deadline aborts the pause, restores the
 pre-pause recovery pointer, and leaves the running generation untouched.
@@ -457,6 +467,55 @@ jobs:
       - operator_id: sink
         output_type: drop
 ```
+
+#### Sizing the shuffle data plane
+
+Every cross-node `(source task, destination task)` pair of a logical edge
+holds **one dedicated TCP connection** on each side, so the connection load of
+a split placement is exactly computable from the plan — the Hub counts it
+before dispatch and refuses a placement that overruns a node's budget:
+
+```
+inbound_quads(node)  = Σ over edges  (# source tasks on other nodes) × (# destination tasks on this node)
+outbound_quads(node) = Σ over edges  (# source tasks on this node)   × (# destination tasks on other nodes)
+```
+
+The binding constraint is the **receiver** side: a node accepts at most
+`ARKFLOW_DATA_PLANE_MAX_CONNECTIONS` inbound shuffle connections (default
+`256`). A `16 × 16` exchange gathered onto a single receiving node needs
+exactly 256 inbound connections — the whole default budget — and two such
+Jobs on the same node cannot coexist without raising the cap. Examples:
+
+- 16-way parallelism split evenly over 2 nodes: each side sends 8×8 = 64 and
+  receives 64 — comfortable within the default.
+- 16×16 gathering onto one receiver (all 16 sink subtasks on one node): 256
+  inbound on that node — at the default cap, reject or raise.
+- Several split Jobs stack on the same node: the Hub admits a new placement
+  only if the Job's inbound demand plus every other running split Job's
+  inbound demand stays within the node's cap; the excess fails closed with
+  an error naming the node, the required connections, and the limit.
+
+The effective cap travels with the node: an Agent advertises its
+`NetworkManagerConfig::max_connections` at registration, and the Hub admits
+against that reported value (older Agents that do not report one are
+admitted against the default `256`). To run wider shuffles, either raise
+`ARKFLOW_DATA_PLANE_MAX_CONNECTIONS` (and restart the node, which re-reports
+the new cap) or spread the destination tasks over more nodes. The Agent
+re-checks the same count against its local cap before building the graph, so
+a stale or hand-built assignment fails as a configuration error instead of
+stomping the receiver at runtime.
+
+The replay buffers of the **sender** side are bounded too: an edge may hold
+up to `max_pending_bytes` (256 MiB) of unreceipted frames, so the worst-case
+unacknowledged replay memory on a node is roughly
+`outbound_quads × max_pending_bytes` — budget host memory accordingly when
+raising parallelism.
+
+Rejected connections are observable: every connection refused by a
+bounded-resource limit increments `arkflow_data_plane_rejected_connections_total`
+on the node (and `arkflow_data_plane_rejected_connections_total{node=...}` on
+the Hub), so a mis-sized placement shows up in metrics even before you read
+the admission error. See [Observability](/docs/operate/observability).
 
 ### Failure and readiness semantics
 

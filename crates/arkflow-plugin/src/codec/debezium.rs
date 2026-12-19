@@ -260,7 +260,7 @@ impl CodecBuilder for DebeziumJsonCodecBuilder {
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+pub fn init() -> Result<(), Error> {
     arkflow_core::codec::register_codec_builder(
         "debezium_json",
         Arc::new(DebeziumJsonCodecBuilder),

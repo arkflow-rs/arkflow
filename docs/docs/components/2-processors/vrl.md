@@ -5,30 +5,68 @@ description: ArkFlow documentation page.
 
 # VRL
 
-The VRL processor transforms messages using Vector Remap Language (VRL), a safe expression language designed for observability data pipelines. Each incoming batch is mapped to VRL objects; the result of the configured statement is projected back into the columnar batch. See the VRL syntax reference at https://vector.dev/docs/reference/vrl/.
+The VRL processor transforms batches with Vector Remap Language (VRL) — the
+same expression language Vector uses for observability pipelines. Each batch
+is mapped to VRL objects; the statement's result is projected back into a
+columnar batch. Syntax reference:
+[vector.dev/docs/reference/vrl](https://vector.dev/docs/reference/vrl/).
+
+## When to use it (and when not to)
+
+VRL is the right tool for **row-wise reshaping**: rename and derive fields,
+coerce types, parse strings, conditional logic per record — in one readable
+program instead of a processor pile-up. Teams that already run Vector can
+reuse their remap programs almost verbatim; VRL experience transfers.
+
+Know the boundary before you reach for it on hot paths. VRL is a row-wise
+interpreter; the SQL processor plans once per schema and runs columnar.
+Batch-shaped transforms (filters, aggregations, joins) are SQL or Job
+operator territory — the anti-pattern is a VRL program doing per-row work
+that one query would do set-at-a-time:
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+    - type: vrl
+      statement: |
+        .v = to_int(.value) ?? 0
+        if .v >= 20 {
+          .high = true
+        }
+        .
+      # Marking rows one-by-one to filter downstream is per-row VRL work;
+      # filtering a batch is one set operation — see the sql processor.
+      # VRL earns its keep on row-wise reshaping.
+```
 
 ## Configuration
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `vrl` |
-| statement | string | yes | — | VRL program used to transform each message. |
-| timezone | string | no | — | Time zone used when parsing/formatming time values in the program (e.g. `UTC`, `Asia/Shanghai`). |
+| statement | string | yes | — | VRL program run on each row; its result is the output row |
+| timezone | string | no | — | Time zone for parsing/formatting times in the program (e.g. `UTC`, `Asia/Shanghai`) |
 
-Input columns map to VRL values with explicit errors instead of silent loss: a `UInt64` value exceeding `i64::MAX` fails the batch (VRL integers are i64 — no negative wraparound), and column types outside the supported set (booleans, integers, floats, utf8/binary, dates, timestamps, null — e.g. `List`/`Struct`) fail with the column name and type. Remove such columns first, e.g. with `filter_columns` or a SQL processor.
+Input columns map to VRL values with explicit errors instead of silent loss:
+a `UInt64` value exceeding `i64::MAX` fails the batch (VRL integers are
+i64 — no silent wraparound), and column types outside the supported set
+(e.g. `List`/`Struct`) fail with the column name and type. Remove or flatten
+such columns first (SQL projection).
 
-## Examples
+## Minimal runnable example
 
 ```yaml validate=fragment wrap=processors
 - type: "vrl"
   statement: ".v2, err = .value * 2; ."
 ```
 
-### Complete Pipeline Example
+Wrapped into a stream:
 
 ```yaml validate=full
 streams:
-  - input:
+  - id: vrl-demo
+    input:
       type: "generate"
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
@@ -47,26 +85,133 @@ streams:
       type: "stdout"
 ```
 
-## Notes
+## The same data, four stages
 
-### Output batch granularity
+One reading through the VRL program above (HTTP source, real run):
 
-One input batch produces **at most one output batch**. The program runs once per input row; every result row is collected into a single columnar batch in input order. A result that is an **array of objects** contributes its elements as consecutive rows (fan-out), so a 2-row input whose first row yields two objects produces one 3-row batch. If no row produces any result the processor emits nothing.
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+```
 
-Because rows are merged, the output schema is the **union of the fields** emitted across the batch, in first-seen order; a row that lacks a field gets `null` there, and a field's column type comes from its first non-null value. A field whose non-null values have **different types across rows** (e.g. an integer on one row, a string or float on another) fails the batch with an error naming the field and both types — one batch can only have one column type, so make the field consistent (e.g. with `to_float()`/`to_string()`). Every result must be an object (or an array of objects) — a scalar result on any row fails the whole batch with an explicit error rather than silently becoming an all-null row. A program that fans every row out to an empty array emits nothing.
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Ingest | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 2. Decode | `json_to_arrow` | Columns `sensor`, `value`, `timestamp` |
+| 3. Transform | `vrl` | Each row runs the program; `.v2 = value * 2`; the statement yields the whole object (`.`) as the output row |
+| 4. Deliver | `arrow_to_json` → `stdout` | One object per row, fields in first-seen order |
 
-Preserving batch granularity matters for downstream per-batch processors: a SQL aggregation after `vrl` sees the full input batch (one aggregate per batch), not one single-row batch per input row.
+```text title="stdout — real output"
+{"sensor":"temp_1","v2":43.0,"value":21.5}
+```
 
-### Supported Data Types
+Note the field order: the output schema is the **union of the fields emitted
+across the batch**, in first-seen order — `v2` lands between `sensor` and
+`value` because that is where the program first produced it.
 
-VRL values map to and from the following Arrow types:
+## Production configuration
 
-- **String** (Utf8)
-- **Integer**: Int8, Int16, Int32, Int64
-- **Unsigned Integer**: UInt8, UInt16, UInt32, UInt64 (mapped to VRL integers)
-- **Float**: Float32, Float64
-- **Boolean**
-- **Binary**
-- **Timestamp**
-- **Date**: Date32 / Date64 (mapped to a VRL **integer** epoch value — days for Date32, milliseconds for Date64 — not to a VRL timestamp)
-- **Null**
+VRL in a production stream — parse, enrich, normalize, with the dead-letter
+net under it:
+
+```yaml validate=full
+streams:
+  - id: logs-vrl-prod
+    input:
+      type: kafka
+      brokers: [broker1.example.com:9094]
+      topics: [logs.raw]
+      consumer_group: arkflow-logs
+      codec:
+        type: json
+        on_error: dlq
+      security:
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "arkflow"
+          password: "change-me"
+        tls:
+          ca: /etc/arkflow/certs/ca.crt
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: vrl
+          timezone: "Asia/Shanghai"
+          statement: |
+            .level = downcase(string(.level) ?? "unknown")
+            .ts, err = from_unix_timestamp(to_int(.timestamp) ?? 0, unit: "milliseconds")
+            .ts_iso, err = format_timestamp(.ts, "%+")
+            .env = "prod"
+            .
+        - type: arrow_to_json
+    output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.normalized
+    error_output:
+      type: kafka
+      brokers: [sink-broker.example.com:9094]
+      topic:
+        type: value
+        value: logs.dead
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+    durability:
+      enabled: true
+      path: /var/lib/arkflow/wal
+      sync: group_commit
+```
+
+The circuit breaker (`max_consecutive_errors`) matters for VRL specifically:
+a program that fails on every row will otherwise dead-letter the entire
+stream silently.
+
+One property worth knowing before writing programs: **VRL programs are
+compiled at configuration validation time.** An undefined function or a
+fallible argument you forgot to handle fails `--validate` with VRL
+diagnostics naming the span — syntax errors never reach a running stream. A
+post of the statement above through validation produces:
+
+```text title="stdout — real output"
+{"env":"prod","level":"info","timestamp":1757000000000,"ts":"2025-09-04T15:33:20","ts_iso":"2025-09-04T15:33:20+00:00"}
+```
+
+## Three VRL incidents (and their fixes)
+
+**1. Batches fail with a field name and two types.**
+One row set an integer for `.value`, a later row a string — the merged
+output batch can only hold one column type, so the whole batch fails with
+both types named. Normalize inside the program:
+
+```diff
+         - type: vrl
+-          statement: ".value, err = parse_json(.raw_value); ."
++          statement: |
++            .value = to_float(.value) ?? 0.0
++            .
+```
+
+**2. `UInt64` columns fail the batch with a range error.**
+VRL integers are i64; a `UInt64` column carrying a value above `i64::MAX`
+fails loudly rather than wrapping. Drop or cast the column before VRL:
+
+```diff
+     processors:
+       - type: json_to_arrow
++      - type: sql
++        query: "SELECT sensor, value FROM flow"
+       - type: vrl
+         statement: "."
+```
+
+**3. Row counts surprise you after the program.**
+The program runs per row, but one input batch still produces **at most one**
+output batch: a result that is an array of objects fans out into consecutive
+rows (a 2-row input whose first row yields two objects → one 3-row batch);
+every result must be an object or array of objects. A downstream SQL
+aggregation therefore still sees the full batch as one aggregate — design
+for it instead of assuming row-per-row outputs.

@@ -19,6 +19,9 @@ pub mod component;
 pub mod context_pool;
 pub mod expr;
 mod feature_hints;
+// reqwest helper for the network components; all users are native-only
+// (ai-vector family + the gated http/influxdb outputs).
+#[cfg(not(target_family = "wasm"))]
 pub mod http_util;
 pub mod input;
 #[cfg(feature = "connectors-kafka")]
@@ -33,12 +36,16 @@ pub mod processor;
 pub mod pulsar;
 pub mod rate_limiter;
 pub mod retry;
-#[cfg(any(feature = "connectors-sql", feature = "ai-vector"))]
+#[cfg(any(
+    feature = "connectors-sql",
+    feature = "ai-vector",
+    feature = "ai-vector-rustls"
+))]
 pub mod sql_ident;
 pub mod temporary;
 pub mod time;
 pub mod udf;
-#[cfg(feature = "ai-vector")]
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod vector_util;
 pub mod wal;
 

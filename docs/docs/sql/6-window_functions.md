@@ -1,5 +1,6 @@
 ---
 description: ArkFlow documentation page.
+toc_max_heading_level: 2
 ---
 
 # Window Functions
@@ -128,12 +129,15 @@ All [aggregate functions](./5-aggregate_functions.md) can be used as window func
 
 ## Ranking Functions
 
-- [cume_dist](#cume_dist)
-- [dense_rank](#dense_rank)
-- [ntile](#ntile)
-- [percent_rank](#percent_rank)
-- [rank](#rank)
-- [row_number](#row_number)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`cume_dist`](#cume_dist) | `cume_dist()` | Relative rank of the current row: (number of rows preceding or peer with current row) / (total rows). |
+| [`dense_rank`](#dense_rank) | `dense_rank()` | Returns the rank of the current row without gaps. This function ranks rows in a dense manner, meaning consecutive ranks are assigned even for identical values. |
+| [`ntile`](#ntile) | `ntile(expression)` | Integer ranging from 1 to the argument value, dividing the partition as equally as possible |
+| [`percent_rank`](#percent_rank) | `percent_rank()` | Returns the percentage rank of the current row within its partition. The value ranges from 0 to 1 and is computed as `(rank - 1) / (total_rows - 1)`. |
+| [`rank`](#rank) | `rank()` | Returns the rank of the current row within its partition, allowing gaps between ranks. This function provides a ranking similar to `row_number`, but skips ranks for identical values. |
+| [`row_number`](#row_number) | `row_number()` | Number of the current row within its partition, counting from 1. |
+
 
 ### `cume_dist`
 
@@ -189,11 +193,14 @@ row_number()
 
 ## Analytical Functions
 
-- [first_value](#first_value)
-- [lag](#lag)
-- [last_value](#last_value)
-- [lead](#lead)
-- [nth_value](#nth_value)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`first_value`](#first_value) | `first_value(expression)` | Returns value evaluated at the row that is the first row of the window frame. |
+| [`lag`](#lag) | `lag(expression, offset, default)` | Returns value evaluated at the row that is offset rows before the current row within the partition; if there is no such row, instead return default (which must be of the same type as value). |
+| [`last_value`](#last_value) | `last_value(expression)` | Returns value evaluated at the row that is the last row of the window frame. |
+| [`lead`](#lead) | `lead(expression, offset, default)` | Returns value evaluated at the row that is offset rows after the current row within the partition; if there is no such row, instead return default (which must be of the same type as value). |
+| [`nth_value`](#nth_value) | `nth_value(expression, n)` | Returns value evaluated at the row that is the nth row of the window frame (counting from 1); null if no such row. |
+
 
 ### `first_value`
 

@@ -21,6 +21,7 @@ use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_family = "wasm"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Envelope column: the Job/stream identifier (`Utf8`).
@@ -39,7 +40,7 @@ pub const DLQ_PAYLOAD_COLUMN: &str = "__dlq_payload";
 pub const DLQ_TRUNCATED_COLUMN: &str = "__dlq_truncated";
 
 /// The `dlq` block, as compiled onto the error-sink operator.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct DlqSettings {
     pub structured: bool,
     pub max_payload_bytes: u64,
@@ -48,6 +49,24 @@ pub(crate) struct DlqSettings {
     /// stream compiler when the input codec declares `dlq`
     /// (`codec:<name or type>`).
     pub codec_operator: Option<String>,
+    /// The error-sink chain's bounded retry budget: how many write attempts
+    /// it may make and the backoff ceiling between them. Defaults keep the
+    /// historical constants (30 attempts, 5 s cap).
+    pub sink_retry_max_attempts: usize,
+    pub sink_retry_max_backoff_ms: u64,
+}
+
+impl Default for DlqSettings {
+    fn default() -> Self {
+        Self {
+            structured: false,
+            max_payload_bytes: 65_536,
+            max_consecutive_errors: None,
+            codec_operator: None,
+            sink_retry_max_attempts: DLQ_SINK_RETRY_MAX_ATTEMPTS,
+            sink_retry_max_backoff_ms: DLQ_SINK_RETRY_MAX_MS,
+        }
+    }
 }
 
 impl DlqSettings {
@@ -59,6 +78,7 @@ impl DlqSettings {
             return None;
         }
         let dlq = config.get("__arkflow_dlq")?;
+        let defaults = Self::default();
         Some(Self {
             structured: dlq
                 .get("structured")
@@ -76,6 +96,17 @@ impl DlqSettings {
                 .get("codec_operator")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            sink_retry_max_attempts: dlq
+                .get("sink_retry_max_attempts")
+                .and_then(Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .filter(|attempts| *attempts >= 1)
+                .unwrap_or(defaults.sink_retry_max_attempts),
+            sink_retry_max_backoff_ms: dlq
+                .get("sink_retry_max_backoff_ms")
+                .and_then(Value::as_u64)
+                .filter(|cap| *cap >= 1)
+                .unwrap_or(defaults.sink_retry_max_backoff_ms),
         })
     }
 }
@@ -253,11 +284,7 @@ pub(crate) fn dlq_sink_retryable(error: &Error, kernel_timed_out: bool) -> bool 
 }
 
 /// The `__dlq_error_kind` value for a failed stage.
-pub(crate) fn dlq_error_kind(
-    stage: DlqStage,
-    error: &Error,
-    kernel_timed_out: bool,
-) -> &'static str {
+pub fn dlq_error_kind(stage: DlqStage, error: &Error, kernel_timed_out: bool) -> &'static str {
     if kernel_timed_out || matches!(error, Error::Timeout) {
         return "timeout";
     }
@@ -269,7 +296,7 @@ pub(crate) fn dlq_error_kind(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DlqStage {
+pub enum DlqStage {
     Codec,
     Processor,
     Output,
@@ -300,24 +327,54 @@ impl OperatorDisposition {
 }
 
 /// Serialize one row of `batch` to a JSON object string (all columns,
-/// `__meta_*` included). Uses `arrow-json` for the happy path; exotic
-/// column types fall back to their Arrow display form as JSON strings.
+/// `__meta_*` included). Uses `arrow-json` with explicit nulls (a null cell
+/// must not silently drop its column name from the diagnostic payload);
+/// column types arrow-json cannot encode fall back to their Arrow display
+/// form as JSON strings.
 fn row_to_json(batch: &RecordBatch, row: usize) -> Result<Bytes, Error> {
-    let mut buf = Vec::new();
-    let mut writer = arrow_json::LineDelimitedWriter::new(&mut buf);
-    // A one-row slice keeps the writer's line-delimited output to exactly
-    // one JSON object.
     let single = datafusion::arrow::compute::take_record_batch(
         batch,
         &datafusion::arrow::array::UInt32Array::from(vec![row as u32]),
     )
     .map_err(|error| Error::Process(format!("dlq envelope: {error}")))?;
-    writer
-        .write(&single)
+    let mut buf = Vec::new();
+    let mut writer: arrow_json::Writer<&mut Vec<u8>, arrow_json::writer::LineDelimited> =
+        arrow_json::WriterBuilder::new()
+            .with_explicit_nulls(true)
+            .build(&mut buf);
+    // A one-row slice keeps the writer's line-delimited output to exactly
+    // one JSON object.
+    let written = writer.write(&single).and_then(|()| writer.finish());
+    match written {
+        Ok(()) => Ok(buf),
+        // arrow-json rejects whole batches over unsupported column types
+        // (Duration, Interval, …). The row must still reach the dead letter
+        // queue, so degrade every column to its Arrow display string rather
+        // than tearing the envelope — and with it the job — down.
+        Err(_) => row_to_json_display(batch, row),
+    }
+}
+
+/// The exotic-column fallback: every column of one row degrades to its
+/// Arrow display form as a JSON string (null stays JSON null). Output shape
+/// matches the happy path: one line-delimited JSON object.
+fn row_to_json_display(batch: &RecordBatch, row: usize) -> Result<Bytes, Error> {
+    let mut object = serde_json::Map::with_capacity(batch.num_columns());
+    for (index, field) in batch.schema().fields().iter().enumerate() {
+        let column = batch.column(index);
+        let value = if column.is_null(row) {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(
+                datafusion::arrow::util::display::array_value_to_string(column, row)
+                    .map_err(|error| Error::Process(format!("dlq envelope: {error}")))?,
+            )
+        };
+        object.insert(field.name().clone(), value);
+    }
+    let mut buf = serde_json::to_vec(&serde_json::Value::Object(object))
         .map_err(|error| Error::Process(format!("dlq envelope: {error}")))?;
-    writer
-        .finish()
-        .map_err(|error| Error::Process(format!("dlq envelope: {error}")))?;
+    buf.push(b'\n');
     Ok(buf)
 }
 
@@ -359,6 +416,24 @@ fn truncate_str(value: &str, max_bytes: u64) -> (String, bool) {
     (text, true)
 }
 
+/// Wall-clock unix milliseconds. `std::time::SystemTime` panics on
+/// wasm32-unknown-unknown (no clock syscall on that target), so the wasm
+/// build reads the host clock through `js_sys::Date` instead; the native
+/// build is unchanged.
+pub fn unix_now_ms() -> i64 {
+    #[cfg(target_family = "wasm")]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0)
+    }
+}
+
 /// Build the DLQ envelope: one row per failed record, the fixed
 /// seven-column schema, payload truncation applied.
 ///
@@ -366,7 +441,7 @@ fn truncate_str(value: &str, max_bytes: u64) -> (String, bool) {
 /// and output stages, one row per failed message at the codec stage). When
 /// `raw_payloads` is set (codec stage), `__dlq_payload` is those raw bytes;
 /// otherwise each payload is the row serialized as a JSON object.
-pub(crate) fn build_envelope_batch(
+pub fn build_envelope_batch(
     job_id: &str,
     operator: &str,
     error_kind: &str,
@@ -421,10 +496,7 @@ pub(crate) fn build_envelope_batch(
         }
     }
 
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0);
+    let now_ms = unix_now_ms();
 
     let schema = Arc::new(Schema::new(vec![
         Field::new(DLQ_JOB_ID_COLUMN, DataType::Utf8, false),
@@ -458,7 +530,7 @@ pub(crate) fn build_envelope_batch(
 /// has no kernel retry: the connector's own policy is the only retry there.
 pub(crate) const DLQ_SINK_RETRY_MAX_ATTEMPTS: usize = 30;
 const DLQ_SINK_RETRY_BASE_MS: u64 = 100;
-const DLQ_SINK_RETRY_MAX_MS: u64 = 5_000;
+pub(crate) const DLQ_SINK_RETRY_MAX_MS: u64 = 5_000;
 
 /// Test override for the DLQ retry sleep (0 = use the computed backoff).
 #[cfg(test)]
@@ -483,12 +555,19 @@ pub(crate) fn override_dlq_retry_sleep_for_tests(ms: u64) {
     DLQ_RETRY_OVERRIDE_MS.store(ms, std::sync::atomic::Ordering::Release);
 }
 
-/// The backoff sequence and its cap, exposed for the retry test.
+/// The default backoff sequence and its cap, exposed for the retry test.
+#[cfg(test)]
 pub(crate) fn dlq_retry_backoff_ms(attempt: usize) -> u64 {
-    let mut delay = DLQ_SINK_RETRY_BASE_MS;
+    dlq_retry_backoff_ms_capped(attempt, DLQ_SINK_RETRY_MAX_MS)
+}
+
+/// The backoff sequence under a caller-configured cap: 100 ms doubling,
+/// clamped to `cap_ms` (>= 1, validated at the configuration edge).
+pub(crate) fn dlq_retry_backoff_ms_capped(attempt: usize, cap_ms: u64) -> u64 {
+    let mut delay = DLQ_SINK_RETRY_BASE_MS.min(cap_ms);
     for _ in 0..attempt {
-        delay = delay.saturating_mul(2).min(DLQ_SINK_RETRY_MAX_MS);
-        if delay == DLQ_SINK_RETRY_MAX_MS {
+        delay = delay.saturating_mul(2).min(cap_ms);
+        if delay == cap_ms {
             break;
         }
     }
@@ -587,6 +666,207 @@ mod tests {
         assert!(!breaker.fold(&[true, false]));
         assert!(!breaker.fold(&[true]));
         assert!(breaker.fold(&[true]));
+    }
+
+    /// A Duration / Interval batch must reach the dead-letter payload as a
+    /// JSON row — the columns serialize as their display strings and the
+    /// envelope (and with it the chain) is never torn down. This is the体检
+    /// P1-3 reproduction: the failure mode is "exotic column kills the whole
+    /// envelope", and the payload carries every column.
+    #[test]
+    fn exotic_duration_and_interval_columns_reach_the_payload_as_strings() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("v", DataType::Int64, true),
+            Field::new(
+                "dur",
+                DataType::Duration(datafusion::arrow::datatypes::TimeUnit::Millisecond),
+                true,
+            ),
+            Field::new(
+                "iv",
+                DataType::Interval(datafusion::arrow::datatypes::IntervalUnit::MonthDayNano),
+                true,
+            ),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![Some(7)])),
+                Arc::new(datafusion::arrow::array::DurationMillisecondArray::from(
+                    vec![Some(1500)],
+                )),
+                Arc::new(datafusion::arrow::array::IntervalMonthDayNanoArray::from(
+                    vec![Some(
+                        datafusion::arrow::array::types::IntervalMonthDayNano {
+                            months: 1,
+                            days: 2,
+                            nanoseconds: 3,
+                        },
+                    )],
+                )),
+            ],
+        )
+        .unwrap();
+        let payload = row_to_json(&batch, 0).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&payload).expect("valid JSON");
+        assert_eq!(json.get("v").and_then(Value::as_i64), Some(7));
+        let dur = json
+            .get("dur")
+            .and_then(Value::as_str)
+            .expect("Duration serializes as a display string");
+        assert!(!dur.is_empty(), "display string must be non-empty");
+        let interval = json
+            .get("iv")
+            .and_then(Value::as_str)
+            .expect("Interval serializes as a display string");
+        assert!(!interval.is_empty(), "display string must be non-empty");
+    }
+
+    /// A null cell must keep its column name in the payload: arrow-json's
+    /// default omission would silently drop the key, so the DLQ writer
+    /// enables explicit nulls.
+    #[test]
+    fn null_exotic_column_stays_null_in_the_fallback() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "dur",
+            DataType::Duration(datafusion::arrow::datatypes::TimeUnit::Second),
+            true,
+        )]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(
+                datafusion::arrow::array::DurationSecondArray::from(vec![None]),
+            )],
+        )
+        .unwrap();
+        let payload = row_to_json(&batch, 0).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&payload).expect("valid JSON");
+        assert!(json.get("dur").is_some_and(Value::is_null));
+    }
+
+    /// The display fallback itself (the path taken when arrow-json cannot
+    /// encode a column type): every column becomes its Arrow display string
+    /// and nulls stay JSON null, in line-delimited shape identical to the
+    /// happy path.
+    #[test]
+    fn display_fallback_renders_every_column_as_a_string() {
+        let batch = row_batch(7, "ok");
+        let payload = row_to_json_display(&batch, 0).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&payload).expect("valid JSON");
+        assert_eq!(json.get("v"), Some(&serde_json::Value::String("7".into())));
+        assert_eq!(
+            json.get("name"),
+            Some(&serde_json::Value::String("ok".into()))
+        );
+        // Line-delimited parity with the happy path: trailing newline.
+        assert!(payload.ends_with(b"\n"));
+    }
+
+    /// The envelope builder itself absorbs an exotic-column batch: the seven
+    /// fixed columns build unchanged, the payload column carries the display
+    /// fallback, and no error propagates to the chain.
+    #[test]
+    fn envelope_builds_for_a_batch_with_exotic_columns() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "dur",
+            DataType::Duration(datafusion::arrow::datatypes::TimeUnit::Millisecond),
+            true,
+        )]));
+        let rows = RecordBatch::try_new(
+            schema,
+            vec![Arc::new(
+                datafusion::arrow::array::DurationMillisecondArray::from(vec![Some(250)]),
+            )],
+        )
+        .unwrap();
+        let envelope = build_envelope_batch(
+            "orders",
+            "processor:sql-1",
+            "transform_error",
+            &["boom".to_string()],
+            Some(&rows),
+            None,
+            65_536,
+        )
+        .unwrap();
+        assert_eq!(envelope.num_rows(), 1);
+        let payloads = envelope
+            .column_by_name(DLQ_PAYLOAD_COLUMN)
+            .and_then(|column| column.as_any().downcast_ref::<BinaryArray>())
+            .unwrap();
+        let json: serde_json::Value =
+            serde_json::from_slice(payloads.value(0)).expect("payload is valid JSON");
+        assert!(
+            json.get("dur").and_then(Value::as_str).is_some(),
+            "exotic column must be a display string in the envelope payload"
+        );
+        // The six sibling envelope columns keep their values.
+        let job_ids = envelope
+            .column_by_name(DLQ_JOB_ID_COLUMN)
+            .and_then(|column| column.as_any().downcast_ref::<StringArray>())
+            .unwrap();
+        assert_eq!(job_ids.value(0), "orders");
+    }
+
+    #[test]
+    fn settings_parse_the_configured_retry_budget_with_defaults() {
+        let config = serde_json::json!({
+            "__arkflow_error_sink": true,
+            "__arkflow_dlq": {
+                "structured": true,
+                "sink_retry_max_attempts": 5,
+                "sink_retry_max_backoff_ms": 800
+            }
+        });
+        let settings = DlqSettings::from_operator_config(&config).unwrap();
+        assert_eq!(settings.sink_retry_max_attempts, 5);
+        assert_eq!(settings.sink_retry_max_backoff_ms, 800);
+
+        // Omitted fields keep the historical defaults (30 attempts, 5 s cap).
+        let config = serde_json::json!({
+            "__arkflow_error_sink": true,
+            "__arkflow_dlq": {"structured": false}
+        });
+        let settings = DlqSettings::from_operator_config(&config).unwrap();
+        assert_eq!(settings.sink_retry_max_attempts, 30);
+        assert_eq!(settings.sink_retry_max_backoff_ms, 5_000);
+    }
+
+    #[test]
+    fn capped_backoff_respects_a_custom_ceiling() {
+        // A 300 ms cap clamps the sequence immediately.
+        assert_eq!(dlq_retry_backoff_ms_capped(0, 300), 100);
+        assert_eq!(dlq_retry_backoff_ms_capped(1, 300), 200);
+        assert_eq!(dlq_retry_backoff_ms_capped(2, 300), 300);
+        assert_eq!(dlq_retry_backoff_ms_capped(9, 300), 300);
+        // The default cap reproduces the historical doubling sequence.
+        assert_eq!(dlq_retry_backoff_ms_capped(6, DLQ_SINK_RETRY_MAX_MS), 5_000);
+        // A cap below the base floor clamps to the cap.
+        assert_eq!(dlq_retry_backoff_ms_capped(0, 40), 40);
+    }
+
+    #[test]
+    fn dlq_config_validates_the_retry_budget() {
+        let error = crate::stream::DlqConfig {
+            sink_retry_max_attempts: 0,
+            ..crate::stream::DlqConfig::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("sink_retry_max_attempts"),
+            "{error}"
+        );
+        let error = crate::stream::DlqConfig {
+            sink_retry_max_backoff_ms: 0,
+            ..crate::stream::DlqConfig::default()
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("sink_retry_max_backoff_ms"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -830,6 +1110,7 @@ mod tests {
                 max_payload_bytes: 1024,
                 max_consecutive_errors: Some(5),
                 codec_operator: Some("codec:json".into()),
+                ..DlqSettings::default()
             },
             BTreeMap::from([("p0-llm".to_string(), "processor:llm-1".to_string())]),
         );

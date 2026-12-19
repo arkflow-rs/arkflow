@@ -2,7 +2,8 @@ import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api'
 import { useT } from '../i18n'
 import { useEvents } from '../queries'
-import { EventRow, PAGE_SIZES, Pagination, SkeletonRows, pageParam, pageSizeParam } from './shared'
+import { Blank, EventRow, Pagination, SkeletonRows, pageParam, pageSizeParam } from './shared'
+import { PaneTitle, RecordFilters } from './workbench'
 
 export function Events() {
   const t = useT()
@@ -43,73 +44,50 @@ export function Events() {
     setSearchParams(next, { replace: key !== 'page' })
   }
 
+  const clear = () => {
+    const next = new URLSearchParams(searchParams)
+    for (const key of ['event_type', 'stream_id', 'correlation_id', 'page']) next.delete(key)
+    setSearchParams(next)
+  }
+
   return (
-    <section className="panel">
-      <div className="panel-title">
-        <h3>{t('events.title')}</h3>
-        <div className="actions">
-          <input
-            aria-label={t('events.filterEventType')}
-            placeholder={t('events.filterEventType')}
-            value={eventType ?? ''}
-            onChange={(event) => setParam('event_type', event.target.value.trim())}
-          />
-          <input
-            aria-label={t('events.filterStreamId')}
-            placeholder={t('events.filterStreamId')}
-            value={streamId ?? ''}
-            onChange={(event) => setParam('stream_id', event.target.value.trim())}
-          />
-          <input
-            aria-label={t('events.filterCorrelationId')}
-            placeholder={t('events.filterCorrelationId')}
-            value={correlationId ?? ''}
-            onChange={(event) => setParam('correlation_id', event.target.value.trim())}
-          />
-          <select
-            aria-label={t('list.pageSize')}
-            value={pageSize}
-            onChange={(event) => setParam('page_size', event.target.value)}
-          >
-            {PAGE_SIZES.map((value) => (
-              <option key={value} value={value}>
-                {t('list.pageSize')}: {value}
-              </option>
-            ))}
-          </select>
-          <span>{total !== undefined ? t('list.total', { count: total }) : ''}</span>
-        </div>
-      </div>
-      {/* Page transitions keep the previous payload (keepPreviousData):
-          render skeleton rows instead of flashing the empty state. */}
+    <section className="panel work-pane event-log">
+      <PaneTitle
+        title={t('work.events')}
+        count={
+          total !== undefined && !eventsQuery.isPlaceholderData
+            ? t('list.total', { count: total })
+            : undefined
+        }
+      >
+        <small>{t('work.exact')}</small>
+      </PaneTitle>
+      <RecordFilters
+        fields={[
+          { key: 'event_type', label: t('events.filterEventType'), value: eventType },
+          { key: 'stream_id', label: t('events.filterStreamId'), value: streamId },
+          { key: 'correlation_id', label: t('events.filterCorrelationId'), value: correlationId },
+        ]}
+        pageSize={pageSize}
+        onChange={setParam}
+        onClear={hasFilter ? clear : undefined}
+      />
       {eventsQuery.isPending || eventsQuery.isPlaceholderData ? (
         <SkeletonRows rows={5} />
-      ) : eventsQuery.isError ? (
-        <p className="empty">{errorMessage(eventsQuery.error)}</p>
+      ) : eventsQuery.isError && !eventsQuery.data ? (
+        <Blank icon="offline" text={errorMessage(eventsQuery.error)} />
       ) : events.length ? (
-        events.map((event, index) => (
-          <EventRow event={event} key={`${event.occurred_at_ms}-${event.event_type}-${index}`} />
-        ))
+        <div className="timeline">
+          {events.map((event, index) => (
+            <EventRow
+              event={event}
+              key={`${event.occurred_at_ms}-${event.event_type}-${index}`}
+              onTrace={(id) => setParam('correlation_id', id)}
+            />
+          ))}
+        </div>
       ) : (
-        <p className="empty">
-          {t('events.noMatches')}
-          {hasFilter && (
-            <button
-              onClick={() => {
-                // Clear the event filters only: node_id is header state that
-                // also scopes this page, and page_size is a view preference.
-                const next = new URLSearchParams(searchParams)
-                next.delete('event_type')
-                next.delete('stream_id')
-                next.delete('correlation_id')
-                next.delete('page')
-                setSearchParams(next)
-              }}
-            >
-              {t('common.clearFilters')}
-            </button>
-          )}
-        </p>
+        <Blank icon="events" text={t('events.noMatches')} />
       )}
       <Pagination page={displayPage} pages={pages} onChange={(next) => setParam('page', String(next))} />
     </section>

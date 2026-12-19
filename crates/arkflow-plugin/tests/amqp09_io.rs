@@ -224,6 +224,34 @@ async fn wait_for_server(url: &str) {
 }
 
 #[tokio::test]
+async fn publisher_confirms_reject_an_unroutable_message() {
+    ensure_init();
+    let Some(lease) = server_lease().await else {
+        skip_without_docker("publisher_confirms_reject_an_unroutable_message");
+        return;
+    };
+    // The default exchange routes only to a queue with this exact name.
+    // Nothing declares it, so RabbitMQ will return the mandatory publish.
+    let config: OutputConfig = serde_json::from_value(serde_json::json!({
+        "type": "amqp09",
+        "url": lease.url,
+        "exchange": "",
+        "routing_key": {"type": "value", "value": unique("missing_queue")},
+        "confirm": true
+    }))
+    .unwrap();
+    let output = config.build(&resource()).unwrap();
+    output.connect().await.unwrap();
+    let batch = Arc::new(MessageBatch::new_binary(vec![b"sample".to_vec()]).unwrap());
+    let error = tokio::time::timeout(Duration::from_secs(10), output.write(batch))
+        .await
+        .expect("broker confirm must not hang")
+        .expect_err("an ACK with a Basic.Return is not delivery");
+    assert!(error.to_string().contains("unroutable"), "{error}");
+    output.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn amqp09_roundtrip_with_confirms_properties_and_manual_ack() {
     ensure_init();
     let Some(lease) = server_lease().await else {

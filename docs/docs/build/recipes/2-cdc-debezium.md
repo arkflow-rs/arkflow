@@ -3,6 +3,8 @@ sidebar_position: 2
 description: Ingest database change events with Debezium, JSON or Schema Registry encoded.
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # How to: ingest CDC with Debezium
 
 Stream row-level changes from your database into ArkFlow using

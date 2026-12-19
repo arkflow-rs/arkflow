@@ -1,0 +1,191 @@
+{
+  "/docs/components/inputs/kafka": [
+    "kafka",
+    "卡夫卡",
+    "卡夫卡",
+    "Kafka 接入",
+    "消息队列"
+  ],
+  "/docs/components/inputs/mqtt": [
+    "mqtt",
+    "消息订阅",
+    "emqx"
+  ],
+  "/docs/components/outputs/iceberg": [
+    "iceberg",
+    "湖仓",
+    "湖仓表",
+    "数据湖"
+  ],
+  "/docs/components/outputs/kafka": [
+    "kafka output",
+    "kafka 写出",
+    "事务写出"
+  ],
+  "/docs/components/outputs/pgvector": [
+    "pgvector",
+    "向量库",
+    "向量",
+    "embedding",
+    "嵌入"
+  ],
+  "/docs/components/outputs/qdrant": [
+    "qdrant",
+    "向量库",
+    "向量",
+    "embedding"
+  ],
+  "/docs/components/processors/sql": [
+    "sql",
+    "SQL 处理器",
+    "查询",
+    "datafusion"
+  ],
+  "/docs/build/backpressure": [
+    "backpressure",
+    "背压",
+    "反压",
+    "缓冲",
+    "buffering",
+    "1024"
+  ],
+  "/docs/build/delivery-semantics": [
+    "delivery semantics",
+    "投递语义",
+    "至少一次",
+    "at-least-once",
+    "精确一次"
+  ],
+  "/docs/build/exactly-once": [
+    "exactly-once",
+    "精确一次",
+    "exactly once",
+    "幂等",
+    "事务"
+  ],
+  "/docs/build/wal": [
+    "wal",
+    "写前日志",
+    "预写日志",
+    "持久化",
+    "durability"
+  ],
+  "/docs/build/dead-letter-queues": [
+    "dlq",
+    "死信",
+    "死信队列",
+    "毒载荷",
+    "bad data"
+  ],
+  "/docs/build/distributed-jobs": [
+    "distributed jobs",
+    "分布式作业",
+    "分布式",
+    "hub",
+    "agent",
+    "集群"
+  ],
+  "/docs/concepts/event-time-and-watermarks": [
+    "watermark",
+    "水位线",
+    "事件时间",
+    "event time",
+    "迟到",
+    "late data"
+  ],
+  "/docs/reference/error-codes": [
+    "error codes",
+    "错误码",
+    "报错",
+    "错误对照"
+  ],
+  "/docs/reference/cli": [
+    "cli",
+    "命令行",
+    "命令",
+    "速查",
+    "arkflow 命令"
+  ],
+  "/docs/reference/api": [
+    "http api",
+    "接口",
+    "api 参考",
+    "rest"
+  ],
+  "/docs/reference/configuration": [
+    "configuration",
+    "配置",
+    "配置参考",
+    "yaml 配置"
+  ],
+  "/docs/reference/compatibility": [
+    "compatibility",
+    "兼容性",
+    "版本兼容"
+  ],
+  "/docs/get-started/install": [
+    "install",
+    "安装",
+    "下载",
+    "安装部署"
+  ],
+  "/docs/get-started/quickstart": [
+    "quickstart",
+    "快速开始",
+    "快速上手",
+    "五分钟",
+    "入门"
+  ],
+  "/docs/build/architecture": [
+    "architecture",
+    "架构",
+    "内核",
+    "执行图"
+  ],
+  "/docs/build/recipes/cdc-debezium": [
+    "cdc",
+    "debezium",
+    "binlog",
+    "变更捕获",
+    "实时同步"
+  ],
+  "/docs/build/recipes/windowed-aggregation": [
+    "window",
+    "窗口",
+    "滚动窗口",
+    "聚合",
+    "tumbling"
+  ],
+  "/docs/build/recipes/vector-rag-pipeline": [
+    "rag",
+    "向量",
+    "检索增强",
+    "embedding",
+    "语义检索"
+  ],
+  "/docs/operate/control-plane/overview": [
+    "control plane",
+    "控制面",
+    "控制平面",
+    "hub",
+    "集群管理"
+  ],
+  "/docs/operate/kubernetes": [
+    "kubernetes",
+    "k8s",
+    "容器",
+    "helm"
+  ],
+  "/docs/operate/recovery": [
+    "recovery",
+    "恢复",
+    "runbook",
+    "故障恢复"
+  ],
+  "/docs/sdk/python/overview": [
+    "python sdk",
+    "python",
+    "嵌入",
+    "pip"
+  ]
+}

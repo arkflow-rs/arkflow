@@ -17,3 +17,18 @@ hola:
   label: Hola
   permalink: /hola
   description: Hola tag description
+
+release:
+  label: Release
+  permalink: /release
+  description: Release announcements
+
+python:
+  label: python
+  permalink: /python
+  description: Python SDK and Python processors
+
+ai:
+  label: ai
+  permalink: /ai
+  description: AI and machine-learning pipelines

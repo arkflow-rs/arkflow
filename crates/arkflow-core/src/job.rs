@@ -1552,6 +1552,56 @@ impl JobPlan {
     }
 }
 
+/// Per-node cross-node shuffle demand under one plan placement: how many
+/// remote `(src_task, dst_task)` connections terminate at (`inbound_quads`)
+/// or originate from (`outbound_quads`) each node. See
+/// [`count_remote_edge_quads`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NodeShuffleDemand {
+    pub inbound_quads: usize,
+    pub outbound_quads: usize,
+}
+
+/// Count the cross-node shuffle connections each node carries under a
+/// task→node mapping. Every logical edge whose endpoints land on different
+/// nodes contributes one connection per `(src_task, dst_task)` pair — the
+/// same granularity the remote data plane dials one TCP channel for (valid
+/// specs cannot contain duplicate edges, so the count is exact, not an
+/// estimate). The receiver side `inbound_quads` is the value bounded by the
+/// node's `max_connections`; `outbound_quads` feeds the replay-memory
+/// budget (`outbound_quads × max_pending_bytes`). Tasks missing from
+/// `task_nodes` contribute nothing — callers validate mapping completeness
+/// separately. Shared by the Hub's placement admission and the Agent's
+/// pre-build re-check so both sides count identically.
+pub fn count_remote_edge_quads(
+    plan: &JobPlan,
+    task_nodes: &BTreeMap<String, String>,
+) -> BTreeMap<String, NodeShuffleDemand> {
+    let mut demand: BTreeMap<String, NodeShuffleDemand> = BTreeMap::new();
+    for edge in &plan.spec.edges {
+        for src_task in plan
+            .tasks
+            .iter()
+            .filter(|task| task.operator_id == edge.from)
+        {
+            let Some(src_node) = task_nodes.get(&src_task.id) else {
+                continue;
+            };
+            for dst_task in plan.tasks.iter().filter(|task| task.operator_id == edge.to) {
+                let Some(dst_node) = task_nodes.get(&dst_task.id) else {
+                    continue;
+                };
+                if src_node == dst_node {
+                    continue;
+                }
+                demand.entry(src_node.clone()).or_default().outbound_quads += 1;
+                demand.entry(dst_node.clone()).or_default().inbound_quads += 1;
+            }
+        }
+    }
+    demand
+}
+
 fn key_group_range(max_parallelism: u32, parallelism: u32, subtask: u32) -> KeyGroupRange {
     let start = (u64::from(subtask) * u64::from(max_parallelism) / u64::from(parallelism)) as u32;
     let end = ((u64::from(subtask + 1) * u64::from(max_parallelism) / u64::from(parallelism))

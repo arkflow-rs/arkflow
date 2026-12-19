@@ -1,0 +1,71 @@
+name: Python wheel
+
+# macOS wheels are deferred: this repository's runner policy cancels queued
+# macOS jobs at creation (three consecutive runs). Local `maturin build` on
+# an Apple Silicon machine produces the same artifact; re-add a macOS job
+# when runner access is available.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "crates/arkflow-py/**"
+      - ".github/workflows/python-wheel.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # Required (not best-effort) for PRs touching the SDK: workspace
+    # `cargo test` only compiles this crate — pytest is the sole behavioral
+    # gate for the SDK (spec: python-sdk-packaging).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build + test dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install maturin pytest polars duckdb
+          # pyarrow deliberately NOT installed here: one gate environment
+          # must prove the zero-pyarrow interop path (spec:
+          # python-arrow-interop).
+      - name: Build wheel (manylinux)
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/arkflow-py
+          # Pin the interpreter: the manylinux container's default python is
+          # 3.9 (unusable on the 3.12 test host), and --find-interpreter
+          # would build untested PyPy wheels. /opt/python/cp312-cp312 exists
+          # in the manylinux image.
+          args: --release --out dist --interpreter python3.12
+          manylinux: auto
+      - name: Install wheel and run the SDK test suite (pyarrow-free)
+        run: |
+          python3 -m pip install --find-links crates/arkflow-py/dist --force-reinstall arkflow
+          python3 -m pytest crates/arkflow-py/tests/ -q
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux
+          path: crates/arkflow-py/dist/*.whl
+          if-no-files-found: error
+
+  release:
+    needs: [linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download wheels
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Attach wheels to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.whl

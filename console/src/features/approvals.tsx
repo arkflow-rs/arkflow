@@ -5,6 +5,9 @@ import { api, ConfigApproval, formatTime } from '../api'
 import { useT } from '../i18n'
 import { useConfirm, usePrompt } from './confirm'
 import { useConfigApprovals, useMutationFailure } from '../queries'
+import { Blank, SkeletonRows, StateBadge } from './shared'
+import { Glyph } from './console-icons'
+import { PaneTitle } from './workbench'
 
 /// The approval queue: pending requests first with approve/reject actions,
 /// decided/expired history below. Resubmission of a rejected request
@@ -25,11 +28,12 @@ export function Approvals({ onError, canMutate = true, canSubmit = true }: Appro
   const reportMutationFailure = useMutationFailure()
   const confirm = useConfirm()
   const prompt = usePrompt()
-  const pending = useConfigApprovals('pending').data?.items ?? []
-  const decided = useConfigApprovals().data?.items ?? []
+  const pending = useConfigApprovals('pending')
+  const all = useConfigApprovals()
   const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState<'pending' | 'all'>('pending')
-  const shown = filter === 'pending' ? pending : decided
+  const current = filter === 'pending' ? pending : all
+  const shown = current.data?.items ?? []
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['live', 'config-approvals'] })
     void queryClient.invalidateQueries({ queryKey: ['live', 'rollouts'] })
@@ -79,10 +83,12 @@ export function Approvals({ onError, canMutate = true, canSubmit = true }: Appro
     }
   }
   return (
-    <section className="panel">
-      <div className="panel-title">
-        <h3>{t('approvals.title')}</h3>
-        <div className="actions">
+    <section className="panel work-pane approvals">
+      <PaneTitle
+        title={t('approvals.title')}
+        count={current.data ? t('list.total', { count: shown.length }) : undefined}
+      >
+        <div className="work-switch">
           <button aria-pressed={filter === 'pending'} onClick={() => setFilter('pending')}>
             {t('approvals.pending')}
           </button>
@@ -90,25 +96,78 @@ export function Approvals({ onError, canMutate = true, canSubmit = true }: Appro
             {t('approvals.all')}
           </button>
         </div>
-      </div>
-      {shown.length === 0 ? (
-        <p className="empty">{t('approvals.empty')}</p>
+      </PaneTitle>
+      {current.isPending ? (
+        <SkeletonRows rows={4} />
+      ) : current.isError && !current.data ? (
+        <Blank icon="offline" text={t('shell.unavailable')} />
+      ) : shown.length === 0 ? (
+        <Blank icon="approvals" text={t('approvals.empty')} />
       ) : (
-        <div className="table">
+        <div className="review-list">
           {shown.map((request) => (
-            <div className="rollout-row" key={request.request_id}>
-              <strong>{request.request_id}</strong>
-              <span>
-                {request.config_version_id} · {request.targets.join(', ')} ·{' '}
-                {t('rollouts.batchSize', { size: request.batch_size })}
-              </span>
-              <span className={`state ${request.status}`}>{request.status}</span>
-              <small>
-                {t('approvals.by', { actor: request.requester_id })} · {formatTime(request.created_at_ms)}
-              </small>
+            <article className="review-card" key={request.request_id}>
+              <div className="review-main">
+                <div className="review-name">
+                  <span className="review-icon">
+                    <Glyph name="approvals" />
+                  </span>
+                  <strong>{request.config_version_id}</strong>
+                  <small>{request.request_id}</small>
+                  {request.status === 'pending' ? (
+                    <span className="state state-dot pending">{t('work.reviewPending')}</span>
+                  ) : (
+                    <StateBadge state={request.status} />
+                  )}{' '}
+                </div>
+                <div className="review-who">
+                  <span>
+                    <Glyph name="users" size={14} />
+                    {t('work.requester')} · {request.requester_id}
+                  </span>
+                  <span>
+                    <Glyph name="clock" size={14} />
+                    {formatTime(request.created_at_ms)}
+                  </span>
+                  {request.status === 'pending' && request.expires_at_ms > 0 && (
+                    <span>{t('approvals.expires', { time: formatTime(request.expires_at_ms) })}</span>
+                  )}
+                </div>
+                <div className="review-targets">
+                  <small>
+                    {t('work.targets')} · {request.targets.length}
+                  </small>
+                  {request.targets.map((node) => (
+                    <code key={node}>{node}</code>
+                  ))}
+                  <small>{t('rollouts.batchSize', { size: request.batch_size })}</small>
+                </div>
+                {request.failure_note && (
+                  <small className="error-text">
+                    {t('approvals.failureNote', { note: request.failure_note })}
+                  </small>
+                )}
+                {(request.correlation_id || request.approver_id || request.decided_at_ms) && (
+                  <details>
+                    <summary>{t('work.requestTrace')}</summary>
+                    <div className="receipt-meta">
+                      {request.approver_id && (
+                        <span>{t('work.approvedBy', { actor: request.approver_id })}</span>
+                      )}
+                      {request.decided_at_ms && <span>{formatTime(request.decided_at_ms)}</span>}
+                      {request.correlation_id && (
+                        <span>
+                          {t('events.filterCorrelationId')}: {request.correlation_id}
+                        </span>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </div>
               {request.status === 'pending' && (
                 <div className="actions">
                   <button
+                    className="primary-action"
                     disabled={!canMutate || busy}
                     title={!canMutate ? t('perm.requires', { action: 'approve_rollouts' }) : undefined}
                     onClick={() => void decide(request.request_id, 'approve')}
@@ -138,12 +197,7 @@ export function Approvals({ onError, canMutate = true, canSubmit = true }: Appro
               {request.status === 'approved' && request.rollout_id && (
                 <small>{t('approvals.createdRollout', { id: request.rollout_id })}</small>
               )}
-              {request.failure_note && (
-                <small className="warning">
-                  {t('approvals.failureNote', { note: request.failure_note })}
-                </small>
-              )}
-            </div>
+            </article>
           ))}
         </div>
       )}

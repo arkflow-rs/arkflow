@@ -1,37 +1,52 @@
 ---
+title: 安装
 sidebar_position: 1
 ---
 
+<TrackMark track="quickstart" />
+
 # 安装
 
-## 前置条件
+ArkFlow 以独立可执行程序运行。安装方式两种：在受支持的平台用 Cargo 从源码构建，或拉取已发布的容器镜像。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
 
-- **Rust ≥ 1.97**(工具链,用于从源码构建)
+## 选稳定版还是 Next？
 
-无需安装 protobuf 编译器:Protobuf 编解码器的 `.proto` 文件由内置的纯 Rust `protox` 编译器在**运行时**编译,构建过程也不调用 `protoc`(仓库没有 `build.rs`)。
+- **稳定版**：从 [GitHub 最新发布页](https://github.com/arkflow-rs/arkflow/releases/latest)选版本，并在文档版本菜单中选择对应版本。本页命令使用 `v0.6.0`。它提供 Linux amd64 引擎镜像，但 GitHub 发布页没有附加预编译二进制包。
+- **Next**：如需试用未发布功能，固定 `main` 上的某个提交。`v0.6.0` 不包含持久化 split Job 的协调恢复等新功能。请记录源码提交：稳定版和预览构建的 `arkflow --version` 可能显示同一版本号。
 
-## 从源码构建
+## 从源码构建稳定版 CLI
+
+使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)。
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# 优化的 release 构建
-cargo build --release
-
-# (可选)运行测试套件
-cargo test
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
 
-二进制位于 `./target/release/arkflow`。
+如果要构建未发布版本，先切换到选定的提交，并把 `git rev-parse HEAD` 的结果记入部署记录。
 
-## 构建特性裁剪(feature gating)
+## 用四阶段管道验收
 
-连接器家族由 cargo feature 门控。默认构建启用全部家族;最小构建只编译核心引擎与轻量组件集——适合自定义镜像与边缘部署。
+从[终端快速上手](./2-quickstart.md#run-the-same-filter-from-a-terminal)复制 `readings-sql.yaml`。在源码仓库根目录运行：
 
-| Feature | 组件 |
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate
+./target/release/arkflow --config readings-sql.yaml
+```
+
+过滤后应只输出 `north` 和 `south`，不输出 `west`。按 Ctrl+C 停止。校验以你安装的二进制检查配置，但不能确认消息代理可连通、存储目录有权限，或结果能送达真实目标。容器用法见 [Docker 指南](../operate/docker.md)。
+
+## 生产部署形态
+
+### 构建 profile（特性门禁）
+
+以下构建特性只适用于 **Next**，`v0.6.0` 不提供这些特性。连接器家族由 Cargo 特性控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
+
+| 特性 | 组件 |
 | --- | --- |
-| `connectors-sql` | `sql` 输入/输出(DuckDB、Ballista、MySQL/PostgreSQL/SQLite 表提供器) |
+| `connectors-sql` | `sql` 输入/输出（DuckDB、Ballista、MySQL/PostgreSQL/SQLite 表提供者） |
 | `connectors-kafka` | `kafka` 输入/输出 |
 | `connectors-python` | `python` 处理器 |
 | `connectors-mongodb` | `mongodb` 输出 |
@@ -41,54 +56,72 @@ cargo test
 | `connectors-nats` | `nats` 输入/输出 |
 | `connectors-amqp09` | `amqp09`（RabbitMQ）输入/输出 |
 | `connectors-iceberg` | `iceberg`（Apache Iceberg）输出 |
-| `connectors-redis` | `redis` 输入/输出/temporary |
+| `connectors-redis` | `redis` 输入/输出/临时表 |
 | `connectors-websocket` | `websocket` 输入 |
 | `connectors-modbus` | `modbus` 输入 |
-| `ai-vector` | `embedding` / `llm` / `vector_search` / `milvus_search` / `pgvector_search` 处理器,`qdrant` / `milvus` / `pgvector` 输出 |
+| `ai-vector` | `embedding` / `llm` / `vector_search` / `milvus_search` / `pgvector_search` 处理器，`qdrant` / `milvus` / `pgvector` 输出 |
 | `processors-vrl` | `vrl` 处理器 |
-| `codecs-protobuf` | `protobuf` / `schema_registry` 编解码,`arrow_to_protobuf` / `protobuf_to_arrow` 处理器 |
+| `codecs-protobuf` | `protobuf` / `schema_registry` 编解码器，`arrow_to_protobuf` / `protobuf_to_arrow` 处理器 |
 
 ```bash
-# 默认构建:全部家族启用(与无 feature 层的构建行为完全一致)
+# 默认构建：全部家族启用（与不带特性层的构建行为一致）
 cargo build --release
 
-# 最小构建:仅核心引擎 + 轻量组件。
-# Cargo feature 只加不减,engine-minimal 必须配合 --no-default-features 才有裁剪效果。
+# 最小构建：只含核心引擎 + 轻量组件。
+# cargo 特性是叠加式的，engine-minimal 必须与 --no-default-features
+# 连用才会真正裁掉东西。
 cargo build --release --no-default-features --features engine-minimal
 
 # 最小构建加一个家族
 cargo build --release --no-default-features --features engine-minimal,connectors-kafka
 ```
 
-无论 feature 如何都始终编译:`file` / `generate` / `http` / `memory` / `multiple_inputs` 输入,`drop` / `http` / `influxdb` / `stdout` 输出,`lookup` / `batch` / `arrow_to_json` / `json_to_arrow` / `sql` 处理器,全部 buffer 类型,以及 `json` / `debezium_json` 编解码。在未启用某家族的构建中,配置引用其类型时校验会失败并指名缺失的 feature,例如 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。
+无论特性如何设置都始终编译在内的组件：`file` / `generate` / `http` / `memory` / `multiple_inputs` 输入，`drop` / `http` / `influxdb` / `stdout` 输出，`lookup` / `batch` / `arrow_to_json` / `json_to_arrow` / `sql` 处理器，所有缓冲，以及 `json` / `debezium_json` 编解码器。在裁掉某家族的构建里，引用其类型的配置会在校验时报错并指名缺失的特性，例如 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。
 
-## 运行
+### 容器镜像
 
 ```bash
-# 使用配置文件启动
-./target/release/arkflow --config config.yaml
-
-# 仅校验配置,不启动引擎
-./target/release/arkflow --config config.yaml --validate
+docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
-## 组件发现与 Schema
+Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。release 构建用 fat LTO，构建需要充足的磁盘和内存（CI 为此预留了额外内存和 swap）；调试引擎本身请用 debug 构建。
 
-ArkFlow 提供 CLI 命令,列出所有已注册组件并打印其配置 schema。它们为编辑器自动补全提供数据,在编写配置时也非常顺手。
+### 组件发现与 schema
+
+每个已注册组件及其完整配置 schema 都可离线查询——既支撑编辑器自动补全，也省去翻文档的往返：
 
 ```bash
-# 列出所有 input / output / processor / buffer / codec
+# 列出所有输入 / 输出 / 处理器 / 缓冲 / 编解码器
 ./target/release/arkflow components list
 ./target/release/arkflow components list --kind input
 
-# 查看某个组件的配置 schema(文本或 JSON)
+# 打印单个组件的配置 schema（文本或 JSON）
 ./target/release/arkflow components show input kafka
 ./target/release/arkflow components show processor sql --format json
 
-# 导出整个引擎配置的 JSON Schema
+# 输出整个引擎配置的完整 JSON Schema
 ./target/release/arkflow schema > arkflow.schema.json
 ```
 
-将编辑器的 YAML language server 指向生成的 schema,即可获得字段级补全与校验。
+把生成的 schema 指给你的编辑器 YAML language server，即可获得字段级补全与校验。
 
-继续阅读[快速入门](./2-quickstart.md)。
+## 安装期三个高频故障与修复
+
+**一、`cargo build` 期间报 `linker: No such file or directory`。**
+全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——直接拉已发布的镜像。
+
+**二、校验时报 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。**
+二进制是用 `--no-default-features --features engine-minimal` 构建的，而配置引用了被门禁的组件。重建时加上该家族（`--features engine-minimal,connectors-kafka`）或改用默认构建。错误信息会指名特性——没有暗门。
+
+**三、首次运行报 `port is already in use`。**
+之前残留的 `arkflow` 进程（或其他服务）占着 HTTP 健康端口或某个输入的监听地址。`lsof -i :8080` 找到占用者；要么停掉它，要么挪走该流的 `address`。绑定失败会在启动时同步暴露——进程直接退出而不是半死不活地运行——所以这个故障立刻可见，不会拖到流中途。
+
+```diff
+ # config.yaml —— 流的 HTTP 输入和别的服务撞了端口
+-    input:
+-      type: http
+-      address: "0.0.0.0:8080"
++    input:
++      type: http
++      address: "0.0.0.0:8081"
+```

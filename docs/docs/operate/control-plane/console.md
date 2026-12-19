@@ -180,6 +180,24 @@ acts as the initial default; clearing the runtime credential falls back to it.
 When OIDC login is enabled the normal redirect-to-login flow takes precedence,
 and the runtime prompt is not used.
 
+## Publish a node configuration without Copilot
+
+1. In **Configuration**, select an online node. With the `configure` permission,
+   choose **New blank YAML** and paste a complete configuration, or **Import YAML**
+   from a local file (up to 1 MiB). The Hub accepts up to 2 MiB for the entire
+   UTF-8 JSON request, including escaped quotes and line breaks. A reverse proxy
+   may set a lower limit. The active snapshot stays read-only: the console never
+   copies its masked values into the candidate.
+2. Preview the candidate beside the active snapshot. The candidate is temporary:
+   leaving the page or switching nodes discards it. Unlike a standalone draft,
+   it is not saved on the Hub.
+3. Click **Validate** to check this exact content on the selected node. Correct
+   reported errors and replace any redaction markers with the original values
+   or secret references. Editing the candidate requires validation again.
+4. Choose **Publish** and confirm the target. This replaces the entire node
+   configuration; omitted streams may stop. The usual Hub approval policy
+   still applies. **Discard candidate** returns to the read-only snapshot without publishing.
+
 ## AI Copilot
 
 When connected to a Hub that advertises `"ai_copilot"` in `/system`
@@ -232,6 +250,51 @@ the selected language.
 
 Backend-returned messages (API errors, event payloads) are displayed as
 received and are not translated by the console.
+
+## Console walkthrough
+
+The screenshots pair light and dark themes for each workflow. They are
+regenerated whenever the console UI changes (see `docs/DOCUMENTATION.md`).
+
+**Fleet overview (workbench)** — control-plane posture, node health, and
+aggregate metrics at a glance:
+
+![Console overview in dark theme: fleet health cards, an online node with labels and capabilities, and aggregate kernel metrics](/img/console/overview-dark.png)
+
+![Console overview in light theme: the same fleet health view rendered for light mode](/img/console/overview-light.png)
+
+**Jobs list** — desired-state delivery jobs with per-node convergence:
+
+![Jobs page in dark theme listing delivery jobs with desired state, generation, and convergence badges](/img/console/jobs-list-dark.png)
+
+![Jobs page in light theme listing the same jobs](/img/console/jobs-list-light.png)
+
+**Users (RBAC)** — the managed identity directory with roles, scopes, and
+credential actions:
+
+![Users page in dark theme showing managed users, their roles, and credential management actions](/img/console/users-rbac-dark.png)
+
+![Users page in light theme showing the same directory](/img/console/users-rbac-light.png)
+
+**Events** — the live fleet event stream (registrations, rollouts,
+operations):
+
+![Events page in dark theme showing a live-tailing fleet event stream with type and actor filters](/img/console/events-dark.png)
+
+![Events page in light theme showing the same stream](/img/console/events-light.png)
+
+**Approvals** — the configuration approval queue:
+
+![Approvals page in dark theme showing the configuration approval queue with decision actions](/img/console/approvals-dark.png)
+
+![Approvals page in light theme showing the same queue](/img/console/approvals-light.png)
+
+## Related pages
+
+- [Control-plane operations](./operations.md) — the workflows this console drives.
+- [Node labels and selector targeting](./node-labels-and-targeting.md) — label editing and rollout targeting.
+- [Secrets and approvals](./secrets-and-approvals.md) — approval decisions and audit.
+- [Troubleshooting](../troubleshooting.md) — symptom-first diagnosis when the console cannot reach the Hub.
 
 ## Security notes
 

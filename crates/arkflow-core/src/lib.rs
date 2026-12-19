@@ -17,12 +17,20 @@
 // The engine-config JSON Schema literal (component/mod.rs) nests deep enough
 // to exceed serde_json's default macro recursion.
 #![recursion_limit = "512"]
+// The wasm build keeps the native-only modules (TCP/TLS data plane, signal
+// watchers, OTLP export) type-checked but not linked: their call sites sit
+// behind `cfg` gates and stay unreachable, which produces exactly the lint
+// classes allowed below. Native builds are unaffected; the wasm CI gate is
+// compile+smoke+budget, not lint.
+#![cfg_attr(
+    target_family = "wasm",
+    allow(unused_variables, unused_mut, unreachable_code, dead_code)
+)]
 
 use crate::temporary::Temporary;
 use datafusion::arrow::array::{Array, ArrayRef, BinaryArray, MapArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 use datafusion::arrow::record_batch::RecordBatch;
-use datafusion::parquet::data_type::AsBytes;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -334,7 +342,7 @@ impl MessageBatch {
         )];
         let mut columns: Vec<ArrayRef> = Vec::with_capacity(content.len());
 
-        let bytes: Vec<_> = content.iter().map(|x| x.as_bytes()).collect();
+        let bytes: Vec<_> = content.iter().map(|x| x.as_ref()).collect();
 
         let array = BinaryArray::from_vec(bytes);
         columns.push(Arc::new(array));

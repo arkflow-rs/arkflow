@@ -5,7 +5,7 @@ sidebar_label: SQL
 
 # SQL
 
-SQL 输入(Input)通过 DataFusion 执行 `select_sql` 查询,从数据库(MySQL、PostgreSQL、SQLite、DuckDB)或文件格式读取数据。Ballista 为可选项,用于分布式查询。
+SQL 输入（Input）通过 DataFusion 执行 `select_sql` 查询，从数据库（MySQL、PostgreSQL、SQLite、DuckDB）或文件格式读取数据。Ballista 为可选项，用于分布式查询。
 
 ## 配置
 
@@ -13,8 +13,8 @@ SQL 输入(Input)通过 DataFusion 执行 `select_sql` 查询,从数据库(MySQL
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | 常量值 `"sql"` |
 | select_sql | string | yes | — | SQL 查询语句 |
-| input_type | object | yes | — | 数据源类型及其配置(带标签的枚举),见下表 |
-| ballista | object | no | — | 分布式查询配置,见下表 |
+| input_type | object | yes | — | 数据源类型及其配置（带标签的枚举），见下表 |
+| ballista | object | no | — | 分布式查询配置，见下表 |
 
 ### ballista
 
@@ -24,7 +24,7 @@ SQL 输入(Input)通过 DataFusion 执行 `select_sql` 查询,从数据库(MySQL
 
 ### input_type
 
-`input_type` 是一个带标签的枚举(tagged enum,通过 `type` 字段区分)。各变体如下。
+`input_type` 是一个带标签的枚举（tagged enum，通过 `type` 字段区分）。各变体如下。
 
 #### mysql / postgres
 
@@ -32,8 +32,8 @@ SQL 输入(Input)通过 DataFusion 执行 `select_sql` 查询,从数据库(MySQL
 |-------|------|----------|-------------|
 | type | string | yes | `"mysql"` 或 `"postgres"` |
 | uri | string | yes | 数据库连接 URI |
-| name | string | no | 注册的表名(用于在查询中引用) |
-| ssl | object | yes | SSL 配置,见下文 |
+| name | string | no | 注册的表名（用于在查询中引用） |
+| ssl | object | yes | SSL 配置，见下文 |
 
 `ssl`:
 
@@ -78,4 +78,4 @@ input:
 
 ## 读取错误
 
-已读出行之后的读取失败按原因分类:暂态检索失败(数据库连接断开、传输错误)返回 `Disconnection`,引擎重连并从头重跑查询;确定性失败以 `Error::Process` 终止运行,不会循环重连。读到结果集末尾仍是干净的 `EOF`。
+已读出行之后的读取失败按原因分类：暂态检索失败（数据库连接断开、传输错误）返回 `Disconnection`，引擎重连并从头重跑查询；确定性失败以 `Error::Process` 终止运行，不会循环重连。读到结果集末尾仍是干净的 `EOF`。

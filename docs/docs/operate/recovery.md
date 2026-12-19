@@ -4,6 +4,8 @@ title: Recovery
 description: Runbook for crash recovery — WAL replay, checkpoint restore, and rollback procedures.
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Recovery
 
 ArkFlow has two independent recovery mechanisms, and knowing which one covers
@@ -11,17 +13,19 @@ your failure is half the runbook:
 
 | Mechanism | Protects | Trigger |
 |-----------|----------|---------|
-| **WAL replay** | Every message that entered a durability-enabled stream | Automatic on startup |
+| **WAL replay** | Records persisted in a durable WAL | Automatic on startup |
 | **Checkpoint / savepoint restore** | Stateful job state: source positions, watermarks, keyed state, window state | Automatic on restart (checkpoints) or explicit (savepoints) |
 
 ## What happens automatically
 
 ### Stream crash (WAL replay)
 
-When durability is enabled for a stream, every message is persisted and
-`fsync`'d to the write-ahead log **before** it enters the pipeline. The WAL
-cursor advances only through the highest **contiguous** acknowledged sequence,
-and the source commit happens only after the output confirms the write.
+A durability-enabled stream appends records it reads to the WAL before
+passing them to the pipeline. The [WAL sync policy](../build/wal.md)
+determines when writes are durable: `per_entry` synchronizes each append;
+batching modes group writes. The WAL cursor only advances through the
+highest **contiguous** acknowledged sequence. An HTTP input acknowledgement
+at queue admission is earlier than this WAL boundary.
 
 On restart the engine:
 
@@ -29,9 +33,10 @@ On restart the engine:
    advances the cursor past that covered prefix.
 2. Replays every WAL entry past the committed cursor before streams resume.
 
-The result is at-least-once delivery: an outage window is neither skipped nor
-silently dropped — it is replayed. Duplicate handling, when you need
-end-to-end exactly-once, is covered in [exactly-once delivery](/docs/build/exactly-once).
+Persisted, unacknowledged records can be replayed and may reach the receiver
+again. Use the [local WAL drill](../get-started/3-durable-pipeline.md) to see
+the boundary, and [exactly-once delivery](../build/exactly-once.md) for the
+scope of transactional Kafka delivery.
 
 Out-of-order and fan-out acknowledgements never skip a gap: if sequence N+1
 acks before N, the durable cursor stays before N until the gap closes.
@@ -174,3 +179,4 @@ design and measured trade-offs.
 - [WAL durability & performance](/docs/build/wal) — how the WAL is structured and tuned.
 - [Delivery semantics](/docs/build/delivery-semantics) — the guarantee ladder.
 - [HTTP API reference](../reference/api.md) — every recovery route shown above.
+- [Troubleshooting](/docs/operate/troubleshooting) — symptom-first diagnosis for WAL and checkpoint failures.

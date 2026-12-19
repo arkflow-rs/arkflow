@@ -2,19 +2,19 @@
 description: ArkFlow SQL 运算符。
 ---
 
-# 运算符与字面量(Operators and Literals)
+# 运算符与字面量（Operators and Literals）
 
-## 数值运算符(Numerical Operators)
+## 数值运算符（Numerical Operators）
 
-- +(加)
-- -(减)
-- \*(乘)
-- /(除)
-- %(取模)
+- `+`（加）
+- `-`（减）
+- `*`（乘）
+- `/`（除）
+- `%`（取模）
 
  
 
-### `+`
+### `+` {#operator-add}
 
 加法
 
@@ -29,7 +29,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `-`
+### `-` {#operator-subtract}
 
 减法
 
@@ -44,7 +44,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `*`
+### `*` {#operator-multiply}
 
 乘法
 
@@ -59,9 +59,9 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `/`
+### `/` {#operator-divide}
 
-除法(整数除法向零截断)
+除法（整数除法向零截断）
 
 ```sql
 > SELECT 8 / 4;
@@ -74,9 +74,9 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `%`
+### `%` {#operator-modulo}
 
-取模(求余)
+取模（求余）
 
 ```sql
 > SELECT 7 % 3;
@@ -87,25 +87,25 @@ description: ArkFlow SQL 运算符。
 +---------------------+
 ```
 
-## 比较运算符(Comparison Operators)
+## 比较运算符（Comparison Operators）
 
-- `=`(等于)
-- `!=`(不等于)
-- `<`(小于)
-- `<=`(小于或等于)
-- `>`(大于)
-- >=(大于或等于)
-- `<=>`(三向比较,是 IS NOT DISTINCT FROM 的别名)
+- `=`（等于）
+- `!=`（不等于）
+- `<`（小于）
+- `<=`（小于或等于）
+- `>`（大于）
+- `>=`（大于或等于）
+- `<=>`（三向比较，是 IS NOT DISTINCT FROM 的别名）
 - [IS DISTINCT FROM](#is-distinct-from)
 - [IS NOT DISTINCT FROM](#is-not-distinct-from)
-- ~(正则匹配)
-- ~\*(正则匹配,不区分大小写)
-- !~(正则不匹配)
-- !~\*(正则不匹配,不区分大小写)
+- `~`（正则匹配）
+- `~*`（正则匹配，不区分大小写）
+- `!~`（正则不匹配）
+- `!~*`（正则不匹配，不区分大小写）
 
  
 
-### `=`
+### `=` {#operator-equal}
 
 等于
 
@@ -120,7 +120,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `!=`
+### `!=` {#operator-not-equal}
 
 不等于
 
@@ -135,7 +135,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<`
+### `<` {#operator-less-than}
 
 小于
 
@@ -150,7 +150,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<=`
+### `<=` {#operator-less-than-or-equal}
 
 小于或等于
 
@@ -165,7 +165,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `>`
+### `>` {#operator-greater-than}
 
 大于
 
@@ -180,7 +180,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `>=`
+### `>=` {#operator-greater-than-or-equal}
 
 大于或等于
 
@@ -195,9 +195,9 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<=>`
+### `<=>` {#operator-null-safe-equal}
 
-三向比较运算符。这是一个 NULL 安全的运算符:如果两个操作数相等或都为 NULL,返回 true,否则返回 false。
+三向比较运算符。这是一个 NULL 安全的运算符：如果两个操作数相等或都为 NULL，返回 true，否则返回 false。
 
 ```sql
 > SELECT NULL <=> NULL;
@@ -237,7 +237,7 @@ description: ArkFlow SQL 运算符。
 
 ### `IS DISTINCT FROM`
 
-保证比较的结果是 `true` 或 `false`,而不是空集
+保证比较的结果是 `true` 或 `false`，而不是空集
 
 ```sql
 > SELECT 0 IS DISTINCT FROM NULL;
@@ -263,7 +263,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `~`
+### `~` {#operator-regex-match}
 
 正则匹配
 
@@ -278,9 +278,9 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `~*`
+### `~*` {#operator-regex-match-insensitive}
 
-正则匹配(不区分大小写)
+正则匹配（不区分大小写）
 
 ```sql
 > SELECT 'datafusion' ~* '^DATAFUSION(-cli)*';
@@ -293,7 +293,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `!~`
+### `!~` {#operator-regex-not-match}
 
 正则不匹配
 
@@ -308,9 +308,9 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `!~*`
+### `!~*` {#operator-regex-not-match-insensitive}
 
-正则不匹配(不区分大小写)
+正则不匹配（不区分大小写）
 
 ```sql
 > SELECT 'datafusion' !~* '^DATAFUSION(-cli)+';
@@ -321,7 +321,7 @@ description: ArkFlow SQL 运算符。
 +---------------------------------------------------+
 ```
 
-### `~~`
+### `~~` {#operator-like}
 
 LIKE 匹配
 
@@ -334,9 +334,9 @@ SELECT 'datafusion' ~~ 'dat_f%n';
 +---------------------------------------+
 ```
 
-### `~~*`
+### `~~*` {#operator-ilike}
 
-LIKE 匹配(不区分大小写)
+LIKE 匹配（不区分大小写）
 
 ```sql
 SELECT 'datafusion' ~~* 'Dat_F%n';
@@ -347,7 +347,7 @@ SELECT 'datafusion' ~~* 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~`
+### `!~~` {#operator-not-like}
 
 LIKE 不匹配
 
@@ -360,9 +360,9 @@ SELECT 'datafusion' !~~ 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~*`
+### `!~~*` {#operator-not-ilike}
 
-LIKE 不匹配(不区分大小写)
+LIKE 不匹配（不区分大小写）
 
 ```sql
 SELECT 'datafusion' !~~* 'Dat%F_n';
@@ -373,7 +373,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 +-----------------------------------------+
 ```
 
-## 逻辑运算符(Logical Operators)
+## 逻辑运算符（Logical Operators）
 
 - [AND](#and)
 - [OR](#or)
@@ -404,17 +404,17 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 +---------------------------------+
 ```
 
-## 位运算符(Bitwise Operators)
+## 位运算符（Bitwise Operators）
 
-- &(按位与)
-- |(按位或)
-- #(按位异或)
-- >>(按位右移)
-- `<<`(按位左移)
+- `&`（按位与）
+- `|`（按位或）
+- `#`（按位异或）
+- `>>`（按位右移）
+- `<<`（按位左移）
 
 
 
-### `&`
+### `&` {#operator-bitwise-and}
 
 按位与
 
@@ -429,7 +429,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `|`
+### `|` {#operator-bitwise-or}
 
 按位或
 
@@ -444,9 +444,9 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `#`
+### `#` {#operator-bitwise-xor}
 
-按位异或(可与 `^` 互换)
+按位异或（可与 `^` 互换）
 
 ```sql
 > SELECT 5 # 3;
@@ -459,7 +459,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `>>`
+### `>>` {#operator-shift-right}
 
 按位右移
 
@@ -474,7 +474,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `<<`
+### `<<` {#operator-shift-left}
 
 按位左移
 
@@ -487,15 +487,15 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 +----------------------+
 ```
 
-## 其他运算符(Other Operators)
+## 其他运算符（Other Operators）
 
-- ||(字符串拼接)
-- @>(数组包含)
-- `<@`(被数组包含)
+- `||`（字符串拼接）
+- `@>`（数组包含）
+- `<@`（被数组包含）
 
 
 
-### `||`
+### `||` {#operator-concatenate}
 
 字符串拼接
 
@@ -510,7 +510,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `@>`
+### `@>` {#operator-contains}
 
 数组包含
 
@@ -525,7 +525,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `<@`
+### `<@` {#operator-contained-by}
 
 被数组包含
 
@@ -538,22 +538,22 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 +-------------------------------------------------------------------------+
 ```
 
-## 字面量(Literals)
+## 字面量（Literals）
 
-字面量值使用单引号。例如,字符串 `foo bar` 写作
+字面量值使用单引号。例如，字符串 `foo bar` 写作
 `'foo bar'`
 
 ```sql
 select 'foo';
 ```
 
-### 转义(Escaping)
+### 转义（Escaping）
 
-与许多其他语言不同,SQL 字面量默认不支持 C 风格的转义
-序列(例如表示换行的 `\n`)。`'` 字符串中的所有字符都按字面
+与许多其他语言不同，SQL 字面量默认不支持 C 风格的转义
+序列（例如表示换行的 `\n`）。`'` 字符串中的所有字符都按字面
 处理。
 
-要在 SQL 字面量中转义 `'`,请使用 `''`:
+要在 SQL 字面量中转义 `'`，请使用 `''`:
 
 ```sql
 > select 'it''s escaped';
@@ -565,7 +565,7 @@ select 'foo';
 1 row(s) fetched.
 ```
 
-诸如 `foo\nbar` 这样的字符串表示 `\` 后跟 `n`(而不是换行):
+诸如 `foo\nbar` 这样的字符串表示 `\` 后跟 `n`（而不是换行）:
 
 ```sql
 > select 'foo\nbar';
@@ -578,8 +578,8 @@ select 'foo';
 Elapsed 0.005 seconds.
 ```
 
-要加入换行或制表符等转义字符,请使用 `E` 风格的字符串
-而不是 `\n`。例如,要加入带换行的文本
+要加入换行或制表符等转义字符，请使用 `E` 风格的字符串
+而不是 `\n`。例如，要加入带换行的文本
 
 ```text
 foo

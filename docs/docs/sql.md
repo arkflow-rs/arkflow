@@ -12,6 +12,16 @@ project, aggregate, and reshape columnar batches inside a pipeline — with
 window functions for event-time analytics and user-defined functions when
 the built-ins are not enough.
 
+<ParamField name="processor.sql.query" type="string" required>
+  SQL statement executed against each incoming batch. The batch is registered
+  as the table `flow` unless `table_name` overrides it — full semantics on the
+  [SQL processor](/docs/components/processors/sql).
+</ParamField>
+
+<ParamField name="processor.sql.table_name" type="string" default="flow">
+  Table name used to reference the incoming batch inside the query.
+</ParamField>
+
 | Section | Contents |
 |---------|----------|
 | [Data types](./sql/0-data-types.md) | Supported SQL types and their Arrow equivalents. |

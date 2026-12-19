@@ -1,50 +1,54 @@
 ---
 description: ArkFlow 文档页。
+toc_max_heading_level: 2
 ---
 
-# 标量函数(Scalar Functions)
+# 标量函数（Scalar Functions）
 
-## 数学函数(Math Functions)
+## 数学函数（Math Functions）
 
-- [abs](#abs)
-- [acos](#acos)
-- [acosh](#acosh)
-- [asin](#asin)
-- [asinh](#asinh)
-- [atan](#atan)
-- [atan2](#atan2)
-- [atanh](#atanh)
-- [cbrt](#cbrt)
-- [ceil](#ceil)
-- [cos](#cos)
-- [cosh](#cosh)
-- [cot](#cot)
-- [degrees](#degrees)
-- [exp](#exp)
-- [factorial](#factorial)
-- [floor](#floor)
-- [gcd](#gcd)
-- [isnan](#isnan)
-- [iszero](#iszero)
-- [lcm](#lcm)
-- [ln](#ln)
-- [log](#log)
-- [log10](#log10)
-- [log2](#log2)
-- [nanvl](#nanvl)
-- [pi](#pi)
-- [pow](#pow)
-- [power](#power)
-- [radians](#radians)
-- [random](#random)
-- [round](#round)
-- [signum](#signum)
-- [sin](#sin)
-- [sinh](#sinh)
-- [sqrt](#sqrt)
-- [tan](#tan)
-- [tanh](#tanh)
-- [trunc](#trunc)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`abs`](#abs) | `abs(numeric_expression)` | 返回数字的绝对值。 |
+| [`acos`](#acos) | `acos(numeric_expression)` | 返回数字的反余弦。 |
+| [`acosh`](#acosh) | `acosh(numeric_expression)` | 返回数字的反双曲余弦。 |
+| [`asin`](#asin) | `asin(numeric_expression)` | 返回数字的反正弦。 |
+| [`asinh`](#asinh) | `asinh(numeric_expression)` | 返回数字的反双曲正弦。 |
+| [`atan`](#atan) | `atan(numeric_expression)` | 返回数字的反正切。 |
+| [`atan2`](#atan2) | `atan2(expression_y, expression_x)` | 返回 `expression_y / expression_x` 的反正切。 |
+| [`atanh`](#atanh) | `atanh(numeric_expression)` | 返回数字的反双曲正切。 |
+| [`cbrt`](#cbrt) | `cbrt(numeric_expression)` | 返回数字的立方根。 |
+| [`ceil`](#ceil) | `ceil(numeric_expression)` | 返回大于或等于该数字的最近整数。 |
+| [`cos`](#cos) | `cos(numeric_expression)` | 返回数字的余弦。 |
+| [`cosh`](#cosh) | `cosh(numeric_expression)` | 返回数字的双曲余弦。 |
+| [`cot`](#cot) | `cot(numeric_expression)` | 返回数字的余切。 |
+| [`degrees`](#degrees) | `degrees(numeric_expression)` | 将弧度转换为角度。 |
+| [`exp`](#exp) | `exp(numeric_expression)` | 返回数字以 e 为底的指数。 |
+| [`factorial`](#factorial) | `factorial(numeric_expression)` | 阶乘。如果值小于 2 则返回 1。 |
+| [`floor`](#floor) | `floor(numeric_expression)` | 返回小于或等于该数字的最近整数。 |
+| [`gcd`](#gcd) | `gcd(expression_x, expression_y)` | 返回 `expression_x` 和 `expression_y` 的最大公约数。如果两个输入均为零则返回 0。 |
+| [`isnan`](#isnan) | `isnan(numeric_expression)` | 如果给定数字是 +NaN 或 -NaN 则返回 true，否则返回 false。 |
+| [`iszero`](#iszero) | `iszero(numeric_expression)` | 如果给定数字是 +0.0 或 -0.0 则返回 true，否则返回 false。 |
+| [`lcm`](#lcm) | `lcm(expression_x, expression_y)` | 返回 `expression_x` 和 `expression_y` 的最小公倍数。如果任一输入为零则返回 0。 |
+| [`ln`](#ln) | `ln(numeric_expression)` | 返回数字的自然对数。 |
+| [`log`](#log) | `log(base, numeric_expression)` | 返回数字以 x 为底的对数。可以指定底数，若省略则默认以 10 为底。 |
+| [`log10`](#log10) | `log10(numeric_expression)` | 返回数字以 10 为底的对数。 |
+| [`log2`](#log2) | `log2(numeric_expression)` | 返回数字以 2 为底的对数。 |
+| [`nanvl`](#nanvl) | `nanvl(expression_x, expression_y)` | 如果第一个参数不是 _NaN_，则返回第一个参数。 |
+| [`pi`](#pi) | `pi()` | 返回 π 的近似值。 |
+| [`pow`](#pow) | `—` | _[power](#power) 的别名。_ |
+| [`power`](#power) | `power(base, exponent)` | 返回底数表达式的指数次幂。 |
+| [`radians`](#radians) | `radians(numeric_expression)` | 将角度转换为弧度。 |
+| [`random`](#random) | `random()` | 返回 [0, 1) 范围内的随机浮点值。 |
+| [`round`](#round) | `round(numeric_expression[, decimal_places])` | 将数字四舍五入到最接近的整数。 |
+| [`signum`](#signum) | `signum(numeric_expression)` | 返回数字的符号。 |
+| [`sin`](#sin) | `sin(numeric_expression)` | 返回数字的正弦。 |
+| [`sinh`](#sinh) | `sinh(numeric_expression)` | 返回数字的双曲正弦。 |
+| [`sqrt`](#sqrt) | `sqrt(numeric_expression)` | 返回数字的平方根。 |
+| [`tan`](#tan) | `tan(numeric_expression)` | 返回数字的正切。 |
+| [`tanh`](#tanh) | `tanh(numeric_expression)` | 返回数字的双曲正切。 |
+| [`trunc`](#trunc) | `trunc(numeric_expression[, decimal_places])` | 将数字截断为整数，或截断到指定的小数位数。 |
+
 
 ### `abs`
 
@@ -56,7 +60,7 @@ abs(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式(numeric expression)。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式（numeric expression）。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `acos`
 
@@ -68,7 +72,7 @@ acos(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `acosh`
 
@@ -80,7 +84,7 @@ acosh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `asin`
 
@@ -92,7 +96,7 @@ asin(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `asinh`
 
@@ -104,7 +108,7 @@ asinh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `atan`
 
@@ -116,7 +120,7 @@ atan(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `atan2`
 
@@ -129,9 +133,9 @@ atan2(expression_y, expression_x)
 #### 参数
 
 - **expression_y**: 要操作的第一个数值表达式。
-  可以是常量、列或函数,以及任意算术运算符的组合。
+  可以是常量、列或函数，以及任意算术运算符的组合。
 - **expression_x**: 要操作的第二个数值表达式。
-  可以是常量、列或函数,以及任意算术运算符的组合。
+  可以是常量、列或函数，以及任意算术运算符的组合。
 
 ### `atanh`
 
@@ -143,7 +147,7 @@ atanh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `cbrt`
 
@@ -155,7 +159,7 @@ cbrt(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `ceil`
 
@@ -167,7 +171,7 @@ ceil(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `cos`
 
@@ -179,7 +183,7 @@ cos(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `cosh`
 
@@ -191,7 +195,7 @@ cosh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `cot`
 
@@ -203,7 +207,7 @@ cot(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `degrees`
 
@@ -215,7 +219,7 @@ degrees(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `exp`
 
@@ -227,7 +231,7 @@ exp(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `factorial`
 
@@ -239,7 +243,7 @@ factorial(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `floor`
 
@@ -251,7 +255,7 @@ floor(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `gcd`
 
@@ -263,12 +267,12 @@ gcd(expression_x, expression_y)
 
 #### 参数
 
-- **expression_x**: 要操作的第一个数值表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_y**: 要操作的第二个数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_x**: 要操作的第一个数值表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_y**: 要操作的第二个数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `isnan`
 
-如果给定数字是 +NaN 或 -NaN 则返回 true,否则返回 false。
+如果给定数字是 +NaN 或 -NaN 则返回 true，否则返回 false。
 
 ```sql
 isnan(numeric_expression)
@@ -276,11 +280,11 @@ isnan(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `iszero`
 
-如果给定数字是 +0.0 或 -0.0 则返回 true,否则返回 false。
+如果给定数字是 +0.0 或 -0.0 则返回 true，否则返回 false。
 
 ```sql
 iszero(numeric_expression)
@@ -288,7 +292,7 @@ iszero(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `lcm`
 
@@ -300,8 +304,8 @@ lcm(expression_x, expression_y)
 
 #### 参数
 
-- **expression_x**: 要操作的第一个数值表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression_y**: 要操作的第二个数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression_x**: 要操作的第一个数值表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression_y**: 要操作的第二个数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `ln`
 
@@ -313,11 +317,11 @@ ln(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `log`
 
-返回数字以 x 为底的对数。可以指定底数,若省略则默认以 10 为底。
+返回数字以 x 为底的对数。可以指定底数，若省略则默认以 10 为底。
 
 ```sql
 log(base, numeric_expression)
@@ -326,8 +330,8 @@ log(numeric_expression)
 
 #### 参数
 
-- **base**: 要作为底数的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **base**: 要作为底数的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `log10`
 
@@ -339,7 +343,7 @@ log10(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `log2`
 
@@ -351,11 +355,11 @@ log2(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `nanvl`
 
-如果第一个参数不是 _NaN_,则返回第一个参数。
+如果第一个参数不是 _NaN_，则返回第一个参数。
 否则返回第二个参数。
 
 ```sql
@@ -364,8 +368,8 @@ nanvl(expression_x, expression_y)
 
 #### 参数
 
-- **expression_x**: 非 _NaN_ 时要返回的数值表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **expression_y**: 第一个表达式为 _NaN_ 时要返回的数值表达式。可以是常量、列或函数,以及任意算术运算符的组合。
+- **expression_x**: 非 _NaN_ 时要返回的数值表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **expression_y**: 第一个表达式为 _NaN_ 时要返回的数值表达式。可以是常量、列或函数，以及任意算术运算符的组合。
 
 ### `pi`
 
@@ -389,8 +393,8 @@ power(base, exponent)
 
 #### 参数
 
-- **base**: 要作为底数的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **exponent**: 要作为指数的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **base**: 要作为底数的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **exponent**: 要作为指数的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 别名
 
@@ -406,7 +410,7 @@ radians(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `random`
 
@@ -427,7 +431,7 @@ round(numeric_expression[, decimal_places])
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **decimal_places**: 可选。要四舍五入到的小数位数。默认值为 0。
 
 ### `signum`
@@ -442,7 +446,7 @@ signum(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `sin`
 
@@ -454,7 +458,7 @@ sin(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `sinh`
 
@@ -466,7 +470,7 @@ sinh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `sqrt`
 
@@ -478,7 +482,7 @@ sqrt(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `tan`
 
@@ -490,7 +494,7 @@ tan(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `tanh`
 
@@ -502,11 +506,11 @@ tanh(numeric_expression)
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 ### `trunc`
 
-将数字截断为整数,或截断到指定的小数位数。
+将数字截断为整数，或截断到指定的小数位数。
 
 ```sql
 trunc(numeric_expression[, decimal_places])
@@ -514,24 +518,27 @@ trunc(numeric_expression[, decimal_places])
 
 #### 参数
 
-- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **decimal_places**: 可选。要截断到的小数位数。默认值为 0(截断为整数)。
-  如果 `decimal_places` 是正整数,则截断小数点右侧的数字。
-  如果 `decimal_places` 是负整数,则将小数点左侧的数字替换为 `0`。
+- **numeric_expression**: 要操作的数值表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **decimal_places**: 可选。要截断到的小数位数。默认值为 0（截断为整数）。
+  如果 `decimal_places` 是正整数，则截断小数点右侧的数字。
+  如果 `decimal_places` 是负整数，则将小数点左侧的数字替换为 `0`。
 
-## 条件函数(Conditional Functions)
+## 条件函数（Conditional Functions）
 
-- [coalesce](#coalesce)
-- [greatest](#greatest)
-- [ifnull](#ifnull)
-- [least](#least)
-- [nullif](#nullif)
-- [nvl](#nvl)
-- [nvl2](#nvl2)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`coalesce`](#coalesce) | `coalesce(expression1[, ..., expression_n])` | 返回参数中第一个不为 _null_ 的值。如果所有参数都为 _null_，则返回 _null_。此函数常用于将 _null_ 值替换为默认值。 |
+| [`greatest`](#greatest) | `greatest(expression1[, ..., expression_n])` | 返回表达式列表中的最大值。如果所有表达式都为 _null_，则返回 _null_。 |
+| [`ifnull`](#ifnull) | `—` | _[nvl](#nvl) 的别名。_ |
+| [`least`](#least) | `least(expression1[, ..., expression_n])` | 返回表达式列表中的最小值。如果所有表达式都为 _null_，则返回 _null_。 |
+| [`nullif`](#nullif) | `nullif(expression1, expression2)` | 如果 _expression1_ 等于 _expression2_，则返回 _null_；否则返回 _expression1_。 |
+| [`nvl`](#nvl) | `nvl(expression1, expression2)` | 如果 _expression1_ 为 NULL，则返回 _expression2_，否则返回 _expression1_。 |
+| [`nvl2`](#nvl2) | `nvl2(expression1, expression2, expression3)` | 如果 _expression1_ 不为 NULL，则返回 _expression2_；否则返回 _expression3_。 |
+
 
 ### `coalesce`
 
-返回参数中第一个不为 _null_ 的值。如果所有参数都为 _null_,则返回 _null_。此函数常用于将 _null_ 值替换为默认值。
+返回参数中第一个不为 _null_ 的值。如果所有参数都为 _null_，则返回 _null_。此函数常用于将 _null_ 值替换为默认值。
 
 ```sql
 coalesce(expression1[, ..., expression_n])
@@ -539,7 +546,7 @@ coalesce(expression1[, ..., expression_n])
 
 #### 参数
 
-- **expression1, expression_n**: 前面的表达式为 _null_ 时要使用的表达式。可以是常量、列或函数,以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
+- **expression1, expression_n**: 前面的表达式为 _null_ 时要使用的表达式。可以是常量、列或函数，以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
 
 #### 示例
 
@@ -554,7 +561,7 @@ coalesce(expression1[, ..., expression_n])
 
 ### `greatest`
 
-返回表达式列表中的最大值。如果所有表达式都为 _null_,则返回 _null_。
+返回表达式列表中的最大值。如果所有表达式都为 _null_，则返回 _null_。
 
 ```sql
 greatest(expression1[, ..., expression_n])
@@ -562,7 +569,7 @@ greatest(expression1[, ..., expression_n])
 
 #### 参数
 
-- **expression1, expression_n**: 要相互比较并返回最大值的表达式。可以是常量、列或函数,以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
+- **expression1, expression_n**: 要相互比较并返回最大值的表达式。可以是常量、列或函数，以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
 
 #### 示例
 
@@ -581,7 +588,7 @@ _[nvl](#nvl) 的别名。_
 
 ### `least`
 
-返回表达式列表中的最小值。如果所有表达式都为 _null_,则返回 _null_。
+返回表达式列表中的最小值。如果所有表达式都为 _null_，则返回 _null_。
 
 ```sql
 least(expression1[, ..., expression_n])
@@ -589,7 +596,7 @@ least(expression1[, ..., expression_n])
 
 #### 参数
 
-- **expression1, expression_n**: 要相互比较并返回最小值的表达式。可以是常量、列或函数,以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
+- **expression1, expression_n**: 要相互比较并返回最小值的表达式。可以是常量、列或函数，以及任意算术运算符的组合。可按需传入任意数量的表达式参数。
 
 #### 示例
 
@@ -604,7 +611,7 @@ least(expression1[, ..., expression_n])
 
 ### `nullif`
 
-如果 _expression1_ 等于 _expression2_,则返回 _null_;否则返回 _expression1_。
+如果 _expression1_ 等于 _expression2_，则返回 _null_；否则返回 _expression1_。
 可用于执行 [`coalesce`](#coalesce) 的逆运算。
 
 ```sql
@@ -613,8 +620,8 @@ nullif(expression1, expression2)
 
 #### 参数
 
-- **expression1**: 要与 expression2 进行比较并在相等时返回的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: 要与 expression1 进行比较的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 要与 expression2 进行比较并在相等时返回的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: 要与 expression1 进行比较的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -635,7 +642,7 @@ nullif(expression1, expression2)
 
 ### `nvl`
 
-如果 _expression1_ 为 NULL,则返回 _expression2_,否则返回 _expression1_。
+如果 _expression1_ 为 NULL，则返回 _expression2_，否则返回 _expression1_。
 
 ```sql
 nvl(expression1, expression2)
@@ -643,8 +650,8 @@ nvl(expression1, expression2)
 
 #### 参数
 
-- **expression1**: 不为 null 时要返回的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: expr1 为 null 时要返回的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 不为 null 时要返回的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: expr1 为 null 时要返回的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -669,7 +676,7 @@ nvl(expression1, expression2)
 
 ### `nvl2`
 
-如果 _expression1_ 不为 NULL,则返回 _expression2_;否则返回 _expression3_。
+如果 _expression1_ 不为 NULL，则返回 _expression2_；否则返回 _expression3_。
 
 ```sql
 nvl2(expression1, expression2, expression3)
@@ -677,9 +684,9 @@ nvl2(expression1, expression2, expression3)
 
 #### 参数
 
-- **expression1**: 要进行 null 测试的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression2**: expr1 不为 null 时要返回的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **expression3**: expr1 为 null 时要返回的表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression1**: 要进行 null 测试的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression2**: expr1 不为 null 时要返回的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **expression3**: expr1 为 null 时要返回的表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -698,48 +705,51 @@ nvl2(expression1, expression2, expression3)
 +----------------------------------------+
 ```
 
-## 字符串函数(String Functions)
+## 字符串函数（String Functions）
 
-- [ascii](#ascii)
-- [bit_length](#bit_length)
-- [btrim](#btrim)
-- [char_length](#char_length)
-- [character_length](#character_length)
-- [chr](#chr)
-- [concat](#concat)
-- [concat_ws](#concat_ws)
-- [contains](#contains)
-- [ends_with](#ends_with)
-- [find_in_set](#find_in_set)
-- [initcap](#initcap)
-- [instr](#instr)
-- [left](#left)
-- [length](#length)
-- [levenshtein](#levenshtein)
-- [lower](#lower)
-- [lpad](#lpad)
-- [ltrim](#ltrim)
-- [octet_length](#octet_length)
-- [overlay](#overlay)
-- [position](#position)
-- [repeat](#repeat)
-- [replace](#replace)
-- [reverse](#reverse)
-- [right](#right)
-- [rpad](#rpad)
-- [rtrim](#rtrim)
-- [split_part](#split_part)
-- [starts_with](#starts_with)
-- [strpos](#strpos)
-- [substr](#substr)
-- [substr_index](#substr_index)
-- [substring](#substring)
-- [substring_index](#substring_index)
-- [to_hex](#to_hex)
-- [translate](#translate)
-- [trim](#trim)
-- [upper](#upper)
-- [uuid](#uuid)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`ascii`](#ascii) | `ascii(str)` | 返回字符串第一个字符的 Unicode 字符码。 |
+| [`bit_length`](#bit_length) | `bit_length(str)` | 返回字符串的位长度。 |
+| [`btrim`](#btrim) | `btrim(str[, trim_str])` | 从字符串的开头和结尾去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串开头和结尾的所有空白字符。 |
+| [`char_length`](#char_length) | `—` | _[character_length](#character_length) 的别名。_ |
+| [`character_length`](#character_length) | `character_length(str)` | 返回字符串中的字符数。 |
+| [`chr`](#chr) | `chr(expression)` | 返回具有指定 ASCII 或 Unicode 码值的字符。 |
+| [`concat`](#concat) | `concat(str[, ..., str_n])` | 将多个字符串拼接在一起。 |
+| [`concat_ws`](#concat_ws) | `concat_ws(separator, str[, ..., str_n])` | 使用指定分隔符将多个字符串拼接在一起。 |
+| [`contains`](#contains) | `contains(str, search_str)` | 如果在 string 中找到 search_str 则返回 true（区分大小写）。 |
+| [`ends_with`](#ends_with) | `ends_with(str, substr)` | 测试字符串是否以某个子字符串结尾。 |
+| [`find_in_set`](#find_in_set) | `find_in_set(str, strlist)` | 如果字符串 str 位于由 N 个子字符串组成的字符串列表 strlist 中，则返回 1 到 N 之间的值。 |
+| [`initcap`](#initcap) | `initcap(str)` | 将输入字符串中每个单词的首字符转换为大写。单词由非字母数字字符分隔。 |
+| [`instr`](#instr) | `—` | _[strpos](#strpos) 的别名。_ |
+| [`left`](#left) | `left(str, n)` | 返回字符串左侧指定数量的字符。 |
+| [`length`](#length) | `—` | _[character_length](#character_length) 的别名。_ |
+| [`levenshtein`](#levenshtein) | `levenshtein(str1, str2)` | 返回两个给定字符串之间的 [`Levenshtein distance`](https://en.wikipedia.org/wiki/Levenshtein_distance)。 |
+| [`lower`](#lower) | `lower(str)` | 将字符串转换为小写。 |
+| [`lpad`](#lpad) | `lpad(str, n[, padding_str])` | 用另一个字符串将字符串的左侧填充到指定的字符串长度。 |
+| [`ltrim`](#ltrim) | `ltrim(str[, trim_str])` | 从字符串的开头去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串开头的所有空白字符。 |
+| [`octet_length`](#octet_length) | `octet_length(str)` | 返回字符串的字节长度。 |
+| [`overlay`](#overlay) | `overlay(str PLACING substr FROM pos [FOR count])` | 返回从指定位置开始、以指定长度用另一个字符串替换后的字符串。 |
+| [`position`](#position) | `—` | _[strpos](#strpos) 的别名。_ |
+| [`repeat`](#repeat) | `repeat(str, n)` | 返回将输入字符串重复指定次数后的字符串。 |
+| [`replace`](#replace) | `replace(str, substr, replacement)` | 将字符串中所有出现的指定子字符串替换为新的子字符串。 |
+| [`reverse`](#reverse) | `reverse(str)` | 反转字符串的字符顺序。 |
+| [`right`](#right) | `right(str, n)` | 返回字符串右侧指定数量的字符。 |
+| [`rpad`](#rpad) | `rpad(str, n[, padding_str])` | 用另一个字符串将字符串的右侧填充到指定的字符串长度。 |
+| [`rtrim`](#rtrim) | `rtrim(str[, trim_str])` | 从字符串的结尾去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串结尾的所有空白字符。 |
+| [`split_part`](#split_part) | `split_part(str, delimiter, pos)` | 根据指定分隔符拆分字符串，并返回指定位置的子字符串。 |
+| [`starts_with`](#starts_with) | `starts_with(str, substr)` | 测试字符串是否以某个子字符串开头。 |
+| [`strpos`](#strpos) | `strpos(str, substr)` | 返回指定子字符串在字符串中的起始位置。位置从 1 开始。如果子字符串不存在于字符串中，该函数返回 0。 |
+| [`substr`](#substr) | `substr(str, start_pos[, length])` | 从字符串中特定起始位置提取指定数量字符的子字符串。 |
+| [`substr_index`](#substr_index) | `substr_index(str, delim, count)` | 返回 str 中第 count 次出现分隔符 delim 之前的子字符串。 |
+| [`substring`](#substring) | `—` | _[substr](#substr) 的别名。_ |
+| [`substring_index`](#substring_index) | `—` | _[substr_index](#substr_index) 的别名。_ |
+| [`to_hex`](#to_hex) | `to_hex(int)` | 将整数转换为十六进制字符串。 |
+| [`translate`](#translate) | `translate(str, chars, translation)` | 将字符串中的字符转换为指定的转换字符。 |
+| [`trim`](#trim) | `—` | _[btrim](#btrim) 的别名。_ |
+| [`upper`](#upper) | `upper(str)` | 将字符串转换为大写。 |
+| [`uuid`](#uuid) | `uuid()` | 返回每行唯一的 [`UUID v4`](<https://en.wikipedia.org/wiki/Universally_unique_identifier#Version_4_(random)>) 字符串值。 |
+
 
 ### `ascii`
 
@@ -751,7 +761,7 @@ ascii(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式(string expression)。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式（string expression）。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -784,7 +794,7 @@ bit_length(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -804,7 +814,7 @@ bit_length(str)
 
 ### `btrim`
 
-从字符串的开头和结尾去除指定的修剪字符串。如果未提供修剪字符串,则去除输入字符串开头和结尾的所有空白字符。
+从字符串的开头和结尾去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串开头和结尾的所有空白字符。
 
 ```sql
 btrim(str[, trim_str])
@@ -812,8 +822,8 @@ btrim(str[, trim_str])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **trim_str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。_默认为空白字符。_
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **trim_str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。_默认为空白字符。_
 
 #### 示例
 
@@ -859,7 +869,7 @@ character_length(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -892,7 +902,7 @@ chr(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -919,7 +929,7 @@ concat(str[, ..., str_n])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **str_n**: 要拼接的后续字符串表达式。
 
 #### 示例
@@ -948,7 +958,7 @@ concat_ws(separator, str[, ..., str_n])
 #### 参数
 
 - **separator**: 在拼接的字符串之间插入的分隔符。
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **str_n**: 要拼接的后续字符串表达式。
 
 #### 示例
@@ -968,7 +978,7 @@ concat_ws(separator, str[, ..., str_n])
 
 ### `contains`
 
-如果在 string 中找到 search_str 则返回 true(区分大小写)。
+如果在 string 中找到 search_str 则返回 true（区分大小写）。
 
 ```sql
 contains(str, search_str)
@@ -976,7 +986,7 @@ contains(str, search_str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **search_str**: 要在 str 中搜索的字符串。
 
 #### 示例
@@ -1000,7 +1010,7 @@ ends_with(str, substr)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **substr**: 要测试的子字符串。
 
 #### 示例
@@ -1022,7 +1032,7 @@ ends_with(str, substr)
 
 ### `find_in_set`
 
-如果字符串 str 位于由 N 个子字符串组成的字符串列表 strlist 中,则返回 1 到 N 之间的值。
+如果字符串 str 位于由 N 个子字符串组成的字符串列表 strlist 中，则返回 1 到 N 之间的值。
 
 ```sql
 find_in_set(str, strlist)
@@ -1031,7 +1041,7 @@ find_in_set(str, strlist)
 #### 参数
 
 - **str**: 要在 strlist 中查找的字符串表达式。
-- **strlist**: 字符串列表,即由 , 字符分隔的子字符串组成的字符串。
+- **strlist**: 字符串列表，即由 , 字符分隔的子字符串组成的字符串。
 
 #### 示例
 
@@ -1054,7 +1064,7 @@ initcap(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1086,7 +1096,7 @@ left(str, n)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **n**: 要返回的字符数。
 
 #### 示例
@@ -1142,7 +1152,7 @@ lower(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1170,9 +1180,9 @@ lpad(str, n[, padding_str])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **n**: 要填充到的字符串长度。
-- **padding_str**: 可选的填充用字符串表达式。可以是常量、列或函数,以及任意字符串运算符的组合。_默认为空格。_
+- **padding_str**: 可选的填充用字符串表达式。可以是常量、列或函数，以及任意字符串运算符的组合。_默认为空格。_
 
 #### 示例
 
@@ -1191,7 +1201,7 @@ lpad(str, n[, padding_str])
 
 ### `ltrim`
 
-从字符串的开头去除指定的修剪字符串。如果未提供修剪字符串,则去除输入字符串开头的所有空白字符。
+从字符串的开头去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串开头的所有空白字符。
 
 ```sql
 ltrim(str[, trim_str])
@@ -1199,8 +1209,8 @@ ltrim(str[, trim_str])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **trim_str**: 要从输入字符串开头去除的字符串表达式。可以是常量、列或函数,以及任意算术运算符的组合。_默认为空白字符。_
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **trim_str**: 要从输入字符串开头去除的字符串表达式。可以是常量、列或函数，以及任意算术运算符的组合。_默认为空白字符。_
 
 #### 示例
 
@@ -1240,7 +1250,7 @@ octet_length(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1268,10 +1278,10 @@ overlay(str PLACING substr FROM pos [FOR count])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **substr**: 要替换到 str 中的子字符串。
 - **pos**: 在 str 中开始替换的起始位置。
-- **count**: 从 str 起始位置开始要替换的字符数。如果未指定,则使用 substr 的长度。
+- **count**: 从 str 起始位置开始要替换的字符数。如果未指定，则使用 substr 的长度。
 
 #### 示例
 
@@ -1298,7 +1308,7 @@ repeat(str, n)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **n**: 输入字符串的重复次数。
 
 #### 示例
@@ -1322,9 +1332,9 @@ replace(str, substr, replacement)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **substr**: 要在输入字符串中替换的子字符串表达式。要操作的子字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **replacement**: 要操作的替换子字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **substr**: 要在输入字符串中替换的子字符串表达式。要操作的子字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **replacement**: 要操作的替换子字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1347,7 +1357,7 @@ reverse(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1370,7 +1380,7 @@ right(str, n)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **n**: 要返回的字符数。
 
 #### 示例
@@ -1398,9 +1408,9 @@ rpad(str, n[, padding_str])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **n**: 要填充到的字符串长度。
-- **padding_str**: 填充用字符串表达式。可以是常量、列或函数,以及任意字符串运算符的组合。_默认为空格。_
+- **padding_str**: 填充用字符串表达式。可以是常量、列或函数，以及任意字符串运算符的组合。_默认为空格。_
 
 #### 示例
 
@@ -1419,7 +1429,7 @@ rpad(str, n[, padding_str])
 
 ### `rtrim`
 
-从字符串的结尾去除指定的修剪字符串。如果未提供修剪字符串,则去除输入字符串结尾的所有空白字符。
+从字符串的结尾去除指定的修剪字符串。如果未提供修剪字符串，则去除输入字符串结尾的所有空白字符。
 
 ```sql
 rtrim(str[, trim_str])
@@ -1427,8 +1437,8 @@ rtrim(str[, trim_str])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **trim_str**: 要从输入字符串结尾去除的字符串表达式。可以是常量、列或函数,以及任意算术运算符的组合。_默认为空白字符。_
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **trim_str**: 要从输入字符串结尾去除的字符串表达式。可以是常量、列或函数，以及任意算术运算符的组合。_默认为空白字符。_
 
 #### 示例
 
@@ -1460,7 +1470,7 @@ trim(TRAILING trim_str FROM str)
 
 ### `split_part`
 
-根据指定分隔符拆分字符串,并返回指定位置的子字符串。
+根据指定分隔符拆分字符串，并返回指定位置的子字符串。
 
 ```sql
 split_part(str, delimiter, pos)
@@ -1468,7 +1478,7 @@ split_part(str, delimiter, pos)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **delimiter**: 用于拆分的字符串或字符。
 - **pos**: 要返回部分的位置。
 
@@ -1493,7 +1503,7 @@ starts_with(str, substr)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **substr**: 要测试的子字符串。
 
 #### 示例
@@ -1509,7 +1519,7 @@ starts_with(str, substr)
 
 ### `strpos`
 
-返回指定子字符串在字符串中的起始位置。位置从 1 开始。如果子字符串不存在于字符串中,该函数返回 0。
+返回指定子字符串在字符串中的起始位置。位置从 1 开始。如果子字符串不存在于字符串中，该函数返回 0。
 
 ```sql
 strpos(str, substr)
@@ -1517,7 +1527,7 @@ strpos(str, substr)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **substr**: 要搜索的子字符串表达式。
 
 #### 示例
@@ -1552,9 +1562,9 @@ substr(str, start_pos[, length])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **start_pos**: 子字符串的起始字符位置。字符串中第一个字符的位置为 1。
-- **length**: 要提取的字符数。如果未指定,则返回起始位置之后的其余字符串。
+- **length**: 要提取的字符数。如果未指定，则返回起始位置之后的其余字符串。
 
 #### 示例
 
@@ -1580,8 +1590,8 @@ substring(str from start_pos for length)
 ### `substr_index`
 
 返回 str 中第 count 次出现分隔符 delim 之前的子字符串。
-如果 count 为正数,则返回最后一个分隔符(从左数起)左侧的全部内容。
-如果 count 为负数,则返回最后一个分隔符(从右数起)右侧的全部内容。
+如果 count 为正数，则返回最后一个分隔符（从左数起）左侧的全部内容。
+如果 count 为负数，则返回最后一个分隔符（从右数起）右侧的全部内容。
 
 ```sql
 substr_index(str, delim, count)
@@ -1589,7 +1599,7 @@ substr_index(str, delim, count)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **delim**: 要在 str 中查找并用于拆分 str 的字符串。
 - **count**: 搜索分隔符的次数。可以为正数或负数。
 
@@ -1632,7 +1642,7 @@ to_hex(int)
 
 #### 参数
 
-- **int**: 要操作的整数表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **int**: 要操作的整数表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1655,7 +1665,7 @@ translate(str, chars, translation)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **chars**: 要转换的字符。
 - **translation**: 转换字符。转换字符仅替换 **chars** 字符串中相同位置上的字符。
 
@@ -1684,7 +1694,7 @@ upper(str)
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -1721,10 +1731,13 @@ uuid()
 +--------------------------------------+
 ```
 
-## 二进制字符串函数(Binary String Functions)
+## 二进制字符串函数（Binary String Functions）
 
-- [decode](#decode)
-- [encode](#encode)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`decode`](#decode) | `decode(expression, format)` | 将字符串中的文本表示形式解码为二进制数据。 |
+| [`encode`](#encode) | `encode(expression, format)` | 将二进制数据编码为文本表示形式。 |
+
 
 ### `decode`
 
@@ -1754,18 +1767,18 @@ encode(expression, format)
 #### 参数
 
 - **expression**: 包含字符串或二进制数据的表达式
-- **format**: 支持的格式:`base64`、`hex`
+- **format**: 支持的格式：`base64`、`hex`
 
 **相关函数**:
 
 - [decode](#decode)
 
-## 正则表达式函数(Regular Expression Functions)
+## 正则表达式函数（Regular Expression Functions）
 
 Apache DataFusion 使用[类 PCRE](https://en.wikibooks.org/wiki/Regular_Expressions/Perl-Compatible_Regular_Expressions) 的
 正则表达式[语法](https://docs.rs/regex/latest/regex/#syntax)
-(不支持包括环视和反向引用在内的若干特性)。
-支持以下正则表达式函数:
+（不支持包括环视和反向引用在内的若干特性）。
+支持以下正则表达式函数：
 
 - [regexp_count](#regexp_count)
 - [regexp_like](#regexp_like)
@@ -1782,14 +1795,14 @@ regexp_count(str, regexp[, start, flags])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **regexp**: 要操作的正则表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **start**: - **start**: 可选的搜索起始位置(第一个位置为 1)。可以是常量、列或函数。
-- **flags**: 可选的正则表达式标志,用于控制正则表达式的行为。支持以下标志:
-    - **i**: 不区分大小写:字母同时匹配大写和小写
-    - **m**: 多行模式:^ 和 $ 匹配行的开头/结尾
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **regexp**: 要操作的正则表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **start**: - **start**: 可选的搜索起始位置（第一个位置为 1）。可以是常量、列或函数。
+- **flags**: 可选的正则表达式标志，用于控制正则表达式的行为。支持以下标志：
+    - **i**: 不区分大小写：字母同时匹配大写和小写
+    - **m**: 多行模式：^ 和 $ 匹配行的开头/结尾
     - **s**: 允许 . 匹配 \n
-    - **R**: 启用 CRLF 模式:启用多行模式时使用 \r\n
+    - **R**: 启用 CRLF 模式：启用多行模式时使用 \r\n
     - **U**: 交换 x* 和 x*? 的含义
 
 #### 示例
@@ -1805,7 +1818,7 @@ regexp_count(str, regexp[, start, flags])
 
 ### `regexp_like`
 
-如果[正则表达式](https://docs.rs/regex/latest/regex/#syntax)在字符串中至少有一个匹配,则返回 true,否则返回 false。
+如果[正则表达式](https://docs.rs/regex/latest/regex/#syntax)在字符串中至少有一个匹配，则返回 true，否则返回 false。
 
 ```sql
 regexp_like(str, regexp[, flags])
@@ -1813,13 +1826,13 @@ regexp_like(str, regexp[, flags])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **regexp**: 要操作的正则表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **flags**: 可选的正则表达式标志,用于控制正则表达式的行为。支持以下标志:
-    - **i**: 不区分大小写:字母同时匹配大写和小写
-    - **m**: 多行模式:^ 和 $ 匹配行的开头/结尾
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **regexp**: 要操作的正则表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **flags**: 可选的正则表达式标志，用于控制正则表达式的行为。支持以下标志：
+    - **i**: 不区分大小写：字母同时匹配大写和小写
+    - **m**: 多行模式：^ 和 $ 匹配行的开头/结尾
     - **s**: 允许 . 匹配 \n
-    - **R**: 启用 CRLF 模式:启用多行模式时使用 \r\n
+    - **R**: 启用 CRLF 模式：启用多行模式时使用 \r\n
     - **U**: 交换 x* 和 x*? 的含义
 
 #### 示例
@@ -1839,7 +1852,7 @@ SELECT regexp_like('aBc', '(b|d)', 'i');
 +--------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_match`
 
@@ -1851,14 +1864,14 @@ regexp_match(str, regexp[, flags])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **regexp**: 要匹配的正则表达式。
   可以是常量、列或函数。
-- **flags**: 可选的正则表达式标志,用于控制正则表达式的行为。支持以下标志:
-    - **i**: 不区分大小写:字母同时匹配大写和小写
-    - **m**: 多行模式:^ 和 $ 匹配行的开头/结尾
+- **flags**: 可选的正则表达式标志，用于控制正则表达式的行为。支持以下标志：
+    - **i**: 不区分大小写：字母同时匹配大写和小写
+    - **m**: 多行模式：^ 和 $ 匹配行的开头/结尾
     - **s**: 允许 . 匹配 \n
-    - **R**: 启用 CRLF 模式:启用多行模式时使用 \r\n
+    - **R**: 启用 CRLF 模式：启用多行模式时使用 \r\n
     - **U**: 交换 x* 和 x*? 的含义
 
 #### 示例
@@ -1878,7 +1891,7 @@ regexp_match(str, regexp[, flags])
             +---------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `regexp_replace`
 
@@ -1890,16 +1903,16 @@ regexp_replace(str, regexp, replacement[, flags])
 
 #### 参数
 
-- **str**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **str**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **regexp**: 要匹配的正则表达式。
   可以是常量、列或函数。
-- **replacement**: 要操作的替换字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **flags**: 可选的正则表达式标志,用于控制正则表达式的行为。支持以下标志:
-- **g**: (全局)全局搜索,不在第一个匹配后停止
-- **i**: 不区分大小写:字母同时匹配大写和小写
-- **m**: 多行模式:^ 和 $ 匹配行的开头/结尾
+- **replacement**: 要操作的替换字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **flags**: 可选的正则表达式标志，用于控制正则表达式的行为。支持以下标志：
+- **g**: （全局）全局搜索，不在第一个匹配后停止
+- **i**: 不区分大小写：字母同时匹配大写和小写
+- **m**: 多行模式：^ 和 $ 匹配行的开头/结尾
 - **s**: 允许 . 匹配 \n
-- **R**: 启用 CRLF 模式:启用多行模式时使用 \r\n
+- **R**: 启用 CRLF 模式：启用多行模式时使用 \r\n
 - **U**: 交换 x* 和 x*? 的含义
 
 #### 示例
@@ -1919,38 +1932,41 @@ SELECT regexp_replace('aBc', '(b|d)', 'Ab\\1a', 'i');
 +-------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/regexp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
-## 日期/时间函数(Time and Date Functions)
+## 日期/时间函数（Time and Date Functions）
 
-- [current_date](#current_date)
-- [current_time](#current_time)
-- [current_timestamp](#current_timestamp)
-- [date_bin](#date_bin)
-- [date_format](#date_format)
-- [date_part](#date_part)
-- [date_trunc](#date_trunc)
-- [datepart](#datepart)
-- [datetrunc](#datetrunc)
-- [from_unixtime](#from_unixtime)
-- [make_date](#make_date)
-- [now](#now)
-- [to_char](#to_char)
-- [to_date](#to_date)
-- [to_local_time](#to_local_time)
-- [to_timestamp](#to_timestamp)
-- [to_timestamp_micros](#to_timestamp_micros)
-- [to_timestamp_millis](#to_timestamp_millis)
-- [to_timestamp_nanos](#to_timestamp_nanos)
-- [to_timestamp_seconds](#to_timestamp_seconds)
-- [to_unixtime](#to_unixtime)
-- [today](#today)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`current_date`](#current_date) | `current_date()` | 返回当前 UTC 日期。 |
+| [`current_time`](#current_time) | `current_time()` | 返回当前 UTC 时间。 |
+| [`current_timestamp`](#current_timestamp) | `—` | _[now](#now) 的别名。_ |
+| [`date_bin`](#date_bin) | `date_bin(interval, expression, origin-timestamp)` | 计算时间区间，并返回距指定时间戳最近的区间的起点。使用 `date_bin` 可将行分组到基于时间的"bin"或"窗口"中，并对每个窗口应用聚合或选择器函数，从而对时间序列数据进行降采样。 |
+| [`date_format`](#date_format) | `—` | _[to_char](#to_char) 的别名。_ |
+| [`date_part`](#date_part) | `date_part(part, expression)` | 以整数形式返回日期的指定部分。 |
+| [`date_trunc`](#date_trunc) | `date_trunc(precision, expression)` | 将时间戳值截断到指定的精度。 |
+| [`datepart`](#datepart) | `—` | _[date_part](#date_part) 的别名。_ |
+| [`datetrunc`](#datetrunc) | `—` | _[date_trunc](#date_trunc) 的别名。_ |
+| [`from_unixtime`](#from_unixtime) | `from_unixtime(expression[, timezone])` | 将整数转换为 RFC3339 时间戳格式（`YYYY-MM-DDT00:00:00.000000000Z`）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的纳秒数，并返回对应的时间戳。 |
+| [`make_date`](#make_date) | `make_date(year, month, day)` | 根据年/月/日各部分构造日期。 |
+| [`now`](#now) | `now()` | 返回当前 UTC 时间戳。 |
+| [`to_char`](#to_char) | `to_char(expression, format)` | 基于 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)返回日期、时间、时间戳或持续时间的字符串表示。与 PostgreSQL 中的同名函数不同，不支持数值格式化。 |
+| [`to_date`](#to_date) | `to_date('2017-05-31', '%Y-%m-%d')` | 将值转换为日期（`YYYY-MM-DD`）。 |
+| [`to_local_time`](#to_local_time) | `to_local_time(expression)` | 将带时区的时间戳转换为不带时区的时间戳（不含偏移量或时区信息）。此函数会处理夏令时切换。 |
+| [`to_timestamp`](#to_timestamp) | `to_timestamp(expression[, ..., format_n])` | 将值转换为时间戳（`YYYY-MM-DDT00:00:00Z`）。支持字符串、整数、无符号整数和双精度浮点类型作为输入。如果未提供 [Chrono 格式]，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数、无符号整数和双精度浮点数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。返回对应的时间戳。 |
+| [`to_timestamp_micros`](#to_timestamp_micros) | `to_timestamp_micros(expression[, ..., format_n])` | 将值转换为时间戳（`YYYY-MM-DDT00:00:00.000000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的微秒数。返回对应的时间戳。 |
+| [`to_timestamp_millis`](#to_timestamp_millis) | `to_timestamp_millis(expression[, ..., format_n])` | 将值转换为时间戳（`YYYY-MM-DDT00:00:00.000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的毫秒数。返回对应的时间戳。 |
+| [`to_timestamp_nanos`](#to_timestamp_nanos) | `to_timestamp_nanos(expression[, ..., format_n])` | 将值转换为时间戳（`YYYY-MM-DDT00:00:00.000000000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的纳秒数。返回对应的时间戳。 |
+| [`to_timestamp_seconds`](#to_timestamp_seconds) | `to_timestamp_seconds(expression[, ..., format_n])` | 将值转换为时间戳（`YYYY-MM-DDT00:00:00.000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。返回对应的时间戳。 |
+| [`to_unixtime`](#to_unixtime) | `to_unixtime(expression[, ..., format_n])` | 将值转换为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。支持字符串、日期、时间戳和双精度浮点类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。 |
+| [`today`](#today) | `—` | _[current_date](#current_date) 的别名。_ |
+
 
 ### `current_date`
 
 返回当前 UTC 日期。
 
-`current_date()` 的返回值在查询时确定,无论该函数在查询计划中的何时执行,都会返回相同的日期。
+`current_date()` 的返回值在查询时确定，无论该函数在查询计划中的何时执行，都会返回相同的日期。
 
 ```sql
 current_date()
@@ -1964,7 +1980,7 @@ current_date()
 
 返回当前 UTC 时间。
 
-`current_time()` 的返回值在查询时确定,无论该函数在查询计划中的何时执行,都会返回相同的时间。
+`current_time()` 的返回值在查询时确定，无论该函数在查询计划中的何时执行，都会返回相同的时间。
 
 ```sql
 current_time()
@@ -1976,9 +1992,9 @@ _[now](#now) 的别名。_
 
 ### `date_bin`
 
-计算时间区间,并返回距指定时间戳最近的区间的起点。使用 `date_bin` 可将行分组到基于时间的"bin"或"窗口"中,并对每个窗口应用聚合或选择器函数,从而对时间序列数据进行降采样。
+计算时间区间，并返回距指定时间戳最近的区间的起点。使用 `date_bin` 可将行分组到基于时间的"bin"或"窗口"中，并对每个窗口应用聚合或选择器函数，从而对时间序列数据进行降采样。
 
-例如,如果将数据"分箱"或"开窗"为 15 分钟的区间,输入时间戳 `2023-01-01T18:18:18Z` 将被归整到它所在的 15 分钟区间的起始时间:`2023-01-01T18:15:00Z`。
+例如，如果将数据"分箱"或"开窗"为 15 分钟的区间，输入时间戳 `2023-01-01T18:18:18Z` 将被归整到它所在的 15 分钟区间的起始时间：`2023-01-01T18:15:00Z`。
 
 ```sql
 date_bin(interval, expression, origin-timestamp)
@@ -1988,7 +2004,7 @@ date_bin(interval, expression, origin-timestamp)
 
 - **interval**: 分箱区间。
 - **expression**: 要操作的时间表达式。可以是常量、列或函数。
-- **origin-timestamp**: 可选。用于确定区间边界的起点。如果未指定,默认为 1970-01-01T00:00:00Z(UTC 的 UNIX 纪元)。支持以下区间:
+- **origin-timestamp**: 可选。用于确定区间边界的起点。如果未指定，默认为 1970-01-01T00:00:00Z（UTC 的 UNIX 纪元）。支持以下区间：
 
     - nanoseconds
     - microseconds
@@ -2042,22 +2058,22 @@ date_part(part, expression)
 
 #### 参数
 
-- **part**: 要返回的日期部分。支持以下日期部分:
+- **part**: 要返回的日期部分。支持以下日期部分：
 
     - year
-    - quarter (根据日期位于一年中的哪个四分位,输出 [1, 4] 范围内的值)
+    - quarter （根据日期位于一年中的哪个四分位，输出 [1, 4] 范围内的值）
     - month
-    - week (一年中的第几周)
-    - day (一月中的第几天)
+    - week （一年中的第几周）
+    - day （一月中的第几天）
     - hour
     - minute
     - second
     - millisecond
     - microsecond
     - nanosecond
-    - dow (一周中的第几天)
-    - doy (一年中的第几天)
-    - epoch (自 Unix 纪元以来的秒数)
+    - dow （一周中的第几天）
+    - doy （一年中的第几天）
+    - epoch （自 Unix 纪元以来的秒数）
 
 - **expression**: 要操作的时间表达式。可以是常量、列或函数。
 
@@ -2081,7 +2097,7 @@ date_trunc(precision, expression)
 
 #### 参数
 
-- **precision**: 要截断到的时间精度。支持以下精度:
+- **precision**: 要截断到的时间精度。支持以下精度：
 
     - year / YEAR
     - quarter / QUARTER
@@ -2108,7 +2124,7 @@ _[date_trunc](#date_trunc) 的别名。_
 
 ### `from_unixtime`
 
-将整数转换为 RFC3339 时间戳格式(`YYYY-MM-DDT00:00:00.000000000Z`)。整数和无符号整数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的纳秒数,并返回对应的时间戳。
+将整数转换为 RFC3339 时间戳格式（`YYYY-MM-DDT00:00:00.000000000Z`）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的纳秒数，并返回对应的时间戳。
 
 ```sql
 from_unixtime(expression[, timezone])
@@ -2116,8 +2132,8 @@ from_unixtime(expression[, timezone])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **timezone**: 可选。将整数转换为时间戳时使用的时区。如果未提供,默认时区为 UTC。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **timezone**: 可选。将整数转换为时间戳时使用的时区。如果未提供，默认时区为 UTC。
 
 #### 示例
 
@@ -2140,9 +2156,9 @@ make_date(year, month, day)
 
 #### 参数
 
-- **year**: 构造日期时使用的年份。可以是常量、列或函数,以及任意算术运算符的组合。
-- **month**: 构造日期时使用的月份。可以是常量、列或函数,以及任意算术运算符的组合。
-- **day**: 构造日期时使用的日期。可以是常量、列或函数,以及任意算术运算符的组合。
+- **year**: 构造日期时使用的年份。可以是常量、列或函数，以及任意算术运算符的组合。
+- **month**: 构造日期时使用的月份。可以是常量、列或函数，以及任意算术运算符的组合。
+- **day**: 构造日期时使用的日期。可以是常量、列或函数，以及任意算术运算符的组合。
 
 #### 示例
 
@@ -2161,13 +2177,13 @@ make_date(year, month, day)
 +-----------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/make_date.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `now`
 
 返回当前 UTC 时间戳。
 
-`now()` 的返回值在查询时确定,无论该函数在查询计划中的何时执行,都会返回相同的时间戳。
+`now()` 的返回值在查询时确定，无论该函数在查询计划中的何时执行，都会返回相同的时间戳。
 
 ```sql
 now()
@@ -2179,7 +2195,7 @@ now()
 
 ### `to_char`
 
-基于 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)返回日期、时间、时间戳或持续时间的字符串表示。与 PostgreSQL 中的同名函数不同,不支持数值格式化。
+基于 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)返回日期、时间、时间戳或持续时间的字符串表示。与 PostgreSQL 中的同名函数不同，不支持数值格式化。
 
 ```sql
 to_char(expression, format)
@@ -2189,7 +2205,7 @@ to_char(expression, format)
 
 - **expression**: 要操作的表达式。可以是结果为日期、时间、时间戳或持续时间的常量、列或函数。
 - **format**: 用于转换表达式的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串。
-- **day**: 构造日期时使用的日期。可以是常量、列或函数,以及任意算术运算符的组合。
+- **day**: 构造日期时使用的日期。可以是常量、列或函数，以及任意算术运算符的组合。
 
 #### 示例
 
@@ -2202,7 +2218,7 @@ to_char(expression, format)
 +----------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_char.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 #### 别名
 
@@ -2210,13 +2226,13 @@ to_char(expression, format)
 
 ### `to_date`
 
-将值转换为日期(`YYYY-MM-DD`)。
+将值转换为日期（`YYYY-MM-DD`）。
 支持字符串、整数和双精度浮点类型作为输入。
-如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 YYYY-MM-DD 解析(例如 '2023-07-20')。
-整数和双精度浮点数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的天数。
+如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 YYYY-MM-DD 解析（例如 '2023-07-20'）。
+整数和双精度浮点数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的天数。
 返回对应的日期。
 
-注意:`to_date` 返回 Date32,它以自 UNIX 纪元(`1970-01-01`)以来的天数表示值,存储为有符号 32 位整数。支持的最大日期值为 `9999-12-31`。
+注意：`to_date` 返回 Date32，它以自 UNIX 纪元（`1970-01-01`）以来的天数表示值，存储为有符号 32 位整数。支持的最大日期值为 `9999-12-31`。
 
 ```sql
 to_date('2017-05-31', '%Y-%m-%d')
@@ -2224,9 +2240,9 @@ to_date('2017-05-31', '%Y-%m-%d')
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,
-  并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，
+  并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，
   则返回错误。
 
 #### 示例
@@ -2246,11 +2262,11 @@ to_date('2017-05-31', '%Y-%m-%d')
 +---------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_date.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_local_time`
 
-将带时区的时间戳转换为不带时区的时间戳(不含偏移量或时区信息)。此函数会处理夏令时切换。
+将带时区的时间戳转换为不带时区的时间戳（不含偏移量或时区信息）。此函数会处理夏令时切换。
 
 ```sql
 to_local_time(expression)
@@ -2311,9 +2327,9 @@ FROM (
 
 ### `to_timestamp`
 
-将值转换为时间戳(`YYYY-MM-DDT00:00:00Z`)。支持字符串、整数、无符号整数和双精度浮点类型作为输入。如果未提供 [Chrono 格式],字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。整数、无符号整数和双精度浮点数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的秒数。返回对应的时间戳。
+将值转换为时间戳（`YYYY-MM-DDT00:00:00Z`）。支持字符串、整数、无符号整数和双精度浮点类型作为输入。如果未提供 [Chrono 格式]，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数、无符号整数和双精度浮点数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。返回对应的时间戳。
 
-注意:`to_timestamp` 返回 `Timestamp(Nanosecond)`。整数输入的支持范围为 `-9223372037` 到 `9223372036`。字符串输入的支持范围为 `1677-09-21T00:12:44.0` 到 `2262-04-11T23:47:16.0`。超出支持范围的输入请使用 `to_timestamp_seconds`。
+注意：`to_timestamp` 返回 `Timestamp(Nanosecond)`。整数输入的支持范围为 `-9223372037` 到 `9223372036`。字符串输入的支持范围为 `1677-09-21T00:12:44.0` 到 `2262-04-11T23:47:16.0`。超出支持范围的输入请使用 `to_timestamp_seconds`。
 
 ```sql
 to_timestamp(expression[, ..., format_n])
@@ -2321,8 +2337,8 @@ to_timestamp(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2341,11 +2357,11 @@ to_timestamp(expression[, ..., format_n])
 +--------------------------------------------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_micros`
 
-将值转换为时间戳(`YYYY-MM-DDT00:00:00.000000Z`)。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。整数和无符号整数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的微秒数。返回对应的时间戳。
+将值转换为时间戳（`YYYY-MM-DDT00:00:00.000000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的微秒数。返回对应的时间戳。
 
 ```sql
 to_timestamp_micros(expression[, ..., format_n])
@@ -2353,8 +2369,8 @@ to_timestamp_micros(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2373,11 +2389,11 @@ to_timestamp_micros(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_millis`
 
-将值转换为时间戳(`YYYY-MM-DDT00:00:00.000Z`)。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。整数和无符号整数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的毫秒数。返回对应的时间戳。
+将值转换为时间戳（`YYYY-MM-DDT00:00:00.000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的毫秒数。返回对应的时间戳。
 
 ```sql
 to_timestamp_millis(expression[, ..., format_n])
@@ -2385,8 +2401,8 @@ to_timestamp_millis(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2405,11 +2421,11 @@ to_timestamp_millis(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_nanos`
 
-将值转换为时间戳(`YYYY-MM-DDT00:00:00.000000000Z`)。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。整数和无符号整数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的纳秒数。返回对应的时间戳。
+将值转换为时间戳（`YYYY-MM-DDT00:00:00.000000000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的纳秒数。返回对应的时间戳。
 
 ```sql
 to_timestamp_nanos(expression[, ..., format_n])
@@ -2417,8 +2433,8 @@ to_timestamp_nanos(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2437,11 +2453,11 @@ to_timestamp_nanos(expression[, ..., format_n])
 +---------------------------------------------------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_timestamp_seconds`
 
-将值转换为时间戳(`YYYY-MM-DDT00:00:00.000Z`)。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。整数和无符号整数被解释为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的秒数。返回对应的时间戳。
+将值转换为时间戳（`YYYY-MM-DDT00:00:00.000Z`）。支持字符串、整数和无符号整数类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。整数和无符号整数被解释为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。返回对应的时间戳。
 
 ```sql
 to_timestamp_seconds(expression[, ..., format_n])
@@ -2449,8 +2465,8 @@ to_timestamp_seconds(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2469,11 +2485,11 @@ to_timestamp_seconds(expression[, ..., format_n])
 +----------------------------------------------------------------------------------------------------------------+
 ```
 
-更多示例请参见[这里](https://github.com/apache/datafusion/blob/main/datafusion-examples/examples/to_timestamp.rs)
+参考：[DataFusion 标量函数文档](https://datafusion.apache.org/user-guide/sql/scalar_functions.html)
 
 ### `to_unixtime`
 
-将值转换为自 UNIX 纪元(`1970-01-01T00:00:00Z`)以来的秒数。支持字符串、日期、时间戳和双精度浮点类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html),字符串将按 RFC3339 解析(例如 '2023-07-20T05:44:00')。
+将值转换为自 UNIX 纪元（`1970-01-01T00:00:00Z`）以来的秒数。支持字符串、日期、时间戳和双精度浮点类型作为输入。如果未提供 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)，字符串将按 RFC3339 解析（例如 '2023-07-20T05:44:00'）。
 
 ```sql
 to_unixtime(expression[, ..., format_n])
@@ -2481,8 +2497,8 @@ to_unixtime(expression[, ..., format_n])
 
 #### 参数
 
-- **expression**: 要操作的表达式。可以是常量、列或函数,以及任意算术运算符的组合。
-- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串,用于解析表达式。将按其出现的顺序依次尝试各格式,并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式,则返回错误。
+- **expression**: 要操作的表达式。可以是常量、列或函数，以及任意算术运算符的组合。
+- **format_n**: 可选的 [Chrono 格式](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)字符串，用于解析表达式。将按其出现的顺序依次尝试各格式，并返回第一个成功解析的结果。如果所有格式都无法成功解析表达式，则返回错误。
 
 #### 示例
 
@@ -2505,100 +2521,103 @@ to_unixtime(expression[, ..., format_n])
 
 _[current_date](#current_date) 的别名。_
 
-## 数组函数(Array Functions)
+## 数组函数（Array Functions）
 
-- [array_any_value](#array_any_value)
-- [array_append](#array_append)
-- [array_cat](#array_cat)
-- [array_concat](#array_concat)
-- [array_contains](#array_contains)
-- [array_dims](#array_dims)
-- [array_distance](#array_distance)
-- [array_distinct](#array_distinct)
-- [array_element](#array_element)
-- [array_empty](#array_empty)
-- [array_except](#array_except)
-- [array_extract](#array_extract)
-- [array_has](#array_has)
-- [array_has_all](#array_has_all)
-- [array_has_any](#array_has_any)
-- [array_indexof](#array_indexof)
-- [array_intersect](#array_intersect)
-- [array_join](#array_join)
-- [array_length](#array_length)
-- [array_max](#array_max)
-- [array_ndims](#array_ndims)
-- [array_pop_back](#array_pop_back)
-- [array_pop_front](#array_pop_front)
-- [array_position](#array_position)
-- [array_positions](#array_positions)
-- [array_prepend](#array_prepend)
-- [array_push_back](#array_push_back)
-- [array_push_front](#array_push_front)
-- [array_remove](#array_remove)
-- [array_remove_all](#array_remove_all)
-- [array_remove_n](#array_remove_n)
-- [array_repeat](#array_repeat)
-- [array_replace](#array_replace)
-- [array_replace_all](#array_replace_all)
-- [array_replace_n](#array_replace_n)
-- [array_resize](#array_resize)
-- [array_reverse](#array_reverse)
-- [array_slice](#array_slice)
-- [array_sort](#array_sort)
-- [array_to_string](#array_to_string)
-- [array_union](#array_union)
-- [arrays_overlap](#arrays_overlap)
-- [cardinality](#cardinality)
-- [empty](#empty)
-- [flatten](#flatten)
-- [generate_series](#generate_series)
-- [list_any_value](#list_any_value)
-- [list_append](#list_append)
-- [list_cat](#list_cat)
-- [list_concat](#list_concat)
-- [list_contains](#list_contains)
-- [list_dims](#list_dims)
-- [list_distance](#list_distance)
-- [list_distinct](#list_distinct)
-- [list_element](#list_element)
-- [list_empty](#list_empty)
-- [list_except](#list_except)
-- [list_extract](#list_extract)
-- [list_has](#list_has)
-- [list_has_all](#list_has_all)
-- [list_has_any](#list_has_any)
-- [list_indexof](#list_indexof)
-- [list_intersect](#list_intersect)
-- [list_join](#list_join)
-- [list_length](#list_length)
-- [list_max](#list_max)
-- [list_ndims](#list_ndims)
-- [list_pop_back](#list_pop_back)
-- [list_pop_front](#list_pop_front)
-- [list_position](#list_position)
-- [list_positions](#list_positions)
-- [list_prepend](#list_prepend)
-- [list_push_back](#list_push_back)
-- [list_push_front](#list_push_front)
-- [list_remove](#list_remove)
-- [list_remove_all](#list_remove_all)
-- [list_remove_n](#list_remove_n)
-- [list_repeat](#list_repeat)
-- [list_replace](#list_replace)
-- [list_replace_all](#list_replace_all)
-- [list_replace_n](#list_replace_n)
-- [list_resize](#list_resize)
-- [list_reverse](#list_reverse)
-- [list_slice](#list_slice)
-- [list_sort](#list_sort)
-- [list_to_string](#list_to_string)
-- [list_union](#list_union)
-- [make_array](#make_array)
-- [make_list](#make_list)
-- [range](#range)
-- [string_to_array](#string_to_array)
-- [string_to_list](#string_to_list)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`array_any_value`](#array_any_value) | `array_any_value(array)` | 返回数组中第一个非 null 元素。 |
+| [`array_append`](#array_append) | `array_append(array, element)` | 将元素追加到数组末尾。 |
+| [`array_cat`](#array_cat) | `—` | _[array_concat](#array_concat) 的别名。_ |
+| [`array_concat`](#array_concat) | `array_concat(array[, ..., array_n])` | 拼接多个数组。 |
+| [`array_contains`](#array_contains) | `—` | _[array_has](#array_has) 的别名。_ |
+| [`array_dims`](#array_dims) | `array_dims(array)` | 返回由数组各维度组成的数组。 |
+| [`array_distance`](#array_distance) | `array_distance(array1, array2)` | 返回两个等长输入数组之间的欧几里得距离。 |
+| [`array_distinct`](#array_distinct) | `array_distinct(array)` | 去除重复项后，返回数组中的去重值。 |
+| [`array_element`](#array_element) | `array_element(array, index)` | 从数组中提取索引为 n 的元素。 |
+| [`array_empty`](#array_empty) | `—` | _[empty](#empty) 的别名。_ |
+| [`array_except`](#array_except) | `array_except(array1, array2)` | 返回出现在第一个数组中但未出现在第二个数组中的元素组成的数组。 |
+| [`array_extract`](#array_extract) | `—` | _[array_element](#array_element) 的别名。_ |
+| [`array_has`](#array_has) | `array_has(array, element)` | 如果数组包含该元素则返回 true。 |
+| [`array_has_all`](#array_has_all) | `array_has_all(array, sub-array)` | 如果子数组的所有元素都存在于数组中则返回 true。 |
+| [`array_has_any`](#array_has_any) | `array_has_any(array, sub-array)` | 如果两个数组中存在任何相同元素则返回 true。 |
+| [`array_indexof`](#array_indexof) | `—` | _[array_position](#array_position) 的别名。_ |
+| [`array_intersect`](#array_intersect) | `array_intersect(array1, array2)` | 返回由 array1 和 array2 交集元素组成的数组。 |
+| [`array_join`](#array_join) | `—` | _[array_to_string](#array_to_string) 的别名。_ |
+| [`array_length`](#array_length) | `array_length(array, dimension)` | 返回数组维度的长度。 |
+| [`array_max`](#array_max) | `array_max(array)` | 返回数组中的最大值。 |
+| [`array_ndims`](#array_ndims) | `array_ndims(array, element)` | 返回数组的维度数。 |
+| [`array_pop_back`](#array_pop_back) | `array_pop_back(array)` | 返回去掉最后一个元素后的数组。 |
+| [`array_pop_front`](#array_pop_front) | `array_pop_front(array)` | 返回去掉第一个元素后的数组。 |
+| [`array_position`](#array_position) | `array_position(array, element)` | 返回指定元素在数组中首次出现的位置。 |
+| [`array_positions`](#array_positions) | `array_positions(array, element)` | 在数组中搜索元素，返回所有出现的位置。 |
+| [`array_prepend`](#array_prepend) | `array_prepend(element, array)` | 将元素添加到数组开头。 |
+| [`array_push_back`](#array_push_back) | `—` | _[array_append](#array_append) 的别名。_ |
+| [`array_push_front`](#array_push_front) | `—` | _[array_prepend](#array_prepend) 的别名。_ |
+| [`array_remove`](#array_remove) | `array_remove(array, element)` | 从数组中移除第一个等于给定值的元素。 |
+| [`array_remove_all`](#array_remove_all) | `array_remove_all(array, element)` | 从数组中移除所有等于给定值的元素。 |
+| [`array_remove_n`](#array_remove_n) | `array_remove_n(array, element, max))` | 从数组中移除前 `max` 个等于给定值的元素。 |
+| [`array_repeat`](#array_repeat) | `array_repeat(element, count)` | 返回包含元素 `count` 次的数组。 |
+| [`array_replace`](#array_replace) | `array_replace(array, from, to)` | 将指定元素的首次出现替换为另一个指定元素。 |
+| [`array_replace_all`](#array_replace_all) | `array_replace_all(array, from, to)` | 将指定元素的所有出现替换为另一个指定元素。 |
+| [`array_replace_n`](#array_replace_n) | `array_replace_n(array, from, to, max)` | 将指定元素的前 `max` 次出现替换为另一个指定元素。 |
+| [`array_resize`](#array_resize) | `array_resize(array, size, value)` | 将列表调整为包含 size 个元素。新元素用 value 初始化，如果未设置 value 则为空。 |
+| [`array_reverse`](#array_reverse) | `array_reverse(array)` | 返回元素顺序反转后的数组。 |
+| [`array_slice`](#array_slice) | `array_slice(array, begin, end)` | 基于从 1 开始的起止位置返回数组的切片。 |
+| [`array_sort`](#array_sort) | `array_sort(array, desc, nulls_first)` | 对数组排序。 |
+| [`array_to_string`](#array_to_string) | `array_to_string(array, delimiter[, null_string])` | 将每个元素转换为其文本表示。 |
+| [`array_union`](#array_union) | `array_union(array1, array2)` | 返回同时出现在两个数组中的元素组成的数组（两个数组的所有元素），不含重复项。 |
+| [`arrays_overlap`](#arrays_overlap) | `—` | _[array_has_any](#array_has_any) 的别名。_ |
+| [`cardinality`](#cardinality) | `cardinality(array)` | 返回数组中元素的总数。 |
+| [`empty`](#empty) | `empty(array)` | 空数组返回 1，非空数组返回 0。 |
+| [`flatten`](#flatten) | `flatten(array)` | 将嵌套数组转换为扁平数组。 |
+| [`generate_series`](#generate_series) | `generate_series(start, stop, step)` | 与 range 函数类似，但包含上界。 |
+| [`list_any_value`](#list_any_value) | `—` | _[array_any_value](#array_any_value) 的别名。_ |
+| [`list_append`](#list_append) | `—` | _[array_append](#array_append) 的别名。_ |
+| [`list_cat`](#list_cat) | `—` | _[array_concat](#array_concat) 的别名。_ |
+| [`list_concat`](#list_concat) | `—` | _[array_concat](#array_concat) 的别名。_ |
+| [`list_contains`](#list_contains) | `—` | _[array_has](#array_has) 的别名。_ |
+| [`list_dims`](#list_dims) | `—` | _[array_dims](#array_dims) 的别名。_ |
+| [`list_distance`](#list_distance) | `—` | _[array_distance](#array_distance) 的别名。_ |
+| [`list_distinct`](#list_distinct) | `—` | _[array_distinct](#array_distinct) 的别名。_ |
+| [`list_element`](#list_element) | `—` | _[array_element](#array_element) 的别名。_ |
+| [`list_empty`](#list_empty) | `—` | _[empty](#empty) 的别名。_ |
+| [`list_except`](#list_except) | `—` | _[array_except](#array_except) 的别名。_ |
+| [`list_extract`](#list_extract) | `—` | _[array_element](#array_element) 的别名。_ |
+| [`list_has`](#list_has) | `—` | _[array_has](#array_has) 的别名。_ |
+| [`list_has_all`](#list_has_all) | `—` | _[array_has_all](#array_has_all) 的别名。_ |
+| [`list_has_any`](#list_has_any) | `—` | _[array_has_any](#array_has_any) 的别名。_ |
+| [`list_indexof`](#list_indexof) | `—` | _[array_position](#array_position) 的别名。_ |
+| [`list_intersect`](#list_intersect) | `—` | _[array_intersect](#array_intersect) 的别名。_ |
+| [`list_join`](#list_join) | `—` | _[array_to_string](#array_to_string) 的别名。_ |
+| [`list_length`](#list_length) | `—` | _[array_length](#array_length) 的别名。_ |
+| [`list_max`](#list_max) | `—` | _[array_max](#array_max) 的别名。_ |
+| [`list_ndims`](#list_ndims) | `—` | _[array_ndims](#array_ndims) 的别名。_ |
+| [`list_pop_back`](#list_pop_back) | `—` | _[array_pop_back](#array_pop_back) 的别名。_ |
+| [`list_pop_front`](#list_pop_front) | `—` | _[array_pop_front](#array_pop_front) 的别名。_ |
+| [`list_position`](#list_position) | `—` | _[array_position](#array_position) 的别名。_ |
+| [`list_positions`](#list_positions) | `—` | _[array_positions](#array_positions) 的别名。_ |
+| [`list_prepend`](#list_prepend) | `—` | _[array_prepend](#array_prepend) 的别名。_ |
+| [`list_push_back`](#list_push_back) | `—` | _[array_append](#array_append) 的别名。_ |
+| [`list_push_front`](#list_push_front) | `—` | _[array_prepend](#array_prepend) 的别名。_ |
+| [`list_remove`](#list_remove) | `—` | _[array_remove](#array_remove) 的别名。_ |
+| [`list_remove_all`](#list_remove_all) | `—` | _[array_remove_all](#array_remove_all) 的别名。_ |
+| [`list_remove_n`](#list_remove_n) | `—` | _[array_remove_n](#array_remove_n) 的别名。_ |
+| [`list_repeat`](#list_repeat) | `—` | _[array_repeat](#array_repeat) 的别名。_ |
+| [`list_replace`](#list_replace) | `—` | _[array_replace](#array_replace) 的别名。_ |
+| [`list_replace_all`](#list_replace_all) | `—` | _[array_replace_all](#array_replace_all) 的别名。_ |
+| [`list_replace_n`](#list_replace_n) | `—` | _[array_replace_n](#array_replace_n) 的别名。_ |
+| [`list_resize`](#list_resize) | `—` | _[array_resize](#array_resize) 的别名。_ |
+| [`list_reverse`](#list_reverse) | `—` | _[array_reverse](#array_reverse) 的别名。_ |
+| [`list_slice`](#list_slice) | `—` | _[array_slice](#array_slice) 的别名。_ |
+| [`list_sort`](#list_sort) | `—` | _[array_sort](#array_sort) 的别名。_ |
+| [`list_to_string`](#list_to_string) | `—` | _[array_to_string](#array_to_string) 的别名。_ |
+| [`list_union`](#list_union) | `—` | _[array_union](#array_union) 的别名。_ |
+| [`make_array`](#make_array) | `make_array(expression1[, ..., expression_n])` | 使用指定的输入表达式构造一个数组。 |
+| [`make_list`](#make_list) | `—` | _[make_array](#make_array) 的别名。_ |
+| [`range`](#range) | `range(start, stop, step)` | 返回 start 与 stop 之间、按 step 递增的 Arrow 数组。范围 start..end 包含所有满足 start `<=` x `<` end 的值。如果 start `>=` end，则结果为空。step 不能为 0。 |
+| [`string_to_array`](#string_to_array) | `string_to_array(str, delimiter[, null_str])` | 根据分隔符将字符串拆分为子字符串数组。与可选参数 `null_str` 匹配的子字符串会被替换为 NULL。 |
+| [`string_to_list`](#string_to_list) | `—` | _[string_to_array](#string_to_array) 的别名。_ |
+
 
 ### `array_any_value`
 
@@ -2610,7 +2629,7 @@ array_any_value(array)
 
 #### 参数
 
-- **array**: 数组表达式(array expression)。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式（array expression）。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2637,7 +2656,7 @@ array_append(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要追加到数组中的元素。
 
 #### 示例
@@ -2671,7 +2690,7 @@ array_concat(array[, ..., array_n])
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **array_n**: 要拼接的后续数组列或字面量数组。
 
 #### 示例
@@ -2705,7 +2724,7 @@ array_dims(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2732,8 +2751,8 @@ array_distance(array1, array2)
 
 #### 参数
 
-- **array1**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **array2**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array1**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **array2**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2752,7 +2771,7 @@ array_distance(array1, array2)
 
 ### `array_distinct`
 
-去除重复项后,返回数组中的去重值。
+去除重复项后，返回数组中的去重值。
 
 ```sql
 array_distinct(array)
@@ -2760,7 +2779,7 @@ array_distinct(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2787,7 +2806,7 @@ array_element(array, index)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **index**: 要从数组中提取元素的索引。
 
 #### 示例
@@ -2821,8 +2840,8 @@ array_except(array1, array2)
 
 #### 参数
 
-- **array1**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **array2**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array1**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **array2**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2859,8 +2878,8 @@ array_has(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **element**: 标量或数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **element**: 标量或数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2889,8 +2908,8 @@ array_has_all(array, sub-array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **sub-array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **sub-array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2917,8 +2936,8 @@ array_has_any(array, sub-array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **sub-array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **sub-array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2950,8 +2969,8 @@ array_intersect(array1, array2)
 
 #### 参数
 
-- **array1**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **array2**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array1**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **array2**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -2988,7 +3007,7 @@ array_length(array, dimension)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **dimension**: 数组维度。
 
 #### 示例
@@ -3016,7 +3035,7 @@ array_max(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3043,7 +3062,7 @@ array_ndims(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 数组元素。
 
 #### 示例
@@ -3071,7 +3090,7 @@ array_pop_back(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3098,7 +3117,7 @@ array_pop_front(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3126,7 +3145,7 @@ array_position(array, element, index)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要在数组中搜索位置的元素。
 - **index**: 开始搜索的索引。
 
@@ -3155,7 +3174,7 @@ array_position(array, element, index)
 
 ### `array_positions`
 
-在数组中搜索元素,返回所有出现的位置。
+在数组中搜索元素，返回所有出现的位置。
 
 ```sql
 array_positions(array, element)
@@ -3163,7 +3182,7 @@ array_positions(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要在数组中搜索位置的元素。
 
 #### 示例
@@ -3191,7 +3210,7 @@ array_prepend(element, array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要添加到数组开头的元素。
 
 #### 示例
@@ -3229,7 +3248,7 @@ array_remove(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要从数组中移除的元素。
 
 #### 示例
@@ -3257,7 +3276,7 @@ array_remove_all(array, element)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要从数组中移除的元素。
 
 #### 示例
@@ -3285,7 +3304,7 @@ array_remove_n(array, element, max))
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **element**: 要从数组中移除的元素。
 - **max**: 要移除的首次出现次数。
 
@@ -3314,7 +3333,7 @@ array_repeat(element, count)
 
 #### 参数
 
-- **element**: 元素表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **element**: 元素表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **count**: 元素重复次数的值。
 
 #### 示例
@@ -3348,7 +3367,7 @@ array_replace(array, from, to)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **from**: 初始元素。
 - **to**: 目标元素。
 
@@ -3377,7 +3396,7 @@ array_replace_all(array, from, to)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **from**: 初始元素。
 - **to**: 目标元素。
 
@@ -3406,7 +3425,7 @@ array_replace_n(array, from, to, max)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **from**: 初始元素。
 - **to**: 目标元素。
 - **max**: 要替换的首次出现次数。
@@ -3428,7 +3447,7 @@ array_replace_n(array, from, to, max)
 
 ### `array_resize`
 
-将列表调整为包含 size 个元素。新元素用 value 初始化,如果未设置 value 则为空。
+将列表调整为包含 size 个元素。新元素用 value 初始化，如果未设置 value 则为空。
 
 ```sql
 array_resize(array, size, value)
@@ -3436,9 +3455,9 @@ array_resize(array, size, value)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **size**: 给定数组的新大小。
-- **value**: 定义新元素的值,如果未设置则为空。
+- **value**: 定义新元素的值，如果未设置则为空。
 
 #### 示例
 
@@ -3465,7 +3484,7 @@ array_reverse(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3492,9 +3511,9 @@ array_slice(array, begin, end)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **begin**: 第一个元素的索引。如果为负数,则从数组末尾向前计数。
-- **end**: 最后一个元素的索引。如果为负数,则从数组末尾向前计数。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **begin**: 第一个元素的索引。如果为负数，则从数组末尾向前计数。
+- **end**: 最后一个元素的索引。如果为负数，则从数组末尾向前计数。
 - **stride**: 数组切片的步长。默认值为 1。
 
 #### 示例
@@ -3522,9 +3541,9 @@ array_sort(array, desc, nulls_first)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **desc**: 是否按降序排序(`ASC` 或 `DESC`)。
-- **nulls_first**: 是否将 null 排在前面(`NULLS FIRST` 或 `NULLS LAST`)。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **desc**: 是否按降序排序（`ASC` 或 `DESC`）。
+- **nulls_first**: 是否将 null 排在前面（`NULLS FIRST` 或 `NULLS LAST`）。
 
 #### 示例
 
@@ -3551,9 +3570,9 @@ array_to_string(array, delimiter[, null_string])
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 - **delimiter**: 数组元素分隔符。
-- **null_string**: 可选。用于替换数组中 null 值的字符串。如果未提供,null 将按默认行为处理。
+- **null_string**: 可选。用于替换数组中 null 值的字符串。如果未提供，null 将按默认行为处理。
 
 #### 示例
 
@@ -3574,7 +3593,7 @@ array_to_string(array, delimiter[, null_string])
 
 ### `array_union`
 
-返回同时出现在两个数组中的元素组成的数组(两个数组的所有元素),不含重复项。
+返回同时出现在两个数组中的元素组成的数组（两个数组的所有元素），不含重复项。
 
 ```sql
 array_union(array1, array2)
@@ -3582,8 +3601,8 @@ array_union(array1, array2)
 
 #### 参数
 
-- **array1**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
-- **array2**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array1**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
+- **array2**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3620,7 +3639,7 @@ cardinality(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3635,7 +3654,7 @@ cardinality(array)
 
 ### `empty`
 
-空数组返回 1,非空数组返回 0。
+空数组返回 1，非空数组返回 0。
 
 ```sql
 empty(array)
@@ -3643,7 +3662,7 @@ empty(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3676,7 +3695,7 @@ flatten(array)
 
 #### 参数
 
-- **array**: 数组表达式。可以是常量、列或函数,以及任意数组运算符的组合。
+- **array**: 数组表达式。可以是常量、列或函数，以及任意数组运算符的组合。
 
 #### 示例
 
@@ -3691,7 +3710,7 @@ flatten(array)
 
 ### `generate_series`
 
-与 range 函数类似,但包含上界。
+与 range 函数类似，但包含上界。
 
 ```sql
 generate_series(start, stop, step)
@@ -3700,8 +3719,8 @@ generate_series(start, stop, step)
 #### 参数
 
 - **start**: 序列的起点。支持整数、时间戳、日期或可强制转换为 Date32 的字符串类型。
-- **end**: 序列的终点(包含)。类型必须与 start 相同。
-- **step**: 按 step 递增(不能为 0)。只有时间戳范围才支持小于一天的步长。
+- **end**: 序列的终点（包含）。类型必须与 start 相同。
+- **step**: 按 step 递增（不能为 0）。只有时间戳范围才支持小于一天的步长。
 
 #### 示例
 
@@ -3888,7 +3907,7 @@ make_array(expression1[, ..., expression_n])
 
 #### 参数
 
-- **expression_n**: 要包含在输出数组中的表达式。可以是常量、列或函数,以及任意算术或字符串运算符的组合。
+- **expression_n**: 要包含在输出数组中的表达式。可以是常量、列或函数，以及任意算术或字符串运算符的组合。
 
 #### 示例
 
@@ -3911,7 +3930,7 @@ _[make_array](#make_array) 的别名。_
 
 ### `range`
 
-返回 start 与 stop 之间、按 step 递增的 Arrow 数组。范围 start..end 包含所有满足 start `<=` x `<` end 的值。如果 start `>=` end,则结果为空。step 不能为 0。
+返回 start 与 stop 之间、按 step 递增的 Arrow 数组。范围 start..end 包含所有满足 start `<=` x `<` end 的值。如果 start `>=` end，则结果为空。step 不能为 0。
 
 ```sql
 range(start, stop, step)
@@ -3920,8 +3939,8 @@ range(start, stop, step)
 #### 参数
 
 - **start**: 范围的起点。支持整数、时间戳、日期或可强制转换为 Date32 的字符串类型。
-- **end**: 范围的终点(不包含)。类型必须与 start 相同。
-- **step**: 按 step 递增(不能为 0)。只有时间戳范围才支持小于一天的步长。
+- **end**: 范围的终点（不包含）。类型必须与 start 相同。
+- **step**: 按 step 递增（不能为 0）。只有时间戳范围才支持小于一天的步长。
 
 #### 示例
 
@@ -3980,15 +3999,18 @@ string_to_array(str, delimiter[, null_str])
 
 _[string_to_array](#string_to_array) 的别名。_
 
-## 结构体函数(Struct Functions)
+## 结构体函数（Struct Functions）
 
-- [named_struct](#named_struct)
-- [row](#row)
-- [struct](#struct)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`named_struct`](#named_struct) | `named_struct(expression1_name, expression1_input[, ..., expression_n_name, expression_n_input])` | 使用指定的名称和输入表达式对构造一个 Arrow 结构体（struct）。 |
+| [`row`](#row) | `—` | _[struct](#struct) 的别名。_ |
+| [`struct`](#struct) | `struct(expression1[, ..., expression_n])` | 使用指定的输入表达式构造一个 Arrow 结构体，可选择为其命名。 |
+
 
 ### `named_struct`
 
-使用指定的名称和输入表达式对构造一个 Arrow 结构体(struct)。
+使用指定的名称和输入表达式对构造一个 Arrow 结构体（struct）。
 
 ```sql
 named_struct(expression1_name, expression1_input[, ..., expression_n_name, expression_n_input])
@@ -3997,11 +4019,11 @@ named_struct(expression1_name, expression1_input[, ..., expression_n_name, expre
 #### 参数
 
 - **expression_n_name**: 列字段的名称。必须是常量字符串。
-- **expression_n_input**: 要包含在输出结构体中的表达式。可以是常量、列或函数,以及任意算术或字符串运算符的组合。
+- **expression_n_input**: 要包含在输出结构体中的表达式。可以是常量、列或函数，以及任意算术或字符串运算符的组合。
 
 #### 示例
 
-例如,下面的查询将两列 `a` 和 `b` 转换为一个包含结构体类型字段 `field_a` 和 `field_b` 的单列:
+例如，下面的查询将两列 `a` 和 `b` 转换为一个包含结构体类型字段 `field_a` 和 `field_b` 的单列：
 
 ```sql
 > select * from t;
@@ -4026,9 +4048,9 @@ _[struct](#struct) 的别名。_
 
 ### `struct`
 
-使用指定的输入表达式构造一个 Arrow 结构体,可选择为其命名。
+使用指定的输入表达式构造一个 Arrow 结构体，可选择为其命名。
 返回的结构体中的字段使用可选名称或 `cN` 命名约定。
-例如:`c0`、`c1`、`c2` 等。
+例如：`c0`、`c1`、`c2` 等。
 
 ```sql
 struct(expression1[, ..., expression_n])
@@ -4036,11 +4058,11 @@ struct(expression1[, ..., expression_n])
 
 #### 参数
 
-- **expression1, expression_n**: 要包含在输出结构体中的表达式。可以是常量、列或函数,以及任意算术或字符串运算符的组合。
+- **expression1, expression_n**: 要包含在输出结构体中的表达式。可以是常量、列或函数，以及任意算术或字符串运算符的组合。
 
 #### 示例
 
-例如,下面的查询将两列 `a` 和 `b` 转换为一个包含结构体类型字段 `field_a` 和 `c1` 的单列:
+例如，下面的查询将两列 `a` 和 `b` 转换为一个包含结构体类型字段 `field_a` 和 `c1` 的单列：
 
 ```sql
 > select * from t;
@@ -4074,13 +4096,16 @@ select struct(a as field_a, b) from t;
 
 - row
 
-## 映射函数(Map Functions)
+## 映射函数（Map Functions）
 
-- [element_at](#element_at)
-- [map](#map)
-- [map_extract](#map_extract)
-- [map_keys](#map_keys)
-- [map_values](#map_values)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`element_at`](#element_at) | `—` | _[map_extract](#map_extract) 的别名。_ |
+| [`map`](#map) | `map(key, value)` | 返回包含指定键值对的 Arrow 映射（map）。 |
+| [`map_extract`](#map_extract) | `map_extract(map, key)` | 返回包含给定键对应值的列表；如果映射中不存在该键，则返回空列表。 |
+| [`map_keys`](#map_keys) | `map_keys(map)` | 返回映射中所有键组成的列表。 |
+| [`map_values`](#map_values) | `map_values(map)` | 返回映射中所有值组成的列表。 |
+
 
 ### `element_at`
 
@@ -4088,9 +4113,9 @@ _[map_extract](#map_extract) 的别名。_
 
 ### `map`
 
-返回包含指定键值对的 Arrow 映射(map)。
+返回包含指定键值对的 Arrow 映射（map）。
 
-`make_map` 函数从两个列表创建映射:一个作为键,一个作为值。每个键必须唯一且非 null。
+`make_map` 函数从两个列表创建映射：一个作为键，一个作为值。每个键必须唯一且非 null。
 
 ```sql
 map(key, value)
@@ -4100,10 +4125,10 @@ make_map(['key1', 'key2'], ['value1', 'value2'])
 
 #### 参数
 
-- **key**: 对于 `map`:用作键的表达式。可以是常量、列、函数,或任意算术或字符串运算符的组合。
-  对于 `make_map`:要在映射中使用的键列表。每个键必须唯一且非 null。
-- **value**: 对于 `map`:用作值的表达式。可以是常量、列、函数,或任意算术或字符串运算符的组合。
-  对于 `make_map`:要映射到相应键的值列表。
+- **key**: 对于 `map`：用作键的表达式。可以是常量、列、函数，或任意算术或字符串运算符的组合。
+  对于 `make_map`：要在映射中使用的键列表。每个键必须唯一且非 null。
+- **value**: 对于 `map`：用作值的表达式。可以是常量、列、函数，或任意算术或字符串运算符的组合。
+  对于 `make_map`：要映射到相应键的值列表。
 
 #### 示例
 
@@ -4137,7 +4162,7 @@ SELECT MAKE_MAP(['key1', 'key2'], ['value1', null]);
 
 ### `map_extract`
 
-返回包含给定键对应值的列表;如果映射中不存在该键,则返回空列表。
+返回包含给定键对应值的列表；如果映射中不存在该键，则返回空列表。
 
 ```sql
 map_extract(map, key)
@@ -4145,8 +4170,8 @@ map_extract(map, key)
 
 #### 参数
 
-- **map**: 映射表达式(map expression)。可以是常量、列或函数,以及任意映射运算符的组合。
-- **key**: 要从映射中提取的键。可以是常量、列或函数、任意算术或字符串运算符的组合,或是上述表达式的命名表达式。
+- **map**: 映射表达式（map expression）。可以是常量、列或函数，以及任意映射运算符的组合。
+- **key**: 要从映射中提取的键。可以是常量、列或函数、任意算术或字符串运算符的组合，或是上述表达式的命名表达式。
 
 #### 示例
 
@@ -4178,7 +4203,7 @@ map_keys(map)
 
 #### 参数
 
-- **map**: 映射表达式。可以是常量、列或函数,以及任意映射运算符的组合。
+- **map**: 映射表达式。可以是常量、列或函数，以及任意映射运算符的组合。
 
 #### 示例
 
@@ -4202,7 +4227,7 @@ map_values(map)
 
 #### 参数
 
-- **map**: 映射表达式。可以是常量、列或函数,以及任意映射运算符的组合。
+- **map**: 映射表达式。可以是常量、列或函数，以及任意映射运算符的组合。
 
 #### 示例
 
@@ -4216,14 +4241,17 @@ SELECT map_values(map([100, 5], [42, 43]));
 [42, 43]
 ```
 
-## 哈希函数(Hashing Functions)
+## 哈希函数（Hashing Functions）
 
-- [digest](#digest)
-- [md5](#md5)
-- [sha224](#sha224)
-- [sha256](#sha256)
-- [sha384](#sha384)
-- [sha512](#sha512)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`digest`](#digest) | `digest(expression, algorithm)` | 使用指定算法计算表达式的二进制哈希值。 |
+| [`md5`](#md5) | `md5(expression)` | 为字符串表达式计算 MD5 128 位校验和。 |
+| [`sha224`](#sha224) | `sha224(expression)` | 计算二进制字符串的 SHA-224 哈希值。 |
+| [`sha256`](#sha256) | `sha256(expression)` | 计算二进制字符串的 SHA-256 哈希值。 |
+| [`sha384`](#sha384) | `sha384(expression)` | 计算二进制字符串的 SHA-384 哈希值。 |
+| [`sha512`](#sha512) | `sha512(expression)` | 计算二进制字符串的 SHA-512 哈希值。 |
+
 
 ### `digest`
 
@@ -4235,8 +4263,8 @@ digest(expression, algorithm)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
-- **algorithm**: 指定所用算法的字符串表达式。必须是以下之一:
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
+- **algorithm**: 指定所用算法的字符串表达式。必须是以下之一：
     - md5
     - sha224
     - sha256
@@ -4267,7 +4295,7 @@ md5(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4290,7 +4318,7 @@ sha224(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4313,7 +4341,7 @@ sha256(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4336,7 +4364,7 @@ sha384(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4359,7 +4387,7 @@ sha512(expression)
 
 #### 参数
 
-- **expression**: 要操作的字符串表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要操作的字符串表达式。可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4372,15 +4400,15 @@ sha512(expression)
 +-------------------------------------------+
 ```
 
-## 联合函数(Union Functions)
+## 联合函数（Union Functions）
 
-用于处理 union 数据类型的函数,该类型也称为带标签联合(tagged union)、变体类型(variant type)、枚举或和类型(sum type)。注意:与 SQL UNION 运算符无关
+用于处理 union 数据类型的函数，该类型也称为带标签联合（tagged union）、变体类型（variant type）、枚举或和类型（sum type）。注意：与 SQL UNION 运算符无关
 
 - [union_extract](#union_extract)
 
 ### `union_extract`
 
-当该字段被选中时返回 union 中给定字段的值,否则返回 NULL。
+当该字段被选中时返回 union 中给定字段的值，否则返回 NULL。
 
 ```sql
 union_extract(union, field_name)
@@ -4388,7 +4416,7 @@ union_extract(union, field_name)
 
 #### 参数
 
-- **union**: 要操作的 union 表达式。可以是常量、列或函数,以及任意运算符的组合。
+- **union**: 要操作的 union 表达式。可以是常量、列或函数，以及任意运算符的组合。
 - **field_name**: 要操作的字符串表达式。必须是常量。
 
 #### 示例
@@ -4406,15 +4434,18 @@ union_extract(union, field_name)
 +--------------+----------------------------------+----------------------------------+
 ```
 
-## 其他函数(Other Functions)
+## 其他函数（Other Functions）
 
-- [arrow_cast](#arrow_cast)
-- [arrow_typeof](#arrow_typeof)
-- [get_field](#get_field)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`arrow_cast`](#arrow_cast) | `arrow_cast(expression, datatype)` | 将值转换为特定的 Arrow 数据类型（data type）。 |
+| [`arrow_typeof`](#arrow_typeof) | `arrow_typeof(expression)` | 返回表达式底层 [Arrow 数据类型](https://docs.rs/arrow/latest/arrow/datatypes/enum.DataType.html)的名称。 |
+| [`get_field`](#get_field) | `get_field(expression1, expression2)` | 返回映射或结构体中给定键对应的字段。 |
+
 
 ### `arrow_cast`
 
-将值转换为特定的 Arrow 数据类型(data type)。
+将值转换为特定的 Arrow 数据类型（data type）。
 
 ```sql
 arrow_cast(expression, datatype)
@@ -4422,8 +4453,8 @@ arrow_cast(expression, datatype)
 
 #### 参数
 
-- **expression**: 要转换的表达式。该表达式可以是常量、列或函数,以及任意运算符的组合。
-- **datatype**: 要转换成的 [Arrow 数据类型](https://docs.rs/arrow/latest/arrow/datatypes/enum.DataType.html)名称,以字符串形式给出。格式与 [`arrow_typeof`] 返回的格式相同。
+- **expression**: 要转换的表达式。该表达式可以是常量、列或函数，以及任意运算符的组合。
+- **datatype**: 要转换成的 [Arrow 数据类型](https://docs.rs/arrow/latest/arrow/datatypes/enum.DataType.html)名称，以字符串形式给出。格式与 [`arrow_typeof`] 返回的格式相同。
 
 #### 示例
 
@@ -4450,7 +4481,7 @@ arrow_typeof(expression)
 
 #### 参数
 
-- **expression**: 要求值的表达式。该表达式可以是常量、列或函数,以及任意运算符的组合。
+- **expression**: 要求值的表达式。该表达式可以是常量、列或函数，以及任意运算符的组合。
 
 #### 示例
 
@@ -4466,8 +4497,8 @@ arrow_typeof(expression)
 ### `get_field`
 
 返回映射或结构体中给定键对应的字段。
-注意:大多数用户通过字段访问
-语法(如 `my_struct_col['field_name']`)间接调用 `get_field`,
+注意：大多数用户通过字段访问
+语法（如 `my_struct_col['field_name']`）间接调用 `get_field`,
 这会转化为对
 `get_field(my_struct_col, 'field_name')` 的调用。
 
@@ -4507,20 +4538,23 @@ get_field(expression1, expression2)
 +-----------------------+
 ```
 
-## JSON 函数(JSON Functions)
+## JSON 函数（JSON Functions）
 
-- [json_contains](#json_contains)
-- [json_get](#json_get)
-- [json_get_str](#json_get_str)
-- [json_get_int](#json_get_int)
-- [json_get_float](#json_get_float)
-- [json_get_bool](#json_get_bool)
-- [json_get_json](#json_get_json)
-- [json_get_array](#json_get_array)
-- [json_object_keys](#json_object_keys)
-- [json_as_text](#json_as_text)
-- [json_length](#json_length)
-- [json_union_to_text](#json_union_to_text)
+| 函数 | 签名 | 说明 |
+| --- | --- | --- |
+| [`json_contains`](#json_contains) | `json_contains(json, key)` | 如果 JSON 字符串具有特定键则返回 true。此函数用于 `?` 运算符。 |
+| [`json_get`](#json_get) | `json_get(json, key)` | 通过"路径"从 JSON 字符串中获取值。此函数用于 `->` 运算符。 |
+| [`json_get_str`](#json_get_str) | `json_get_str(json, key)` | 通过"路径"从 JSON 字符串中获取字符串值。 |
+| [`json_get_int`](#json_get_int) | `json_get_int(json, key)` | 通过"路径"从 JSON 字符串中获取整数值。 |
+| [`json_get_float`](#json_get_float) | `json_get_float(json, key)` | 通过"路径"从 JSON 字符串中获取浮点数值。 |
+| [`json_get_bool`](#json_get_bool) | `json_get_bool(json, key)` | 通过"路径"从 JSON 字符串中获取布尔值。 |
+| [`json_get_json`](#json_get_json) | `json_get_json(json, key)` | 通过"路径"从 JSON 字符串中获取嵌套的原始 JSON 字符串。 |
+| [`json_get_array`](#json_get_array) | `json_get_array(json, key)` | 按键路径从 JSON 字符串中取值，返回 Arrow 列表（List）。 |
+| [`json_object_keys`](#json_object_keys) | `json_object_keys(json)` | 以列表形式返回 JSON 对象的键。别名：`json_keys`。 |
+| [`json_as_text`](#json_as_text) | `json_as_text(json, key)` | 通过"路径"从 JSON 字符串中获取任意值，并以字符串形式表示。此函数用于 `->>` 运算符。 |
+| [`json_length`](#json_length) | `json_length(json, key)` | 获取 JSON 字符串或数组的长度。 |
+| [`json_union_to_text`](#json_union_to_text) | `json_union_to_text(value)` | 把 JSON union 类型的值还原为 JSON 文本形式。只接受一个 JSON union 类型参数（本 crate 的 JSON 函数产出的类型）；其他参数类型会在计划期报错。 |
+
 
 ### `json_contains`
 
@@ -4763,7 +4797,7 @@ json_get_json(json, key)
 
 ### `json_as_text`
 
-通过"路径"从 JSON 字符串中获取任意值,并以字符串形式表示。此函数用于 `->>` 运算符。
+通过"路径"从 JSON 字符串中获取任意值，并以字符串形式表示。此函数用于 `->>` 运算符。
 
 ```sql
 json_as_text(json, key)
@@ -4828,12 +4862,12 @@ json_length(json, key)
 ```
 
 :::tip
-带有 `json_get` 的转换表达式会被重写为相应的方法,例如
+带有 `json_get` 的转换表达式会被重写为相应的方法，例如
 
 ```sql
 select * from foo where json_get(attributes, 'bar')::string='ham'
 ```
-将被重写为:
+将被重写为：
 ```sql
 select * from foo where json_get_str(attributes, 'bar')='ham'
 ```
@@ -4841,7 +4875,7 @@ select * from foo where json_get_str(attributes, 'bar')='ham'
 
 ### `json_get_array`
 
-按键路径从 JSON 字符串中取值,返回 Arrow 列表(List)。
+按键路径从 JSON 字符串中取值，返回 Arrow 列表（List）。
 
 ```sql
 json_get_array(json, key)
@@ -4850,7 +4884,7 @@ json_get_array(json, key)
 #### 参数
 
 - **json**: 要操作的 JSON 字符串。可以是常量、列或函数。
-- **key**: 一个或多个键 / 数组下标,构成导航路径。
+- **key**: 一个或多个键 / 数组下标，构成导航路径。
 
 #### 示例
 
@@ -4865,7 +4899,7 @@ json_get_array(json, key)
 
 ### `json_object_keys`
 
-以列表形式返回 JSON 对象的键。别名:`json_keys`。
+以列表形式返回 JSON 对象的键。别名：`json_keys`。
 
 ```sql
 json_object_keys(json)
@@ -4888,7 +4922,7 @@ json_object_keys(json)
 
 ### `json_union_to_text`
 
-把 JSON union 类型的值还原为 JSON 文本形式。只接受一个 JSON union 类型参数(本 crate 的 JSON 函数产出的类型);其他参数类型会在计划期报错。
+把 JSON union 类型的值还原为 JSON 文本形式。只接受一个 JSON union 类型参数（本 crate 的 JSON 函数产出的类型）；其他参数类型会在计划期报错。
 
 ```sql
 json_union_to_text(value)

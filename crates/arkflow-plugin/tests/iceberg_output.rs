@@ -572,11 +572,8 @@ async fn all_void_partition_spec_fails_at_connect() {
 
 #[tokio::test]
 async fn same_instance_writes_twice_on_one_commit_cache() {
-    // Regression for the committed-table cache: the Table returned by
-    // `commit()` lacks the per-table storage properties that the loadTable
-    // response carries (including the s3.* overrides this test sends), so
-    // caching it after the first commit would break the SECOND write's
-    // upload. The output must keep using the loaded Table.
+    // Keep using the original loadTable FileIO with its s3.* overrides,
+    // but advance the cached metadata to the latest committed snapshot.
     gated!({
         let name = format!("t_twice_{}", std::process::id());
         let table = create_table(&name).await;

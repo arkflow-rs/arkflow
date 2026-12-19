@@ -11,6 +11,7 @@ rust-version = "1.97"
 members = [
     "crates/arkflow-plugin",
     "crates/arkflow-core",
+    "crates/arkflow-py",
     "crates/arkflow-server",
     "crates/arkflow",
 ]
@@ -31,11 +32,14 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
+# std::time on native, performance.now / Date on browser Workers.
+web-time = "1.1"
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
 tokio-rustls = "0.26"
 rustls = "0.23"
 x509-parser = "0.18"
+libc = "0.2"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7.18"
 async-trait = "0.1"
@@ -51,20 +55,25 @@ thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["std", "fmt", "json", "env-filter"] }
 prometheus = "0.14"
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 apache-avro = { version = "0.23", default-features = false }
 datafusion = { version = "54.1", features = ["avro"] }
 datafusion-functions-json = "0.54.2"
 arrow-json = "58.4"
 arrow-pyarrow = "58.4"
+# Python extension (embedded SDK): serde-aware bindings; `auto-initialize` is
+# added only by the python UDF processor (plugin), never by the SDK crate.
+pyo3 = { version = "0.28", features = ["serde"] }
 prost-reflect = "0.16.3"
 prost-types = "0.14.3"
 # Pure-Rust .proto compiler from the prost-reflect author; output feeds
 # prost-reflect directly (replaces the old rust-protobuf parser + byte bridge).
-protox = "0.9.1"
+protox = "0.10.0"
 toml = "1.2"
 lazy_static = "1.4"
 axum = "0.8"
+# Same route parser version used by axum 0.8.
+matchit = "=0.8.4"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "limit"] }
 # rust_crypto keeps the ring backend from v9 (arkflow-core's TLS stack also
@@ -77,6 +86,7 @@ tracing-opentelemetry = "0.34"
 reqwest = { version = "0.13", features = ["json", "query"] }
 percent-encoding = "2.3"
 clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 flume = "=0.11"
 smallvec = "1"
 subtle = "2.6"
@@ -90,7 +100,7 @@ mongodb = { version = "3.2", default-features = false, features = ["rustls-tls",
 lapin = { version = "4.13", default-features = false, features = ["tokio", "rustls", "rustls--ring", "rustls-native-certs"] }
 
 # Sql
-sqlx = { version = "0.9", default-features = false, features = ["mysql", "postgres", "runtime-tokio", "tls-native-tls"] }
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "postgres", "runtime-tokio"] }
 rusqlite = "0.37"
 
 tempfile = "3.24.0"

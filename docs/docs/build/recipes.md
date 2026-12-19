@@ -18,11 +18,18 @@ deep-validated by CI — the config you read is the config that runs.
 3. [Aggregate in windows](./recipes/3-windowed-aggregation.md)
 4. [Ingest over HTTP](./recipes/4-http-ingestion.md)
 
+## AI / vector
+
+5. [Vector RAG pipeline](./recipes/13-vector-rag-pipeline.md) — chunk, embed, and upsert into a vector database
+6. [Semantic search](./recipes/14-semantic-search.md) — embed a query and retrieve the nearest neighbors
+
 ## End-to-end cases
 
 - [Durable webhook collection](./recipes/10-case-webhook-durable.md)
 - [Order stream into MySQL](./recipes/11-case-order-stream-sql.md)
 - [IoT telemetry with windowed aggregation](./recipes/12-case-telemetry-windows.md)
+- [CDC to warehouse](./recipes/15-case-cdc-warehouse.md) — Debezium changes into an upserting table
+- [Fleet rollout](./recipes/16-case-fleet-rollout.md) — Hub-managed nodes with a selector-targeted rollout
 
 Control-plane rollout is covered under
 [Operate → Rollout](../operate/rollout.md).

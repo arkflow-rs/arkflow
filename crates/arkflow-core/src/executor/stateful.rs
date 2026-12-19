@@ -281,6 +281,12 @@ impl Processor for StatefulOperator {
         }
     }
 
+    // Row-marker support is an output contract of the inner processor.
+    // This does not opt journaled state mutations into replay for row isolation.
+    fn standalone_row_errors(&self, input: &MessageBatchRef) -> Result<bool, Error> {
+        self.inner.standalone_row_errors(input)
+    }
+
     async fn close(&self) -> Result<(), Error> {
         self.inner.close().await
     }
@@ -433,6 +439,54 @@ mod tests {
             )
             .unwrap(),
         ))
+    }
+
+    #[test]
+    fn forwards_row_protocol_without_enabling_journaled_replay() {
+        struct RowProtocolProbe;
+        #[async_trait]
+        impl Processor for RowProtocolProbe {
+            async fn process(&self, input: MessageBatchRef) -> Result<ProcessResult, Error> {
+                Ok(ProcessResult::Single(input))
+            }
+
+            async fn close(&self) -> Result<(), Error> {
+                Ok(())
+            }
+
+            fn standalone_row_errors(&self, input: &MessageBatchRef) -> Result<bool, Error> {
+                match input.num_rows() {
+                    0 => Err(Error::Config("empty probe input".into())),
+                    1 => Ok(true),
+                    _ => Ok(false),
+                }
+            }
+
+            fn can_isolate_record_error(&self, _: &MessageBatchRef, _: &Error) -> bool {
+                true
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(crate::state::RedbStateBackend::open(dir.path(), 1).unwrap());
+        let wrapped = StatefulOperator::new(
+            Arc::new(RowProtocolProbe),
+            backend,
+            "job:t:task:m-0".into(),
+            "key".into(),
+            None,
+            "count".into(),
+        );
+        let one = batch(vec!["a"]);
+        assert!(wrapped.standalone_row_errors(&one).unwrap());
+        assert!(!wrapped
+            .standalone_row_errors(&batch(vec!["a", "b"]))
+            .unwrap());
+        assert!(matches!(
+            wrapped.standalone_row_errors(&batch(vec![])),
+            Err(Error::Config(message)) if message == "empty probe input"
+        ));
+        assert!(!wrapped.can_isolate_record_error(&one, &Error::Process("probe".into())));
     }
 
     /// A buffering inner processor holds the input, so the stateful wrapper

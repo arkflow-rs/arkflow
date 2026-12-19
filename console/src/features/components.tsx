@@ -4,6 +4,12 @@ import { api, errorMessage } from '../api'
 import type { Component } from '../api'
 import { useT } from '../i18n'
 import { ComponentBrowserControls, ComponentKind, filterComponents } from './component-browser'
+import { ComponentFieldGuide } from './component-field-guide'
+import { Glyph } from './console-icons'
+import { PaneTitle } from './workbench'
+import { Blank, SkeletonRows } from './shared'
+
+const emptyCatalog: Component[] = []
 
 export function Components({ onError }: { onError: (message: string) => void }) {
   const t = useT()
@@ -12,7 +18,7 @@ export function Components({ onError }: { onError: (message: string) => void }) 
     queryFn: () => api.components(),
     staleTime: Infinity,
   })
-  const items: Component[] = componentsQuery.data ?? []
+  const items = componentsQuery.data ?? emptyCatalog
   const [kind, setKind] = useState<ComponentKind>('input')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string>()
@@ -30,13 +36,11 @@ export function Components({ onError }: { onError: (message: string) => void }) 
   }, [visible, selected])
   const current = visible.find((item) => `${item.kind}:${item.name}` === selected)
   return (
-    <section className="panel component-catalogue">
-      <div className="panel-title">
-        <div>
-          <h3>{t('components.title')}</h3>
-          <span>{t('common.registered', { count: items.length })}</span>
-        </div>
-      </div>
+    <section className="panel work-pane component-catalogue">
+      <PaneTitle
+        title={t('components.title')}
+        count={componentsQuery.data ? t('common.registered', { count: items.length }) : undefined}
+      />
       <ComponentBrowserControls
         kind={kind}
         query={query}
@@ -44,29 +48,41 @@ export function Components({ onError }: { onError: (message: string) => void }) 
         onQueryChange={setQuery}
         count={visible.length}
       />
-      <div className="component-browser">
-        <div className="component-list">
-          {visible.length ? (
-            visible.map((item) => (
+      {componentsQuery.isPending ? (
+        <SkeletonRows rows={7} />
+      ) : componentsQuery.isError ? (
+        <Blank icon="offline" text={errorMessage(componentsQuery.error)} />
+      ) : !visible.length ? (
+        <div className="catalog-empty">
+          <Blank icon="search" text={t('components.noMatches')} />
+          {query && <button onClick={() => setQuery('')}>{t('common.clearFilters')}</button>}
+        </div>
+      ) : (
+        <div className="component-browser">
+          <div className="component-list">
+            {visible.map((item) => (
               <button
                 type="button"
                 className={current === item ? 'selected' : ''}
                 key={`${item.kind}-${item.name}`}
+                aria-pressed={current === item}
                 onClick={() => setSelected(`${item.kind}:${item.name}`)}
               >
-                <strong>{item.name}</strong>
-                <small>{item.description ?? t('components.noDescription')}</small>
+                <Glyph name={kind} />
+                <span>
+                  <strong>{item.name}</strong>
+                  <small>{item.description ?? t('components.noDescription')}</small>
+                </span>
+                <Glyph name="chevron" size={15} />
               </button>
-            ))
-          ) : (
-            <p className="empty">{t('components.noMatches')}</p>
-          )}
-        </div>
-        <div className="component-detail">
-          {current ? (
-            <>
-              <span className="eyebrow">{current.kind}</span>
-              <h4>{current.name}</h4>
+            ))}
+          </div>
+          {current && (
+            <div className="component-detail" key={selected}>
+              <div className="component-name">
+                <h4>{current.name}</h4>
+                <span>{t(`work.${kind}`)}</span>
+              </div>
               <p>{current.description ?? t('components.noDescription')}</p>
               {current.example !== undefined && (
                 <details open>
@@ -74,16 +90,19 @@ export function Components({ onError }: { onError: (message: string) => void }) 
                   <pre className="schema">{JSON.stringify(current.example, null, 2)}</pre>
                 </details>
               )}
+              <ComponentFieldGuide schema={current.schema} />
               <details>
                 <summary>{t('components.schema')}</summary>
-                <pre className="schema">{JSON.stringify(current.schema ?? {}, null, 2)}</pre>
+                {current.schema !== undefined ? (
+                  <pre className="schema">{JSON.stringify(current.schema, null, 2)}</pre>
+                ) : (
+                  <p>{t('work.noSchema')}</p>
+                )}
               </details>
-            </>
-          ) : (
-            <p className="empty">{t('components.selectPrompt')}</p>
+            </div>
           )}
         </div>
-      </div>
+      )}
     </section>
   )
 }

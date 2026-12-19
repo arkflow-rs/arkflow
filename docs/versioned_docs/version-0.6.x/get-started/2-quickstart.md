@@ -29,6 +29,8 @@ streams:
           query: "SELECT * FROM flow WHERE value >= 10"
     output:
       type: "stdout"
+      codec:
+        type: json
     error_output:
       type: "stdout"
 ```

@@ -1,0 +1,45 @@
+logging:
+  level: info
+streams:
+  - id: sql-temporal
+    input:
+      type: memory
+      payload: |
+        [
+          {"order_id": "o-1", "user": "a", "ts": 1500}
+        ]
+    # The dimension table lives in Redis (loaded by an upstream job); the
+    # per-batch SQL joins it with a time-range predicate so each order sees
+    # the tier that was effective at its ts (see the temporal-join cookbook).
+    temporary:
+      - name: user_tiers
+        type: redis
+        mode:
+          type: single
+          url: redis://127.0.0.1:6379
+        redis_type:
+          type: string
+        codec:
+          type: json
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: |
+            SELECT o.order_id, o.user, o.ts, t.tier
+            FROM flow o
+            JOIN tiers t
+              ON o.user = t.user
+             AND o.ts >= t.effective_ts
+             AND (t.next_effective_ts IS NULL OR o.ts < t.next_effective_ts)
+          table_name: flow
+          temporary_list:
+            - name: user_tiers
+              table_name: tiers
+              key:
+                type: expr
+                expr: user
+        - type: arrow_to_json
+    output:
+      type: stdout

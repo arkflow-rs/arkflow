@@ -3,6 +3,8 @@ sidebar_position: 6
 title: Atomic job upgrades
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Atomic job upgrades
 
 The classic job upgrade flow is a six-step manual pipeline: stop the Job, wait
@@ -86,11 +88,12 @@ A checkpoint-mediated cutover is **not** lossless duplication-free for every
 sink: events processed by the old generation *after* the savepoint barrier are
 replayed by the new generation from the savepoint's source positions.
 
-- Transactional sinks: exactly-once (the replayed events are deduplicated by
-  the sink transaction).
-- Non-transactional sinks: at-least-once. The duplication window is bounded by
-  the savepoint-to-cutover interval, which the orchestrator minimizes by
-  committing in the same reconcile tick in which the savepoint completes.
+- Sink transactions alone do not deduplicate a replay. Only the
+  [compatible Kafka pairing](../../build/exactly-once.md) commits source
+  offsets with output writes, subject to its replay boundaries.
+- Non-transactional sinks must tolerate repeats from the savepoint. The
+  orchestrator minimizes the savepoint-to-cutover interval; it does not
+  guarantee once-only external side effects.
 
 ## Orchestration ownership and conflicts
 

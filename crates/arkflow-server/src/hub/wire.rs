@@ -21,6 +21,12 @@ pub struct RegisterRequest {
     /// on nodes running the network shuffle data plane.
     #[serde(default)]
     pub data_address: Option<String>,
+    /// Effective inbound-connection cap of the registering Agent's data
+    /// plane (`NetworkManagerConfig::max_connections`). Older Agents omit
+    /// the field; the Hub then assumes the historical default of 256 for
+    /// split-placement admission, keeping mixed-version fleets compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_plane_max_connections: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,6 +43,9 @@ pub struct RegisterResponse {
     /// enrolled or on a volatile Hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_credential: Option<String>,
+    /// Authoritative Stream state for clients that request a managed startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_startup: Option<arkflow_core::control_plane::StreamStartupPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,6 +124,24 @@ pub struct NodeReport {
     pub connected_hub: Option<String>,
 }
 
+/// Only a live kernel can stamp its task set with this execution identity.
+/// Task ids alone survive version and generation changes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct JobTaskIdentity {
+    pub version: u64,
+    pub generation: u64,
+}
+
+/// The optional HTTP extension keeps both the old JSON report and the
+/// public NodeReport Rust struct usable without adding required fields.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct VersionedNodeReport {
+    #[serde(flatten)]
+    pub report: NodeReport,
+    #[serde(default)]
+    pub job_task_identities: BTreeMap<String, JobTaskIdentity>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HubNode {
     pub id: String,
@@ -138,6 +165,11 @@ pub struct HubNode {
     /// Advertised cross-node data-plane address ("host:port").
     #[serde(default)]
     pub data_address: Option<String>,
+    /// Inbound-connection cap the node reported at registration. `None`
+    /// (pre-reporting Agent or colocated-only node) makes split placement
+    /// admission assume the default cap of 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_plane_max_connections: Option<usize>,
     /// Operator-managed fleet labels (see the `node-labels` capability).
     /// Agents never advertise labels; the Hub re-hydrates them from storage
     /// on every registration so they survive restarts and re-registrations.
@@ -376,6 +408,10 @@ pub struct HubOperation {
     pub resource_id: String,
     #[serde(default)]
     pub checkpoint_id: Option<String>,
+    /// Ordered target roster of an automatically placed durable split start.
+    /// Stored with the first operation before its command can be leased.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub job_start_cohort: Vec<String>,
     #[serde(default)]
     pub generation: u64,
     #[serde(default)]

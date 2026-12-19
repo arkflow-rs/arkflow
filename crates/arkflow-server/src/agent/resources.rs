@@ -206,7 +206,15 @@ pub(crate) fn spawn_resource_sampler(
     let sample_interval = sampler.sample_interval;
     let task_sampler = sampler.clone();
     tokio::spawn(async move {
-        let mut system = sysinfo::System::new();
+        // sysinfo 0.40: construction can fail (unsupported platform). The
+        // sampler is best-effort — bail out and leave gauges unset.
+        let mut system = match sysinfo::System::new() {
+            Ok(system) => system,
+            Err(error) => {
+                tracing::warn!(%error, "host resource sampler unavailable; gauges disabled");
+                return;
+            }
+        };
         system.refresh_memory();
         // Baseline CPU refresh: publishes below only start once a refresh has
         // a prior window to average over, so no bogus 0% is ever reported.

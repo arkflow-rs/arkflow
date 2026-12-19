@@ -12,6 +12,9 @@
  *    limitations under the License.
  */
 
+use arkflow_core::cli::signal::{
+    ignore_sigpipe, install_broken_pipe_hook, restore_sigpipe_default,
+};
 use arkflow_core::cli::Cli;
 use arkflow_core::engine::Engine;
 use arkflow_plugin::initialize;
@@ -20,14 +23,28 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Pipe robustness first (体检 P0-1): `| head` must not panic. Unix dies
+    // quietly on SIGPIPE (exit 141); the hook covers Windows and any stdout
+    // failure that slips past the signal on the engine path.
+    install_broken_pipe_hook();
+    restore_sigpipe_default();
     initialize()?;
     let mut cli = Cli::default();
     cli.parse()?;
     let Some(config) = cli.config() else {
         return cli.run().await;
     };
+    // The engine writes to network sockets, where SIGPIPE death would kill a
+    // healthy daemon over a client disconnect: connectors must observe EPIPE
+    // errors instead (Rust's default disposition). Console pipe scenarios
+    // never reach this point.
+    ignore_sigpipe();
+    // The ANSI-gated logging subscriber is installed right after parsing so
+    // every engine event (startup through shutdown) flows through it.
     arkflow_core::cli::init_logging(&config);
     let engine = Engine::new(config.clone());
+    // The wall-clock baseline for the graceful-shutdown summary line.
+    let started_at = std::time::Instant::now();
     let cancellation = CancellationToken::new();
     let server_config = ServerConfig::from_engine(&config);
     let agent_config = agent::NodeAgentConfig::from_engine(&config);
@@ -57,13 +74,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let mut agent_task = agent_config.map(|agent_config| {
-        tokio::spawn(agent::run(
-            engine.control_plane(),
-            agent_config,
-            cancellation.clone(),
-        ))
-    });
+    let (mut agent_task, managed_stream_startup) = match agent_config {
+        Some(agent_config) => {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(agent::run_managed(
+                engine.control_plane(),
+                agent_config,
+                cancellation.clone(),
+                send,
+            ));
+            (Some(task), Some(receive))
+        }
+        None => (None, None),
+    };
     // The engine future is pinned locally (its error is not `Send`, so it
     // cannot be spawned) and raced against the serve tasks: both `serve`
     // loops are supposed to run until cancelled, so either one exiting
@@ -73,7 +96,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // being an invisible side-task error while the engine streams on
     // without its control API. (`agent::run` keeps its original
     // await-after-engine semantics: it owns its own retry/reconnect loop.)
-    let engine_fut = engine.run_with_cancellation(cancellation.clone());
+    let engine_fut =
+        engine.run_with_managed_stream_startup(cancellation.clone(), managed_stream_startup);
     tokio::pin!(engine_fut);
     let mut engine_result: Option<Result<(), Box<dyn std::error::Error>>> = None;
     loop {
@@ -150,9 +174,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             result.map_err(|error| -> Box<dyn std::error::Error> { error.to_string().into() })?;
         }
     }
+    // A graceful stop (Ctrl+C/SIGTERM) prints one honest line: the real
+    // counters, not estimates. Stream-level processed messages plus the
+    // dead letters routed by every chain (streams and local Jobs alike).
+    if engine_result.is_ok() {
+        print_shutdown_summary(&engine, started_at).await;
+    }
     engine_result?;
     // Flush buffered OTel spans before the process exits so the tail of the
     // trace is not lost.
     arkflow_core::cli::shutdown_otel_tracing();
     Ok(())
+}
+
+/// The one-line shutdown summary for a graceful Ctrl+C/SIGTERM exit: real
+/// counters read back from the runtime registries.
+async fn print_shutdown_summary(engine: &Engine, started_at: std::time::Instant) {
+    let mut processed = 0u64;
+    let mut dlq = 0u64;
+    for status in engine.runtime_manager().snapshots().await {
+        processed += status.metrics.input_messages;
+        dlq += status
+            .metrics
+            .kernel_chains
+            .values()
+            .map(|chain| chain.dlq_routed)
+            .sum::<u64>();
+    }
+    for snapshot in engine.runtime_manager().job_metrics().snapshots().values() {
+        dlq += snapshot
+            .chains
+            .values()
+            .map(|chain| chain.dlq_routed)
+            .sum::<u64>();
+    }
+    println!(
+        "summary: processed {} messages, dlq {}, elapsed {:.1}s",
+        processed,
+        dlq,
+        started_at.elapsed().as_secs_f32()
+    );
 }

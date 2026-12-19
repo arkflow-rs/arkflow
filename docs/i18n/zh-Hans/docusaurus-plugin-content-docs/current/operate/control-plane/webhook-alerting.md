@@ -3,6 +3,8 @@ sidebar_position: 7
 title: Webhook 告警
 ---
 
+<TrackMark track="unattended-ops" />
+
 # Webhook 告警
 
 Hub 可以把控制面事件转发到外部 HTTP 端点。一个 webhook 订阅按

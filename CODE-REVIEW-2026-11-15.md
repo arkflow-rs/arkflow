@@ -297,3 +297,30 @@
 - A 批小刀二批(机械,低风险):#13、#14 剩余、#15 剩余、#19 剩余、#20、#30 —— 6 条,纯插件/CI。
 - B 批热路径性能:#25、#26 剩余、#27 剩余 —— 先立 benchmark 锚点。
 - C 批 remote 数据面:#21、#22、#23 剩余、#24 剩余 —— 与 P0(数据面认证)同一子系统,并入同一轮协议设计,不单独做。
+
+### 8. P1 二次复查(2026-12-12)
+
+上节三周后逐条核实(抽查代码,行号为当日 main)。后续 PR 大幅消化了清单:A/B 批实质清空,C 批主体被 `bound-network-shuffle-capacity`(PR #1432)覆盖。
+
+**已修复(7)**
+- ~~#14~~ kafka Drop:`impl Drop for KafkaOutput` 已落地(kafka.rs:304),构造后未 close 即 drop 的任务泄漏路径闭合。
+- ~~#19~~ expr 缓存键混叠:键改长度前缀 `len:name:len:ty;`(expr/mod.rs:122),`x:Int64,y` 单字段名不再与双字段键碰撞。
+- ~~#20~~ Pulsar ca_file:已移出配置面并显式拒绝(pulsar/common.rs:121 `reject_removed_ca_file`)。
+- ~~#24~~ 边失败 SLO 常量:已参数化为 `reconnect_attempts`/`reconnect_grace`/`registration_grace` 配置字段(remote/manager.rs:81-86)。
+- ~~#25~~ 窗口每批深克隆:`open_touched_snapshot` 惰性 touched-key 快照取代整 map 克隆(window/operator.rs:149)。
+- ~~#26~~ `ctx.state()` 每批克隆:`get_or_insert_with` 缓存已加(processor/sql.rs:643)。
+- ~~#30~~ docs-check 路径过滤:已含 `examples/**`(.github/workflows/docs-check.yml:11,21)。
+
+**实质缓解(3)**
+- #21 数据面连接上限:PR #1432 落地 Hub 放置期 quad 容量准入(fail-closed)、Agent 容量上报、拒绝计数接 `/metrics` 与 sizing 公式;默认 256 保留为设计值。
+- #22 body 二次拷贝:`codec.rs` 的 `body.to_vec()` 全量拷贝已随 remote/ 重构消除;`MAX_FRAME_LEN = 256MiB` 保留为协议设计值(wire.rs:11)。
+- #27 JSON schema 重复推断:解码器重构为 whole-batch 单次推断(含回归测试,codec/json.rs:219),原"每批重复推断+Value 树"结构已不存在。
+
+**已重构,需按新结构重评(1)**
+- #23 receipt 预算:升级点重构为 `max_pending_receipts`/`max_receipt_queue`/idle budget 结构化字段(remote/manager.rs:63-69);原"预算超限 Err 上抛是否 job-fatal"需在新语义下重评。
+
+**仍在(2)**
+- #13 HTTP output 互斥锁横跨 send+重试循环,全部写串行化(plugin/output/http.rs:77)。
+- #15 embedding 仍取首向量 dim(processor/embedding.rs:317),跨响应 dim 不一致路径未防御。
+
+**结论**:P1 复核清单实质收尾。可执行剩余:#13、#15 两条小刀 + #23 重评;C 批余量并入 P0 数据面认证协议轮(不变)。

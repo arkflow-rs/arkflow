@@ -65,7 +65,10 @@ impl CodecBuilder for JsonCodecBuilder {
     }
 }
 
-pub(crate) fn init() -> Result<(), Error> {
+/// Register the json codec (builder + docs metadata). Public for the wasm
+/// sandbox's L2 registry, which runs the real plugin builders for the
+/// execute subset.
+pub fn init() -> Result<(), Error> {
     codec::register_codec_builder("json", Arc::new(JsonCodecBuilder))?;
     register_codec_metadata(
         ComponentMetadata::with_schema(
