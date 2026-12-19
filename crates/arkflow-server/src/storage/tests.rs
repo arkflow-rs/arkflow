@@ -990,7 +990,7 @@ async fn conditional_job_write_preserves_a_newer_recovery_pointer() {
         spec_json: "{}".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: checkpoint_id.map(str::to_owned),

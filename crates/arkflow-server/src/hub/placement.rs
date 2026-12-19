@@ -727,10 +727,6 @@ impl Hub {
         if self.job_upgrade_fences_reconciliation(&job.job_id).await {
             return Ok(0);
         }
-        let spec: arkflow_core::job::JobSpec = serde_json::from_str(&job.spec_json)
-            .map_err(|error| HubError::Invalid(format!("invalid persisted Job spec: {error}")))?;
-        let plan = arkflow_core::job::JobPlan::compile(spec.clone())
-            .map_err(|error| HubError::Invalid(error.to_string()))?;
         let operation = match job.desired_state.as_str() {
             "running" => AgentOperation::JobStart,
             "stopped" => AgentOperation::JobStop,
@@ -742,6 +738,28 @@ impl Hub {
             },
             _ => return Ok(0),
         };
+        if operation == AgentOperation::JobStop {
+            if job.desired_state == "stopped"
+                && job.observed_state == "stopped"
+                && job.convergence == "converged"
+            {
+                return Ok(0);
+            }
+            // Serialize stop target capture with start dispatch. A stale
+            // start reconcile must not publish a new owner after this point.
+            let _reconcile = self.start_reconciliations.lock(&job.job_id).await;
+            let Some(current) = self.job(&job.job_id).await? else {
+                return Ok(0);
+            };
+            if current.generation != job.generation || !Self::job_is_stopping(&current) {
+                return Ok(0);
+            }
+            return self.reconcile_job_stop(&current, actor).await;
+        }
+        let spec: arkflow_core::job::JobSpec = serde_json::from_str(&job.spec_json)
+            .map_err(|error| HubError::Invalid(format!("invalid persisted Job spec: {error}")))?;
+        let plan = arkflow_core::job::JobPlan::compile(spec.clone())
+            .map_err(|error| HubError::Invalid(error.to_string()))?;
         let coordinated = operation == AgentOperation::JobStart
             && job.pause_phase.is_none()
             && coordinated_split(&spec);
@@ -764,14 +782,16 @@ impl Hub {
         } else {
             None
         };
-        if coordinated
-            && self.job(&job.job_id).await?.is_none_or(|current| {
-                current.generation != job.generation
+        match self.job(&job.job_id).await? {
+            Some(current)
+                if current.generation != job.generation
                     || current.desired_state != "running"
-                    || current.pause_phase.is_some()
-            })
-        {
-            return Ok(0);
+                    || (coordinated && current.pause_phase.is_some()) =>
+            {
+                return Ok(0);
+            }
+            None if coordinated => return Ok(0),
+            _ => {}
         }
         if coordinated
             && self
@@ -1014,27 +1034,6 @@ impl Hub {
             } else {
                 merged
             }
-        } else if operation == AgentOperation::JobStop {
-            // A stopped Job must reach every node that may still host an
-            // older generation. Such a node is not necessarily part of
-            // the current explicit placement (for example after a move
-            // from A to B), so filtering the already-derived current
-            // targets would silently omit A. Include both the durable
-            // start history and the current placement, then retain only
-            // nodes that can accept a command now.
-            let mut target_ids = historical_nodes.clone();
-            target_ids.extend(targets.iter().cloned());
-            let nodes = self.nodes.read().await;
-            target_ids
-                .into_iter()
-                .filter(|node_id| {
-                    nodes.get(node_id).is_some_and(|node| {
-                        node.resource.state == NodeConnectionState::Online
-                            && node.resource.lease_expires_at_ms > now_ms()
-                            && node.resource.maintenance_state == NodeMaintenanceState::Active
-                    })
-                })
-                .collect::<Vec<_>>()
         } else {
             targets
         };
@@ -1079,26 +1078,6 @@ impl Hub {
         let mut split_edge_context: Option<(BTreeMap<String, String>, BTreeMap<String, String>)> =
             None;
         let mut job_edge_secrets: Option<BTreeMap<(String, String), String>> = None;
-        if operation == AgentOperation::JobStop {
-            let has_cached_secrets = self
-                .job_edge_secrets
-                .read()
-                .await
-                .keys()
-                .any(|(job_id, _)| job_id == &job.job_id);
-            if has_cached_secrets {
-                if let Some(storage) = self.storage.as_ref() {
-                    storage
-                        .delete_job_edge_secrets(&job.job_id)
-                        .await
-                        .map_err(HubError::from)?;
-                }
-                self.job_edge_secrets
-                    .write()
-                    .await
-                    .retain(|(job_id, _), _| job_id != &job.job_id);
-            }
-        }
         if spec.placement == arkflow_core::job::PlacementStrategy::Split {
             let nodes = self.nodes.read().await;
             let mut node_data_ports = BTreeMap::new();
@@ -1393,6 +1372,15 @@ impl Hub {
                         };
                         match record.state {
                             HubOperationState::Succeeded => {
+                                if let Some(node) = nodes.get_mut(&record.node_id) {
+                                    if node
+                                        .checkpoint_starts
+                                        .get(&job.job_id)
+                                        .is_some_and(|s| s.command_id == record.command_id)
+                                    {
+                                        node.checkpoint_starts.remove(&job.job_id);
+                                    }
+                                }
                                 record.state = HubOperationState::Superseded;
                                 record.superseded_generation = Some(job.generation);
                                 superseded.push(record.clone());
@@ -1509,8 +1497,9 @@ impl Hub {
             )));
         }
         let cohort_payload = auto_split.then(|| serde_json::json!(targets));
-        // Automatic durable splits already carry their own immutable cohort.
-        let mut capture_order = if operation == AgentOperation::JobStart && !auto_split {
+        // Keep the exact dispatch order even for automatic durable
+        // splits: a volatile Hub can lose every cohort row to ring churn.
+        let mut capture_order = if operation == AgentOperation::JobStart {
             self.stage_overview_dispatch(job, &targets).await
         } else {
             None
@@ -1647,6 +1636,7 @@ impl Hub {
                     None,
                     None,
                     actor,
+                    None,
                 )
                 .await?;
             if let Some((node_id, fingerprint)) = fingerprint {

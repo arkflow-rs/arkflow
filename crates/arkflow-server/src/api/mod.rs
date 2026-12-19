@@ -215,12 +215,36 @@ impl ServerConfig {
     /// listener bind.  The returned address is the exact socket address that
     /// the caller may safely bind.
     pub fn validate_hub_startup(&self, hub: &hub::Hub) -> Result<SocketAddr, std::io::Error> {
-        let address: SocketAddr = self.address.parse().map_err(|error| {
+        let address = self.hub_bind_address()?;
+        self.validate_hub_settings(hub, hub.has_storage(), address)?;
+        if self.approval_required
+            && !hub.oidc_is_configured()
+            && hub.static_operator_identity_count() < 2
+        {
+            tracing::warn!(
+                "approval_required is enabled but fewer than two distinct operator                  identities are statically configured; a single principal cannot                  approve its own submission, so configuration rollouts will be                  blocked until a second operator identity (structured credential                  or OIDC) can decide approval requests"
+            );
+        }
+        Ok(address)
+    }
+
+    pub(crate) fn hub_bind_address(&self) -> Result<SocketAddr, std::io::Error> {
+        self.address.parse().map_err(|error| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("invalid Hub bind address '{}': {error}", self.address),
             )
-        })?;
+        })
+    }
+
+    // Live startup checks the opened store; offline preflight checks only
+    // whether one is configured and must never open it.
+    pub(crate) fn validate_hub_settings(
+        &self,
+        hub: &hub::Hub,
+        has_storage: bool,
+        address: SocketAddr,
+    ) -> Result<(), std::io::Error> {
         if let Err(message) = self.ai.validate() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -234,7 +258,7 @@ impl ServerConfig {
             ));
         }
         if !self.insecure_local {
-            if !hub.has_storage() {
+            if !has_storage {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "secure Hub startup requires durable storage; set ARKFLOW_HUB_STORAGE or enable insecure_local on loopback",
@@ -257,22 +281,14 @@ impl ServerConfig {
         // decisions that adopt rollouts live in storage, and a volatile Hub
         // would route node configuration through agent commands without any
         // gate. Refuse the combination instead of silently not enforcing.
-        if self.approval_required && !hub.has_storage() {
+        if self.approval_required && !has_storage {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "approval_required needs durable Hub storage; set ARKFLOW_HUB_STORAGE \
                  (a volatile insecure_local Hub cannot enforce the approval policy)",
             ));
         }
-        if self.approval_required
-            && !hub.oidc_is_configured()
-            && hub.static_operator_identity_count() < 2
-        {
-            tracing::warn!(
-                "approval_required is enabled but fewer than two distinct operator                  identities are statically configured; a single principal cannot                  approve its own submission, so configuration rollouts will be                  blocked until a second operator identity (structured credential                  or OIDC) can decide approval requests"
-            );
-        }
-        Ok(address)
+        Ok(())
     }
 }
 
@@ -1474,7 +1490,8 @@ fn hub_problem(error: hub::HubError) -> Response {
         | hub::HubError::PauseNotPaused
         | hub::HubError::JobPaused
         | hub::HubError::PauseRequiresRecoveryPolicy
-        | hub::HubError::JobPauseConflict => StatusCode::CONFLICT,
+        | hub::HubError::JobPauseConflict
+        | hub::HubError::JobStopUnconfirmed => StatusCode::CONFLICT,
         hub::HubError::PauseRequiresDurableStorage | hub::HubError::IdentityStoreUnavailable => {
             StatusCode::SERVICE_UNAVAILABLE
         }
@@ -1501,6 +1518,7 @@ fn hub_problem(error: hub::HubError) -> Response {
         hub::HubError::PauseRequiresRecoveryPolicy => "pause_requires_recovery_policy",
         hub::HubError::PauseRequiresDurableStorage => "pause_requires_durable_storage",
         hub::HubError::JobPauseConflict => "pause_conflict",
+        hub::HubError::JobStopUnconfirmed => "job_stop_unconfirmed",
         hub::HubError::IdentityStoreUnavailable => "identity_store_unavailable",
         hub::HubError::LastAdminRequired => "last_admin_required",
         hub::HubError::UserLimit => "user_limit",

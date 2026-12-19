@@ -953,6 +953,23 @@ impl PostgresBackend {
         }
     }
 
+    pub(super) async fn pin_periodic_checkpoint(
+        &self,
+        job_id: &str,
+        generation: u64,
+        checkpoint_id: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(self
+            .lease()
+            .await?
+            .execute(
+                PIN_PERIODIC_CHECKPOINT,
+                binds![job_id, generation, checkpoint_id, now_ms()],
+            )
+            .await?
+            == 1)
+    }
+
     pub(super) async fn job_overview_commands(
         &self,
         job_id: &str,

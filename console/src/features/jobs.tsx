@@ -54,6 +54,16 @@ const canPauseJob = (job: Job) =>
   job.observed_state === 'running' &&
   job.convergence === 'converged'
 
+/** Keep the same stopped-generation fence as Hub. A newly saved Job that
+ * has never run may start normally; no older execution can still be live. */
+const stopNeedsConfirmation = (job: Job) =>
+  job.desired_state === 'stopped' &&
+  !(
+    job.observed_state === 'stopped' &&
+    (job.convergence === 'converged' || job.convergence === 'pending_recovery')
+  ) &&
+  !(job.generation === 1 && job.observed_state === 'validated' && job.convergence === 'pending')
+
 /** Surface the server problem code verbatim (a 409 `pause_conflict`, for
  * example) so operators can act on the exact contract code. */
 function jobMutationError(cause: unknown): string {
@@ -226,6 +236,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
     }
   }
   const setStateFor = async (job: Job) => {
+    if (stopNeedsConfirmation(job)) return
     const stopping = job.desired_state === 'running'
     if (
       !(await confirm({
@@ -432,12 +443,18 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                     onPause={() => void pauseFor(job)}
                     onResume={() => void resumeFor(job)}
                   />
-                  <button
-                    disabled={!canMutate || !!busy}
-                    onClick={() => (job.pause_phase ? void stopPausedFor(job) : void setStateFor(job))}
-                  >
-                    {job.pause_phase || job.desired_state === 'running' ? t('jobs.stop') : t('jobs.start')}
-                  </button>
+                  {stopNeedsConfirmation(job) && !job.pause_phase ? (
+                    <button disabled title={t('jobs.startBlockedByStop')}>
+                      {t('jobs.startWaitingForStop')}
+                    </button>
+                  ) : (
+                    <button
+                      disabled={!canMutate || !!busy}
+                      onClick={() => (job.pause_phase ? void stopPausedFor(job) : void setStateFor(job))}
+                    >
+                      {job.pause_phase || job.desired_state === 'running' ? t('jobs.stop') : t('jobs.start')}
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -893,7 +910,10 @@ function JobDetailPanel({
                 <div className="actions">
                   <span className={`state ${checkpoint.status}`}>{checkpoint.status}</span>
                   {checkpoint.kind === 'savepoint' && checkpoint.status === 'completed' && (
-                    <button disabled={!canMutate || busy} onClick={() => onUpgrade(checkpoint)}>
+                    <button
+                      disabled={!canMutate || busy || stopNeedsConfirmation(detail.job)}
+                      onClick={() => onUpgrade(checkpoint)}
+                    >
                       {t('jobs.upgradeFromSavepoint')}
                     </button>
                   )}
@@ -911,6 +931,7 @@ function JobDetailPanel({
         <JobVersions
           jobId={detail.job.job_id}
           currentVersion={detail.job.version}
+          stopPending={stopNeedsConfirmation(detail.job)}
           canMutate={canMutate}
           busy={busy}
           onError={onError}
@@ -926,6 +947,7 @@ function JobDetailPanel({
 function JobVersions({
   jobId,
   currentVersion,
+  stopPending,
   canMutate,
   busy,
   onError,
@@ -935,6 +957,7 @@ function JobVersions({
 }: {
   jobId: string
   currentVersion: number
+  stopPending: boolean
   canMutate: boolean
   busy: boolean
   onError: (message: string) => void
@@ -951,6 +974,7 @@ function JobVersions({
   }, [versionsQuery.isError, versionsQuery.error, onError])
   return (
     <div>
+      {stopPending && <p className="warning">{t('jobs.restoreBlockedByStop')}</p>}
       {versionsQuery.isPending || versionsQuery.isPlaceholderData ? (
         <SkeletonRows />
       ) : versionsQuery.isError ? (
@@ -968,7 +992,7 @@ function JobVersions({
               <button onClick={() => onViewPlan(version.plan_json)}>{t('jobs.viewPlan')}</button>
               {version.version < currentVersion && (
                 <button
-                  disabled={!canMutate || busy}
+                  disabled={!canMutate || busy || stopPending}
                   onClick={() =>
                     void onAction(t('jobs.restoring'), async () => {
                       await rollback.mutateAsync(`restore-v${version.version}`)

@@ -94,7 +94,8 @@ function setup(
     jobs = [job],
     current = detail,
     locale = 'en',
-  }: { url?: string; jobs?: Job[]; current?: JobDetail; locale?: string } = {},
+    canMutate = false,
+  }: { url?: string; jobs?: Job[]; current?: JobDetail; locale?: string; canMutate?: boolean } = {},
 ) {
   window.history.replaceState({}, '', url)
   window.localStorage.setItem(LOCALE_STORAGE_KEY, locale)
@@ -109,6 +110,11 @@ function setup(
         id === current.job.job_id ? current : { ...current, job: jobs.find((item) => item.job_id === id) },
       )
     }
+    if (path.endsWith('/versions'))
+      return ok([
+        { version: 2, created_at_ms: 1900, plan_json: '{}' },
+        { version: 1, created_at_ms: 1000, plan_json: '{}' },
+      ])
     if (path.endsWith('/overview')) return read()
     throw new Error(`Unexpected request: ${url}`)
   })
@@ -119,7 +125,7 @@ function setup(
       <QueryClientProvider client={client}>
         <BrowserRouter>
           <ConfirmProvider>
-            <Jobs onError={vi.fn()} canMutate={false} />
+            <Jobs onError={vi.fn()} canMutate={canMutate} />
           </ConfirmProvider>
         </BrowserRouter>
       </QueryClientProvider>
@@ -135,6 +141,102 @@ afterEach(() => {
 })
 
 describe('Hub job overview', () => {
+  it('shows original unavailable nodes separately from the current stop receipts', async () => {
+    const stoppingJob = { ...job, generation: 6, desired_state: 'stopped', convergence: 'reconciling' }
+    setup(
+      () =>
+        ok({
+          ...snapshot,
+          generation: 6,
+          desired_state: 'stopped',
+          status: 'stopping',
+          reason: 'stop_waiting_for_node',
+          expected_tasks: 0,
+          observed_tasks: 0,
+          confirmed_tasks: [],
+          pending_tasks: [],
+          stop_confirmation: {
+            confirmed: { node_ids: ['edge-b', 'edge-c'], total: 2 },
+            awaiting_ack: { node_ids: [], total: 0 },
+            awaiting_node: { node_ids: ['edge-a'], total: 1 },
+          },
+        }),
+      { jobs: [stoppingJob], current: { ...detail, job: stoppingJob, tasks: [] }, canMutate: true },
+    )
+    const health = within(await screen.findByRole('region', { name: 'Job readiness' }))
+    expect(await health.findByRole('status')).toHaveTextContent('Stopping')
+    expect(health.getByRole('status')).toHaveTextContent('Reconnect the unavailable execution nodes')
+    expect(screen.getByRole('button', { name: 'Waiting for stop confirmation' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+    const receipts = within(health.getByLabelText('Stop confirmations'))
+    const group = (name: string) => within(receipts.getByText(name).parentElement!)
+    expect(group('Stop confirmed').getByText('edge-b')).toBeInTheDocument()
+    expect(group('Stop confirmed').getByText('edge-c')).toBeInTheDocument()
+    expect(group('Awaiting stop acknowledgment').getByText('—')).toBeInTheDocument()
+    expect(group('Waiting for execution node').getByText('edge-a')).toBeInTheDocument()
+    expect(health.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [1, 'validated', 'pending'],
+    [6, 'stopped', 'converged'],
+    [7, 'stopped', 'pending_recovery'],
+  ] as const)(
+    'allows Start for eligible stopped generation %i (%s/%s)',
+    async (generation, observed_state, convergence) => {
+      const startable: Job = { ...job, generation, desired_state: 'stopped', observed_state, convergence }
+      setup(
+        () =>
+          ok({
+            ...snapshot,
+            generation,
+            desired_state: 'stopped',
+            status: 'stopped',
+            reason: 'stop_confirmed',
+            observed_tasks: 0,
+            confirmed_tasks: [],
+            pending_tasks: [],
+            expected_tasks: 0,
+          }),
+        { jobs: [startable], current: { ...detail, job: startable, tasks: [] }, canMutate: true },
+      )
+      expect(await screen.findByRole('button', { name: 'Start' })).toBeEnabled()
+      expect(screen.queryByRole('button', { name: 'Waiting for stop confirmation' })).not.toBeInTheDocument()
+    },
+  )
+
+  it.each([true, false])('locks Restore only while the stop is unconfirmed: %s', async (pending) => {
+    const selected = {
+      ...job,
+      desired_state: 'stopped',
+      observed_state: pending ? 'running' : 'stopped',
+      convergence: pending ? 'reconciling' : 'converged',
+    }
+    setup(
+      () =>
+        ok({
+          ...snapshot,
+          status: pending ? 'stopping' : 'stopped',
+          desired_state: 'stopped',
+          reason: pending ? 'stop_in_progress' : 'stop_confirmed',
+        }),
+      {
+        url: '/jobs?job_id=orders&job_tab=versions',
+        jobs: [selected],
+        current: { ...detail, job: selected },
+        canMutate: true,
+      },
+    )
+    const restore = await screen.findByRole('button', { name: /^Restore$/ })
+    if (pending) {
+      expect(restore).toBeDisabled()
+      expect(screen.getByText(/Wait for the previous stop to be confirmed/)).toBeVisible()
+    } else {
+      expect(restore).toBeEnabled()
+      expect(screen.queryByText(/Wait for the previous stop to be confirmed/)).not.toBeInTheDocument()
+    }
+  })
+
   it('does not fan out across jobs and keeps node scope when sharing, switching tabs or closing', async () => {
     const { read } = setup(() => ok(snapshot), {
       url: '/jobs?node_id=edge-a',

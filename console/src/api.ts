@@ -240,6 +240,12 @@ export type Operation = {
   correlation_id?: string
   error?: string
 }
+// A durable Hub accepts an intent. Its operation_id (not action_id) is
+// the lookup key for /operations. Local and volatile planes return a record.
+type CommandReceipt = Operation | { operation_id: string }
+type ConfigReceipt =
+  CommandReceipt | { version: ConfigVersion; affected_streams: string[] } | (Rollout & { node_id: string })
+
 export type ApiError = {
   code: string
   message: string
@@ -268,6 +274,9 @@ export type ConfigVersion = {
   format: ConfigCandidate['format']
   parent_id?: string
 }
+export type ConfigPublication = { id: string; applied_at_ms: number }
+export type ConfigRollbackHistory = { source: 'agent' } | { source: 'hub'; items: ConfigPublication[] }
+
 export type ConfigDiff = {
   from: string
   to: string
@@ -425,6 +434,10 @@ export type JobTimelineEvent = {
   checkpoint_id: string | null
   state: string
 }
+export type JobStopNodeGroup = {
+  node_ids: string[]
+  total: number
+}
 export type JobOverview = {
   job_id: string
   version: number
@@ -435,6 +448,11 @@ export type JobOverview = {
   as_of_ms: number
   expected_tasks: number
   observed_tasks: number
+  stop_confirmation?: {
+    confirmed: JobStopNodeGroup
+    awaiting_ack: JobStopNodeGroup
+    awaiting_node: JobStopNodeGroup
+  }
   pending_tasks: { task_id: string; node_id: string | null }[]
   confirmed_tasks: JobEvidence[]
   latest_checkpoint: {
@@ -679,7 +697,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
         : await response.json().catch((error: unknown) => {
             // Idempotent mutations (DELETE) may answer 200 with no body; that
             // is a success, not a parse failure.
-            if (error instanceof SyntaxError) return undefined
+            if (error instanceof SyntaxError && init?.method === 'DELETE') return undefined
             throw error
           })
   } catch (error) {
@@ -690,6 +708,19 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T
 }
+// Hub candidate routes use Axum's Json extractor (2 MiB), inside the 4 MiB
+// transport limit. Count the UTF-8 bytes of the same JSON string we send.
+export function hubCandidateBody(candidate: ConfigCandidate): string | undefined {
+  const body = JSON.stringify(candidate)
+  return new TextEncoder().encode(body).length <= 2 * 1024 * 1024 ? body : undefined
+}
+
+async function postConfigCandidate<T>(path: string, candidate: ConfigCandidate, nodeId?: string) {
+  const body = nodeId ? hubCandidateBody(candidate) : JSON.stringify(candidate)
+  if (body === undefined) throw new Error(translate(currentLocale(), 'config.requestTooLarge'))
+  return request<T>(path, { method: 'POST', body })
+}
+
 export const api = {
   system: () => request<SystemResource>('/system'),
   status: () => request<EngineStatus>('/status'),
@@ -739,13 +770,15 @@ export const api = {
     request<Record<string, unknown>>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration` : '/configuration',
     ),
-  draft: () => request<ConfigCandidate | undefined>('/configuration/draft'),
+  // A fresh engine answers 204. React Query requires a defined result.
+  draft: async () => (await request<ConfigCandidate | undefined>('/configuration/draft')) ?? null,
   saveDraft: (candidate: ConfigCandidate) =>
     request<ConfigCandidate>('/configuration/draft', { method: 'PUT', body: JSON.stringify(candidate) }),
   validateConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<ConfigValidationReport | Operation>(
+    postConfigCandidate<ConfigValidationReport | Operation>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/validate` : '/configuration/validate',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   diff: (from: string, to: string, nodeId?: string) => {
     const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
@@ -756,16 +789,33 @@ export const api = {
     )
   },
   applyConfig: (candidate: ConfigCandidate, nodeId?: string) =>
-    request<Operation>(
+    postConfigCandidate<ConfigReceipt>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/apply` : '/configuration/apply',
-      { method: 'POST', body: JSON.stringify(candidate) },
+      candidate,
+      nodeId,
     ),
   versions: (nodeId?: string) =>
     request<ConfigVersion[]>(
       nodeId ? `/nodes/${encodeURIComponent(nodeId)}/configuration/versions` : '/configuration/versions',
     ),
+  configRollbackHistory: async (nodeId: string): Promise<ConfigRollbackHistory | null> => {
+    const history = await request<Partial<ConfigRollbackHistory> | null>(
+      `/nodes/${encodeURIComponent(nodeId)}/configuration/versions?source=hub`,
+    )
+    if (history?.source === 'agent') return { source: 'agent' }
+    if (
+      history?.source === 'hub' &&
+      Array.isArray(history.items) &&
+      history.items.every((item) => hasId(item?.id) && Number.isFinite(item?.applied_at_ms))
+    ) {
+      return { source: 'hub', items: history.items }
+    }
+    // Older Hubs ignore the source query and return an Agent-local array.
+    // There is no safe fallback ID without knowing the Hub is volatile.
+    return null
+  },
   rollback: (id: string, nodeId?: string) =>
-    request<Operation>(
+    request<ConfigReceipt>(
       nodeId
         ? `/nodes/${encodeURIComponent(nodeId)}/configuration/rollback/${encodeURIComponent(id)}`
         : `/configuration/rollback/${encodeURIComponent(id)}`,
@@ -774,7 +824,7 @@ export const api = {
   components: () => request<Component[]>('/components'),
   schema: () => request<unknown>('/schema'),
   command: (id: string, action: 'start' | 'stop' | 'restart', nodeId?: string) =>
-    request<Operation>(
+    request<CommandReceipt>(
       nodeId
         ? `/nodes/${encodeURIComponent(nodeId)}/streams/${encodeURIComponent(id)}/${action}`
         : `/streams/${encodeURIComponent(id)}/${action}`,
@@ -1061,13 +1111,30 @@ export function streamEvents(
   return controller
 }
 
-export async function waitForOperation(id: string): Promise<Operation> {
+function unconfirmed() {
+  return new Error(translate(currentLocale(), 'api.unconfirmed'))
+}
+
+function hasId(id: unknown): id is string {
+  return typeof id === 'string' && id.trim().length > 0
+}
+
+export async function waitForOperation(receipt: CommandReceipt): Promise<Operation> {
+  if (!receipt || typeof receipt !== 'object') throw unconfirmed()
+  const id = 'operation_id' in receipt ? receipt.operation_id : receipt.id
+  if (!hasId(id)) throw unconfirmed()
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const operation = await api.operation(id)
+    if (operation?.id !== id) throw unconfirmed()
     const terminalIntent = ['converged', 'blocked', 'superseded'].includes(operation.intent_state ?? '')
-    const terminalState = ['succeeded', 'failed', 'cancelled', 'timed_out', 'node_unavailable'].includes(
-      operation.state,
-    )
+    const terminalState = [
+      'succeeded',
+      'failed',
+      'cancelled',
+      'timed_out',
+      'node_unavailable',
+      'superseded',
+    ].includes(operation.state)
     if (terminalIntent || terminalState) {
       if (
         (operation.intent_state && operation.intent_state !== 'converged') ||
@@ -1085,6 +1152,39 @@ export async function waitForOperation(id: string): Promise<Operation> {
     await new Promise((resolve) => window.setTimeout(resolve, 250))
   }
   throw new Error(translate(currentLocale(), 'api.operationTimedOut'))
+}
+
+// A 202 is not always a queued command. Standalone apply/rollback finish
+// before returning a version; durable Hub changes create a one-node rollout.
+// Only poll the resource named by the receipt. Never replay the POST.
+export async function waitForConfigChange(receipt: ConfigReceipt, nodeId?: string): Promise<void> {
+  if (!receipt || typeof receipt !== 'object') throw unconfirmed()
+  if ('version' in receipt) {
+    if (nodeId || !hasId(receipt.version?.id) || !Array.isArray(receipt.affected_streams)) throw unconfirmed()
+    return
+  }
+  if (!('rollout_id' in receipt)) {
+    await waitForOperation(receipt)
+    return
+  }
+
+  const { rollout_id: id, config_version_id: version } = receipt
+  if (!nodeId || receipt.node_id !== nodeId || !hasId(id) || !hasId(version)) throw unconfirmed()
+  for (let attempt = 1; ; attempt++) {
+    const detail = await api.rollout(id)
+    if (detail?.rollout?.rollout_id !== id || detail.rollout.config_version_id !== version)
+      throw unconfirmed()
+    const { state } = detail.rollout
+    const target = detail.targets?.find((item) => item.node_id === nodeId && item.rollout_id === id)
+    if (state === 'converged') {
+      if (target?.state !== 'succeeded' || target.observed_config_version !== version) throw unconfirmed()
+      return
+    }
+    if (!['pending', 'applying'].includes(state) || target?.state === 'failed' || attempt >= 30) {
+      throw new Error(translate(currentLocale(), 'api.rolloutNotConfirmed', { id, state }))
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, Math.min(attempt * 250, 1000)))
+  }
 }
 
 // --- Read-only configuration reports in local and Hub mode ---------------
@@ -1110,19 +1210,15 @@ export async function resolveValidation(
 ): Promise<ConfigValidationReport> {
   const response = await api.validateConfig(candidate, nodeId)
   if (!isOperation(response)) return response
-  const operation = await waitForOperation(operationId(response))
+  const operation = await waitForOperation(response)
   return unwrapReport<ConfigValidationReport>(operation, 'validation report')
 }
 
 export async function resolveDiff(from: string, to: string, nodeId?: string): Promise<ConfigDiff> {
   const response = await api.diff(from, to, nodeId)
   if (!isOperation(response)) return response
-  const operation = await waitForOperation(operationId(response))
+  const operation = await waitForOperation(response)
   return unwrapReport<ConfigDiff>(operation, 'version diff')
-}
-
-function operationId(operation: Operation): string {
-  return operation.id
 }
 
 /** A tracked read-only command must deliver its report on `result`; an

@@ -1237,6 +1237,9 @@ struct RowSentinelFailingProcessor;
 
 #[async_trait]
 impl Processor for RowSentinelFailingProcessor {
+    fn can_isolate_record_error(&self, _: &MessageBatchRef, error: &Error) -> bool {
+        matches!(error, Error::Process(reason) if reason == "sentinel row")
+    }
     async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
         let column = batch
             .record_batch()
@@ -1263,6 +1266,10 @@ struct MarkingProcessor {
 
 #[async_trait]
 impl Processor for MarkingProcessor {
+    fn standalone_row_errors(&self, _: &MessageBatchRef) -> Result<bool, Error> {
+        Ok(true)
+    }
+
     async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
         use datafusion::arrow::array::{BinaryArray, StringArray};
         let record = batch.record_batch().clone();
@@ -1611,6 +1618,219 @@ async fn processor_drop_discards_without_routing() {
     drop(written);
     assert!(errors.written.lock().unwrap().is_empty());
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
+}
+
+async fn run_standalone_drop(
+    processor: Arc<dyn Processor>,
+    input: RecordBatch,
+    parallelism: u64,
+    fail_output: bool,
+) -> (Result<(), Error>, Vec<i64>, usize) {
+    let acknowledgements = Arc::new(AtomicUsize::new(0));
+    let input = Arc::new(CountingInput {
+        batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+            MessageBatch::new_arrow(input),
+        )])),
+        acknowledgements: acknowledgements.clone(),
+    });
+    let primary = Arc::new(CollectOutput::default());
+    primary.fail.store(fail_output, Ordering::SeqCst);
+    let adapter = MultiInputAdapter {
+        inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+        outputs: HashMap::from([("sink".into(), primary.clone())]),
+        processor,
+    };
+    let mut job = pooled_failure_job_spec(parallelism, false);
+    job.operators[1].config["__arkflow_on_error"] = serde_json::json!("drop");
+    let result =
+        crate::executor::run_job(&job, &adapter, &mut resource(), CancellationToken::new()).await;
+    let written = primary.written.lock().unwrap();
+    let mut values = Vec::new();
+    for batch in written.iter() {
+        assert!(batch
+            .column_by_name(crate::codec::ROW_ERROR_COLUMN)
+            .is_none());
+        let column = batch
+            .column_by_name("v")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap();
+        values.extend(column.iter().map(Option::unwrap));
+    }
+    (result, values, acknowledgements.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn processor_drop_without_error_output_isolates_rows_and_settles_once() {
+    for parallelism in [1, 4] {
+        let marked = Arc::new(MarkingProcessor {
+            policy: Default::default(),
+            rejects_error_column: Default::default(),
+        });
+        for processor in [
+            Arc::new(RowSentinelFailingProcessor) as Arc<dyn Processor>,
+            marked,
+        ] {
+            for (input, expected) in [
+                (vec![7, -1, 9, -1, 11], vec![7, 9, 11]),
+                (vec![-1], vec![]),
+                (vec![-1, -1, -1], vec![]),
+            ] {
+                let (result, values, acks) =
+                    run_standalone_drop(processor.clone(), int64_rows(input), parallelism, false)
+                        .await;
+                result.unwrap();
+                assert_eq!(values, expected);
+                assert_eq!(acks, 1);
+            }
+            let (result, values, acks) =
+                run_standalone_drop(processor, int64_rows(vec![7, -1, 9]), parallelism, true).await;
+            assert!(result.is_err());
+            assert!(values.is_empty());
+            assert_eq!(
+                acks, 0,
+                "dropping a bad row cannot acknowledge failed output"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn processor_drop_without_error_output_does_not_trust_named_data_columns() {
+    let input = RecordBatch::try_from_iter([
+        (
+            "v",
+            Arc::new(Int64Array::from(vec![7, 9])) as datafusion::arrow::array::ArrayRef,
+        ),
+        (
+            crate::codec::ROW_ERROR_COLUMN,
+            Arc::new(StringArray::from(vec!["user", "data"])) as datafusion::arrow::array::ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let (result, values, acks) =
+        run_standalone_drop(Arc::new(PassThroughProcessor), input, 1, false).await;
+    result.unwrap();
+    assert_eq!(values, [7, 9]);
+    assert_eq!(acks, 1);
+}
+
+#[tokio::test]
+async fn processor_drop_without_error_output_preserves_io_errors_even_during_isolation() {
+    struct ReadFailure;
+    #[async_trait]
+    impl Processor for ReadFailure {
+        fn can_isolate_record_error(&self, _: &MessageBatchRef, error: &Error) -> bool {
+            matches!(error, Error::Process(reason) if reason == "isolate bad rows")
+        }
+        async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
+            if batch.len() > 1 {
+                return Err(Error::Process("isolate bad rows".into()));
+            }
+            Err(Error::Io(std::io::Error::other("read failed")))
+        }
+        async fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    for parallelism in [1, 4] {
+        for input in [vec![7], vec![7, 9]] {
+            let (result, values, acks) =
+                run_standalone_drop(Arc::new(ReadFailure), int64_rows(input), parallelism, false)
+                    .await;
+            assert!(result.is_err());
+            assert!(values.is_empty());
+            assert_eq!(acks, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn standalone_drop_does_not_discard_unclassified_process_failures() {
+    struct QueryFailure;
+    #[async_trait]
+    impl Processor for QueryFailure {
+        async fn process(&self, _: MessageBatchRef) -> Result<ProcessResult, Error> {
+            Err(Error::Process("query failed".into()))
+        }
+
+        async fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    for parallelism in [1, 4] {
+        let (result, values, acks) = run_standalone_drop(
+            Arc::new(QueryFailure),
+            int64_rows(vec![7, 9]),
+            parallelism,
+            false,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(values.is_empty());
+        assert_eq!(acks, 0);
+    }
+}
+
+#[tokio::test]
+async fn standalone_drop_preserves_deferred_child_ownership_until_flush() {
+    #[derive(Default)]
+    struct Buffered(Mutex<Vec<(MessageBatchRef, Arc<dyn Ack>)>>);
+    #[async_trait]
+    impl Processor for Buffered {
+        fn can_isolate_record_error(&self, batch: &MessageBatchRef, error: &Error) -> bool {
+            RowSentinelFailingProcessor.can_isolate_record_error(batch, error)
+        }
+        async fn process(&self, _: MessageBatchRef) -> Result<ProcessResult, Error> {
+            unreachable!("use process_with_ack")
+        }
+        async fn process_with_ack(
+            &self,
+            batch: MessageBatchRef,
+            ack: Arc<dyn Ack>,
+        ) -> Result<ProcessResult, Error> {
+            RowSentinelFailingProcessor.process(batch.clone()).await?;
+            let values = batch
+                .column_by_name("v")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let transformed = int64_rows(values.values().iter().map(|v| v * 10).collect());
+            self.0
+                .lock()
+                .unwrap()
+                .push((Arc::new(MessageBatch::new_arrow(transformed)), ack));
+            Ok(ProcessResult::Deferred)
+        }
+        async fn finish(&self) -> Result<ProcessResult, Error> {
+            Ok(ProcessResult::MultipleWithAck(std::mem::take(
+                &mut *self.0.lock().unwrap(),
+            )))
+        }
+        async fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+    for fail_output in [false, true] {
+        let (result, values, acks) = run_standalone_drop(
+            Arc::new(Buffered::default()),
+            int64_rows(vec![7, 8, 9, -1]),
+            1,
+            fail_output,
+        )
+        .await;
+        if fail_output {
+            assert!(result.is_err());
+            assert!(values.is_empty());
+            assert_eq!(acks, 0);
+        } else {
+            result.unwrap();
+            assert_eq!(values, [70, 80, 90]);
+            assert_eq!(acks, 1);
+        }
+    }
 }
 
 /// The consecutive-error breaker trips BEFORE routing: the delivery that

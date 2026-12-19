@@ -347,8 +347,13 @@ impl Drop for SmokeTask {
 }
 
 pub(super) fn start_agents(hub_url: &str) -> Vec<SmokeTask> {
-    ["node-a", "node-b"]
-        .into_iter()
+    start_named_agents(hub_url, &["node-a", "node-b"])
+}
+
+pub(super) fn start_named_agents(hub_url: &str, nodes: &[&str]) -> Vec<SmokeTask> {
+    nodes
+        .iter()
+        .copied()
         .map(|node_id| {
             let cancellation = CancellationToken::new();
             let agent_stop = cancellation.clone();

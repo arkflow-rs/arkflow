@@ -1933,6 +1933,122 @@ async fn node_level_rollback_returns_a_single_node_rollout() {
 }
 
 #[tokio::test]
+async fn hub_config_publications_are_node_scoped_metadata_for_rollback() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    store
+        .with_connection(|connection| {
+            connection.execute_batch(r#"
+                INSERT INTO cp_config_versions (config_version_id, content_digest, content_ref, format, created_at_ms)
+                VALUES ('cfg-a', 'digest', 'content-must-not-appear', 'json', 1),
+                       ('cfg-only-b', 'digest', '{}', 'json', 1),
+                       ('cfg-not-observed', 'digest', '{}', 'json', 1),
+                       ('cfg-pending', 'digest', '{}', 'json', 1);
+
+                INSERT INTO cp_rollouts (rollout_id, config_version_id, state, batch_size, current_batch, total_targets, created_at_ms, updated_at_ms)
+                VALUES ('a-old', 'cfg-a', 'converged', 1, 1, 1, 1, 5),
+                       ('a-new', 'cfg-a', 'paused', 1, 1, 2, 2, 10),
+                       ('only-b', 'cfg-only-b', 'converged', 1, 1, 1, 1, 6),
+                       ('unobserved', 'cfg-not-observed', 'applying', 1, 0, 1, 1, 11),
+                       ('pending', 'cfg-pending', 'pending', 1, 0, 1, 1, 20);
+
+                INSERT INTO cp_rollout_targets (rollout_id, node_id, ordinal, state, observed_config_version, updated_at_ms)
+                VALUES ('a-old', 'node-a', 0, 'succeeded', 'cfg-a', 5),
+                       ('a-new', 'node-a', 0, 'succeeded', 'cfg-a', 10),
+                       ('a-new', 'node-b', 1, 'failed', 'cfg-a', 13),
+                       ('only-b', 'node-b', 0, 'succeeded', 'cfg-only-b', 6),
+                       ('unobserved', 'node-a', 0, 'succeeded', 'other', 11),
+                       ('pending', 'node-a', 0, 'applying', 'cfg-pending', 20);
+            "#)
+        })
+        .unwrap();
+    let hub = hub::Hub::with_storage(
+        hub::HubConfig {
+            operator_token: Some("operator-secret".into()),
+            node_token: Some("node-secret".into()),
+            insecure_local: false,
+            lease_ttl_ms: 10_000,
+            poll_interval_ms: 100,
+            session_ttl_ms: default_session_ttl_ms(),
+            approval_required: false,
+            approval_ttl_ms: crate::hub::default_approval_ttl_ms(),
+        },
+        storage::StorageActor::start(store, 8),
+    );
+    let app = hub_router(hub, &ServerConfig::default());
+    for node in ["node-a", "node-b"] {
+        let session = register_hub_node(&app, node).await;
+        let mut report = agent_report_body(&session);
+        report["configuration"] = serde_json::json!({"streams": []});
+        report["config_versions"] =
+            serde_json::json!([{"id": "local-1", "created_at_ms": 7, "format": "json"}]);
+        report_node_raw(&app, report).await;
+    }
+
+    for (node, id, applied) in [("node-a", "cfg-a", 10), ("node-b", "cfg-only-b", 6)] {
+        let (status, history) = get_json(
+            &app,
+            &format!("/api/v1/nodes/{node}/configuration/versions?source=hub"),
+            "operator-secret",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            history,
+            serde_json::json!({"source": "hub", "items": [{"id": id, "applied_at_ms": applied}]})
+        );
+    }
+
+    let (status, legacy) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions",
+        "operator-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(legacy[0]["id"], "local-1");
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "not-authorized",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn hub_config_publications_preserve_node_scope() {
+    let hub = hub::Hub::new(hub::HubConfig {
+        operator_token: Some("scope-viewer|viewer|scope-secret|node=node-a".into()),
+        node_token: Some("node-secret".into()),
+        insecure_local: false,
+        lease_ttl_ms: 10_000,
+        poll_interval_ms: 100,
+        session_ttl_ms: default_session_ttl_ms(),
+        approval_required: false,
+        approval_ttl_ms: crate::hub::default_approval_ttl_ms(),
+    });
+    let app = hub_router(hub, &ServerConfig::default());
+    let session = register_hub_node(&app, "node-a").await;
+    let mut report = agent_report_body(&session);
+    report["configuration"] = serde_json::json!({"streams": []});
+    report_node_raw(&app, report).await;
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "scope-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-b/configuration/versions?source=hub",
+        "scope-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn operation_resource_exposes_retry_superseded_and_blocked_states() {
     let store = storage::ControlPlaneStore::in_memory().unwrap();
     let storage = storage::StorageActor::start(store, 8);
@@ -2072,7 +2188,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     });
     let app = hub_router(hub.clone(), &ServerConfig::default());
 
-    let node_a = register_hub_node(&app, "node-a").await;
+    let node_a = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     let node_b = register_hub_node(&app, "node-b").await;
     report_hub_node(&app, &node_a, "orders", "online").await;
     report_hub_node(&app, &node_b, "orders", "online").await;
@@ -2199,7 +2315,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     );
 
     let old_session = node_a.session_token.clone();
-    let node_a_reconnected = register_hub_node(&app, "node-a").await;
+    let node_a_reconnected = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     assert_ne!(old_session, node_a_reconnected.session_token);
     let old_session_response = app
         .clone()
@@ -2216,6 +2332,8 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
 
     let streams_after_reconnect = get_hub_streams(&app).await;
     assert_eq!(streams_after_reconnect["total"], 2);
+    assert_eq!(streams_after_reconnect["items"][0]["node_id"], "node-a");
+    assert_eq!(streams_after_reconnect["items"][1]["node_id"], "node-b");
 
     let response = app
         .clone()
@@ -2244,18 +2362,38 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
         nodes.iter().find(|node| node.id == "node-b").unwrap().state,
         hub::NodeConnectionState::Online
     );
+
+    // A new process must report its own streams before they are visible again.
+    let restarted = register_hub_node_with_boot(&app, "node-a", Some("boot-a2")).await;
+    let after_restart = get_hub_streams(&app).await;
+    assert_eq!(after_restart["total"], 1);
+    assert_eq!(after_restart["items"][0]["node_id"], "node-b");
+    report_hub_node(&app, &restarted, "orders", "online").await;
+    let after_report = get_hub_streams(&app).await;
+    assert_eq!(after_report["total"], 2);
+    assert_eq!(after_report["items"][0]["node_id"], "node-a");
+    assert_eq!(after_report["items"][1]["node_id"], "node-b");
 }
 
 async fn register_hub_node(app: &Router, node_id: &str) -> hub::RegisterResponse {
+    register_hub_node_with_boot(app, node_id, None).await
+}
+
+async fn register_hub_node_with_boot(
+    app: &Router,
+    node_id: &str,
+    boot_id: Option<&str>,
+) -> hub::RegisterResponse {
+    let mut body = serde_json::json!({"node_id": node_id, "node_token": "node-secret"});
+    if let Some(boot_id) = boot_id {
+        body["boot_id"] = serde_json::json!(boot_id);
+    }
     let response = app
         .clone()
         .oneshot(
             axum::http::Request::post("/api/v1/agent/register")
                 .header("content-type", "application/json")
-                .body(axum::body::Body::from(
-                    serde_json::json!({"node_id": node_id, "node_token": "node-secret"})
-                        .to_string(),
-                ))
+                .body(axum::body::Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
@@ -2813,6 +2951,14 @@ async fn hub_configuration_validate_and_diff_round_trip_through_commands() {
     let versions = versions.as_array().unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[0]["id"], "v2");
+    let (status, history) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "operator-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history, serde_json::json!({"source": "agent"}));
 }
 
 #[tokio::test]

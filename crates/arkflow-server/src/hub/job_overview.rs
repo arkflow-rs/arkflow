@@ -34,6 +34,8 @@ pub(crate) struct JobOverview {
     observed_tasks: usize,
     confirmed_tasks: Vec<Task>,
     pending_tasks: Vec<Task>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_confirmation: Option<super::job_stop::StopConfirmation>,
     latest_checkpoint: Option<CompletedCut>,
     timeline: Vec<Event>,
     timeline_truncated: bool,
@@ -522,9 +524,7 @@ impl Coverage {
                 return ("paused", "pause_confirmed")
             }
             "paused" => return ("pausing", "pause_in_progress"),
-            "stopped"
-                if !stopping && matches!(job.observed_state.as_str(), "validated" | "stopped") =>
-            {
+            "stopped" if !stopping && !job.stop_requires_confirmation() => {
                 return ("stopped", "stop_confirmed");
             }
             "stopped"
@@ -806,7 +806,26 @@ impl Hub {
         {
             return Err(HubError::OrchestrationPhaseConflict);
         }
-        let (status, reason) = coverage.status(&job, &plan, &starts, &operations, &window, fenced);
+        let (status, mut reason) =
+            coverage.status(&job, &plan, &starts, &operations, &window, fenced);
+        let stop_confirmation =
+            if matches!(status, "stopping" | "pausing") && Self::job_is_stopping(&job) {
+                self.job_stop_confirmations
+                    .read()
+                    .await
+                    .get(id)
+                    .filter(|snapshot| snapshot.generation == job.generation)
+                    .cloned()
+            } else {
+                None
+            };
+        if status == "stopping"
+            && stop_confirmation
+                .as_ref()
+                .is_some_and(|confirmation| confirmation.waiting_for_node())
+        {
+            reason = "stop_waiting_for_node";
+        }
         Ok(Some(JobOverview {
             job_id: job.job_id,
             version: job.version,
@@ -819,6 +838,7 @@ impl Hub {
             observed_tasks: coverage.confirmed.len(),
             confirmed_tasks: coverage.confirmed,
             pending_tasks: coverage.pending,
+            stop_confirmation,
             latest_checkpoint,
             timeline,
             timeline_truncated,
