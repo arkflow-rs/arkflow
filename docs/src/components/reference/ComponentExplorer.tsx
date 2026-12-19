@@ -219,8 +219,9 @@ export default function ComponentExplorer(): ReactNode {
                               {tokens.map((line, i) => (
                                 <span key={i} {...getLineProps({line})}>
                                   {line.map((token, k) => (
-                                    <span key={k} {...getTokenProps({token})} />
+                                    token.empty ? null : <span key={k} {...getTokenProps({token})} />
                                   ))}
+                                  {i < tokens.length - 1 ? '\n' : null}
                                 </span>
                               ))}
                             </code>

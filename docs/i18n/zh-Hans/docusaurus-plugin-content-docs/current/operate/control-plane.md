@@ -17,3 +17,5 @@ sidebar_position: 5
 
 控制台的每个操作都对应一条有文档的 HTTP 路由——见
 [API 参考](/zh-Hans/docs/reference/api)。
+
+**按图操作：** [注册后找到节点](../get-started/control-plane-fleet.md) · [编辑、验证并发布配置](./control-plane/console.md#publish-a-node-configuration-without-copilot) · [核对节点并回滚](./control-plane/reconciliation.md) · [查操作记录](./control-plane/operations.md)。

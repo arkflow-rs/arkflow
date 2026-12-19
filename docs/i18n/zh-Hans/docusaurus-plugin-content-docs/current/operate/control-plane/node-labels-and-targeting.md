@@ -57,6 +57,10 @@ description: 为节点打标签，并用 selector 定向 rollout。
    或节点尚未打标签。
 5. 若开启 `approval_required`，提交审批；审批者会看到固定的节点集。
 
+打完标签后，将目标方式切换为「标签选择器」。创建前核对实际匹配的节点，不在结果中的节点不会随这次发布更新。
+
+<ControlPlaneScreenshot step="rollout-targets" alt="发布表单使用 staging、edge 标签选择器，并预览匹配节点" />
+
 ## 验证
 
 - `GET /api/v1/rollouts/{id}` 列出解析后的节点及其收敛状态。

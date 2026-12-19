@@ -193,7 +193,7 @@ const config: Config = {
           // stock search-local modal has no UI affordance anymore.
           type: 'html',
           position: 'right',
-          value: `<button type="button" class="af-nav-kbtn" data-af-open-palette aria-label="Search (Command K)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>Search…</span><kbd>⌘K</kbd></button>`,
+          value: `<button type="button" class="af-nav-kbtn" data-af-open-palette aria-label="${getLocalizedConfigValue('navbar.search.label')}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span>${getLocalizedConfigValue('navbar.search.text')}</span><kbd>⌘K</kbd></button>`,
         },
         {
           type: 'html',
@@ -212,7 +212,7 @@ const config: Config = {
           href: 'https://github.com/arkflow-rs/arkflow',
           position: 'right',
           className: 'header-github-link',
-          'aria-label': 'GitHub repository',
+          'aria-label': getLocalizedConfigValue('navbar.github.label'),
         },
         {
           to: '/docs/get-started/quickstart',

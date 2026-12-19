@@ -81,6 +81,10 @@ curl -s http://127.0.0.1:8080/api/v1/nodes | jq
 The web console is a separate deployment (`console/` in the repository) that
 talks to this API — see the [console walkthrough](/docs/operate/control-plane/console).
 
+Open Overview, expand node-a and check its reported status. The node appears after the Agent starts; there is no Register button here.
+
+<ControlPlaneScreenshot step="fleet-online" alt="Expanded node-a record in the fleet, with online state and labels" />
+
 ## 4. Label the fleet and target a rollout
 
 Label the node, then create a rollout targeting `{"env":"dev"}`:
@@ -97,12 +101,20 @@ curl -s -H 'Content-Type: application/json' \
 adding a node with the label later requires a new rollout — selectors resolve
 once. See [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting).
 
+After setting labels, switch the target method to Label selector. Check the matched nodes before creating the rollout; other nodes will not be changed.
+
+<ControlPlaneScreenshot step="rollout-targets" alt="Rollout form with the staging and edge label selector and matched node" />
+
 ## 5. Watch convergence and the audit trail
 
 - `GET /api/v1/rollouts/{id}` until every resolved node reports the target.
 - `GET /api/v1/events` shows `agent.register`, label replacement, and rollout
   records with actors.
 - The console (`/docs/operate/control-plane/console`) mirrors the same views.
+
+In Rollouts, open the matching release. Compare the configuration version in its header with the observed version on the target row. If they differ, keep investigating.
+
+<ControlPlaneScreenshot step="rollout-ack" alt="A converged rollout with node-a marked succeeded and an observed configuration version" />
 
 ## 6. Clean up
 
