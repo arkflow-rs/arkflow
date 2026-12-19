@@ -2591,7 +2591,7 @@ async fn rollout_lifecycle_round_trips_and_recovers() {
             correlation_id: Some("corr-1".into()),
             created_at_ms: 10,
             updated_at_ms: 10,
-            revision: None,
+            revision: Some("0".into()),
         }
     );
     assert!(store
