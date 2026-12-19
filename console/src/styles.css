@@ -2307,18 +2307,16 @@ aside.copilot-drawer {
 .stream-row {
   display: grid;
   align-items: center;
-  column-gap: 18px;
+  column-gap: clamp(8px, 1cqi, 14px);
   padding: 12px var(--stream-pad);
   margin: 0 calc(-1 * var(--stream-pad));
   border-block-start: 1px solid var(--border);
-  grid-template-columns:
-    minmax(0, 1.7fr) minmax(83px, 1fr) minmax(78px, 1fr) repeat(2, minmax(80px, 1fr))
-    minmax(74px, 0.8fr);
+  --stream-columns: minmax(100px, 1.6fr) minmax(78px, 1fr) minmax(76px, 1fr) repeat(3, minmax(48px, 0.65fr))
+    minmax(76px, 1fr) minmax(110px, 1.4fr) minmax(48px, 0.65fr);
+  grid-template-columns: var(--stream-columns);
 }
 .operator-table .stream-row {
-  grid-template-columns:
-    minmax(0, 1.6fr) minmax(86px, 0.9fr) minmax(78px, 0.9fr) repeat(2, minmax(80px, 1fr))
-    minmax(74px, 0.8fr) 104px;
+  grid-template-columns: var(--stream-columns) 104px;
 }
 .stream-row > * {
   min-width: 0;
@@ -2534,17 +2532,9 @@ body:has(.stream-pane[open]) {
 .pane-body .empty {
   padding: 12px 0;
 }
-@container (max-width:870px) {
-  .stream-list .stream-row {
-    column-gap: 11px;
-  }
-  .operator-table .stream-row {
-    grid-template-columns:
-      minmax(0, 1.5fr) 86px minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 0.7fr)
-      104px;
-  }
-}
-@container (max-width:720px) {
+/* Below the width needed for all nine metrics/identity cells plus actions,
+   use labeled cards instead of wrapping cells under unrelated headers. */
+@container (max-width: 1000px) {
   .stream-table .column-head {
     display: none;
   }
@@ -2571,7 +2561,7 @@ body:has(.stream-pane[open]) {
   }
   .stream-row .convergence {
     grid-column: 1/-1;
-    grid-row: 3;
+    grid-row: 4;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -2585,7 +2575,7 @@ body:has(.stream-pane[open]) {
   }
   .stream-row .stream-actions {
     grid-column: 2/-1;
-    grid-row: 3;
+    grid-row: 4;
     justify-self: end;
     gap: 8px;
   }
@@ -2596,6 +2586,7 @@ body:has(.stream-pane[open]) {
   .stream-row .counter {
     text-align: left;
     font-size: 13px;
+    overflow-wrap: anywhere;
   }
   .stream-row .counter small {
     display: block;
@@ -2609,6 +2600,8 @@ body:has(.stream-pane[open]) {
   .stream-row .output-counter {
     text-align: center;
   }
+}
+@container (max-width: 720px) {
   .stream-controls {
     width: 100%;
   }
