@@ -167,6 +167,20 @@ content) apply to all of them:
   image reference must carry non-empty alternative text and a caption
   stating the workflow shown — `pnpm docs:check` enforces existence and alt
   text.
+- For the bilingual step-by-step operator guides, use
+  `<ControlPlaneScreenshot step="…" alt="…"/>` directly after a short
+  instruction. Place four real, lossless captures in
+  `static/img/console/workflows/<step>-{en,zh}-{light,dark}.webp`. The component
+  displays only the reader's locale and theme; clicking opens the original
+  resolution. These are action-specific illustrations, not replacements for
+  the existing overview gallery.
+- Capture on a fresh, isolated Hub + Agent + Console with synthetic records.
+  Use the real English/Chinese switch and light/dark settings; never translate
+  text onto a screenshot, apply a color filter, seed a fake API response or
+  show a bearer token. For publish/rollback, capture the target's observed
+  version, not just an accepted toast. For credentials and webhooks, capture
+  the form or metadata rather than one-time values. External IdP sign-in
+  and provider responses require their own real, approved fixtures.
 - **Screenshots follow the UI.** A console change that alters a screenshotted
   workflow re-shoots the affected pair in the same PR; the release checklist
   includes a screenshot review before publication.

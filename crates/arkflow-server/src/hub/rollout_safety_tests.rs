@@ -221,6 +221,99 @@ async fn pausing_unconfirmed_rollout_preserves_completed_command_receipt() {
 }
 
 #[tokio::test]
+async fn converged_rollout_preserves_failed_command_receipt() {
+    let storage = StorageActor::start(
+        ControlPlaneStore::contract("converged_after_command_failure").await,
+        8,
+    );
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let session = enroll_startup(&hub, "node-1", "boot-a", None).await;
+    let id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let queued = hub.reconcile_once("worker").await.unwrap().unwrap();
+    let cold = Hub::with_storage(hub_config(), storage.clone());
+    // Without a terminal receipt, a cold lookup still returns the intent view.
+    assert!(cold
+        .operation(&queued.id)
+        .await
+        .unwrap()
+        .attempt_id
+        .is_none());
+    let auth = AgentAuth {
+        node_id: session.node_id.clone(),
+        session_token: session.session_token.clone(),
+    };
+    let cmd = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+    let receipt = hub
+        .command_result(
+            auth,
+            CommandResult {
+                command_id: cmd.id,
+                operation_id: queued.id.clone(),
+                state: HubOperationState::Failed,
+                progress: 37,
+                error: Some("apply did not confirm".into()),
+                correlation_id: None,
+                generation: queued.generation,
+                observed_generation: None,
+                action_id: None,
+                failure_class: Some("temporary_execution".into()),
+                config_version_id: None,
+                rollout_id: None,
+                observed_checkpoint_id: None,
+                checkpoint_manifest_uri: None,
+                result: Some(serde_json::json!({"confirmed": false})),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        storage.get_intent(&queued.id).await.unwrap().unwrap().state,
+        "retrying"
+    );
+    report_startup(&hub, &session, "boot-a", 1, Some("cfg-safety")).await;
+    assert_eq!(
+        storage.get_intent(&queued.id).await.unwrap().unwrap().state,
+        "converged"
+    );
+    hub.reconcile_rollouts().await.unwrap();
+    assert_eq!(
+        hub.rollout(&id).await.unwrap().unwrap().0.state,
+        "converged"
+    );
+
+    let stale_reader = Hub::with_storage(hub_config(), storage);
+    stale_reader
+        .operations
+        .write()
+        .await
+        .insert(queued.id.clone(), queued.clone());
+    for reader in [&hub, &cold, &stale_reader] {
+        let mut listed = reader
+            .operations(Some("node-1"))
+            .await
+            .into_iter()
+            .filter(|record| record.id == queued.id);
+        for actual in [
+            reader.operation(&queued.id).await.unwrap(),
+            listed.next().unwrap(),
+        ] {
+            assert_eq!(actual.attempt_id, receipt.attempt_id);
+            assert_eq!(actual.command_id, receipt.command_id);
+            assert_eq!(actual.state, HubOperationState::Failed);
+            assert_eq!(actual.progress, 37);
+            assert_eq!(actual.finished_at_ms, receipt.finished_at_ms);
+            assert_eq!(actual.result, receipt.result);
+            assert_eq!(actual.error, receipt.error);
+            assert_eq!(actual.failure_class.as_deref(), Some("temporary_execution"));
+            assert_eq!(actual.intent_state.as_deref(), Some("converged"));
+            assert_eq!(actual.convergence_state.as_deref(), Some("in_sync"));
+        }
+        assert!(listed.next().is_none());
+    }
+}
+
+#[tokio::test]
 async fn rollout_safety_resume_creates_a_new_intent_after_failure() {
     let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
     let hub = Hub::with_storage(hub_config(), storage.clone());
