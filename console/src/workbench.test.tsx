@@ -7,6 +7,7 @@ import { Approvals } from './features/approvals'
 import { Audit } from './features/audit'
 import { Components } from './features/components'
 import { Configuration } from './features/configuration'
+import { findConfigText } from './config-editor-test-utils'
 import { Events } from './features/events'
 import { Users } from './features/users'
 import type { ControlNode } from './api'
@@ -166,15 +167,10 @@ describe('Console menu workspaces', () => {
       ),
     )
     renderPage(<Configuration onError={vi.fn()} />)
-    // The editor is CodeMirror 6 (C9): read the doc through its view; the
-    // read-only state rides the wrapper's data attribute.
-    const { getConfigEditorView } = await import('./features/config-editor')
-    const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(getConfigEditorView(editor)).toBeDefined())
-    await waitFor(() =>
-      expect(getConfigEditorView(editor)!.state.doc.toString()).toBe('{\n  "streams": []\n}'),
+    expect(await findConfigText(JSON.stringify({ streams: [] }, null, 2))).toHaveAttribute(
+      'aria-readonly',
+      'true',
     )
-    expect(editor).toHaveAttribute('data-readonly', 'true')
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled()
   })

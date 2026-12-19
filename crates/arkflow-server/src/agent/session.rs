@@ -10,11 +10,11 @@ use super::resources::{
     spawn_resource_sampler, ResourceSampler,
 };
 use crate::hub::{
-    AgentAuth, AgentCommand, CommandResult, HeartbeatRequest, NodeReport, RegisterRequest,
-    RegisterResponse,
+    AgentAuth, AgentCommand, CommandResult, HeartbeatRequest, JobTaskIdentity, NodeReport,
+    RegisterRequest, RegisterResponse, VersionedNodeReport,
 };
 use arkflow_core::configuration::redacted_config;
-use arkflow_core::control_plane::ControlPlane;
+use arkflow_core::control_plane::{ControlPlane, ManagedStreamStartup};
 use reqwest::Client;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -27,6 +27,24 @@ pub async fn run(
     cp: ControlPlane,
     config: NodeAgentConfig,
     cancellation: CancellationToken,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_inner(cp, config, cancellation, None).await
+}
+
+pub async fn run_managed(
+    cp: ControlPlane,
+    config: NodeAgentConfig,
+    cancellation: CancellationToken,
+    startup: tokio::sync::oneshot::Sender<ManagedStreamStartup>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_inner(cp, config, cancellation, Some(startup)).await
+}
+
+async fn run_inner(
+    cp: ControlPlane,
+    config: NodeAgentConfig,
+    cancellation: CancellationToken,
+    mut startup: Option<tokio::sync::oneshot::Sender<ManagedStreamStartup>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut backoff = Duration::from_millis(250);
     // Consecutive registration failures since the last success; a full cycle
@@ -202,6 +220,7 @@ pub async fn run(
                 .data_plane
                 .as_ref()
                 .map(|manager| manager.max_connections()),
+            startup.is_some(),
         )
         .await
         {
@@ -261,6 +280,34 @@ pub async fn run(
                     active_config.node_token = token;
                 }
                 pending_credential_persist = None;
+                if let Some(startup_sender) = startup.take() {
+                    let Some(plan) = session.stream_startup.take() else {
+                        // An older Hub cannot prove which streams were stopped
+                        // or updated. Keep them quiescent and allow the next
+                        // Hub candidate to supply the plan.
+                        warn!(node_id = %config.node_id, hub = %active_config.hub_url,
+                            "Hub did not supply managed Stream startup state; upgrade the Hub before restarting this Agent");
+                        startup = Some(startup_sender);
+                        pending_reason = "managed_stream_startup_unavailable";
+                        failed_attempts += 1;
+                        rotate_candidates(&mut candidates);
+                        tokio::select! {
+                            _ = cancellation.cancelled() => continue,
+                            _ = tokio::time::sleep(Duration::from_secs(2)) => continue,
+                        }
+                    };
+                    let (ready, wait_for_streams) = tokio::sync::oneshot::channel();
+                    startup_sender
+                        .send(ManagedStreamStartup { plan, ready })
+                        .map_err(|_| "Engine exited before managed Stream startup")?;
+                    tokio::select! {
+                        _ = cancellation.cancelled() => continue,
+                        result = wait_for_streams => result.map_err(|_| "Managed Stream startup failed")?,
+                    }
+                    // Connectors can take longer to initialize than the
+                    // registration lease. The next request can re-register
+                    // this boot without replaying the initialization plan.
+                }
                 info!(node_id = %config.node_id, hub = %active_config.hub_url, "Compute node registered with control-plane Hub");
                 backoff = Duration::from_millis(250);
                 failed_attempts = 0;
@@ -542,7 +589,12 @@ pub(super) async fn register(
     config: &NodeAgentConfig,
     data_address: Option<String>,
     data_plane_max_connections: Option<usize>,
+    startup: bool,
 ) -> Result<RegisterResponse, RegisterFailure> {
+    let mut capabilities = agent_capabilities(data_address.is_some());
+    if startup {
+        capabilities.push(crate::hub::MANAGED_STREAM_STARTUP_CAPABILITY.into());
+    }
     let response = client
         .post(format!(
             "{}{}{}",
@@ -554,7 +606,7 @@ pub(super) async fn register(
             protocol_version: "v1".into(),
             // data_address is Some only when the data plane actually bound —
             // a node whose port was taken must not advertise shuffle.
-            capabilities: agent_capabilities(data_address.is_some()),
+            capabilities,
             boot_id: Some(config.boot_id.clone()),
             data_address,
             // Reported only alongside a bound data plane; older Hubs ignore
@@ -814,7 +866,7 @@ pub(super) async fn report(
     resource_sampler: &ResourceSampler,
     connected_hub: &str,
     hub_failovers: u64,
-) -> NodeReport {
+) -> VersionedNodeReport {
     let streams = cp.runtime_manager().snapshots().await;
     let configuration_version = cp
         .runtime_manager()
@@ -859,7 +911,7 @@ pub(super) async fn report(
     if let Some(snapshot) = resource_sampler.fresh(now_ms()) {
         merge_resource_gauges(&mut metrics, snapshot);
     }
-    NodeReport {
+    let report = NodeReport {
         auth: auth.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         state: if cp.health().is_running() {
@@ -887,6 +939,41 @@ pub(super) async fn report(
         boot_id: Some(boot_id.into()),
         report_seq,
         connected_hub: Some(connected_hub.into()),
+    };
+    // The legacy snapshot was collected across awaits. Only certify a
+    // task set still identical under the kernel lock, stamped by the live
+    // task itself (never a command's requested generation). Placeholders,
+    // cancelled jobs and exited handles cannot confer readiness.
+    let tasks = job_runtime.tasks.lock().await;
+    let job_task_identities = report
+        .job_tasks
+        .iter()
+        .filter_map(|(id, ids)| {
+            let task = tasks.get(id)?;
+            let first = task.assignments.first()?;
+            if task.kernel.is_none()
+                || task.handle.is_finished()
+                || task.cancellation.is_cancelled()
+                || !task.assignments.iter().map(|a| &a.task_id).eq(ids)
+                || !task
+                    .assignments
+                    .iter()
+                    .all(|a| a.job_version == first.job_version && a.generation == task.generation)
+            {
+                return None;
+            }
+            Some((
+                id.clone(),
+                JobTaskIdentity {
+                    version: first.job_version.0,
+                    generation: task.generation,
+                },
+            ))
+        })
+        .collect();
+    VersionedNodeReport {
+        report,
+        job_task_identities,
     }
 }
 

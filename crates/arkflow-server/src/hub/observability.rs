@@ -3,13 +3,12 @@
 use super::command_metrics::CommandMetrics;
 use super::error::HubError;
 use super::nodes::bounded_text;
-use super::operations::is_durable_job_start;
+use super::operations::{current_job_recovery_failure_ids, is_durable_job_start};
 use super::wire::{HubEvent, HubNodeMetrics, HubOperationState};
 use super::{now_ms, Hub, MAX_EVENTS};
 use crate::storage::{StorageActor, StorageError};
 use arkflow_core::control::{ControlEvent, StreamStatus};
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use tokio::sync::broadcast;
 
 /// Write-side audit sampler state: the (action, failure_code) key of the
@@ -99,10 +98,11 @@ impl Hub {
                 protected_starts.insert(record.resource_id.clone(), candidate);
             }
         }
-        let protected_ids = protected_starts
-            .into_values()
-            .map(|(_, _, id)| id)
-            .collect::<BTreeSet<_>>();
+        let mut protected_ids = {
+            let jobs = self.jobs.read().await;
+            current_job_recovery_failure_ids(&operations, &jobs)
+        };
+        protected_ids.extend(protected_starts.into_values().map(|(_, _, id)| id));
         let stale: Vec<(String, String)> = operations
             .iter()
             .filter(|(_, record)| {
@@ -205,6 +205,9 @@ impl Hub {
             .read()
             .await
             .get(node_id)
+            .filter(|node| {
+                node.resource.lease_expires_at_ms > now_ms() && node.last_report_at_ms > 0
+            })
             .and_then(|node| node.streams.iter().find(|stream| stream.id == stream_id))
             .cloned();
         let desired = if let Some(storage) = self.storage.as_ref() {
@@ -218,6 +221,34 @@ impl Hub {
         if observed.is_none() && desired.is_none() {
             return Ok(None);
         }
+        let durable_convergence =
+            desired.as_ref().map(|desired| {
+                let Some(observed) = &observed else {
+                    return "unknown";
+                };
+                use arkflow_core::control::StreamState;
+                let state_matches = matches!(
+                    (desired.desired_state.as_str(), observed.state),
+                    ("running", StreamState::Running) | ("stopped", StreamState::Stopped)
+                );
+                let config_matches = desired.config_version_id.as_ref().is_none_or(|version| {
+                    observed.observed_config_version.as_ref() == Some(version)
+                });
+                let action_matches = desired.action_id.as_ref().is_none_or(|action| {
+                    observed.last_completed_action_id.as_ref() == Some(action)
+                });
+                if observed.state == StreamState::Failed {
+                    "degraded"
+                } else if state_matches
+                    && config_matches
+                    && action_matches
+                    && observed.observed_generation == Some(desired.generation)
+                {
+                    "in_sync"
+                } else {
+                    "pending"
+                }
+            });
         let mut resource = observed
             .map(|stream| serde_json::to_value(stream).unwrap_or_default())
             .unwrap_or_else(|| {
@@ -244,6 +275,12 @@ impl Hub {
                     serde_json::Value::Number(desired.generation.into()),
                 );
             }
+        }
+        if let (Some(convergence), Some(object)) = (durable_convergence, resource.as_object_mut()) {
+            object.insert(
+                "convergence".into(),
+                serde_json::Value::String(convergence.into()),
+            );
         }
         Ok(Some(resource))
     }

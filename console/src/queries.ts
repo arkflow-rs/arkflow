@@ -98,8 +98,8 @@ export function useSystem() {
       const system = await api.system()
       // Publish the resolved plane kind before the data lands in any
       // component: api.command() routes by it (C1, polish-console-fixes).
-      // Same discriminator as the shell's hub mode (fleet_aggregation).
-      setHubPlane(system.capabilities?.includes('fleet_aggregation') ?? undefined)
+      // The shell also accepts the ID if an older Hub omits the capability.
+      setHubPlane(system.id === 'arkflow-control-hub' || system.capabilities?.includes('fleet_aggregation'))
       return system
     },
     ...live,
@@ -184,6 +184,19 @@ export function useJobDetail(jobId: string | undefined) {
   })
 }
 
+export function useJobOverview(job: Job) {
+  return useQuery({
+    // Job mutations already invalidate the detail prefix. Never carry readiness
+    // over to another job, version, generation or desired state.
+    queryKey: ['live', 'job-detail', job.job_id, 'overview', job.version, job.generation, job.desired_state],
+    queryFn: ({ signal }) => api.jobOverview(job.job_id, signal),
+    staleTime: JOB_DETAIL_INTERVAL_MS * 2,
+    refetchInterval: (query) => (query.state.data === null ? false : JOB_DETAIL_INTERVAL_MS),
+    refetchOnWindowFocus: true,
+    gcTime: 0,
+    retry: false,
+  })
+}
 export function useOperations(query: OperationListQuery = {}) {
   return useQuery({
     queryKey: ['live', 'operations', query],

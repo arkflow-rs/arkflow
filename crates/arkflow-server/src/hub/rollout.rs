@@ -8,6 +8,27 @@ use arkflow_core::control::NodeMaintenanceState;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
+/// The caller holds the node registry read lock through the rollout commit.
+fn rollout_observation(
+    node: Option<&super::NodeRecord>,
+    now: u64,
+    max_report_age: u64,
+) -> Option<Option<&str>> {
+    let node = node?;
+    if !matches!(
+        node.resource.state,
+        NodeConnectionState::Online | NodeConnectionState::Draining
+    ) || node.resource.lease_expires_at_ms <= now
+    {
+        return None;
+    }
+    let (reported_at, version) = node.configuration_observation.as_ref()?;
+    if now.saturating_sub(*reported_at) > max_report_age {
+        return None;
+    }
+    Some(version.as_deref())
+}
+
 impl Hub {
     pub async fn create_rollout(
         &self,
@@ -627,16 +648,73 @@ impl Hub {
             {
                 let next_batch = rollout.current_batch + 1;
                 let complete = next_batch * rollout.batch_size >= rollout.total_targets;
-                storage
-                    .update_rollout(
-                        &rollout.rollout_id,
-                        if complete { "converged" } else { "applying" },
-                        next_batch,
-                        now_ms(),
-                    )
-                    .await
-                    .map_err(HubError::from)?;
-                changes += 1;
+                if complete {
+                    let nodes = self.nodes.read().await;
+                    let now = now_ms();
+                    let expected = rollout.config_version_id.as_str();
+                    let mut waiting = false;
+                    let mut first_drift_batch = None;
+                    for target in &refreshed {
+                        let batch = target.ordinal / rollout.batch_size;
+                        if target.state == "failed" {
+                            // The former leader may have recorded drift but
+                            // stopped before it saved the rewound batch.
+                            first_drift_batch = Some(
+                                first_drift_batch.map_or(batch, |first: u32| first.min(batch)),
+                            );
+                            continue;
+                        }
+                        if target.state != "succeeded" {
+                            waiting = true;
+                            continue;
+                        }
+                        let observed = rollout_observation(
+                            nodes.get(&target.node_id),
+                            now,
+                            self.config.lease_ttl_ms,
+                        );
+                        match observed {
+                            Some(Some(version)) if version == expected => {}
+                            None => waiting = true,
+                            Some(version) => {
+                                first_drift_batch = Some(
+                                    first_drift_batch.map_or(batch, |first: u32| first.min(batch)),
+                                );
+                                storage.update_rollout_target(RolloutTargetUpdate {
+                                    rollout_id: rollout.rollout_id.clone(),
+                                    node_id: target.node_id.clone(),
+                                    state: "failed".into(),
+                                    attempt_id: target.attempt_id.clone(),
+                                    error: Some("current Agent report does not show the target configuration".into()),
+                                    observed_config_version: version.map(str::to_owned),
+                                    updated_at_ms: now,
+                                }).await.map_err(HubError::from)?;
+                                changes += 1;
+                            }
+                        }
+                    }
+                    if let Some(batch) = first_drift_batch {
+                        storage
+                            .update_rollout(&rollout.rollout_id, "paused", batch, now)
+                            .await
+                            .map_err(HubError::from)?;
+                        changes += 1;
+                    } else if !waiting {
+                        // A node re-registration cannot invalidate observations
+                        // between the above check and this durable transition.
+                        storage
+                            .update_rollout(&rollout.rollout_id, "converged", next_batch, now)
+                            .await
+                            .map_err(HubError::from)?;
+                        changes += 1;
+                    }
+                } else {
+                    storage
+                        .update_rollout(&rollout.rollout_id, "applying", next_batch, now_ms())
+                        .await
+                        .map_err(HubError::from)?;
+                    changes += 1;
+                }
             } else if rollout.state == "pending" {
                 storage
                     .update_rollout(

@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 760 340" fill="none">
+  <!-- A still, cacheable cut of the homepage's blue and violet sails.
+       Each comb of fibres converges at a different seam in the fabric. -->
+  <defs>
+    <linearGradient id="ice" gradientUnits="userSpaceOnUse" x2="760">
+      <stop stop-color="#2179ff" stop-opacity="0"/>
+      <stop offset=".29" stop-color="#108aff"/>
+      <stop offset=".53" stop-color="#81f0ff"/>
+      <stop offset=".77" stop-color="#5754ff"/>
+      <stop offset="1" stop-color="#8649fa" stop-opacity=".42"/>
+    </linearGradient>
+    <linearGradient id="iris" gradientUnits="userSpaceOnUse" x2="760">
+      <stop stop-color="#244dea" stop-opacity="0"/>
+      <stop offset=".36" stop-color="#3475fc"/>
+      <stop offset=".63" stop-color="#876cff"/>
+      <stop offset=".84" stop-color="#ca9aff"/>
+      <stop offset="1" stop-color="#6238ed" stop-opacity=".5"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#2f50dc" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#19298f" stop-opacity="0"/>
+    </radialGradient>
+    <g id="polar" stroke="url(#ice)">
+      <path d="M0 310C320 302 238 118 451 36C423 215 539 316 781 81"/>
+      <path d="M0 311C310 296 249 125 457 40C421 212 526 304 780 94"/>
+      <path d="M0 311C302 288 259 133 464 45C421 206 513 296 780 106"/>
+      <path d="M0 311C293 281 269 141 471 51C420 201 501 289 780 118"/>
+      <path d="M0 310C282 274 279 149 478 58C419 196 490 281 780 130"/>
+      <path d="M0 309C271 267 289 157 485 67C418 191 480 273 780 142"/>
+      <path d="M0 308C260 260 299 165 492 79C417 186 471 265 780 154"/>
+      <path d="M0 307C249 253 309 173 499 94C416 181 463 257 780 166"/>
+    </g>
+    <g id="silk" stroke="url(#iris)">
+      <path d="M0 253C353 413 434 86 588 70C681 60 640 265 810 258"/>
+      <path d="M0 262C344 390 427 100 587 74C692 57 649 248 810 240"/>
+      <path d="M0 271C335 367 420 114 586 78C703 54 658 231 810 222"/>
+      <path d="M0 280C326 344 413 128 585 82C714 51 667 214 810 204"/>
+      <path d="M0 289C317 321 406 142 584 86C725 48 676 197 810 186"/>
+      <path d="M0 298C308 298 399 156 583 90C736 45 685 180 810 168"/>
+      <path d="M0 307C299 275 392 170 582 94C747 42 694 163 810 150"/>
+    </g>
+    <g id="weave">
+      <use xlink:href="#polar"/>
+      <use xlink:href="#silk"/>
+    </g>
+  </defs>
+  <ellipse cx="440" cy="175" rx="352" ry="172" fill="url(#halo)"/>
+  <g stroke-width=".9" opacity=".74">
+    <use xlink:href="#weave"/>
+    <use xlink:href="#weave" transform="translate(-2 2)"/>
+    <use xlink:href="#weave" transform="translate(-4 4)"/>
+    <use xlink:href="#weave" transform="translate(-6 6)"/>
+    <use xlink:href="#weave" transform="translate(-8 8)"/>
+    <use xlink:href="#polar" transform="translate(80 88) scale(.88 .78)" opacity=".68"/>
+    <use xlink:href="#polar" transform="translate(81 90) scale(.88 .78)" opacity=".68"/>
+  </g>
+  <g fill="#ffa65b">
+    <circle cx="268" cy="195" r="2.4"/>
+    <circle cx="516" cy="135" r="1.8"/>
+    <circle cx="633" cy="202" r="2"/>
+  </g>
+</svg>

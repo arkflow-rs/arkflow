@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
+import { configEditorText, changeConfigText, findConfigText } from './config-editor-test-utils'
 
 const fetchMock = vi.fn()
 const page = (items: unknown[]) => ({ items, page: 1, page_size: items.length || 50, total: items.length })
@@ -143,7 +144,9 @@ describe('console application', () => {
     render(<App />)
     fireEvent.click(screen.getByText('Configuration', { selector: 'a' }))
     // The page waits for /system to decide local vs Hub mode before loading.
-    expect(await screen.findByLabelText('Configuration editor')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Configuration editor' })).toBeInTheDocument(),
+    )
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
     expect(screen.queryByText('api_token')).not.toBeInTheDocument()
   })
@@ -356,6 +359,8 @@ describe('console application', () => {
   it('hides Hub-only navigation on a local plane', async () => {
     render(<App />)
     await screen.findByText('Fleet health')
+    // The dashboard heading can render before /system identifies the plane.
+    await screen.findByText('Local engine')
     for (const label of ['Jobs', 'Rollouts', 'Approvals', 'Audit'])
       expect(screen.queryByText(label, { selector: 'a' })).not.toBeInTheDocument()
     expect(screen.getByText('Streams', { selector: 'a' })).toBeInTheDocument()
@@ -833,18 +838,14 @@ describe('console application', () => {
     )
     window.history.replaceState(null, '', '/configuration')
     render(<App />)
-    // The editor is CodeMirror 6 (C9): drive it through its view instance.
-    const { getConfigEditorView } = await import('./features/config-editor')
-    const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(getConfigEditorView(editor)).toBeDefined())
-    const view = getConfigEditorView(editor)!
-    await waitFor(() => expect(view.state.doc.toString()).toBe('{\n  "streams": []\n}'))
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'streams: [] # my draft' } })
+    await findConfigText(JSON.stringify({ streams: [] }, null, 2))
+    fireEvent.click(screen.getByRole('button', { name: 'New blank draft' }))
+    changeConfigText('streams: [] # my draft')
     const configCalls = () =>
       fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/configuration')).length
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(configCalls()).toBe(1)
-    expect(view.state.doc.toString()).toBe('streams: [] # my draft')
+    expect(configEditorText()).toBe('streams: [] # my draft')
   })
 })

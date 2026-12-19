@@ -16,10 +16,10 @@ window operators. You reach that kernel through three configuration levels:
 | Local job | `jobs:` | Single process | Stateful DAG jobs with explicit time, state, checkpoint, and recovery settings. |
 | Distributed job | Hub API / console | Multiple compute nodes | Horizontal scale, savepoints, centralized operations. |
 
-All three share the same job specification, so a job you debug locally can be
-submitted to the Hub unchanged. Streams compile into the same kernel as jobs —
-see [Distributed jobs](./distributed-jobs.md) for the runtime
-contract.
+Local jobs and the Hub share a JobSpec shape, but component adapters and
+storage paths can differ. See the [single-Agent walkthrough](../get-started/distributed-job.md)
+before submitting this example, and [Distributed jobs](./distributed-jobs.md)
+for the runtime contract.
 
 ## When to write a job (and when not to)
 
@@ -58,7 +58,7 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
 ```
 
 ## Minimal runnable: a local job
@@ -94,6 +94,8 @@ jobs:
           context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
           interval: 100ms
           batch_size: 10
+        codec:
+          type: json
         time:
           mode: event_time
           timestamp_field: ts
@@ -107,17 +109,18 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
-      durability: durable
-      root: ./data/arkflow-state
       ttl_ms: 3600000
       format_version: 1
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
@@ -125,14 +128,16 @@ This example is maintained as [`examples/jobs_local.yaml`](https://github.com/ar
 Field-by-field reference: [Top-level configuration → job](../reference/configuration.md#job).
 
 ```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
+./target/release/arkflow --config examples/jobs_local.yaml --validate
+./target/release/arkflow --config examples/jobs_local.yaml
 ```
 
-Validation performs the same deep build checks as startup — unknown
-components, unsupported state backends, and illegal graph edges fail before
-anything runs. `./target/release/arkflow schema` emits the JSON Schema for
-the whole configuration, including all `jobs` fields, for editor completion.
+`--validate` catches unknown components, unsupported state backends and
+illegal graph edges, but it does not process records. Run the example and
+look for JSON lines with `sensor`, `value` and `ts`. The source decodes JSON
+to expose `ts`; stdout needs its own JSON encoder. This graph has no window
+operator, so it prints rows, not aggregates. `./target/release/arkflow schema`
+emits the configuration's JSON Schema.
 
 Key points:
 
@@ -213,8 +218,8 @@ it.
 **Stage 4 — sink write and barrier.** The sink writes the batch; the
 acknowledgement only settles when the next **checkpoint barrier** has passed
 every operator, so a crash between write and checkpoint replays the delivery
-(at-least-once for non-transactional sinks; exactly-once for transactional
-ones). Checkpoints write state to `object_store_uri` every `interval_ms`.
+and can repeat an external write. Only a [supported Kafka source/output
+pairing](./exactly-once.md) commits the source offset with the output. Checkpoints write state to `object_store_uri` every `interval_ms`.
 
 ## Production configuration
 
@@ -349,7 +354,7 @@ The pause sequence and its boundaries:
 | Offline nodes | A stop cannot reach an offline node, so the pause stays `reconciling` (the intent is durable) and dispatch resumes when the node returns. An operator can `stop` the Job to settle it as stopped and clear the pause bookkeeping. |
 | Failure | A failed capture or the five-minute capture deadline (with a bounded number of re-dispatch rounds across Hub restarts) aborts the pause: the Job returns to `desired_state = running`, the pre-pause recovery pointer is restored, and `last_error` records `pause_savepoint_failed` or `pause_savepoint_timeout`. |
 | Resume | `resume` is accepted only in the `paused` phase. It bumps the generation, keeps the recovery pointer on the pause artifact, and runs the ordinary recovery start; the pause phase clears only after the Job converges to observed `running`. |
-| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: exactly-once for transactional sinks, at-least-once for non-transactional sinks. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
+| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: non-transactional sinks may observe duplicates; only a [supported Kafka pairing](./exactly-once.md) commits offsets with the output. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
 | Upgrade | Upgrades are rejected while a pause phase is present (`job_paused`); pause is rejected while an upgrade orchestration is active (`orchestration_in_progress`). See [Atomic job upgrades → Pause: orchestration vs. Job](../operate/control-plane/job-upgrades.md#pause-orchestration-vs-job). |
 
 Pause and resume require a Hub with durable storage: a volatile Hub answers

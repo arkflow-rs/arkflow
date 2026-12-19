@@ -237,9 +237,11 @@ impl Hub {
         crate::storage::seed_intent_counter(intent_floor);
         self.nodes.write().await.clear();
         self.placement_order.write().await.clear();
+        self.overview_dispatches.write().await.clear();
         self.operations.write().await.clear();
         self.rollouts.write().await.clear();
         self.jobs.write().await.clear();
+        self.split_runtime_fences.write().await.clear();
         self.job_actors.write().await.clear();
         self.job_versions.write().await.clear();
         self.job_checkpoints.write().await.clear();

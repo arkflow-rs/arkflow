@@ -5,6 +5,7 @@ import { useT } from '../i18n'
 type ConfirmOptions = {
   title: string
   body?: string
+  details?: ReactNode
   confirmLabel: string
   cancelLabel?: string
 }
@@ -123,6 +124,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   <p>{pending.options.body}</p>
                 </AlertDialog.Description>
               )}
+              {pending.kind === 'confirm' && pending.options.details}
               {pending.kind === 'prompt' && (
                 <label className="dialog-input">
                   <span>{pending.options.label}</span>

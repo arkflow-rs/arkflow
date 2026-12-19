@@ -15,6 +15,124 @@ use tokio::sync::{mpsc, oneshot};
 
 pub use sqlite::SqliteBackend;
 
+/// These aliases are internal SQL identifiers, never request data. Match
+/// the compact JSON written by the Hub without a backend-specific migration
+/// or requiring JSON functions on existing SQLite installs.
+fn current_job_generation_sql(alias: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM cp_jobs AS current_job WHERE current_job.job_id = {alias}.resource_id AND {alias}.operation_json LIKE ('%\"generation\":' || CAST(current_job.generation AS TEXT) || ',%'))"
+    )
+}
+
+fn current_split_cohort_sql(alias: &str) -> String {
+    format!(
+        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"job_start_cohort\":[%' AND {}",
+        current_job_generation_sql(alias),
+    )
+}
+
+fn current_job_recovery_failure_sql(alias: &str) -> String {
+    format!(
+        "{alias}.operation = 'job_start' AND {alias}.operation_json LIKE '%\"failure_class\":\"recovery_required\"%' AND {}",
+        current_job_generation_sql(alias),
+    )
+}
+
+// Move only the pin after a complete periodic dispatch. A concurrent
+// pause/stop/replacement or failed observation must win this race.
+const PIN_PERIODIC_CHECKPOINT: &str = "
+UPDATE cp_jobs SET checkpoint_id=?3, updated_at_ms=?4
+WHERE job_id=?1 AND generation=?2 AND desired_state='running'
+  AND observed_state='running' AND convergence='converged' AND pause_phase IS NULL";
+
+pub(crate) const JOB_OVERVIEW_LIMIT: usize = 40;
+
+// A manual-savepoint history has no retention ceiling. Read at most one
+// response window + 1 per kind, plus the pin, actual restore cut and one eligible
+// recovery record (older formats/versions must not shadow either). Select
+// metadata only: the console query never reads manifest URIs or blobs.
+// The per-kind index also supports the final compatible-version lookup.
+const JOB_OVERVIEW_CUTS_SQL: &str = "
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'checkpoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_checkpoints
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version = ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = 'savepoint'
+    ORDER BY updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT ?4
+) AS recent_savepoints
+UNION
+SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+FROM cp_job_checkpoints WHERE job_id = ?1 AND checkpoint_id IN (?5, ?7)
+UNION
+SELECT * FROM (
+    SELECT job_version, checkpoint_id, kind, status, format_version, created_at_ms, updated_at_ms
+    FROM cp_job_checkpoints
+    WHERE job_id = ?1 AND job_version <= ?2 AND format_version = ?3
+      AND status = 'completed' AND kind = ?6
+    ORDER BY job_version DESC, updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC LIMIT 1
+) AS compatible";
+
+// The display window must not replace or narrow the separate recovery
+// evidence query: a busy Job may have many recent terminal commands.
+const JOB_OVERVIEW_COMMANDS_SQL: &str = "
+SELECT operation_id, operation_json FROM cp_operations
+WHERE resource_id = ?1 AND operation IN ('job_start','job_stop','job_restart')
+ORDER BY updated_at_ms DESC, operation_id DESC LIMIT ?2";
+
+/// Prefer the unresolved current execution's failure evidence, then its
+/// placement roster, before the bounded scan of historical starts.
+fn job_start_history_sql() -> String {
+    let failed = current_job_recovery_failure_sql("cp_operations");
+    let cohort = current_split_cohort_sql("cp_operations");
+    format!(
+        "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%' OR operation_json LIKE '%\"job_start_cohort\":[%') ORDER BY CASE WHEN ({failed}) THEN 0 WHEN ({cohort}) THEN 1 ELSE 2 END, updated_at_ms DESC, operation_id DESC LIMIT 4096"
+    )
+}
+
+/// Select each independent preservation winner once per delete statement,
+/// rather than running a correlated anti-join for every terminal row.
+/// Both the predicate and timestamp column are internal SQL fragments.
+fn latest_job_starts_sql(predicate: &str, timestamp_column: &str) -> String {
+    format!(
+        "cp_operations.operation_id IN (
+            SELECT operation_id
+            FROM (
+                SELECT candidate.operation_id, ROW_NUMBER() OVER (
+                    PARTITION BY candidate.resource_id
+                    ORDER BY candidate.{timestamp_column} DESC, candidate.operation_id DESC
+                ) AS preservation_rank
+                FROM cp_operations AS candidate
+                WHERE candidate.operation = 'job_start' AND ({predicate})
+            ) AS ranked_starts
+            WHERE preservation_rank = 1
+        )"
+    )
+}
+
+/// Preserve the most recently updated durable start fact, even if a
+/// reboot rewrote it as recovery_required. Independently preserve the
+/// current generation's failure fence and its newest created roster.
+fn protected_job_starts_sql() -> String {
+    let durable = latest_job_starts_sql(
+        "candidate.state = 'succeeded' OR candidate.operation_json LIKE '%\"failure_class\":\"recovery_required\"%'",
+        "updated_at_ms",
+    );
+    let cohort = latest_job_starts_sql(&current_split_cohort_sql("candidate"), "created_at_ms");
+    let failure = latest_job_starts_sql(
+        &current_job_recovery_failure_sql("candidate"),
+        "updated_at_ms",
+    );
+    format!("({durable}) OR ({cohort}) OR ({failure})")
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DesiredMutation {
     pub node_id: String,
@@ -154,6 +272,20 @@ pub struct DesiredRecord {
     pub correlation_id: Option<String>,
 }
 
+/// A consistent read of current lifecycle targets and the last configuration
+/// proven applied. Queued/cancelled configurations must not be applied as a
+/// side-effect of Agent bootstrap.
+pub const MAX_STREAM_STARTUP_ROWS: usize = 4096;
+const STREAM_STARTUP_ROWS_SQL: &str = "SELECT stream_id, generation, desired_state, config_version_id, NULL AS content FROM cp_stream_desired WHERE node_id = ?1 AND stream_id <> '__configuration__' UNION ALL SELECT i.stream_id, i.generation, i.desired_state, i.config_version_id, v.content_ref FROM (SELECT stream_id, generation, desired_state, config_version_id FROM cp_intents WHERE node_id = ?1 AND stream_id = '__configuration__' AND intent_type = 'apply_configuration' AND state = 'converged' ORDER BY generation DESC LIMIT 1) i LEFT JOIN cp_config_versions v ON v.config_version_id = i.config_version_id ORDER BY stream_id LIMIT ?2";
+
+pub struct StreamStartupRow {
+    pub stream_id: String,
+    pub generation: u64,
+    pub state: String,
+    pub config_version: Option<String>,
+    pub content: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ObservedMutation {
     pub node_id: String,
@@ -254,6 +386,82 @@ pub struct AuditRecord {
     /// every collapsed failure. Plain rows are 1.
     pub sample_count: u64,
 }
+
+/// A version the Hub confirmed on one node. Only metadata is read; this
+/// query must never expose stored configuration content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppliedConfigPublication {
+    pub id: String,
+    pub applied_at_ms: u64,
+}
+
+// History and rollback eligibility must use the same proof. A target can drift
+// from succeeded to failed and resume with a different attempt. Walk only its
+// linked apply intents, following the retry keys written by reconcile_rollouts.
+// Decreasing generations bound the walk even for an inconsistent retry chain.
+// A dispatch can converge before its target pointer is persisted. Also check
+// the exact key reconcile_rollouts would recover, never a prefix match. For
+// retries the pointer must anchor a complete chain back to the original key.
+// Older confirmed targets without an intent timestamp retain their own proof.
+// Filter the requested version *before* the UI history limit.
+const APPLIED_CONFIG_PUBLICATIONS: &str = "
+    WITH RECURSIVE targets AS (
+        SELECT r.config_version_id, t.state AS target_state, t.attempt_id,
+               r.rollout_id || ':' || t.node_id AS apply_key,
+               CASE WHEN t.state IN ('succeeded', 'applied', 'converged')
+                      AND t.observed_config_version = r.config_version_id
+                    THEN t.updated_at_ms END AS confirmed_at_ms
+        FROM cp_rollout_targets t
+        JOIN cp_rollouts r ON r.rollout_id = t.rollout_id
+        JOIN cp_config_versions v ON v.config_version_id = r.config_version_id
+        WHERE t.node_id = ?1 AND (?2 IS NULL OR r.config_version_id = ?2)
+    ), attempts AS (
+        SELECT t.config_version_id, t.apply_key, i.idempotency_key, i.generation,
+               i.state, i.converged_at_ms
+        FROM targets t JOIN cp_intents i ON i.intent_id = t.attempt_id
+        WHERE i.node_id = ?1 AND i.config_version_id = t.config_version_id
+          AND i.stream_id = '__configuration__' AND i.intent_type = 'apply_configuration'
+          AND i.desired_state = 'configured'
+        UNION ALL
+        SELECT a.config_version_id, a.apply_key, p.idempotency_key, p.generation,
+               p.state, p.converged_at_ms
+        FROM attempts a JOIN cp_intents p
+          ON p.intent_id = substr(a.idempotency_key, length(a.apply_key || ':retry:') + 1)
+         AND a.idempotency_key = a.apply_key || ':retry:' || p.intent_id
+         AND p.generation < a.generation
+        WHERE p.node_id = ?1 AND p.config_version_id = a.config_version_id
+          AND p.stream_id = '__configuration__' AND p.intent_type = 'apply_configuration'
+          AND p.desired_state = 'configured'
+    ), confirmed AS (
+        SELECT apply_key, MAX(converged_at_ms) AS applied_at_ms
+        FROM attempts
+        WHERE state = 'converged' AND converged_at_ms IS NOT NULL
+          AND (idempotency_key = apply_key OR
+               substr(idempotency_key, 1, length(apply_key || ':retry:')) = apply_key || ':retry:')
+        GROUP BY apply_key
+        UNION ALL
+        SELECT t.apply_key, i.converged_at_ms
+        FROM targets t JOIN cp_intents i
+          ON i.idempotency_key = CASE WHEN t.attempt_id IS NULL THEN t.apply_key
+                                      ELSE t.apply_key || ':retry:' || t.attempt_id END
+        WHERE t.target_state IN ('pending', 'paused', 'cancelled')
+          AND i.node_id = ?1 AND i.config_version_id = t.config_version_id
+          AND i.stream_id = '__configuration__' AND i.intent_type = 'apply_configuration'
+          AND i.desired_state = 'configured' AND i.state = 'converged'
+          AND i.convergence_state = 'in_sync' AND i.converged_at_ms IS NOT NULL
+          AND (t.attempt_id IS NULL OR EXISTS (
+              SELECT 1 FROM attempts a WHERE a.apply_key = t.apply_key
+              GROUP BY a.apply_key
+              HAVING MAX(a.generation) < i.generation
+                 AND COUNT(CASE WHEN a.idempotency_key = a.apply_key THEN 1 END) = 1
+          ))
+    )
+    SELECT t.config_version_id, MAX(COALESCE(c.applied_at_ms, t.confirmed_at_ms)) AS applied_at_ms
+    FROM targets t LEFT JOIN confirmed c ON c.apply_key = t.apply_key
+    WHERE c.applied_at_ms IS NOT NULL OR t.confirmed_at_ms IS NOT NULL
+    GROUP BY t.config_version_id
+    ORDER BY applied_at_ms DESC, t.config_version_id DESC
+    LIMIT 128";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RolloutRecord {
@@ -397,6 +605,81 @@ pub struct JobRecord {
     /// Principal id that requested the pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_by: Option<String>,
+}
+
+impl JobRecord {
+    /// A newly validated stopped declaration (generation 1) has not run and
+    /// can start immediately. A version staged for recovery also retains its
+    /// existing Start contract. A real Stop intent stays fenced until its
+    /// terminal convergence; an absent node or failed stop is not evidence.
+    pub(crate) fn stop_requires_confirmation(&self) -> bool {
+        let settled_or_staged = self.observed_state == "stopped"
+            && matches!(self.convergence.as_str(), "converged" | "pending_recovery");
+        let not_yet_started = self.generation == 1
+            && self.observed_state == "validated"
+            && self.convergence == "pending";
+        self.desired_state == "stopped" && !settled_or_staged && !not_yet_started
+    }
+}
+
+// Same fence as JobRecord::stop_requires_confirmation in the CAS itself:
+// a competing writer must not start the Job on the older observation, nor
+// replace a pending Stop generation (including its receipts) with a retry.
+// An in-progress Stop's generation and per-owner receipts are a unit.
+// Check the row being modified, not a pre-read from the incoming request.
+macro_rules! job_record_can_replace {
+    () => {
+        "(cp_jobs.desired_state<>'stopped' OR (cp_jobs.observed_state='stopped' AND cp_jobs.convergence IN ('converged','pending_recovery')) OR (cp_jobs.generation=1 AND cp_jobs.observed_state='validated' AND cp_jobs.convergence='pending'))"
+    };
+}
+
+const UPDATE_JOB_DESIRED_STATE: &str = concat!(
+    "UPDATE cp_jobs SET desired_state=?2, requested_by=COALESCE(?6, requested_by), convergence='reconciling', generation=?3, updated_at_ms=?4 WHERE job_id=?1 AND generation=?5 AND pause_phase IS NULL AND (?2 NOT IN ('running','stopped') OR ",
+    job_record_can_replace!(),
+    ")"
+);
+
+const UPSERT_JOB_WITH_STOP_FENCE: &str = concat!(
+    "INSERT INTO cp_jobs (job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by, requested_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) ON CONFLICT(job_id) DO UPDATE SET version=excluded.version, spec_json=excluded.spec_json, desired_state=excluded.desired_state, observed_state=excluded.observed_state, convergence=excluded.convergence, generation=excluded.generation, node_ids_json=excluded.node_ids_json, checkpoint_id=excluded.checkpoint_id, last_error=excluded.last_error, updated_at_ms=excluded.updated_at_ms, pause_phase=excluded.pause_phase, pause_artifact_id=excluded.pause_artifact_id, pause_prev_checkpoint_id=excluded.pause_prev_checkpoint_id, pause_retry_count=excluded.pause_retry_count, paused_at_ms=excluded.paused_at_ms, paused_by=excluded.paused_by, requested_by=excluded.requested_by WHERE ",
+    job_record_can_replace!()
+);
+
+const UPDATE_JOB_VERSION_WITH_STOP_FENCE: &str = concat!(
+    "UPDATE cp_jobs SET version=?1, spec_json=?2, desired_state=?3, observed_state=?4, convergence=?5, generation=?6, node_ids_json=?7, last_error=?8, updated_at_ms=?9, requested_by=COALESCE(?12, requested_by) WHERE job_id=?10 AND generation=?11 AND ",
+    job_record_can_replace!()
+);
+
+const SELECT_JOB_FOR_DESIRED_STATE: &str = "SELECT job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by FROM cp_jobs WHERE job_id = ?1";
+
+fn resolve_unchanged_job_desired_state(
+    current: Option<JobRecord>,
+    desired_state: &str,
+    expected_generation: u64,
+) -> Result<Option<JobRecord>, StorageError> {
+    let Some(current) = current else {
+        return Ok(None);
+    };
+    if current.pause_phase.is_some() {
+        return Err(StorageError::JobPauseConflict {
+            job_id: current.job_id,
+            expected: None,
+            current: current.pause_phase,
+        });
+    }
+    if current.generation == expected_generation && current.desired_state == "stopped" {
+        if desired_state == "stopped" {
+            // Repeated Stop (including a confirmation that arrived just
+            // after the rejected CAS) reuses the existing generation.
+            return Ok(Some(current));
+        }
+        if desired_state == "running" {
+            return Err(StorageError::JobStopUnconfirmed);
+        }
+    }
+    Err(StorageError::GenerationConflict {
+        expected: expected_generation,
+        current: current.generation,
+    })
 }
 
 /// Conditional update of a Job's durable pause state machine. The write is a
@@ -703,6 +986,8 @@ pub enum StorageError {
         expected: Option<String>,
         current: Option<String>,
     },
+    #[error("previous Job stop is still awaiting execution-node confirmation")]
+    JobStopUnconfirmed,
     #[error("idempotency key was already used for a different mutation")]
     IdempotencyKeyReused,
     #[error("unsupported backend operation: {0}")]
@@ -1145,7 +1430,23 @@ storage_ops! {
     ("upsert_job_checkpoint", UpsertJobCheckpoint, upsert_job_checkpoint) fenced () {
         record: JobCheckpointRecord as v,
     },
+    ("pin_periodic_checkpoint", PinPeriodicCheckpoint, pin_periodic_checkpoint) fenced bool {
+        job_id: String as s,
+        generation: u64 as v,
+        checkpoint_id: String as s,
+    },
     ("list_job_checkpoints", ListJobCheckpoints, list_job_checkpoints) plain Vec<JobCheckpointRecord> {
+        job_id: String as s,
+    },
+    ("job_overview_cuts", JobOverviewCuts, job_overview_cuts) plain Vec<JobCheckpointRecord> {
+        job_id: String as s,
+        version: u64 as v,
+        format: u32 as v,
+        pin: Option<String> as o,
+        policy_kind: String as s,
+        restore: Option<String> as o,
+    },
+    ("job_overview_commands", JobOverviewCommands, job_overview_commands) plain Vec<(String, String)> {
         job_id: String as s,
     },
     ("delete_job_checkpoint", DeleteJobCheckpoint, delete_job_checkpoint) fenced () {
@@ -1164,6 +1465,9 @@ storage_ops! {
     ("get_desired", GetDesired, get_desired) plain Option<DesiredRecord> {
         node_id: String as s,
         stream_id: String as s,
+    },
+    ("stream_startup_rows", StreamStartupRows, stream_startup_rows) plain Vec<StreamStartupRow> {
+        node_id: String as s,
     },
     ("get_intent", GetIntent, get_intent) plain Option<IntentRecord> {
         intent_id: String as s,
@@ -1317,6 +1621,10 @@ storage_ops! {
     },
     ("list_rollout_targets", ListRolloutTargets, list_rollout_targets) plain Vec<RolloutTargetRecord> {
         rollout_id: String as s,
+    },
+    ("applied_config_publications", AppliedConfigPublications, matching_config_publications) plain Vec<AppliedConfigPublication> {
+        node_id: String as s,
+        version_id: Option<String> as o,
     },
     ("update_rollout", UpdateRollout, update_rollout) fenced () {
         rollout_id: String as s,
@@ -1482,6 +1790,13 @@ fn update_storage_queue_depth(probe: &mpsc::Sender<StorageCommand>) {
 }
 
 impl StorageActor {
+    pub async fn applied_config_publications(
+        &self,
+        node_id: impl Into<String>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        self.matching_config_publications(node_id, None).await
+    }
+
     pub fn start(store: ControlPlaneStore, capacity: usize) -> Self {
         let (sender, mut receiver) = mpsc::channel(capacity.max(1));
         let leadership_epoch = Arc::new(AtomicU64::new(UNFENCED));
@@ -1636,6 +1951,10 @@ pub trait StorageBackend: Send + Sync + 'static {
         node_id: &str,
         stream_id: &str,
     ) -> Result<Option<DesiredRecord>, StorageError>;
+    async fn stream_startup_rows(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<StreamStartupRow>, StorageError>;
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError>;
     async fn list_intents(&self, node_id: Option<&str>) -> Result<Vec<IntentRecord>, StorageError>;
     async fn recover_reconciliation(&self, now_ms: u64) -> Result<(), StorageError>;
@@ -1718,6 +2037,11 @@ pub trait StorageBackend: Send + Sync + 'static {
         &self,
         rollout_id: &str,
     ) -> Result<Vec<RolloutTargetRecord>, StorageError>;
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError>;
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -2035,6 +2359,58 @@ pub enum ControlPlaneStore {
 }
 
 impl ControlPlaneStore {
+    async fn pin_periodic_checkpoint(
+        &self,
+        job_id: &str,
+        generation: u64,
+        checkpoint_id: &str,
+    ) -> Result<bool, StorageError> {
+        match self {
+            Self::Sqlite(backend) => backend.with_connection(|connection| {
+                Ok(connection.execute(
+                    PIN_PERIODIC_CHECKPOINT,
+                    rusqlite::params![job_id, generation, checkpoint_id, now_ms()],
+                )? == 1)
+            }),
+            Self::Postgres(backend) => {
+                backend
+                    .pin_periodic_checkpoint(job_id, generation, checkpoint_id)
+                    .await
+            }
+        }
+    }
+
+    async fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => backend.job_overview_commands(job_id),
+            Self::Postgres(backend) => backend.job_overview_commands(job_id).await,
+        }
+    }
+
+    async fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+        restore: Option<&str>,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                backend.job_overview_cuts(job_id, version, format, pin, policy_kind, restore)
+            }
+            Self::Postgres(backend) => {
+                backend
+                    .job_overview_cuts(job_id, version, format, pin, policy_kind, restore)
+                    .await
+            }
+        }
+    }
+
     pub fn in_memory() -> Result<Self, StorageError> {
         Ok(Self::Sqlite(SqliteBackend::in_memory()?))
     }
@@ -2375,6 +2751,15 @@ impl StorageBackend for ControlPlaneStore {
             }
         }
     }
+    async fn stream_startup_rows(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<StreamStartupRow>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => StorageBackend::stream_startup_rows(backend, node_id).await,
+            Self::Postgres(backend) => StorageBackend::stream_startup_rows(backend, node_id).await,
+        }
+    }
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError> {
         match self {
             Self::Sqlite(backend) => StorageBackend::get_intent(backend, intent_id).await,
@@ -2644,6 +3029,20 @@ impl StorageBackend for ControlPlaneStore {
             }
             Self::Postgres(backend) => {
                 StorageBackend::list_rollout_targets(backend, rollout_id).await
+            }
+        }
+    }
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::matching_config_publications(backend, node_id, version_id).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::matching_config_publications(backend, node_id, version_id).await
             }
         }
     }

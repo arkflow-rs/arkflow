@@ -1,100 +1,48 @@
 ---
 title: 持久化管道
 sidebar_position: 3
-description: 体验 WAL 支撑的持久化接入——在崩溃中不丢失任何消息。
+description: 用一条带唯一标识的记录验证本地 WAL 在进程崩溃后的重放。
 ---
 
 <TrackMark track="quickstart" />
 
-# 教程：构建一条持久化流水线
+# 教程：验证持久化管道
 
-在[快速入门](./2-quickstart.md)里你已经跑起了一条流水线。真实世界的流水线面临更严苛的要求：*读取*消息与*写出*消息之间发生崩溃时，消息不能丢。本教程为流水线加上 WAL 持久化，并证明它能扛住一次硬杀。
+在[快速上手](./2-quickstart.md)中，数据在内存里流转。这次验证一个具体的故障点：**HTTP 输出已收到请求，但引擎还没等到响应，此时引擎进程突然退出。** 重启时不给新输入；如果仍送出同一个唯一 ID，就能区分 WAL 重放与重新生成样本。
 
-**耗时：** 约 15 分钟。
-**前置条件：** 已完成[快速入门](./2-quickstart.md)；无需其他服务（数据源是模拟的，输出是 stdout）。
+## 1. 运行本地演练
 
-<ScrollTutorial
-  nodes={[
-    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
-    {type: 'WAL', name: 'durability', desc: 'persist first', accent: true},
-    {type: 'PIPELINE', name: 'processors', desc: 'json_to_arrow → arrow_to_json'},
-    {type: 'SINK', name: 'stdout', desc: 'ack only after write'},
-  ]}
->
+需要原生 [ArkFlow CLI](./1-install.md) 和 Python 3（只用标准库）。下载并查看 [`verify_local_wal_replay.py`](https://github.com/arkflow-rs/arkflow/blob/main/examples/verify_local_wal_replay.py)，用它运行演练：
 
-```yaml validate=fragment wrap=engine title=durable.yaml
-logging:
-  level: info
-
-streams:
-  - input:
-      type: generate
-      context: '{ "value": 10, "sensor": "temp_1" }'
-      interval: 1ns
-      batch_size: 1
-      count: 1000
-
-    durability:
-      enabled: true
-      path: "./data/wal"
-      sync: "group_commit"
-
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: json_to_arrow
-        - type: arrow_to_json
-
-    output:
-      type: stdout
+```bash
+python3 verify_local_wal_replay.py ./target/release/arkflow
 ```
 
-<TutorialStep title="你将构建什么" focusLines={[12, 13, 14, 15, 16]} litNodes={[0, 1, 2, 3]}>
+如果已经在当前源码仓库根目录，脚本路径为 `examples/verify_local_wal_replay.py`。该脚本可用 `v0.6.0` 引擎运行，不必重新构建 Next。它使用独立的临时目录和本机随机可用端口，仅强制终止自己启动的演练进程，不会接触你的运行实例、真实数据或 WAL。
 
-每条消息在进入流水线**之前**先持久化到本地 WAL。输出确认之后，数据源才把消息标记为完成。若进程在两者之间崩溃，未被确认的消息会在重启时从 WAL 重放——这就是 *at-least-once* 交付。
+应看到两行结果：第一次，接收端收到 `before-crash-…`，但没回 HTTP 成功；第二次，内存输入为空，重启仍发送**相同的 ID**，接收端返回 HTTP 204。脚本还会检查引擎日志中的 `WAL recovery: replaying entries`，任一检查失败都以非零状态退出。
 
-</TutorialStep>
+## 2. 理解这次验证
 
-<TutorialStep title="编写配置" focusLines={[8, 9, 10, 17, 18, 19, 20]} litNodes={[0, 1]}>
+流上的关键配置是：
 
-创建 `durable.yaml`，内容见面板。`durability` 块是相对快速入门的唯一新增部分：`path` 是 WAL 的存放位置，`sync: group_commit` 把磁盘同步攒批以换取吞吐（若每条消息都必须立即落盘，用 `per_entry`）。
-
-</TutorialStep>
-
-<TutorialStep title="校验,然后运行" focusLines={[22, 23, 24, 25, 26, 27, 28]} litNodes={[2]}>
-
-```bash title="terminal"
-./target/release/arkflow --config durable.yaml --validate
-./target/release/arkflow --config durable.yaml
+```yaml validate=fragment wrap=durability
+durability:
+  enabled: true
+  path: "./wal"
+  sync: "per_entry"
 ```
 
-stdout 上应看到稳定的 JSON 消息流，并出现 `./data/wal` 目录。该配置的变体收录于 [`examples/durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml)(CI 使用更小的 `count: 10`)，由 CI 校验。
+`per_entry` 在记录交给管道前逐条同步到本地 WAL。崩溃前接收端看到了请求，但引擎未取得输出确认；重启因此会重放未确认的记录。两次都看到同一记录是本次实验的预期观察，不是精确一次投递。
 
-</TutorialStep>
+## 3. 带到实际部署前
 
-<TutorialStep title="狠狠地杀掉它,观察重放" focusLines={[17, 18, 19, 20]} litNodes={[1, 3]}>
-
-另开一个终端：
-
-```bash title="terminal"
-pkill -9 arkflow
-./target/release/arkflow --config durable.yaml
-```
-
-启动时，ArkFlow 检测到未确认的 WAL 条目并重放它们。`count: 1000` 条消息最终全部到达输出——可能有少量重复（崩溃瞬间在途的消息会被再次投递，这正是 at-least-once 的含义）。
-
-要点回顾：
-
-- **持久化配置在哪？** 在流上，`durability:` 块。
-- **输入何时被确认？** 只有在输出确认写入之后。
-- **崩溃瞬间的在途消息会怎样？** 从 WAL 重放，因此下游可能看到重复。
-
-</TutorialStep>
-
-</ScrollTutorial>
+- 给接收端传稳定的事件 ID，按 ID 去重或做幂等更新；不要把收到 HTTP 请求或返回成功直接当成业务侧的持久提交。
+- 把 WAL 放在持久卷上。演练验证的是**进程崩溃、原磁盘仍在**，不验证主机或磁盘丢失、断电、故障转移、消费代理的重投递，也不验证保存算子状态的 checkpoint。
+- 评估延迟和吞吐需求，再选 `per_entry` 或 `group_commit`。后者合并同步，不等于每条立即落盘。
 
 ## 接下来去哪里
 
-- [投递语义](/zh-Hans/docs/build/delivery-semantics) —— 至少一次与面向事务输出的可选精确一次。
+- [投递语义](/zh-Hans/docs/build/delivery-semantics) —— 了解重放、下游确认与重复投递的关系。
 - [WAL 优化](/zh-Hans/docs/build/wal) —— `sync` 模式如何在延迟与吞吐之间取舍。
 - [案例：持久化 webhook 采集](/zh-Hans/docs/build/recipes/case-webhook-durable) —— 同样的模式，搭配真实的 HTTP 源与 Kafka 输出。

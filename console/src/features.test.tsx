@@ -7,6 +7,7 @@ import { Components } from './features/components'
 import { Configuration, convertConfiguration } from './features/configuration'
 import { Overview } from './features/overview'
 import { ConfirmProvider } from './features/confirm'
+import { findConfigText } from './config-editor-test-utils'
 import { Audit } from './features/audit'
 import { Jobs } from './features/jobs'
 import { JobEditor } from './features/job-editor'
@@ -163,18 +164,15 @@ describe('configuration workflow', () => {
     })
     globalThis.fetch = fetchMock as unknown as typeof fetch
     renderWithQueries(<Configuration onError={vi.fn()} />)
-    // The editor is CodeMirror 6 (C9): read the doc through its view. The
-    // view is re-created when the draft's format flips, so re-resolve it.
-    const { getConfigEditorView } = await import('./features/config-editor')
-    const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(getConfigEditorView(editor)!.state.doc.toString()).toBe('{"streams":[]}'))
+    await findConfigText('{"streams":[]}')
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
     await screen.findByText(/Draft is saved/)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).not.toBeDisabled())
     // C9 (polish-console-fixes): publish ALWAYS passes through the diff
     // preview; apply fires only on the preview's confirmation.
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
-    const preview = await screen.findByTestId('publish-preview')
+    const preview = await screen.findByRole('alertdialog')
+    expect(within(preview).getByTestId('publish-preview')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/configuration/apply'))).toBe(false)
     fireEvent.click(within(preview).getByRole('button', { name: 'Publish' }))
     await waitFor(() =>

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { EditorState, type Extension } from '@codemirror/state'
-import { EditorView, keymap, lineNumbers } from '@codemirror/view'
+import { Annotation, EditorState, type Extension } from '@codemirror/state'
+import { EditorView, keymap, lineNumbers, placeholder as editorPlaceholder } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { json } from '@codemirror/lang-json'
 import { yaml } from '@codemirror/legacy-modes/mode/yaml'
@@ -13,10 +13,12 @@ import { useT } from '../i18n'
  * document via `getConfigEditorView(el).state.doc` instead of guessing at
  * contenteditable internals.
  */
+const externalUpdate = Annotation.define<boolean>()
 const editorViews = new WeakMap<HTMLElement, EditorView>()
 
 export function getConfigEditorView(host: Element | null): EditorView | undefined {
-  return host instanceof HTMLElement ? editorViews.get(host) : undefined
+  const container = host?.closest<HTMLElement>('.config-editor')
+  return container ? editorViews.get(container) : undefined
 }
 
 /**
@@ -31,14 +33,16 @@ export function ConfigEditor({
   value,
   format,
   readOnly,
+  placeholder,
   onChange,
 }: {
   value: string
   format: 'yaml' | 'json' | 'toml'
   readOnly: boolean
+  placeholder?: string
   onChange: (next: string) => void
 }) {
-  const t = useT()
+  const label = useT()('config.editorLabel')
   const host = useRef<HTMLDivElement | null>(null)
   const view = useRef<EditorView | null>(null)
   // Latest props reachable from the update listener without re-creating it.
@@ -57,10 +61,15 @@ export function ConfigEditor({
         lineNumbers(),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
+        EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
+        EditorView.contentAttributes.of({ 'aria-label': label, 'aria-readonly': String(readOnly) }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) onChangeRef.current(update.state.doc.toString())
+          if (update.docChanged && !update.transactions.some((tr) => tr.annotation(externalUpdate))) {
+            onChangeRef.current(update.state.doc.toString())
+          }
         }),
+        placeholder ? editorPlaceholder(placeholder) : [],
         language,
       ],
     })
@@ -73,7 +82,7 @@ export function ConfigEditor({
     }
     // The editor instance is created once per format change; doc syncs below.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- value flows through dispatch, format recreates
-  }, [format, readOnly])
+  }, [format, readOnly, label, placeholder])
 
   // External value changes (hydration, proposal load, format conversion)
   // must reach the editor without clobbering the user's cursor while typing.
@@ -84,6 +93,7 @@ export function ConfigEditor({
     if (doc !== value) {
       current.dispatch({
         changes: { from: 0, to: doc.length, insert: value },
+        annotations: externalUpdate.of(true),
       })
     }
   }, [value])
@@ -92,7 +102,6 @@ export function ConfigEditor({
     <div
       ref={host}
       className="config-editor"
-      aria-label={t('config.editorLabel')}
       data-testid="config-editor"
       data-readonly={readOnly ? 'true' : 'false'}
     />

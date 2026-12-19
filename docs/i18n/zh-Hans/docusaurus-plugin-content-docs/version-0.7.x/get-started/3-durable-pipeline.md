@@ -65,21 +65,20 @@ streams:
 [`examples/durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml)
 发布（`count` 较小，为 `10`，便于 CI），并由 CI 校验。
 
-## 3. 狠狠地杀掉它
+## 3. 只终止演练进程 {#3-狠狠地杀掉它}
 
-在另一个终端里找到进程，毫不留情地杀掉：
-
-```bash
-pkill -9 arkflow
-```
-
-重新启动引擎：
+先按 Ctrl+C 停止上一节前台运行的演练。只在测试目录执行下面的命令，整段用同一个 shell：
 
 ```bash
+./target/release/arkflow --config durable.yaml &
+demo_pid=$!
+sleep 1
+kill -KILL "$demo_pid"
+wait "$demo_pid" || true
 ./target/release/arkflow --config durable.yaml
 ```
 
-启动时，ArkFlow 检测到未确认的 WAL 条目并重放它们。`count: 1000` 条消息全部到达输出——可能少量重复（崩溃瞬间在途的消息可能被再次投递，这正是至少一次投递的含义）。
+重启时如果有未确认的 WAL 条目，ArkFlow 会记录 `WAL recovery: replaying entries`。这个示例重启后也会生成新样本，看到输出行并不能证明 WAL 重放。要验证同一 ID 在**没有新输入**时重放，请用[可重复的本地 WAL 演练](/zh-Hans/docs/get-started/durable-pipeline)。
 
 ## 4. 检验学到的知识
 

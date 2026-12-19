@@ -47,13 +47,17 @@ must not silently weaken an at-least-once or exactly-once guarantee.
 
 ## Release artifacts
 
-Each tagged release publishes on GitHub Releases:
+Check **Assets** on the matching [GitHub release](https://github.com/arkflow-rs/arkflow/releases).
+A source archive is not a prebuilt executable. If the release attaches a
+binary archive for your OS and architecture, verify it against the published
+SHA-256 checksum before extracting it.
 
-- Binary archives for Linux (amd64, arm64) and macOS (amd64, arm64), each
-  containing `arkflow`, `arkflow-server`, LICENSE, and README, with a SHA-256
-  checksum.
-- Container images via the existing Docker tag channel and Helm charts from
-  the repository.
+[`v0.6.0`](https://github.com/arkflow-rs/arkflow/releases/tag/v0.6.0) has no
+attached prebuilt binary archives. [Build from that tag](../get-started/1-install.md)
+or use the published Linux amd64 images. Check the platform manifest for the
+specific engine, server, or console image tag: platforms supported by
+`main` do not imply the same platforms are available on older release tags.
+For production, pin an image digest.
 
 ## Upgrading a deployment
 

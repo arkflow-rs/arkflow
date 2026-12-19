@@ -308,7 +308,7 @@ describe('AI Copilot SSE and Console workflows', () => {
       const view = getConfigEditorView(editor)
       expect(view).toBeDefined()
       expect(view!.state.doc.toString()).toBe('streams:\n  - id: demo\n')
-      expect(editor.getAttribute('data-readonly')).toBe('false')
+      expect(editor).toHaveAttribute('aria-readonly', 'false')
     })
     expect(screen.getByTestId('copilot-config-diff')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/configuration/draft'))).toBe(false)

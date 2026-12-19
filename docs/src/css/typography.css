@@ -1,0 +1,114 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+/* Locally hosted, version-pinned font files. See fonts/README.md for source,
+ * redistribution notices, coverage, and how to regenerate the subsets. */
+@font-face {
+  font-family: 'ArkFlow Sans';
+  src: url('./fonts/arkflow-sans-roman.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'ArkFlow Sans';
+  src: url('./fonts/arkflow-sans-italic.woff2') format('woff2');
+  font-style: italic;
+  font-weight: 100 700;
+  font-display: swap;
+}
+
+/* Match the primary font's vertical metrics before the network font arrives.
+ * The local family is absent on some Linux hosts: the stack remains usable. */
+@font-face {
+  font-family: 'ArkFlow Sans Fallback';
+  src: local('Arial');
+  size-adjust: 98%;
+  ascent-override: 104.59%;
+  descent-override: 28.06%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'ArkFlow Sans Fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT');
+  font-weight: 600 900;
+  size-adjust: 98%;
+  ascent-override: 104.59%;
+  descent-override: 28.06%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'ArkFlow Sans SC';
+  src: url('./fonts/arkflow-sans-sc-regular.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FF60;
+}
+
+@font-face {
+  font-family: 'ArkFlow Sans SC';
+  src: url('./fonts/arkflow-sans-sc-semibold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FF60;
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('./fonts/ibm-plex-mono-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --af-sans-local:
+    'ArkFlow Sans Fallback', system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue',
+    Arial, sans-serif;
+  --af-cjk-local: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC';
+  --af-body-tracking: 0.003em;
+  --af-heading-tracking: -0.018em;
+  --af-display-tracking: -0.034em;
+  --af-reading-line-height: 1.73;
+  --ifm-font-family-base: 'ArkFlow Sans', var(--af-sans-local);
+  --ifm-heading-font-family: var(--ifm-font-family-base);
+  --ifm-font-family-monospace:
+    'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+:root:lang(zh-Hans) {
+  --ifm-font-family-base:
+    'ArkFlow Sans', 'ArkFlow Sans SC', var(--af-cjk-local), var(--af-sans-local);
+  --ifm-font-family-monospace:
+    'IBM Plex Mono', 'ArkFlow Sans SC', ui-monospace, 'SF Mono', Menlo, Consolas,
+    var(--af-cjk-local), monospace;
+  --af-body-tracking: 0;
+  --af-heading-tracking: 0.004em;
+  --af-display-tracking: 0;
+  --af-reading-line-height: 1.82;
+}
+
+body {
+  letter-spacing: var(--af-body-tracking);
+}
+
+:where(code, kbd, pre, samp) {
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+}
