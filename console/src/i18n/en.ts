@@ -557,6 +557,7 @@ export const en = {
   'jobs.listRefreshFailed':
     'The job list could not be refreshed. Last known rows are read-only until the list is available again.',
   'jobs.refreshBeforeAction': 'Refresh the job list before confirming an action.',
+  'jobs.upgradeTargetUnavailable': 'Upgrade proposal not opened: its target must be in the current job list.',
   'jobs.retryList': 'Retry job list',
   'jobs.countSummary': '{visible} of {total} registered',
   'jobs.createJob': 'Create Job',

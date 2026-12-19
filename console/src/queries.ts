@@ -147,10 +147,25 @@ export function useStreams(nodeId?: string) {
   })
 }
 
+export const JOBS_KEY = ['live', 'jobs'] as const
+
 export function useJobs() {
-  return useQuery<Page<Job>>({
-    queryKey: ['live', 'jobs'],
-    queryFn: () => fetchAllPages<Job>((page) => api.jobs(page, FLEET_PAGE_SIZE)),
+  const client = useQueryClient()
+  return useQuery<Page<Job> | null>({
+    queryKey: JOBS_KEY,
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchAllPages<Job>((page) => api.jobs(page, FLEET_PAGE_SIZE))
+      } catch (cause) {
+        // A denied/missing list invalidates the old snapshot, not just this
+        // attempt. Only another successful GET may populate it again.
+        const status = (cause as { status?: number } | null)?.status
+        if (!signal.aborted && [401, 403, 404].includes(status ?? 0) && client.getQueryData(JOBS_KEY)) {
+          client.setQueryData(JOBS_KEY, null, { updatedAt: 0 })
+        }
+        throw cause
+      }
+    },
     ...live,
   })
 }

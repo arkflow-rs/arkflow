@@ -464,7 +464,7 @@ export function JobEditor({
             : t('editor.confirmUpgrade', {
                 checkpoint: savepoint?.checkpoint_id ?? t('editor.selectedSavepoint'),
               }),
-        confirmLabel: t('jobs.createJob'),
+        confirmLabel: t(mode === 'create' ? 'jobs.createJob' : 'editor.submitUpgrade'),
       }))
     )
       return

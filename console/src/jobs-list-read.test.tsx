@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
+import { CopilotProvider, useCopilot } from './features/copilot'
+import { defaultJobSpec } from './features/job-dag'
 import { ConfirmProvider } from './features/confirm'
 import { Jobs } from './features/jobs'
 
@@ -20,8 +22,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(initialItems: unknown[], initialStatus = 200) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function ImportUpgrade() {
+  const { applyProposal } = useCopilot()
+  return (
+    <button
+      onClick={() =>
+        applyProposal({
+          kind: 'job_spec',
+          mode: 'upgrade',
+          target_job_id: job.job_id,
+          title: 'Upgrade',
+          summary: '',
+          validated: true,
+          spec: defaultJobSpec(job.job_id),
+        })
+      }
+    >
+      Import sample upgrade
+    </button>
+  )
+}
+
+function mount(initialItems: unknown[], initialStatus = 200, retry: number | false = false) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } })
   let items = initialItems
   let status = initialStatus
   const reads: string[] = []
@@ -32,6 +55,9 @@ function mount(initialItems: unknown[], initialStatus = 200) {
       const path = new URL(url, 'http://localhost').pathname
       if ((init?.method ?? 'GET') !== 'GET') writes.push(path)
       reads.push(path)
+      if (path.endsWith('/components')) return Response.json([])
+      if (path.endsWith('/jobs/validate'))
+        return Response.json({ valid: true, required_capabilities: [], warnings: [], nodes: [] })
       if (path.endsWith('/jobs'))
         return Response.json(status === 200 ? page(items) : { message: 'No snapshot' }, { status })
       return Response.json(page([]))
@@ -41,12 +67,16 @@ function mount(initialItems: unknown[], initialStatus = 200) {
     <MemoryRouter>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
-          <Jobs onError={vi.fn()} />
+          <CopilotProvider enabled canConfigure>
+            <ImportUpgrade />
+            <Jobs onError={vi.fn()} />
+          </CopilotProvider>
         </ConfirmProvider>
       </QueryClientProvider>
     </MemoryRouter>,
   )
   return {
+    client,
     writes,
     reads,
     reply: (code: number, next = items) => {
@@ -112,4 +142,106 @@ it('does not submit a previously opened confirmation after the list read fails',
   fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }))
   await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
   expect(m.writes).toEqual([])
+})
+
+it('forgets a discarded list snapshot until a new complete read succeeds', async () => {
+  const m = mount([job])
+  await screen.findByText(job.job_id)
+  m.reply(404)
+  await m.refresh()
+  await screen.findByText('The job list could not be loaded.')
+  m.reply(503)
+  await m.refresh()
+  expect(screen.queryByText(job.job_id)).toBeNull()
+  expect(screen.queryByText(/Last known rows/)).toBeNull()
+  m.reply(200, [{ ...job, job_id: 'next-meter' }])
+  fireEvent.click(screen.getByRole('button', { name: 'Retry job list' }))
+  expect(await screen.findByText('next-meter')).toBeVisible()
+  expect(screen.queryByText(job.job_id)).toBeNull()
+  expect(m.writes).toEqual([])
+})
+
+it('shows a first-read failure during automatic retry without claiming there were previous rows', async () => {
+  const m = mount([], 503, 1)
+  expect(await screen.findByText('The job list could not be loaded.')).toBeVisible()
+  expect(screen.queryByText(/Last known rows/)).toBeNull()
+  expect(screen.queryByText('No jobs registered.')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Retry job list' })).toBeDisabled()
+  await act(() => m.client.cancelQueries({ queryKey: ['live', 'jobs'] }))
+})
+
+it('locks stale row actions on the first failed refresh attempt, before automatic retry', async () => {
+  const m = mount([job], 200, 1)
+  await screen.findByText(job.job_id)
+  const stop = screen.getByRole('button', { name: 'Stop' })
+  fireEvent.click(stop)
+  const dialog = await screen.findByRole('alertdialog')
+  m.reply(503)
+  act(() => {
+    void m.client.invalidateQueries({ queryKey: ['live', 'jobs'] })
+  })
+  expect(await screen.findByText(/Last known rows/)).toBeVisible()
+  expect(stop).toBeDisabled()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }))
+  await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(m.writes).toEqual([])
+  await act(() => m.client.cancelQueries({ queryKey: ['live', 'jobs'] }))
+})
+
+it('defers an upgrade with a missing target and opens only an upgrade when the target is listed', async () => {
+  const m = mount([])
+  await screen.findByText('No jobs registered.')
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  expect(await screen.findByText(/Upgrade proposal not opened/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Create stopped' })).toBeNull()
+  m.reply(200, [job])
+  await m.refresh()
+  expect(await screen.findByRole('button', { name: 'Submit upgrade' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Create stopped' })).toBeNull()
+  expect(m.writes).toEqual([])
+})
+
+it('keeps existing-job editor writes locked after a list failure, even with an open confirmation', async () => {
+  const m = mount([job])
+  await screen.findByText(job.job_id)
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  const submit = await screen.findByRole('button', { name: 'Submit upgrade' })
+  fireEvent.click(screen.getByRole('button', { name: 'Validate Plan' }))
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  const dialog = await screen.findByRole('alertdialog')
+  m.reply(503)
+  await m.refresh()
+  await screen.findByText(/Last known rows/)
+  expect(submit).toBeDisabled()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Submit upgrade' }))
+  await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(m.writes).toEqual(['/api/v1/jobs/validate'])
+  fireEvent.click(screen.getByRole('button', { name: 'Create Job' }))
+  expect(await screen.findByRole('button', { name: 'Create stopped' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Validate Plan' })).toBeEnabled()
+})
+
+it('requires a successful list read before starting the upgraded job', async () => {
+  const m = mount([job])
+  await screen.findByText(job.job_id)
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  const submit = await screen.findByRole('button', { name: 'Submit upgrade' })
+  fireEvent.click(screen.getByRole('button', { name: 'Validate Plan' }))
+  await vi.waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  fireEvent.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Submit upgrade' }),
+  )
+  const start = await screen.findByRole('button', { name: 'Start meter-stream' })
+  m.reply(503)
+  await m.refresh()
+  await screen.findByText(/Last known rows/)
+  expect(start).toBeDisabled()
+  expect(m.writes).toEqual(['/api/v1/jobs/validate', '/api/v1/jobs/meter-stream/upgrades'])
+  m.reply(200)
+  await m.refresh()
+  await vi.waitFor(() => expect(start).toBeEnabled())
+  fireEvent.click(start)
+  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/desired-state'))
 })
