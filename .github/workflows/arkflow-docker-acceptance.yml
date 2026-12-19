@@ -51,26 +51,12 @@ jobs:
           ARKFLOW_ACCEPTANCE_IMAGE=arkflow-docker-acceptance:local ARKFLOW_CASE=handoff \
             docker compose -f ci/arkflow-docker-acceptance/compose.yaml config --format json \
             | tee "$evidence/compose-render.json"
-      - name: Apply only the frozen integration-test layers
+      - name: Verify the checked-in integration fixture
         run: |
-          evidence="$RUNNER_TEMP/arkflow-docker-evidence"
-          {
-            test "$(git rev-parse HEAD:crates)" = e5697352c5893fe67aabba77ca03acb30213a43e
-            test "$(sha256sum Cargo.lock | cut -d' ' -f1)" = 58b6dcc78a8277fb5c6501f81238dce126a3fc1d23bf0e6625dd709587546cf5
-            for patch in ArkFlow-spare-recovery-on-final-head.patch ArkFlow-multihost-test-overlay.patch ArkFlow-docker-test-overlay.patch; do
-              gzip -dc "ci/arkflow-docker-acceptance/$patch.gz" > "$RUNNER_TEMP/$patch"
-              sha256sum "$RUNNER_TEMP/$patch"
-              git apply --check --index "$RUNNER_TEMP/$patch"
-              git apply --index "$RUNNER_TEMP/$patch"
-            done
-            git diff --cached --check
-            test "$(git diff --cached --name-only | wc -l)" -eq 5
-            test -z "$(git diff --cached --name-only | grep -v '^crates/arkflow-server/tests/' || :)"
-            fixture_tree="$(git write-tree)"
-            printf 'fixture_tree=%s\n' "$fixture_tree"
-            test "$(git rev-parse "$fixture_tree:crates/arkflow-server/src")" = 2b37b776931fb25058b1f631575b2909accf2924
-            test "$(git rev-parse "$fixture_tree:Cargo.lock")" = "$(git rev-parse HEAD:Cargo.lock)"
-          } 2>&1 | tee "$evidence/source.txt"
+          # The PR merge checkout already contains the Docker test modules.
+          # Do not replay archived patches onto the source under test.
+          git diff --exit-code HEAD -- crates Cargo.lock
+          git ls-tree HEAD -- crates Cargo.lock | tee "$RUNNER_TEMP/arkflow-docker-evidence/source.txt"
       - name: Build the exact fixture executable once
         id: fixture
         run: |
@@ -84,6 +70,12 @@ jobs:
           } 2>&1 | tee "$evidence/fixture-build.log"
           bin="$(sed -nE 's/^ *Executable tests\/two_node_job_smoke\.rs \(([^)]+)\)$/\1/p' "$evidence/fixture-build.log" | tail -1)"
           test -n "$bin" && test -x "$bin"
+          "$bin" --list > "$evidence/fixture-tests.txt"
+          "$bin" --ignored --list > "$evidence/fixture-ignored-tests.txt"
+          grep -Fx 'split_recovery::lost_split_source_restarts_survivor_from_one_committed_cut: test' "$evidence/fixture-tests.txt"
+          for case in spare_replaces_lost_owner_while_inputs_continue spare_recovery_ignores_interrupted_periodic_round; do
+            grep -Fx "split_handoff::$case: test" "$evidence/fixture-ignored-tests.txt"
+          done
           context="$RUNNER_TEMP/arkflow-docker-build"
           mkdir -p "$context"
           cp ci/arkflow-docker-acceptance/{Dockerfile,.dockerignore,split_acceptance.py,container_case.py} "$context/"

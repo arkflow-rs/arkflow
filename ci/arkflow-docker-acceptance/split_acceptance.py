@@ -277,7 +277,9 @@ def hub(args):
         env["ARKFLOW_ACCEPTANCE_ROOT"] = str(root)
         test = f"split_handoff::{CASES[layout['case']][0]}"
         with (root / "hub.log").open("x") as log:
-            code = subprocess.run([str(binary), "--exact", test, "--test-threads=1", "--nocapture"],
+            # The checked-in Docker-only Hub cases are intentionally ignored by normal test runs.
+            mode_args = ["--ignored"] if layout["mode"] == "container" else []
+            code = subprocess.run([str(binary), *mode_args, "--exact", test, "--test-threads=1", "--nocapture"],
                                   env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180).returncode
     finally:
         put(root / "finish.json", {"returncode": code, "hub_kernel_sha256": digest(BOOT_FILE),
