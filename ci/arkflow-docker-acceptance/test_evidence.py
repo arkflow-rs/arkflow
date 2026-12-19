@@ -1,14 +1,18 @@
 """Local regressions for artifact handling, without a Docker daemon or Agent."""
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import container_case as case
 import run_docker as driver
+import split_acceptance as split
 
 
 class FixtureEvidenceTests(unittest.TestCase):
@@ -60,6 +64,87 @@ class FixtureEvidenceTests(unittest.TestCase):
         request.touch()
         with self.assertRaisesRegex(RuntimeError, "driver requested"):
             case.wait_paths([self.root / "unpublished"], 30, abort=request)
+
+    def test_docker_proof_uses_handoff_volume_independent_of_mount_order(self):
+        names = {role: f"container-{role}" for role in driver.ROLES}
+        volume = {"Type": "volume", "Destination": "/handoff", "Name": "fixture-checkpoints", "RW": True}
+        tmpfs = {"Type": "tmpfs", "Destination": "/tmp", "RW": True}
+        network = {"Id": "bridge-id", "Name": "isolated", "Internal": True, "Driver": "bridge",
+                   "Containers": dict.fromkeys(names.values())}
+        containers = [{
+            "Id": cid, "Image": "fixture-image",
+            "State": {"Running": True, "Pid": 100 + i},
+            "HostConfig": {"Privileged": False, "ReadonlyRootfs": True, "CapDrop": ["ALL"]},
+            "Mounts": [tmpfs, volume] if i % 2 == 0 else [volume, tmpfs],
+            "NetworkSettings": {"SandboxID": f"sandbox-{i}", "Networks": {
+                "isolated": {"IPAddress": f"172.29.248.{10 + i}"}}},
+        } for i, cid in enumerate(names.values())]
+        observed = []
+        target = self.out / "compose-output"
+
+        def fake(cmd, **opts):
+            if "config" in cmd:
+                stdout = "{}"
+            elif "ps" in cmd:
+                stdout = names[cmd[-1]]
+            elif cmd[:2] == ("docker", "inspect"):
+                stdout = json.dumps(containers)
+            elif cmd[:3] == ("docker", "network", "inspect"):
+                stdout = json.dumps([network])
+            elif cmd[:2] == ("docker", "exec") and "readlink" in cmd:
+                stdout = f"net:{cmd[2]}"
+            elif cmd[:3] == ("docker", "exec", "-i"):
+                observed.append(json.loads(opts["input"]))
+                stdout = ""
+            elif cmd[:2] == ("docker", "wait"):
+                stdout = "0\n0\n0\n0\n"
+            else:
+                self.assertIn("up", cmd)
+                stdout = ""
+            return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+        with patch.object(driver.subprocess, "run", side_effect=fake), patch.object(driver, "teardown") as cleanup:
+            cleanup.side_effect = lambda *args: (target / "fixture-evidence.tar.gz").touch()
+            driver.run_case(SimpleNamespace(output=target, prefix="172.29.248", case="handoff", image="fixture:local"))
+        proof, = observed
+        self.assertEqual(proof, json.loads((target / "docker-runtime-proof.json").read_text()))
+        self.assertEqual({role["volume"] for role in proof["roles"].values()}, {"fixture-checkpoints"})
+
+    def test_cli_does_not_advertise_or_launch_non_container_modes(self):
+        base = ("--root", str(self.root / "cli"), "--binary", str(self.root / "unused"), "--case", "handoff")
+        ips = tuple(arg for i, role in enumerate(("hub", "a", "b", "c"))
+                    for arg in (f"--{role}-ip", f"172.29.248.{10 + i}"))
+        attempts = [("local", *base), ("init", "--mode", "local", *base, *ips),
+                    ("init", "--mode", "cross-host", *base, *ips)]
+        for argv in attempts:
+            with self.subTest(argv=argv), patch.object(split.sys, "argv", ["fixture", *argv]), \
+                    patch.object(split, "configure") as configure, \
+                    patch.object(split.subprocess, "Popen") as spawn, redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    split.main()
+                self.assertEqual(error.exception.code, 2)
+                configure.assert_not_called()
+                spawn.assert_not_called()
+        with patch.object(split.sys, "argv", ["fixture", "init", "--mode", "container", *base, *ips]), \
+                patch.object(split, "configure") as configure:
+            split.main()
+            self.assertEqual(configure.call_args.args[0].mode, "container")
+        with patch.object(split.sys, "argv", ["fixture", "verify", "--root", str(self.root), "--require-container"]), \
+                patch.object(split, "verify") as verify:
+            split.main()
+            verify.assert_called_once()
+
+    def test_legacy_topologies_rejected_before_hub_or_workers_start(self):
+        for mode in ("local", "cross-host"):
+            (self.root / "topology.json").write_text(json.dumps({"mode": mode}))
+            for handler in (split.hub, split.worker, split.verify):
+                with self.subTest(mode=mode, handler=handler.__name__), \
+                        patch.object(split.subprocess, "Popen") as spawn, patch.object(split.subprocess, "run") as run:
+                    args = SimpleNamespace(root=self.root, binary=self.root / "unused", node="node-a")
+                    with self.assertRaisesRegex(RuntimeError, "only the isolated Docker container topology"):
+                        handler(args)
+                    spawn.assert_not_called()
+                    run.assert_not_called()
 
     def host_collection(self, copy_results):
         calls = []

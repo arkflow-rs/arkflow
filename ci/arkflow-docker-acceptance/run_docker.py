@@ -65,11 +65,12 @@ def run_case(args):
             require(len(shared) == 1 and shared[0]["Type"] == "volume" and shared[0]["RW"] and
                     all(m in shared or (m["Type"] == "tmpfs" and m["Destination"] == "/tmp")
                         for m in mounts), f"unexpected mount on {role}")
-            volumes.add(shared[0]["Name"])
+            volume = shared[0]["Name"]
+            volumes.add(volume)
             images.add(value["Image"])
             proof["roles"][role] = {
                 "id": value["Id"], "sandbox_id": value["NetworkSettings"]["SandboxID"],
-                "ip": nets[network["Name"]]["IPAddress"], "volume": mounts[0]["Name"],
+                "ip": nets[network["Name"]]["IPAddress"], "volume": volume,
                 "host_pid": value["State"]["Pid"],
                 "netns": run("docker", "exec", short_id, "readlink", "/proc/self/ns/net").stdout.strip(),
             }

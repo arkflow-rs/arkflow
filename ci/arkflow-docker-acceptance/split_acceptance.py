@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private, opt-in ArkFlow recovery fixture control. No SSH or provisioning."""
+"""Private ArkFlow recovery fixture for the isolated Docker Compose harness."""
 import argparse
 from collections import Counter
 from hashlib import file_digest, sha256
@@ -25,7 +25,6 @@ CASES = {
 AGENT_TEST = "split_recovery::lost_split_source_restarts_survivor_from_one_committed_cut"
 BOOT_FILE = Path("/proc/sys/kernel/random/boot_id")
 PRIVATE_LANS = [IPv4Network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
-FALLBACK = dict(zip(ROLES, ("127.42.0.10", "127.42.0.11", "127.42.0.12", "127.42.0.13")))
 
 
 def digest(path):
@@ -72,16 +71,14 @@ def check_bind(ep):
 
 
 def configure(args):
-    addresses = dict(zip(ROLES, (args.hub_ip, args.a_ip, args.b_ip, args.c_ip)))
-    if args.mode == "local":
-        addresses = {k: v or FALLBACK[k] for k, v in addresses.items()}
-    checked(all(addresses.values()), "cross-host requires four explicitly supplied private IPs")
-    ips = list(map(IPv4Address, addresses.values()))
+    checked(args.mode == "container", "only the isolated Docker container topology is supported")
+    addresses = (args.hub_ip, args.a_ip, args.b_ip, args.c_ip)
+    checked(all(addresses), "container mode requires four explicitly supplied private IPv4 addresses")
+    ips = list(map(IPv4Address, addresses))
     checked(len(set(ips)) == 4, "configure four different role addresses")
     checked(1024 <= args.port <= 65532, "invalid base port")
     for ip in ips:
-        good = ip.is_loopback if args.mode == "local" else any(ip in lan for lan in PRIVATE_LANS)
-        checked(good, f"{args.mode} address outside the allowed local/private IPv4 range: {ip}")
+        checked(any(ip in lan for lan in PRIVATE_LANS), f"container address outside RFC1918: {ip}")
     binary = args.binary.resolve(strict=True)
     checked(binary.is_file() and os.access(binary, os.X_OK), "select the executable test artifact")
     endpoints = {role: {"ip": str(ip), "port": args.port + i}
@@ -105,8 +102,14 @@ def configure(args):
     print(f"created {args.mode} {args.case} run with 1 Hub + 3 agent roles; Hub={label(layout['hub'])}", flush=True)
 
 
-def artifact(root, binary):
+def container_layout(root):
     layout = load(root / "topology.json")
+    checked(layout.get("mode") == "container", "only the isolated Docker container topology is supported")
+    return layout
+
+
+def artifact(root, binary):
+    layout = container_layout(root)
     binary = binary.resolve(strict=True)
     checked(digest(binary) == layout["binary_sha256"], "test artifact must match the coordinator SHA-256")
     return layout, binary
@@ -278,8 +281,7 @@ def hub(args):
         test = f"split_handoff::{CASES[layout['case']][0]}"
         with (root / "hub.log").open("x") as log:
             # The checked-in Docker-only Hub cases are intentionally ignored by normal test runs.
-            mode_args = ["--ignored"] if layout["mode"] == "container" else []
-            code = subprocess.run([str(binary), *mode_args, "--exact", test, "--test-threads=1", "--nocapture"],
+            code = subprocess.run([str(binary), "--ignored", "--exact", test, "--test-threads=1", "--nocapture"],
                                   env=env, stdout=log, stderr=subprocess.STDOUT, timeout=180).returncode
     finally:
         put(root / "finish.json", {"returncode": code, "hub_kernel_sha256": digest(BOOT_FILE),
@@ -289,11 +291,7 @@ def hub(args):
 
 def verify(args):
     root = args.root
-    layout = load(root / "topology.json")
-    checked(not args.require_cross_host or layout["mode"] == "cross-host",
-            "cross-host evidence rejected: this run is explicitly single-host")
-    checked(not args.require_container or layout["mode"] == "container",
-            "container evidence rejected: use the Docker-inspected container mode")
+    layout = container_layout(root)
     finish = load(root / "finish.json")
     checked(finish["returncode"] == 0, "the integration test did not pass")
     checked(finish["hub_kernel_sha256"] == layout["hub_kernel_sha256"], "Hub kernel identity changed")
@@ -321,9 +319,6 @@ def verify(args):
         routes[node] = ready["routes"]
         for sender, dest, local, remote in ended["observed_established"]:
             checked(sender == node and remote == label(layout["nodes"][dest]), "incorrect TCP observation")
-            # In a cross-host LAN run, reject a route originating from loopback.
-            checked(layout["mode"] != "cross-host" or not IPv4Address(local.rsplit(":", 1)[0]).is_loopback,
-                    "cross-host route observed from loopback")
             flows.add((sender, dest))
     checked(len({tuple(p) for p in pids}) == 3, "Agent processes were not independent")
     required_flows = {("node-a", "node-b"), ("node-b", "node-a"),
@@ -331,13 +326,9 @@ def verify(args):
     checked(required_flows <= flows, f"missing established per-process data-plane TCP connections: {required_flows - flows}")
     gateways = {f"{a}->{b}": routes[a][b]["gateway"] for a, b in sorted(required_flows)
                 if routes[a].get(b, {}).get("gateway")}
-    if args.require_routed:
-        checked(layout["mode"] == "cross-host" and len(gateways) == len(required_flows),
-                "routed mode requires a gateway route for all four observed shuffle directions")
     n = len(kernels)
-    checked(n == (4 if layout["mode"] == "cross-host" else 1), "kernel evidence does not support the selected topology")
-    if layout["mode"] == "container":
-        checked(len(namespaces) == 4, "container mode requires 4 distinct network namespaces")
+    checked(n == 1, "Docker fixture runs on one kernel")
+    checked(len(namespaces) == 4, "container mode requires 4 distinct network namespaces")
     text = (root / "hub.log").read_text()
     checked("test result: ok. 1 passed; 0 failed" in text, "libtest did not pass")
     checked("source frontier advanced 12→18" in text and "signal: 9 (SIGKILL)" in text, "failure and ingress gate missing")
@@ -378,53 +369,27 @@ def verify(args):
     print(json.dumps(result, sort_keys=True), flush=True)
 
 
-def local(args):
-    args.mode = "local"
-    args.hub_ip = args.a_ip = args.b_ip = args.c_ip = None
-    configure(args)
-    children = []
-    try:
-        for node in NODES:
-            children.append(subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
-                "worker", "--root", str(args.root), "--binary", str(args.binary), "--node", node]))
-        hub(args)
-    finally:
-        for child in children:
-            try:
-                child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.terminate()
-                child.wait(timeout=4)
-    checked(all(child.returncode == 0 for child in children), "portable worker failure")
-    args.require_cross_host = False
-    args.require_container = False
-    args.require_routed = False
-    verify(args)
-
-
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__)
     actions = p.add_subparsers(dest="action", required=True)
-    for name, handler in (("init", configure), ("worker", worker), ("hub", hub), ("verify", verify), ("local", local)):
+    for name, handler in (("init", configure), ("worker", worker), ("hub", hub), ("verify", verify)):
         q = actions.add_parser(name)
         q.set_defaults(handler=handler)
         q.add_argument("--root", type=Path, required=True)
         if name != "verify":
             q.add_argument("--binary", type=Path, required=True)
-        if name in {"init", "local"}:
+        if name == "init":
             q.add_argument("--case", choices=CASES, required=True)
             q.add_argument("--port", type=int, default=43100)
-        if name == "init":
-            q.add_argument("--mode", choices=("local", "cross-host", "container"), required=True)
+            q.add_argument("--mode", choices=("container",), required=True)
             for role in ("hub", "a", "b", "c"):
-                q.add_argument(f"--{role}-ip")
+                q.add_argument(f"--{role}-ip", required=True)
         if name == "worker":
             q.add_argument("--node", choices=NODES, required=True)
         if name == "verify":
-            q.add_argument("--require-cross-host", action="store_true")
-            q.add_argument("--require-container", action="store_true")
-            q.add_argument("--require-routed", action="store_true")
+            # Keep the existing Compose entrypoint invocation compatible.
+            q.add_argument("--require-container", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     checked(args.root.is_absolute(), "--root must be the same absolute path on all hosts")
     args.handler(args)
