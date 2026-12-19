@@ -25,6 +25,8 @@ import {
   type JobSpec,
 } from './job-dag'
 import { useConfirm } from './confirm'
+import { useReveal } from './workbench'
+import { displayName } from './shared'
 import { ComponentBrowserControls, ComponentKind, filterComponents } from './component-browser'
 import { useT, type TKey } from '../i18n'
 import { useMutationFailure } from '../queries'
@@ -510,8 +512,9 @@ export function JobEditor({
       })
     : undefined
   const palette = filterComponents(components, componentKind, componentQuery)
+  const pane = useReveal<HTMLElement>(mode)
   return (
-    <section className="panel detail job-editor">
+    <section className="panel detail job-editor work-pane" ref={pane} tabIndex={-1}>
       <div className="panel-title">
         <div>
           <span className="eyebrow">
@@ -556,6 +559,7 @@ export function JobEditor({
             {t('editor.validatePlan')}
           </button>
           <button
+            className="primary-action"
             disabled={busy || !validation?.valid || !canMutate}
             title={!canMutate ? t('perm.requires', { action: 'configure' }) : undefined}
             onClick={() => void submit()}
@@ -600,87 +604,97 @@ export function JobEditor({
             onChange={(event) => setGlobal('max_parallelism', Number(event.target.value))}
           />
         </label>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={Boolean(spec.rescale)}
-            onChange={(event) => setGlobal('rescale', event.target.checked)}
-          />
-          {t('editor.rescaleLabel')}
-        </label>
-        <label>
-          {t('editor.cpuMillicoresLabel')}
-          <input
-            type="number"
-            min={0}
-            value={spec.resources?.cpu_millicores ?? ''}
-            onChange={(event) => setResource('cpu_millicores', Number(event.target.value) || undefined)}
-          />
-        </label>
-        <label>
-          {t('editor.memoryBytesLabel')}
-          <input
-            type="number"
-            min={0}
-            value={spec.resources?.memory_bytes ?? ''}
-            onChange={(event) => setResource('memory_bytes', Number(event.target.value) || undefined)}
-          />
-        </label>
-        <label>
-          {t('editor.stateBackendLabel')}
-          <input
-            value={spec.state?.backend ?? ''}
-            onChange={(event) => setGlobal('state', { ...(spec.state ?? {}), backend: event.target.value })}
-          />
-        </label>
-        <label>
-          {t('editor.stateNamespaceLabel')}
-          <input
-            value={spec.state?.namespace ?? ''}
-            onChange={(event) => setGlobal('state', { ...(spec.state ?? {}), namespace: event.target.value })}
-          />
-        </label>
-        <label>
-          {t('editor.stateTtlLabel')}
-          <input
-            type="number"
-            value={spec.state?.ttl_ms ?? ''}
-            onChange={(event) =>
-              setGlobal('state', { ...(spec.state ?? {}), ttl_ms: Number(event.target.value) || undefined })
-            }
-          />
-        </label>
-        <label>
-          {t('editor.checkpointUriLabel')}
-          <input
-            value={spec.checkpoint?.object_store_uri ?? ''}
-            onChange={(event) =>
-              setGlobal('checkpoint', { ...(spec.checkpoint ?? {}), object_store_uri: event.target.value })
-            }
-          />
-        </label>
-        <label>
-          {t('editor.checkpointIntervalLabel')}
-          <input
-            type="number"
-            value={spec.checkpoint?.interval_ms ?? 30000}
-            onChange={(event) =>
-              setGlobal('checkpoint', { ...(spec.checkpoint ?? {}), interval_ms: Number(event.target.value) })
-            }
-          />
-        </label>
-        <label>
-          {t('editor.recoveryLabel')}
-          <select
-            value={spec.recovery ?? 'latest_checkpoint'}
-            onChange={(event) => setGlobal('recovery', event.target.value)}
-          >
-            <option value="latest_checkpoint">{t('editor.recoveryLatestCheckpoint')}</option>
-            <option value="latest_savepoint">{t('editor.recoveryLatestSavepoint')}</option>
-            <option value="fail">{t('editor.recoveryFail')}</option>
-          </select>
-        </label>
       </div>
+      <details className="job-advanced" open>
+        <summary>{t('work.recoverySettings')}</summary>
+        <div className="job-settings">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={Boolean(spec.rescale)}
+              onChange={(event) => setGlobal('rescale', event.target.checked)}
+            />
+            {t('editor.rescaleLabel')}
+          </label>
+          <label>
+            {t('editor.cpuMillicoresLabel')}
+            <input
+              type="number"
+              min={0}
+              value={spec.resources?.cpu_millicores ?? ''}
+              onChange={(event) => setResource('cpu_millicores', Number(event.target.value) || undefined)}
+            />
+          </label>
+          <label>
+            {t('editor.memoryBytesLabel')}
+            <input
+              type="number"
+              min={0}
+              value={spec.resources?.memory_bytes ?? ''}
+              onChange={(event) => setResource('memory_bytes', Number(event.target.value) || undefined)}
+            />
+          </label>
+          <label>
+            {t('editor.stateBackendLabel')}
+            <input
+              value={spec.state?.backend ?? ''}
+              onChange={(event) => setGlobal('state', { ...(spec.state ?? {}), backend: event.target.value })}
+            />
+          </label>
+          <label>
+            {t('editor.stateNamespaceLabel')}
+            <input
+              value={spec.state?.namespace ?? ''}
+              onChange={(event) =>
+                setGlobal('state', { ...(spec.state ?? {}), namespace: event.target.value })
+              }
+            />
+          </label>
+          <label>
+            {t('editor.stateTtlLabel')}
+            <input
+              type="number"
+              value={spec.state?.ttl_ms ?? ''}
+              onChange={(event) =>
+                setGlobal('state', { ...(spec.state ?? {}), ttl_ms: Number(event.target.value) || undefined })
+              }
+            />
+          </label>
+          <label>
+            {t('editor.checkpointUriLabel')}
+            <input
+              value={spec.checkpoint?.object_store_uri ?? ''}
+              onChange={(event) =>
+                setGlobal('checkpoint', { ...(spec.checkpoint ?? {}), object_store_uri: event.target.value })
+              }
+            />
+          </label>
+          <label>
+            {t('editor.checkpointIntervalLabel')}
+            <input
+              type="number"
+              value={spec.checkpoint?.interval_ms ?? 30000}
+              onChange={(event) =>
+                setGlobal('checkpoint', {
+                  ...(spec.checkpoint ?? {}),
+                  interval_ms: Number(event.target.value),
+                })
+              }
+            />
+          </label>
+          <label>
+            {t('editor.recoveryLabel')}
+            <select
+              value={spec.recovery ?? 'latest_checkpoint'}
+              onChange={(event) => setGlobal('recovery', event.target.value)}
+            >
+              <option value="latest_checkpoint">{t('editor.recoveryLatestCheckpoint')}</option>
+              <option value="latest_savepoint">{t('editor.recoveryLatestSavepoint')}</option>
+              <option value="fail">{t('editor.recoveryFail')}</option>
+            </select>
+          </label>
+        </div>
+      </details>
       <div className="node-picker">
         <span>{t('editor.targetNodes')}</span>
         {nodes.map((node) => (
@@ -696,7 +710,7 @@ export function JobEditor({
                 setValidation(undefined)
               }}
             />
-            {node.id} · {node.state}
+            {node.id} · {displayName(t, 'console', node.state)}
           </label>
         ))}
       </div>

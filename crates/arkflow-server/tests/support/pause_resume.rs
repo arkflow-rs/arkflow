@@ -7,7 +7,7 @@ use arkflow_core::input::{register_input_builder, Ack, Input, InputBuilder};
 use arkflow_core::output::{register_output_builder, Output, OutputBuilder};
 use arkflow_core::{Error, MessageBatch, MessageBatchRef, Resource};
 use arkflow_server::agent::{self, NodeAgentConfig};
-use arkflow_server::hub::{AgentCommand, Hub, HubConfig};
+use arkflow_server::hub::{AgentCommand, AgentOperation, Hub, HubConfig};
 use arkflow_server::storage::{ControlPlaneStore, JobRecord, StorageActor};
 use arkflow_server::{hub_router, ServerConfig};
 use async_trait::async_trait;
@@ -21,10 +21,11 @@ use datafusion::arrow::record_batch::RecordBatch;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -42,12 +43,19 @@ struct Feed {
 pub(super) struct ReplayFixture {
     pub input_type: String,
     pub output_type: String,
+    keys_per_feed: u64,
     feeds: BTreeMap<String, Arc<Feed>>,
 }
 
 impl ReplayFixture {
     pub fn register(job_id: &str) -> Self {
+        Self::register_with_keys(job_id, 1)
+    }
+
+    pub fn register_with_keys(job_id: &str, keys_per_feed: u64) -> Self {
+        assert!(keys_per_feed > 0);
         let fixture = Self {
+            keys_per_feed,
             input_type: format!("{job_id}-replay"),
             output_type: format!("{job_id}-collect"),
             feeds: ["source-a", "source-b"]
@@ -141,6 +149,7 @@ impl ReplayFixture {
 
 struct ReplayInput {
     source: String,
+    keys_per_feed: u64,
     feed: Arc<Feed>,
     next: AtomicU64,
     acknowledged: Arc<AtomicU64>,
@@ -180,13 +189,18 @@ impl Input for ReplayInput {
             if sequence >= self.feed.available.load(Ordering::SeqCst) {
                 continue;
             }
+            let key = if self.keys_per_feed == 1 {
+                self.source.clone()
+            } else {
+                format!("{}-{}", self.source, sequence % self.keys_per_feed)
+            };
             let batch = RecordBatch::try_new(
                 Arc::new(Schema::new(vec![
                     Field::new("key", DataType::Utf8, false),
                     Field::new("sequence", DataType::UInt64, false),
                 ])),
                 vec![
-                    Arc::new(StringArray::from(vec![self.source.as_str()])),
+                    Arc::new(StringArray::from(vec![key.as_str()])),
                     Arc::new(UInt64Array::from(vec![sequence])),
                 ],
             )
@@ -240,6 +254,7 @@ impl InputBuilder for ReplayFixture {
         let (source, feed) = self.feed(config);
         Ok(Arc::new(ReplayInput {
             source,
+            keys_per_feed: self.keys_per_feed,
             feed,
             next: AtomicU64::new(0),
             acknowledged: Arc::new(AtomicU64::new(0)),
@@ -332,8 +347,13 @@ impl Drop for SmokeTask {
 }
 
 pub(super) fn start_agents(hub_url: &str) -> Vec<SmokeTask> {
-    ["node-a", "node-b"]
-        .into_iter()
+    start_named_agents(hub_url, &["node-a", "node-b"])
+}
+
+pub(super) fn start_named_agents(hub_url: &str, nodes: &[&str]) -> Vec<SmokeTask> {
+    nodes
+        .iter()
+        .copied()
         .map(|node_id| {
             let cancellation = CancellationToken::new();
             let agent_stop = cancellation.clone();
@@ -363,6 +383,61 @@ pub(super) fn start_agents(hub_url: &str) -> Vec<SmokeTask> {
         .collect()
 }
 
+/// Hold a real Hub poll response after the operation is leased but before
+/// the Agent can receive it. The harness does not edit responses or fake
+/// observations. A blocked poll can briefly delay that Agent's heartbeat.
+pub(super) struct CommandDeliveryGate {
+    operation: AgentOperation,
+    node_id: String,
+    armed: AtomicBool,
+    entered: Notify,
+    release: CancellationToken,
+}
+
+impl CommandDeliveryGate {
+    pub(super) fn new(node_id: &str, operation: AgentOperation) -> Self {
+        Self {
+            operation,
+            node_id: node_id.into(),
+            armed: AtomicBool::new(false),
+            entered: Notify::new(),
+            release: CancellationToken::new(),
+        }
+    }
+
+    pub(super) fn arm(&self) {
+        assert!(!self.armed.swap(true, Ordering::SeqCst));
+    }
+
+    pub(super) async fn wait_until_entered(&self) {
+        tokio::time::timeout(Duration::from_secs(60), self.entered.notified())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{} never leased on {}",
+                    self.operation.as_str(),
+                    self.node_id
+                )
+            });
+    }
+
+    pub(super) fn release(&self) {
+        self.release.cancel();
+    }
+
+    async fn before_delivery(&self, polled: &[AgentCommand]) {
+        if !self.release.is_cancelled()
+            && self.armed.load(Ordering::SeqCst)
+            && polled.iter().any(|command| {
+                command.node_id == self.node_id && command.operation == self.operation
+            })
+        {
+            self.entered.notify_one();
+            self.release.cancelled().await;
+        }
+    }
+}
+
 pub(super) struct HubHarness {
     pub hub: Hub,
     pub address: SocketAddr,
@@ -376,6 +451,25 @@ impl HubHarness {
         address: SocketAddr,
         commands: Arc<Mutex<Vec<AgentCommand>>>,
     ) -> Self {
+        Self::start_with_gates(sqlite_path, address, commands, Vec::new()).await
+    }
+
+    pub async fn start_with_gates(
+        sqlite_path: &Path,
+        address: SocketAddr,
+        commands: Arc<Mutex<Vec<AgentCommand>>>,
+        gates: Vec<Arc<CommandDeliveryGate>>,
+    ) -> Self {
+        Self::start_with_auth(sqlite_path, address, commands, gates, None).await
+    }
+
+    pub(super) async fn start_with_auth(
+        sqlite_path: &Path,
+        address: SocketAddr,
+        commands: Arc<Mutex<Vec<AgentCommand>>>,
+        gates: Vec<Arc<CommandDeliveryGate>>,
+        auth: Option<(&str, &str)>,
+    ) -> Self {
         // A new backend and actor on every invocation, including restart. No
         // in-memory Job, session, checkpoint or operation cache is reused.
         let store = ControlPlaneStore::open(sqlite_path.to_str().unwrap())
@@ -383,9 +477,9 @@ impl HubHarness {
             .unwrap();
         let hub = Hub::with_storage(
             HubConfig {
-                operator_token: None,
-                node_token: None,
-                insecure_local: true,
+                operator_token: auth.map(|(operator, _)| operator.to_owned()),
+                node_token: auth.map(|(_, node)| node.to_owned()),
+                insecure_local: auth.is_none(),
                 lease_ttl_ms: 2_000,
                 poll_interval_ms: 20,
                 session_ttl_ms: 2_000,
@@ -400,6 +494,7 @@ impl HubHarness {
         let app = hub_router(hub.clone(), &ServerConfig::default()).layer(middleware::from_fn(
             move |request: Request, next: Next| {
                 let commands = commands.clone();
+                let gates = gates.clone();
                 async move {
                     let capture = request.uri().path() == "/api/v1/agent/commands";
                     let response = next.run(request).await;
@@ -411,7 +506,10 @@ impl HubHarness {
                     let (parts, body) = response.into_parts();
                     let bytes = to_bytes(body, 4 * 1024 * 1024).await.unwrap();
                     let polled: Vec<AgentCommand> = serde_json::from_slice(&bytes).unwrap();
-                    commands.lock().unwrap().extend(polled);
+                    commands.lock().unwrap().extend(polled.iter().cloned());
+                    for gate in &gates {
+                        gate.before_delivery(&polled).await;
+                    }
                     Response::from_parts(parts, Body::from(bytes))
                 }
             },

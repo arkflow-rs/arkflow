@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(super) async fn hub_configuration(
     State(hub): State<hub::Hub>,
@@ -39,10 +39,22 @@ pub(super) async fn hub_configuration(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct ConfigVersionsQuery {
+    source: Option<ConfigVersionSource>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ConfigVersionSource {
+    Hub,
+}
+
 pub(super) async fn hub_configuration_versions(
     State(hub): State<hub::Hub>,
     Path(node_id): Path<String>,
     headers: HeaderMap,
+    Query(query): Query<ConfigVersionsQuery>,
 ) -> Response {
     if let Err(response) = require_operator_action(
         &hub,
@@ -61,6 +73,20 @@ pub(super) async fn hub_configuration_versions(
             "node_configuration_unavailable",
             "Node has not reported configuration".into(),
         );
+    }
+    if matches!(query.source, Some(ConfigVersionSource::Hub)) {
+        // Agent-local IDs can never identify a durable Hub publication, and
+        // old Hubs ignore the query. Distinct object responses let clients
+        // fail closed instead of guessing which ID namespace accepts writes.
+        return match hub.storage() {
+            Some(storage) => match storage.applied_config_publications(node_id).await {
+                Ok(items) => {
+                    Json(serde_json::json!({"source": "hub", "items": items})).into_response()
+                }
+                Err(error) => super::hub_problem(error.into()),
+            },
+            None => Json(serde_json::json!({"source": "agent"})).into_response(),
+        };
     }
     Json(hub.config_versions(&node_id).await).into_response()
 }
@@ -473,27 +499,31 @@ pub(super) async fn rollback_configuration(
     State(cp): State<ControlPlane>,
     Path(id): Path<String>,
 ) -> Response {
-    // Existence pre-check: rolling back a version that never existed is a
-    // 404 with a purpose-built message — the previous behavior mapped the
+    // Classify the TARGET version by loading exactly that record — not by
+    // listing the whole history, which would let one corrupt unrelated
+    // record block the rollback of an intact target. A missing target is a
+    // 404 with a purpose-built message; the previous behavior mapped the
     // internal load error (`Configuration error: IO error: No such file or
     // directory`) straight into a 422 body. Only a genuinely failed
     // execution falls through to the 422 path below.
-    let exists = match cp.versions() {
-        Ok(versions) => versions.iter().any(|version| version.id == id),
-        Err(_) => {
+    match cp.version_store().load(&id) {
+        Err(arkflow_core::Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return problem(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "configuration_versions_failed",
-                "Configuration version history is unavailable".into(),
-            )
+                StatusCode::NOT_FOUND,
+                "configuration_version_not_found",
+                format!("Configuration version '{id}' does not exist"),
+            );
         }
-    };
-    if !exists {
-        return problem(
-            StatusCode::NOT_FOUND,
-            "configuration_version_not_found",
-            format!("Configuration version '{id}' does not exist"),
-        );
+        // The store rejected the id itself (not a record read): same 404
+        // semantics as a missing target.
+        Err(arkflow_core::Error::Config(_)) => {
+            return problem(
+                StatusCode::NOT_FOUND,
+                "configuration_version_not_found",
+                format!("Configuration version '{id}' does not exist"),
+            );
+        }
+        _ => {}
     }
     match cp.rollback_configuration(&id).await {
         Ok(value) => (StatusCode::ACCEPTED, Json(value)).into_response(),

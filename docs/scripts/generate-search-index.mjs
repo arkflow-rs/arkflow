@@ -87,7 +87,7 @@ function headingsOf(body) {
   return headings;
 }
 
-function collect(contentRoot, routePrefix) {
+function collect(contentRoot, routePrefix, locale) {
   const entries = [];
   const walk = (dir) => {
     for (const name of fs.readdirSync(dir)) {
@@ -109,6 +109,7 @@ function collect(contentRoot, routePrefix) {
           t: title,
           u: `${routePrefix}${route === 'index' ? '' : `/${route}`}`,
           s: spaceFor(route),
+          l: locale,
           d: meta.description ?? '',
           h: headingsOf(body),
           a: [],
@@ -121,8 +122,8 @@ function collect(contentRoot, routePrefix) {
 }
 
 function main() {
-  const en = collect(enRoot, '/docs');
-  const zh = fs.existsSync(zhRoot) ? collect(zhRoot, '/zh-Hans/docs') : [];
+  const en = collect(enRoot, '/docs', 'en');
+  const zh = fs.existsSync(zhRoot) ? collect(zhRoot, '/zh-Hans/docs', 'zh') : [];
 
   // Curated alias table: route (en form) -> synonym list. Applies to the
   // en entry and, when present, its zh counterpart.

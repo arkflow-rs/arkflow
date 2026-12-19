@@ -462,6 +462,7 @@ dependencies = [
  "reqsign-core",
  "reqwest 0.13.5",
  "rumqttc",
+ "rusqlite",
  "rustc-hash",
  "rustls-native-certs",
  "rustls-pemfile",

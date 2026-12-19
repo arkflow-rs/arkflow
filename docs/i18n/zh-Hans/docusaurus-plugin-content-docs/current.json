@@ -27,6 +27,10 @@
     "message": "SDK",
     "description": "The label for category 'SDK' in sidebar 'learn'"
   },
+  "sidebar.learn.category.Solutions": {
+    "message": "解决方案",
+    "description": "The label for category 'Solutions' in sidebar 'learn'"
+  },
   "sidebar.learn.category.Migration": {
     "message": "迁移",
     "description": "The label for category 'Migration' in sidebar 'learn'"

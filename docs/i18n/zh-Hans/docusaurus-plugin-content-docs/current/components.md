@@ -7,13 +7,13 @@ sidebar_position: 5
 
 # 组件
 
-ArkFlow 内置六类共 53 个注册组件。本节的每个页面都会与实时组件注册表进行机器校验:这里的类型名称、配置 schema 与示例不会与二进制悄然漂移。
+ArkFlow 内置六类共 53 个注册组件。本节的每个页面都会与实时组件注册表进行机器校验：这里的类型名称、配置 schema 与示例不会与二进制悄然漂移。
 
 <ComponentExplorer />
 
 ## 从 CLI 发现组件
 
-也可以直接通过二进制查询注册表——参见 [CLI 参考](/zh-Hans/docs/reference/cli):
+也可以直接通过二进制查询注册表——参见 [CLI 参考](/zh-Hans/docs/reference/cli)：
 
 ```bash
 arkflow components list             # 所有组件,按类型分组

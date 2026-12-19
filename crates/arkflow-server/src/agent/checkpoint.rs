@@ -305,6 +305,16 @@ pub(super) fn validate_recovery_manifest(
             "recovery artifact '{checkpoint_id}' does not match the dispatched checkpoint"
         ));
     }
+    // A checksum proves the manifest was sealed as written, not that the
+    // embedded barrier belongs to the same distributed cut. Check this on
+    // both the Hub preflight and each Agent's actual restore.
+    if manifest.in_flight_barrier.generation != manifest.generation
+        || manifest.in_flight_barrier.checkpoint_id != manifest.checkpoint_id
+    {
+        return Err(format!(
+            "recovery artifact '{checkpoint_id}' has a mismatched checkpoint barrier"
+        ));
+    }
     // The SAME shared evaluation the Hub authorization and the repository
     // sealing apply: an equal state format permits a target-version upgrade,
     // while downgrades, format changes, checksum failures, and manifests
@@ -375,6 +385,7 @@ pub(super) fn validate_recovery_snapshots<S: CheckpointStore>(
         .iter()
         .map(|task| task.id.clone())
         .collect::<BTreeSet<_>>();
+    let split = super::split_restore::validate_layout(plan, manifest, &planned_tasks, rescale)?;
     if rescale {
         // Duplicate references still mean a corrupted seal; the task set
         // legitimately differs from the plan when redistributing.
@@ -392,6 +403,9 @@ pub(super) fn validate_recovery_snapshots<S: CheckpointStore>(
             .read_state_snapshot(snapshot_ref)
             .map_err(|error| error.to_string())?;
         arkflow_core::checkpoint::validate_state_snapshot_namespace(&snapshot, &expected_prefix)?;
+        if let Some(cut) = &split {
+            cut.validate_snapshot(snapshot_ref, snapshot, manifest.format_version)?;
+        }
     }
     Ok(())
 }
@@ -423,6 +437,9 @@ pub(crate) fn recovery_record_is_valid(
     let Ok(manifest) = repository.read_manifest(&artifact) else {
         return false;
     };
+    if record.job_id != manifest.job_id.as_str() || record.job_version != manifest.job_version.0 {
+        return false;
+    }
     if validate_recovery_manifest(
         &plan,
         &record.checkpoint_id,

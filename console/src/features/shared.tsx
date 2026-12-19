@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { api, formatTime } from '../api'
 import type { ControlEvent, Operation } from '../api'
-import { currentLocale, intlLocale, useT } from '../i18n'
+import { currentLocale, intlLocale, useLocale, useT, dictionaries, type TKey } from '../i18n'
+import { Glyph, type GlyphName } from './console-icons'
 import { useMutationFailure } from '../queries'
 import { useCopilot } from './copilot'
 
@@ -32,9 +33,9 @@ export function OperationRow({
           {operation.correlation_id ? ` · ${operation.correlation_id}` : ''}
         </small>
       </div>
-      <div className="progress-wrap">
+      <div className={`progress-wrap ${operation.state}`}>
         <span className={`state ${operation.convergence_state ?? operation.state}`}>
-          {operation.intent_state ?? operation.state}
+          {displayName(t, 'console', operation.intent_state ?? operation.state)}
         </span>
         <progress max="100" value={operation.progress} />
         <small>
@@ -63,20 +64,53 @@ export function OperationRow({
     </div>
   )
 }
-export function EventRow({ event }: { event: ControlEvent }) {
+export function EventRow({ event, onTrace }: { event: ControlEvent; onTrace?: (id: string) => void }) {
   const t = useT()
   const copilot = useCopilot()
+  const correlationId = event.correlation_id
   const diagnosable = event.outcome !== 'succeeded' || Boolean(event.message)
   return (
     <div className="event-row">
-      <strong>{event.event_type}</strong>
-      <span>
-        {event.stream_id ?? t('common.system')} · {event.outcome}
-      </span>
-      <small>
-        {formatTime(event.occurred_at_ms)}
-        {event.operation_id ? ` · ${event.operation_id}` : ''}
-      </small>
+      {onTrace ? (
+        <>
+          <div className="timeline-kind">
+            <strong>{event.event_type}</strong>
+            <StateBadge state={event.outcome} />
+          </div>
+          <TimeStamp value={event.occurred_at_ms} />
+          <div className="timeline-meta">
+            <span>
+              <Glyph name="runtime" size={15} />
+              {event.stream_id ?? t('common.system')}
+            </span>
+            {event.node_id && (
+              <span>
+                <Glyph name="node" size={14} />
+                {event.node_id}
+              </span>
+            )}
+            {event.operation_id && (
+              <small>
+                {t('work.op')} · {event.operation_id}
+              </small>
+            )}
+            {correlationId && (
+              <button title={t('work.trace')} onClick={() => onTrace(correlationId)}>
+                <Glyph name="filter" size={14} />
+                {correlationId}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <strong>{event.event_type}</strong>
+          <span title={event.node_id}>{event.stream_id ?? t('common.system')}</span>
+          <StateBadge state={event.outcome} />
+          <TimeStamp value={event.occurred_at_ms} />
+          {event.operation_id && <small>{event.operation_id}</small>}
+        </>
+      )}
       {event.message && <p>{event.message}</p>}
       {copilot.enabled && diagnosable && (
         <div className="actions">
@@ -153,11 +187,45 @@ export function SkeletonRows({ rows = 3 }: { rows?: number }) {
     </div>
   )
 }
-export function Card({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+// Preserve the original value for capabilities/metrics added by newer servers.
+export function displayName(t: ReturnType<typeof useT>, group: 'console' | 'metric', value: string) {
+  const key = `${group}.${value}` as TKey
+  return key in dictionaries.en ? t(key) : value.replaceAll('_', ' ')
+}
+export function StateBadge({ state }: { state: string }) {
+  const t = useT()
   return (
-    <div className="card">
-      <span>{label}</span>
-      <strong>{value}</strong>
+    <span title={state} className={`state state-dot ${state}`}>
+      {displayName(t, 'console', state)}
+    </span>
+  )
+}
+
+export function TimeStamp({ value }: { value?: number }) {
+  const locale = useLocale()
+  if (!value) return <time>—</time>
+  const date = new Date(value)
+  if (!Number.isFinite(date.valueOf())) return <time>—</time>
+  const today = new Date().toDateString() === date.toDateString()
+  const stamp = today
+    ? date.toLocaleTimeString(intlLocale(locale), { hour12: false })
+    : date.toLocaleDateString(intlLocale(locale), {
+        month: 'short',
+        day: 'numeric',
+        year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+      })
+  return (
+    <time dateTime={date.toISOString()} title={formatTime(value)}>
+      {stamp}
+    </time>
+  )
+}
+
+export function Blank({ icon, text, hint }: { icon: GlyphName; text: string; hint?: string }) {
+  return (
+    <div className="panel-blank">
+      <Glyph name={icon} size={24} />
+      <p>{text}</p>
       {hint && <small>{hint}</small>}
     </div>
   )

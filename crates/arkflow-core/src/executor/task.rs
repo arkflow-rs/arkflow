@@ -1229,6 +1229,40 @@ async fn shutdown_source_chain(chain: &Chain, hook: &ChainHooks) -> Result<(), E
     Ok(())
 }
 
+// A remote abort is best effort: an unavailable peer must not keep a
+// cancelled kernel alive. Not sending an abort never acknowledges data.
+const REMOTE_SHUTDOWN_RECEIPT_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn abort_shutdown_envelope(
+    chain: &Chain,
+    envelope: Envelope,
+    deadline: Option<tokio::time::Instant>,
+) {
+    let Envelope::Data(_, ack) = envelope else {
+        return;
+    };
+    let result = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, ack.abort()).await {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::debug!(
+                    task = chain.entry_task_id(),
+                    "remote abort receipt deadline expired; data stays unacknowledged"
+                );
+                return;
+            }
+        },
+        None => ack.abort().await,
+    };
+    if let Err(error) = result {
+        tracing::debug!(
+            %error,
+            task = chain.entry_task_id(),
+            "failed to abort queued data during cancellation"
+        );
+    }
+}
+
 async fn shutdown_interior_chain(
     chain: &Chain,
     pool: Option<ProcessorWorkerPool>,
@@ -1245,20 +1279,27 @@ async fn shutdown_interior_chain(
             );
         }
     }
-    // Do not acknowledge discarded data. Abort each owned acknowledgement so
-    // staged state/journal entries are released; durable source/WAL cursors
-    // remain unadvanced and can replay the data after a cancelled run.
-    for receiver in &chain.inputs {
+    // Local producers share the cancellation token and close their senders.
+    // Drain them as before so their staged state and WAL acks are aborted.
+    let first_remote = chain.first_remote_input.unwrap_or(chain.inputs.len());
+    for receiver in &chain.inputs[..first_remote] {
         while let Ok(envelope) = receiver.recv_async().await {
-            if let Envelope::Data(_, ack) = envelope {
-                if let Err(error) = ack.abort().await {
-                    tracing::debug!(
-                        %error,
-                        task = chain.entry_task_id(),
-                        "failed to abort queued data during cancellation"
-                    );
-                }
-            }
+            abort_shutdown_envelope(chain, envelope, None).await;
+        }
+    }
+    // Remote senders are owned by the network manager and can outlive this
+    // kernel (including while reconnecting). Waiting for their channel to
+    // close would prevent the kernel from finishing and its routes from
+    // being removed. Abort only the local queue at this cancellation cut;
+    // later arrivals are never processed or acknowledged and are replayable
+    // by durable upstreams. Keep one receipt budget even with many inputs.
+    let deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
+    for receiver in &chain.inputs[first_remote..] {
+        for _ in 0..receiver.len() {
+            let Ok(envelope) = receiver.try_recv() else {
+                break;
+            };
+            abort_shutdown_envelope(chain, envelope, Some(deadline)).await;
         }
     }
     if let Err(error) = finish_chain(chain).await {
@@ -1483,10 +1524,11 @@ async fn run_interior_chain_loop(
                 // alignment buffer (or the passthrough slot) are explicit
                 // aborts: they were removed from the input channel, so the
                 // channel drain below cannot reach their acknowledgements.
-                for (_, envelope) in aligner.release() {
-                    if let Envelope::Data(_, ack) = envelope {
-                        let _ = ack.abort().await;
-                    }
+                let receipt_deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
+                for (index, envelope) in aligner.release() {
+                    let deadline = chain.first_remote_input
+                        .filter(|start| index >= *start).map(|_| receipt_deadline);
+                    abort_shutdown_envelope(chain, envelope, deadline).await;
                 }
                 if let Some(Envelope::Data(_, ack)) = aligner.take_passthrough() {
                     let _ = ack.abort().await;
@@ -3603,6 +3645,11 @@ async fn process_chain(
             .get(&task_id)
             .copied()
             .unwrap_or(super::dlq::OperatorDisposition::Legacy);
+        // Dropping a bad record is local to the processor, not a delivery
+        // to an error sink. Without a DLQ, only an opted-in processor may
+        // designate successful output rows for disposal via marker columns.
+        let standalone_drop =
+            chain.dlq.is_none() && disposition == super::dlq::OperatorDisposition::Drop;
         // Close the previous stage's dead-letter accumulator: its rows fold
         // into one envelope with the stage's own operator label.
         if !dlq_stage.is_empty() {
@@ -3615,10 +3662,21 @@ async fn process_chain(
         let mut remaining = batches.into_iter();
         while let Some((batch, ack)) = remaining.next() {
             let failed_batch = batch.clone();
-            let result = processor.process_with_ack(batch.clone(), ack.clone()).await;
+            let row_protocol = if standalone_drop {
+                processor.standalone_row_errors(&batch)
+            } else {
+                Ok(false)
+            };
+            let (row_protocol, result) = match row_protocol {
+                Ok(marked) => (
+                    marked,
+                    processor.process_with_ack(batch.clone(), ack.clone()).await,
+                ),
+                Err(error) => (false, Err(error)),
+            };
             match result {
                 Ok(result) => {
-                    let effective_disposition = if chain.dlq.is_some() {
+                    let effective_disposition = if chain.dlq.is_some() || row_protocol {
                         disposition
                     } else {
                         super::dlq::OperatorDisposition::Legacy
@@ -3716,7 +3774,13 @@ async fn process_chain(
                             .errors
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
-                    let effective_disposition = if chain.dlq.is_some() {
+                    // A protocol processor has already isolated its bad rows.
+                    // An Err from it is a batch failure (e.g. invalid schema).
+                    let effective_disposition = if chain.dlq.is_some()
+                        || (standalone_drop
+                            && !row_protocol
+                            && processor.can_isolate_record_error(&failed_batch, &error))
+                    {
                         disposition
                     } else {
                         super::dlq::OperatorDisposition::Legacy
@@ -3729,8 +3793,14 @@ async fn process_chain(
                             // until every failing part is one row. Good rows
                             // continue downstream; failing rows follow the
                             // policy.
-                            let outcome =
-                                bisect_isolate(processor, failed_batch.clone(), ack).await?;
+                            let initial_error = error.to_string();
+                            let outcome = bisect_isolate(
+                                processor,
+                                failed_batch.clone(),
+                                ack,
+                                standalone_drop.then_some(error),
+                            )
+                            .await?;
                             // Fold the delivery's record outcomes in row
                             // order; the trip check runs BEFORE anything is
                             // published (design D8).
@@ -3770,7 +3840,7 @@ async fn process_chain(
                                         error: Error::Process(format!(
                                             "operator '{task_id}' hit the consecutive-error \
                                                  circuit breaker ({threshold:?} disposed records); \
-                                                 last error: {error}"
+                                                 last error: {initial_error}"
                                         )),
                                         acknowledgements,
                                     }));
@@ -3846,7 +3916,19 @@ async fn process_chain(
             // absorbed by at-least-once replay (same treatment as a write
             // error).
             let sink_timeout = sink_write_timeout();
-            let mut write = tokio::time::timeout(sink_timeout, sink.write_batch(&output_batches))
+            let send = async {
+                if chain.direct_sink {
+                    if let [(batch, ack)] = batches.as_slice() {
+                        if let Some(context) = ack.direct_context() {
+                            return sink
+                                .write_direct(crate::output::DirectDelivery { batch, context })
+                                .await;
+                        }
+                    }
+                }
+                sink.write_batch(&output_batches).await
+            };
+            let mut write = tokio::time::timeout(sink_timeout, send)
                 .await
                 .map(|outcome| outcome.map_err(|error| (error, false)))
                 .map_err(|_| {
@@ -4075,13 +4157,25 @@ async fn bisect_isolate(
     processor: &Arc<dyn Processor>,
     batch: crate::MessageBatchRef,
     ack: Arc<dyn Ack>,
+    standalone_error: Option<Error>,
 ) -> Result<BisectOutcome, ProcessChainError> {
     let mut outcome = BisectOutcome {
         good: Vec::new(),
         bad: Vec::new(),
         pending_children: Vec::new(),
     };
-    if let Err(error) = bisect_recursion(processor, batch, ack, 0, &mut outcome).await {
+    let standalone_drop = standalone_error.is_some();
+    if let Err(error) = bisect_recursion(
+        processor,
+        batch,
+        ack,
+        0,
+        &mut outcome,
+        standalone_drop,
+        standalone_error,
+    )
+    .await
+    {
         let acknowledgements = outcome.take_acks_for_abort();
         let abort_error = abort_acknowledgements(acknowledgements).await;
         return Err(ProcessChainError::Fatal(match abort_error {
@@ -4127,10 +4221,25 @@ fn bisect_recursion<'a>(
     ack: Arc<dyn Ack>,
     start_index: usize,
     outcome: &'a mut BisectOutcome,
+    standalone_drop: bool,
+    initial_error: Option<Error>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send + 'a>> {
     Box::pin(async move {
+        // The original delivery already failed. Do not submit it twice in
+        // the no-sink case, particularly when it is just one record.
+        let result = match initial_error {
+            Some(error) => Err(error),
+            None => match processor.process_with_ack(batch.clone(), ack.clone()).await {
+                Err(error)
+                    if standalone_drop && !processor.can_isolate_record_error(&batch, &error) =>
+                {
+                    return Err(error)
+                }
+                result => result,
+            },
+        };
         if batch.len() <= 1 {
-            match processor.process_with_ack(batch.clone(), ack.clone()).await {
+            match result {
                 Ok(result) => match result {
                     ProcessResult::Single(output) => {
                         outcome.good.push(ProcessedBatch { batch: output, ack })
@@ -4162,13 +4271,14 @@ fn bisect_recursion<'a>(
                     // None consumed the row; settle the branch. Deferred
                     // holds it (buffered); keep the branch as-is.
                     ProcessResult::None => ack.ack().await?,
+                    ProcessResult::Deferred if standalone_drop => {}
                     ProcessResult::Deferred => outcome.good.push(ProcessedBatch { batch, ack }),
                 },
                 Err(error) => outcome.bad.push((start_index, batch, ack, error)),
             }
             return Ok(());
         }
-        match processor.process_with_ack(batch.clone(), ack.clone()).await {
+        match result {
             Ok(result) => {
                 // The retry succeeded: process the result through the SAME
                 // arms the main loop uses, so transformed Single values,
@@ -4207,6 +4317,7 @@ fn bisect_recursion<'a>(
                         // A filter consumed the whole half.
                         ack.ack().await?;
                     }
+                    ProcessResult::Deferred if standalone_drop => {}
                     ProcessResult::Deferred => outcome.good.push(ProcessedBatch { batch, ack }),
                 }
             }
@@ -4223,6 +4334,8 @@ fn bisect_recursion<'a>(
                         child,
                         offset,
                         outcome,
+                        standalone_drop,
+                        None,
                     )
                     .await?;
                     offset += half_len;

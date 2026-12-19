@@ -1,5 +1,5 @@
 ---
-title: Cdc Debezium(已迁移)
+title: Cdc Debezium（已迁移）
 description: 本页已迁移到 build/recipes/cdc-debezium。
 ---
 # Cdc Debezium 已迁移

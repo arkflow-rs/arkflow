@@ -1,5 +1,5 @@
 ---
-title: 流(已迁移)
+title: 流（已迁移）
 description: 本页已迁移至 build/streams。
 ---
 # 流已迁移

@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { useConfirm } from './confirm'
 import { formatTime } from '../api'
-import type { ControlEvent, StreamStatus } from '../api'
+import type { StreamStatus } from '../api'
+import { Glyph } from './console-icons'
 import { useT } from '../i18n'
 import { useEvents, useOperations, useStreams } from '../queries'
 import {
+  Blank,
+  displayName,
+  StateBadge,
   EventRow,
   OperationRow,
   PAGE_SIZES,
@@ -18,7 +22,23 @@ import {
 } from './shared'
 import type { Command } from './types'
 
+const EMPTY_STREAMS: StreamStatus[] = []
 const OPERATION_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out'] as const
+
+// The fetched fleet can span many server pages. Reuse the filtered result
+// when the shell refreshes or the operator opens a detail pane.
+function useFilteredStreams(streams: StreamStatus[], filter: string, state: string) {
+  return useMemo(() => {
+    const needle = filter.toLowerCase()
+    return streams.filter(
+      (stream) =>
+        (state === 'all' || stream.state === state) &&
+        (!needle ||
+          stream.id.toLowerCase().includes(needle) ||
+          (stream.node_id ?? '').toLowerCase().includes(needle)),
+    )
+  }, [streams, filter, state])
+}
 
 export function Runtime({
   command,
@@ -51,14 +71,12 @@ export function Runtime({
     page: operationPage,
     page_size: operationPageSize,
   })
-  const eventsQuery = useEvents({ node_id: nodeId })
   // While a node-scoped refetch is pending, placeholder rows still belong to
   // the previously selected node — hide them so commands can never be sent
   // against the wrong node.
   const staleScope = streamsQuery.isPlaceholderData || operationsQuery.isPlaceholderData
-  const streams = staleScope ? [] : (streamsQuery.data?.items ?? [])
+  const streams = staleScope ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
   const operations = staleScope ? [] : (operationsQuery.data?.items ?? [])
-  const events = eventsQuery.data?.items ?? []
   const streamTotal = streamsQuery.data?.total
   const operationTotal = operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / operationPageSize))
@@ -72,135 +90,195 @@ export function Runtime({
     setSearchParams(next, { replace: key !== 'page' })
   }
   const [filter, setFilter] = useState('')
-  const [state, setState] = useState('all')
   const [streamPage, setStreamPage] = useState(1)
+  const state = searchParams.get('stream_state') || 'all'
+  const streamStates = [
+    ...new Set([
+      'running',
+      'failed',
+      'stopped',
+      'starting',
+      'restarting',
+      'stopping',
+      'created',
+      ...streams.map((s) => s.state),
+      ...(state === 'all' ? [] : [state]),
+    ]),
+  ]
+  const changeState = (value: string) => {
+    const next = new URLSearchParams(searchParams)
+    if (value === 'all') next.delete('stream_state')
+    else next.set('stream_state', value)
+    setSearchParams(next, { replace: true })
+    setStreamPage(1)
+  }
   // Row identity includes the NODE: two nodes may run a stream with the same
   // id, and a node-less key selected the first match, mislabeling the detail
   // and mixing both nodes' events into one history.
-  const streamKey = (stream: StreamStatus) => `${stream.node_id ?? ''}:${stream.id}`
+  const streamKey = (stream: StreamStatus) => JSON.stringify([stream.node_id, stream.id])
   const [selected, setSelected] = useState<string>()
-  const filtered = useMemo(
-    () =>
-      streams.filter(
-        (stream) =>
-          (!filter ||
-            stream.id.toLowerCase().includes(filter.toLowerCase()) ||
-            (stream.node_id ?? '').toLowerCase().includes(filter.toLowerCase())) &&
-          (state === 'all' || stream.state === state),
-      ),
-    [streams, filter, state],
-  )
+  const filtered = useFilteredStreams(streams, filter, state)
   const pageSize = 8
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const visible = filtered.slice((streamPage - 1) * pageSize, streamPage * pageSize)
+  const currentPage = Math.min(streamPage, pages)
+  const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize)
   const detail = streams.find((stream) => streamKey(stream) === selected)
-  useEffect(() => {
-    // Clamp the page when the filtered result shrinks: adjusting pagination
-    // state on an external list change, not a render-derivable value.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (streamPage > pages) setStreamPage(pages)
-  }, [streamPage, pages])
   return (
     <>
-      <section className="panel">
+      <section className="panel stream-list">
         <div className="panel-title">
-          <h3>{t('runtime.title')}</h3>
-          <span>
-            {t('runtime.matchingResources', { count: filtered.length })}
-            {streamTotal !== undefined && streamTotal > streams.length
-              ? t('runtime.registeredServerSide', { count: streamTotal })
-              : ''}
-          </span>
-        </div>
-        <div className="toolbar">
-          <input
-            aria-label={t('runtime.filterLabel')}
-            placeholder={t('runtime.filterPlaceholder')}
-            value={filter}
-            onChange={(event) => {
-              setFilter(event.target.value)
-              setStreamPage(1)
-            }}
-          />
-          <select
-            aria-label={t('runtime.stateLabel')}
-            value={state}
-            onChange={(event) => {
-              setState(event.target.value)
-              setStreamPage(1)
-            }}
-          >
-            <option value="all">{t('runtime.allStates')}</option>
-            {['running', 'starting', 'stopped', 'failed', 'restarting'].map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-          </select>
+          <div className="stream-title">
+            <h3>{t('runtime.title')}</h3>
+            {streamsQuery.data && !staleScope && (
+              <span>
+                {t('runtime.streamCount', { count: filtered.length })}
+                {streamTotal !== undefined && streamTotal > streams.length
+                  ? t('runtime.registeredServerSide', { count: streamTotal })
+                  : ''}
+              </span>
+            )}
+          </div>
+          <div className="stream-controls">
+            <label className="stream-search">
+              <Glyph name="search" size={16} />
+              <input
+                type="search"
+                aria-label={t('runtime.filterLabel')}
+                placeholder={t('runtime.search')}
+                value={filter}
+                onChange={(event) => {
+                  setFilter(event.target.value)
+                  setStreamPage(1)
+                }}
+              />
+            </label>
+            <select
+              aria-label={t('runtime.stateLabel')}
+              value={state}
+              onChange={(event) => changeState(event.target.value)}
+            >
+              <option value="all">{t('runtime.allStates')}</option>
+              {streamStates.map((value) => (
+                <option key={value} value={value}>
+                  {displayName(t, 'console', value)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         {streamsQuery.isPending || staleScope ? (
           <SkeletonRows rows={4} />
-        ) : visible.length === 0 ? (
-          <p className="empty">
-            {t('runtime.noMatches')}
-            {(filter || state !== 'all') && (
-              <button
-                onClick={() => {
-                  setFilter('')
-                  setState('all')
-                }}
-              >
-                {t('common.clearFilters')}
-              </button>
-            )}
-          </p>
+        ) : !streamsQuery.data ? (
+          <Blank icon="offline" text={t('shell.unavailable')} />
+        ) : !streams.length ? (
+          <Blank icon="runtime" text={t('runtime.noStreams')} />
+        ) : !visible.length ? (
+          <div className="panel-blank">
+            <Glyph name="search" size={24} />
+            <p>{t('runtime.noMatches')}</p>
+            <button
+              onClick={() => {
+                setFilter('')
+                changeState('all')
+              }}
+            >
+              {t('common.clearFilters')}
+            </button>
+          </div>
         ) : (
-          <div className="table">
+          <div
+            className={`stream-table ${canOperate ? 'operator-table' : ''}`}
+            role="table"
+            aria-label={t('runtime.title')}
+          >
+            <div className="stream-row column-head" role="row">
+              <span role="columnheader">{t('runtime.nodeScope')}</span>
+              <span role="columnheader">{t('runtime.status')}</span>
+              <span role="columnheader">{t('runtime.convergenceLabel')}</span>
+              <span role="columnheader">{t('runtime.metricInput')}</span>
+              <span role="columnheader">{t('runtime.metricOutput')}</span>
+              <span role="columnheader">{t('runtime.metricErrors')}</span>
+              {canOperate && <span role="columnheader">{t('runtime.actions')}</span>}
+            </div>
             {visible.map((stream) => (
-              <div
-                className={`row ${selected === streamKey(stream) ? 'selected' : ''}`}
-                key={`${stream.node_id ?? 'local'}:${stream.id}`}
-              >
-                <button className="link-button" onClick={() => setSelected(streamKey(stream))}>
-                  <strong>{stream.id}</strong>
+              <div className="stream-row" role="row" key={streamKey(stream)}>
+                <div role="cell" className="stream-name">
+                  <button
+                    className="link-button"
+                    aria-haspopup="dialog"
+                    onClick={() => setSelected(streamKey(stream))}
+                  >
+                    <strong>{stream.id}</strong>
+                    <small>{stream.node_id ?? t('common.localNode')}</small>
+                    <Glyph name="chevron" size={14} />
+                  </button>
+                </div>
+                <div role="cell" className="stream-state">
+                  <StateBadge state={stream.state} />
+                </div>
+                <div role="cell" className="convergence">
+                  <span>{displayName(t, 'console', stream.convergence ?? 'unknown')}</span>
                   <small>
-                    {stream.node_id ?? t('common.localNode')} ·{' '}
-                    {t('runtime.desired', { state: stream.desired_state ?? t('common.unknown') })} ·{' '}
-                    {t('common.generation', { value: stream.desired_generation ?? '—' })}
+                    {t('common.generation', { value: stream.observed_generation ?? '—' })} /{' '}
+                    {stream.desired_generation ?? '—'}
                   </small>
-                </button>
-                <div>
-                  <span className={`state ${stream.state}`}>{stream.state}</span>
-                  <small>
-                    {t('runtime.convergence', { value: stream.convergence ?? t('common.unknown') })} ·{' '}
-                    {t('runtime.observedGeneration', { value: stream.observed_generation ?? '—' })}
-                  </small>
-                  <small>
-                    {t('runtime.inputMessages', { count: number(stream.metrics.input_messages) })} ·{' '}
+                </div>
+                <div role="cell" className="counter input-counter">
+                  <small>{t('runtime.metricInput')}</small>
+                  <span aria-hidden="true">{number(stream.metrics.input_messages)}</span>
+                  <span className="sr-only">
+                    {t('runtime.inputMessages', { count: number(stream.metrics.input_messages) })}
+                  </span>
+                </div>
+                <div role="cell" className="counter output-counter">
+                  <small>{t('runtime.metricOutput')}</small>
+                  <span aria-hidden="true">{number(stream.metrics.output_messages)}</span>
+                  <span className="sr-only">
                     {t('runtime.outputMessages', { count: number(stream.metrics.output_messages) })}
-                  </small>
+                  </span>
                 </div>
-                <div className="actions">
-                  {(['start', 'stop', 'restart'] as const).map((action) => (
-                    <button
-                      disabled={!canMutate}
-                      key={action}
-                      onClick={() => {
-                        void confirm({
-                          title: t('runtime.confirmAction', { action: t(`common.${action}`), id: stream.id }),
-                          confirmLabel: t(`common.${action}`),
-                        }).then((accepted) => {
-                          if (accepted) void command(stream.id, action, stream.node_id)
-                        })
-                      }}
-                    >
-                      {t(`common.${action}`)}
-                    </button>
-                  ))}
+                <div
+                  role="cell"
+                  className={`counter error-counter ${stream.metrics.processing_errors ? 'failed-text' : ''}`}
+                >
+                  <small>{t('runtime.metricErrors')}</small>
+                  {number(stream.metrics.processing_errors)}
                 </div>
+                {canOperate && (
+                  <div role="cell" className="stream-actions">
+                    {(['start', 'stop', 'restart'] as const).map((action) => (
+                      <button
+                        className="icon-button"
+                        disabled={!canMutate}
+                        key={action}
+                        title={canMutate ? t(`common.${action}`) : t('runtime.nodeReadOnly')}
+                        aria-label={t(`common.${action}`)}
+                        onClick={() => {
+                          void confirm({
+                            title: t('runtime.confirmAction', {
+                              action: t(`common.${action}`),
+                              id: stream.id,
+                            }),
+                            body: stream.node_id ? t('runtime.node') + ': ' + stream.node_id : undefined,
+                            confirmLabel: t(`common.${action}`),
+                          }).then((accepted) => {
+                            if (accepted) void command(stream.id, action, stream.node_id)
+                          })
+                        }}
+                      >
+                        <Glyph
+                          name={action === 'start' ? 'play' : action === 'stop' ? 'stop' : 'refresh'}
+                          size={15}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
-        <Pagination page={streamPage} pages={pages} onChange={setStreamPage} />
+        <Pagination page={currentPage} pages={pages} onChange={setStreamPage} />
       </section>
       {detail && (
         <RuntimeDetail
@@ -208,17 +286,10 @@ export function Runtime({
           stream={detail}
           onError={onError}
           canOperate={canOperate}
-          events={(events ?? []).filter(
-            (event) =>
-              event.stream_id === detail.id &&
-              // Cross-node id collision: the detail's history is its OWN
-              // node's events.
-              (detail.node_id === undefined || event.node_id === detail.node_id),
-          )}
           onClose={() => setSelected(undefined)}
         />
       )}
-      <section className="panel">
+      <section className="panel operations-panel">
         <div className="panel-title">
           <h3>{t('runtime.adminOperations')}</h3>
           <span>
@@ -267,7 +338,11 @@ export function Runtime({
             ))}
           </select>
         </div>
-        {operations.length ? (
+        {operationsQuery.isPending || operationsQuery.isPlaceholderData ? (
+          <SkeletonRows rows={2} />
+        ) : !operationsQuery.data ? (
+          <p className="empty">{t('shell.unavailable')}</p>
+        ) : operations.length ? (
           operations.map((operation) => (
             <OperationRow operation={operation} onError={onError} canMutate={canOperate} key={operation.id} />
           ))
@@ -286,13 +361,11 @@ export function Runtime({
 
 function RuntimeDetail({
   stream,
-  events,
   onClose,
   onError,
   canOperate,
 }: {
   stream: StreamStatus
-  events: ControlEvent[]
   onClose: () => void
   onError?: (message: string) => void
   canOperate: boolean
@@ -312,84 +385,142 @@ function RuntimeDetail({
   const operations = operationsQuery.data?.items ?? []
   const operationTotal = operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / detailPageSize))
+  const pane = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const element = pane.current
+    element?.showModal?.()
+    return () => element?.close?.()
+  }, [])
+  // Request a stream's own event window, not just matches in the fleet's first page.
+  const eventQuery = useEvents({ node_id: stream.node_id, stream_id: stream.id })
+  const events = (eventQuery.data?.items ?? []).filter(
+    (e) => e.stream_id === stream.id && (stream.node_id === undefined || e.node_id === stream.node_id),
+  )
+  const eventParams = new URLSearchParams({ stream_id: stream.id })
+  if (stream.node_id) eventParams.set('node_id', stream.node_id)
+  const fields = [
+    [
+      t('runtime.desiredLabel'),
+      displayName(t, 'console', stream.desired_state ?? 'unknown') +
+        ' · ' +
+        t('common.generation', { value: stream.desired_generation ?? '—' }),
+    ],
+    [
+      t('runtime.observedLabel'),
+      displayName(t, 'console', stream.state) +
+        ' · ' +
+        t('common.generation', { value: stream.observed_generation ?? '—' }),
+    ],
+    [t('runtime.convergenceLabel'), displayName(t, 'console', stream.convergence ?? 'unknown')],
+    [
+      t('runtime.config'),
+      (stream.desired_config_version ?? t('common.none')) +
+        ' → ' +
+        (stream.observed_config_version ?? t('common.unknown')),
+    ],
+    [
+      t('runtime.retry'),
+      String(stream.retry_count ?? 0) +
+        (stream.next_retry_at_ms
+          ? t('runtime.nextRetry', { time: formatTime(stream.next_retry_at_ms) })
+          : ''),
+    ],
+    [t('runtime.activeOperation'), stream.active_operation_id ?? t('common.none')],
+  ]
   return (
-    <section className="panel detail">
-      <div className="panel-title">
-        <div>
-          <span className="eyebrow">{t('runtime.detailEyebrow')}</span>
-          <h3>{stream.id}</h3>
+    <dialog
+      ref={pane}
+      className="stream-pane"
+      aria-labelledby="stream-pane-title"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div className="pane-body">
+        <div className="pane-head">
+          <div>
+            <span className="eyebrow">
+              {t('runtime.detailEyebrow')} · {stream.node_id ?? t('common.localNode')}
+            </span>
+            <h3 id="stream-pane-title">{stream.id}</h3>
+          </div>
+          <button type="button" className="icon-button" aria-label={t('common.close')} onClick={onClose}>
+            <Glyph name="close" size={19} />
+          </button>
         </div>
-        <button onClick={onClose}>{t('common.close')}</button>
-      </div>
-      <div className="detail-grid">
-        <div>
-          <span className={`state ${stream.state}`}>{stream.state}</span>
-          <p>
-            {t('runtime.node')}: <strong>{stream.node_id ?? t('common.localNode')}</strong>
-          </p>
-          <p>
-            {t('runtime.desiredLabel')}: <strong>{stream.desired_state ?? t('common.unknown')}</strong> ·{' '}
-            {t('common.generation', { value: stream.desired_generation ?? '—' })}
-          </p>
-          <p>
-            {t('runtime.observedLabel')}: <strong>{stream.state}</strong> ·{' '}
-            {t('common.generation', { value: stream.observed_generation ?? '—' })}
-          </p>
-          <p>
-            {t('runtime.convergenceLabel')}: <strong>{stream.convergence ?? t('common.unknown')}</strong>
-          </p>
-          <p>
-            {t('runtime.config')}: {stream.desired_config_version ?? t('common.none')} →{' '}
-            {stream.observed_config_version ?? t('common.unknown')}
-          </p>
-          <p>
-            {t('runtime.retry')}: {stream.retry_count ?? 0}
-            {stream.next_retry_at_ms
-              ? t('runtime.nextRetry', { time: formatTime(stream.next_retry_at_ms) })
-              : ''}
-          </p>
-          <p>
-            {t('runtime.activeOperation')}: {stream.active_operation_id ?? t('common.none')}
-          </p>
+        <div className="detail-state">
+          <StateBadge state={stream.state} />
+          <Link className="more-link" to={'/events?' + eventParams.toString()}>
+            {t('runtime.scopedEvents')}
+            <Glyph name="arrow" size={14} />
+          </Link>
         </div>
-        <div className="metric-list">
-          <div className="metric">
-            <span>{t('runtime.metricInput')}</span>
+        {stream.last_error && (
+          <div className="failure-note">
+            <strong>
+              <Glyph name="alert" size={16} /> {t('runtime.error')} · {stream.last_error.stage}
+            </strong>
+            <p>{stream.last_error.message}</p>
+            <small>{formatTime(stream.last_error.occurred_at_ms)}</small>
+          </div>
+        )}
+        <div className="pane-metrics">
+          <div>
+            <small>{t('runtime.metricInput')}</small>
             <strong>{number(stream.metrics.input_messages)}</strong>
           </div>
-          <div className="metric">
-            <span>{t('runtime.metricOutput')}</span>
+          <div>
+            <small>{t('runtime.metricOutput')}</small>
             <strong>{number(stream.metrics.output_messages)}</strong>
           </div>
-          <div className="metric">
-            <span>{t('runtime.metricErrors')}</span>
-            <strong>{number(stream.metrics.processing_errors)}</strong>
+          <div>
+            <small>{t('runtime.metricErrors')}</small>
+            <strong className={stream.metrics.processing_errors ? 'failed-text' : ''}>
+              {number(stream.metrics.processing_errors)}
+            </strong>
           </div>
         </div>
-      </div>
-      {stream.last_error && (
-        <div className="error-row">
-          <strong>{stream.last_error.stage}</strong> {stream.last_error.message} ·{' '}
-          {formatTime(stream.last_error.occurred_at_ms)}
-        </div>
-      )}
-      <h4>{t('runtime.operationHistory')}</h4>
-      {operations.length ? (
-        <>
-          {operations.map((operation) => (
-            <OperationRow operation={operation} onError={onError} canMutate={canOperate} key={operation.id} />
+        <h4>{t('runtime.overview')}</h4>
+        <dl>
+          {fields.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
           ))}
-          <Pagination page={operationPage} pages={operationPages} onChange={setOperationPage} />
-        </>
-      ) : (
-        <p className="empty">{t('runtime.noOperationHistory')}</p>
-      )}
-      <h4>{t('runtime.relatedEvents')}</h4>
-      {events.length ? (
-        events.map((event, index) => <EventRow event={event} key={`${event.occurred_at_ms}-${index}`} />)
-      ) : (
-        <p className="empty">{t('runtime.noRelatedEvents')}</p>
-      )}
-    </section>
+        </dl>
+        <h4>{t('runtime.operationHistory')}</h4>
+        {operationsQuery.isPending || operationsQuery.isPlaceholderData ? (
+          <SkeletonRows rows={2} />
+        ) : !operationsQuery.data ? (
+          <p className="empty">{t('shell.unavailable')}</p>
+        ) : operations.length ? (
+          <>
+            {operations.map((operation) => (
+              <OperationRow
+                operation={operation}
+                onError={onError}
+                canMutate={canOperate}
+                key={operation.id}
+              />
+            ))}
+            <Pagination page={operationPage} pages={operationPages} onChange={setOperationPage} />
+          </>
+        ) : (
+          <p className="empty">{t('runtime.noOperationHistory')}</p>
+        )}
+        <h4>{t('runtime.relatedEvents')}</h4>
+        {eventQuery.isPending || eventQuery.isPlaceholderData ? (
+          <SkeletonRows rows={2} />
+        ) : !eventQuery.data ? (
+          <p className="empty">{t('runtime.eventError')}</p>
+        ) : events.length ? (
+          events.map((event, index) => <EventRow event={event} key={`${event.occurred_at_ms}-${index}`} />)
+        ) : (
+          <p className="empty">{t('runtime.noRelatedEvents')}</p>
+        )}
+      </div>
+    </dialog>
   )
 }

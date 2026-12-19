@@ -128,7 +128,7 @@ streams:
 
 ## 指标
 
-每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_sink_retries_total`（实际执行的重试次数,受配置预算约束）、`arkflow_job_chain_dlq_retry_exhausted_total`（重试耗尽——作业失败,对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
+每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_sink_retries_total`（实际执行的重试次数，受配置预算约束）、`arkflow_job_chain_dlq_retry_exhausted_total`（重试耗尽——作业失败，对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
 
 ## 三个 DLQ 事故与修复
 

@@ -68,6 +68,45 @@ describe('console application', () => {
     expect(screen.getByText(/3 input messages/)).toBeInTheDocument()
   })
 
+  it('drills into failed streams with the selected node, while read-only users get no lifecycle buttons', async () => {
+    window.history.replaceState(null, '', '/?node_id=node-a')
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () => {
+          if (url.endsWith('/system'))
+            return {
+              version: 'test',
+              state: 'running',
+              capabilities: ['fleet_aggregation'],
+              principal: { id: 'reader', roles: ['viewer'], actions: ['read'] },
+            }
+          if (url.includes('/nodes?'))
+            return page([
+              { id: 'node-a', state: 'online', streams_running: 1, streams_total: 2, streams_failed: 1 },
+            ])
+          if (url.includes('/streams?'))
+            return page([
+              { id: 'orders', node_id: 'node-a', state: 'failed', metrics: {} },
+              { id: 'normal', node_id: 'node-a', state: 'running', metrics: {} },
+            ])
+          return page([])
+        },
+      }),
+    )
+    render(<App />)
+    const link = await screen.findByRole('link', { name: '1 failed' })
+    expect(link).toHaveAttribute('href', '/runtime?node_id=node-a&stream_state=failed')
+    fireEvent.click(link)
+    expect(await screen.findByText('orders')).toBeInTheDocument()
+    expect(screen.queryByText('normal')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument()
+    expect(screen.getByText('Read only')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Stream state'), { target: { value: 'all' } })
+    expect(await screen.findByText('normal')).toBeInTheDocument()
+    expect(window.location.search).toBe('?node_id=node-a')
+  })
+
   it('requires confirmation before lifecycle commands', async () => {
     render(<App />)
     fireEvent.click(screen.getByText('Streams', { selector: 'a' }))
@@ -109,11 +148,40 @@ describe('console application', () => {
     expect(screen.queryByText('api_token')).not.toBeInTheDocument()
   })
 
-  it('shows stale state when the control plane becomes unavailable', async () => {
+  it('does not claim a retained or healthy snapshot when the first read fails', async () => {
     fetchMock.mockRejectedValue(new Error('connection refused'))
     render(<App />)
-    expect(await screen.findByText(/last known state/i)).toBeInTheDocument()
+    expect(await screen.findByText('No control plane snapshot yet')).toBeInTheDocument()
     expect(screen.getByText(/connection refused/i)).toBeInTheDocument()
+    expect(
+      screen.queryByText(/last known state|all nodes healthy|all online|no failures reported/i),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+  })
+
+  it('keeps the initial authentication challenge separate from data failures', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: url.endsWith('/auth/oidc/status'),
+        status: url.endsWith('/auth/oidc/status') ? 200 : 401,
+        headers: new Headers(),
+        json: async () =>
+          url.endsWith('/auth/oidc/status')
+            ? { login_enabled: false, authenticated: false }
+            : { code: 'unauthorized', message: 'Authentication required' },
+      }),
+    )
+    render(<App />)
+    expect(await screen.findByTestId('runtime-token-prompt')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Fleet health')).not.toBeInTheDocument())
+    expect(screen.queryByText(/last known state|no control plane snapshot/i)).not.toBeInTheDocument()
+  })
+
+  it('counts a running standalone node as reachable and avoids Hub-only links', async () => {
+    render(<App />)
+    expect(await screen.findByText('All online')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Jobs' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 need attention/)).not.toBeInTheDocument()
   })
 
   it('explains a standby Hub instead of the generic stale banner', async () => {
@@ -286,6 +354,8 @@ describe('console application', () => {
   it('hides Hub-only navigation on a local plane', async () => {
     render(<App />)
     await screen.findByText('Fleet health')
+    // The dashboard heading can render before /system identifies the plane.
+    await screen.findByText('Local engine')
     for (const label of ['Jobs', 'Rollouts', 'Approvals', 'Audit'])
       expect(screen.queryByText(label, { selector: 'a' })).not.toBeInTheDocument()
     expect(screen.getByText('Streams', { selector: 'a' })).toBeInTheDocument()

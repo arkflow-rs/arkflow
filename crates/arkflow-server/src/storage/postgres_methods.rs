@@ -665,6 +665,21 @@ impl StorageBackend for PostgresBackend {
     }
 
 
+    async fn stream_startup_rows(&self, node_id: &str) -> Result<Vec<super::StreamStartupRow>, StorageError> {
+        let mut connection = self.lease().await?;
+        connection.query_all(
+            super::STREAM_STARTUP_ROWS_SQL,
+            binds![node_id, super::MAX_STREAM_STARTUP_ROWS + 1],
+            |row| Ok(super::StreamStartupRow {
+                stream_id: row.get(0)?,
+                generation: row.get(1)?,
+                state: row.get(2)?,
+                config_version: row.get(3)?,
+                content: row.get(4)?,
+            }),
+        ).await
+    }
+
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError> {
         {
             let mut connection = self.lease().await?;
@@ -808,12 +823,7 @@ impl StorageBackend for PostgresBackend {
         {
             let mut transaction = self.begin().await?;
             let __ret = async {
-            // Keep the newest durable start fact for each Job.  A successful
-            // start can later be rewritten to NodeUnavailable with the
-            // recovery_required failure class when an Agent process is
-            // replaced; both forms are recovery evidence and must survive
-            // operation-history retention.
-            let protected = "operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND NOT EXISTS (SELECT 1 FROM cp_operations newer WHERE newer.resource_id = cp_operations.resource_id AND newer.operation = 'job_start' AND (newer.state = 'succeeded' OR newer.operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND (newer.updated_at_ms > cp_operations.updated_at_ms OR (newer.updated_at_ms = cp_operations.updated_at_ms AND newer.operation_id > cp_operations.operation_id)))";
+            let protected = super::protected_job_starts_sql();
             let mut deleted = transaction.execute(
                 &format!(
                     "DELETE FROM cp_operations WHERE state NOT IN ('queued', 'dispatched', 'acknowledged', 'running') AND updated_at_ms < ?1 AND NOT ({protected})"
@@ -1598,6 +1608,23 @@ impl StorageBackend for PostgresBackend {
     }
 
 
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        let mut connection = self.lease().await?;
+        connection
+            .query_all(&q(APPLIED_CONFIG_PUBLICATIONS), binds![node_id, version_id], |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })
+            .await
+    }
+
+
     async fn update_rollout(
         &self,
         rollout_id: &str,
@@ -2216,9 +2243,7 @@ impl StorageBackend for PostgresBackend {
         {
             let mut connection = self.lease().await?;
             let rows = connection.query_all(
-                &q(
-                    "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') ORDER BY updated_at_ms DESC, operation_id DESC LIMIT 4096",
-                ),
+                &super::job_start_history_sql(),
                 binds![resource_id],
                 |row| {
                 Ok(PersistedOperation {
@@ -2262,8 +2287,8 @@ impl StorageBackend for PostgresBackend {
             let node_ids = serde_json::to_string(&job.node_ids).map_err(|error| {
                 StorageError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
             })?;
-            connection.execute(
-                "INSERT INTO cp_jobs (job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by, requested_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) ON CONFLICT(job_id) DO UPDATE SET version=excluded.version, spec_json=excluded.spec_json, desired_state=excluded.desired_state, observed_state=excluded.observed_state, convergence=excluded.convergence, generation=excluded.generation, node_ids_json=excluded.node_ids_json, checkpoint_id=excluded.checkpoint_id, last_error=excluded.last_error, updated_at_ms=excluded.updated_at_ms, pause_phase=excluded.pause_phase, pause_artifact_id=excluded.pause_artifact_id, pause_prev_checkpoint_id=excluded.pause_prev_checkpoint_id, pause_retry_count=excluded.pause_retry_count, paused_at_ms=excluded.paused_at_ms, paused_by=excluded.paused_by, requested_by=excluded.requested_by",
+            let changed = connection.execute(
+                UPSERT_JOB_WITH_STOP_FENCE,
                 binds![
                     job.job_id,
                     job.version,
@@ -2285,6 +2310,9 @@ impl StorageBackend for PostgresBackend {
                     requested_by,
                 ],
             ).await?;
+            if changed == 0 {
+                return Err(StorageError::JobStopUnconfirmed);
+            }
             Ok(job)
             }.await;
             // Do not commit a transaction whose business step failed: a
@@ -2345,7 +2373,7 @@ impl StorageBackend for PostgresBackend {
             // format, so preserving the newest pointer is both safe and the
             // only choice that cannot regress.
             let changed = connection.execute(
-                "UPDATE cp_jobs SET version=?1, spec_json=?2, desired_state=?3, observed_state=?4, convergence=?5, generation=?6, node_ids_json=?7, last_error=?8, updated_at_ms=?9, requested_by=COALESCE(?12, requested_by) WHERE job_id=?10 AND generation=?11",
+                UPDATE_JOB_VERSION_WITH_STOP_FENCE,
                 binds![
                     job.version,
                     job.spec_json,
@@ -2369,6 +2397,9 @@ impl StorageBackend for PostgresBackend {
                         |row| row.get::<u64>(0),
                     ).await
                     .optional()?;
+                if current == Some(expected_generation) {
+                    return Err(StorageError::JobStopUnconfirmed);
+                }
                 return Err(StorageError::GenerationConflict {
                     expected: expected_generation,
                     current: current.unwrap_or(0),
@@ -2627,7 +2658,7 @@ impl StorageBackend for PostgresBackend {
             // against an in-progress pause (pausing does not bump the
             // generation); see the sqlite backend for the full rationale.
             let changed = connection.execute(
-                "UPDATE cp_jobs SET desired_state=?2, requested_by=COALESCE(?6, requested_by), convergence='reconciling', generation=?3, updated_at_ms=?4 WHERE job_id=?1 AND generation=?5 AND pause_phase IS NULL",
+                UPDATE_JOB_DESIRED_STATE,
                 binds![
                     job_id,
                     desired_state,
@@ -2639,28 +2670,14 @@ impl StorageBackend for PostgresBackend {
             ).await?;
             if changed == 0 {
                 let current = connection
-                    .query_row(
-                        "SELECT generation, pause_phase FROM cp_jobs WHERE job_id = ?1",
-                        binds![job_id],
-                        |row| Ok((row.get::<u64>(0)?, row.get::<Option<String>>(1)?)),
-                    ).await
+                    .query_row(SELECT_JOB_FOR_DESIRED_STATE, binds![job_id], row_to_job_pg)
+                    .await
                     .optional()?;
-                return match current {
-                    Some((_, Some(phase))) => Err(StorageError::JobPauseConflict {
-                        job_id: job_id.to_owned(),
-                        expected: None,
-                        current: Some(phase),
-                    }),
-                    Some((current, None)) => Err(StorageError::GenerationConflict {
-                        expected: expected_generation,
-                        current,
-                    }),
-                    None => Ok(None),
-                };
+                return resolve_unchanged_job_desired_state(current, desired_state, expected_generation);
             }
             connection
                 .query_row(
-                    "SELECT job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by FROM cp_jobs WHERE job_id = ?1",
+                    SELECT_JOB_FOR_DESIRED_STATE,
                     binds![job_id],
                     row_to_job_pg,
                 ).await
