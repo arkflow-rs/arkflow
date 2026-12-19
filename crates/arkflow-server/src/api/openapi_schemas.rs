@@ -502,6 +502,7 @@ pub(super) fn components() -> Vec<(&'static str, Value)> {
                     "correlation_id": {"type": ["string", "null"]},
                     "created_at_ms": {"type": "integer"},
                     "updated_at_ms": {"type": "integer"},
+                    "revision": {"type": "string", "pattern": "^[0-9]+$", "description": "Monotonic revision of the persisted rollout and its targets; present on reads."},
                 }
             }),
         ),

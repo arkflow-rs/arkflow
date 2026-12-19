@@ -65,6 +65,7 @@ impl Hub {
         {
             return Err(HubError::Invalid("configuration version not found".into()));
         }
+        self.validate_rollout_agents(&node_ids).await?;
         // Match direct rollout creation: targets are not required to be
         // re-registered in this process — label resolution reads durable
         // labels, so a Hub restart legitimately produces targets that have

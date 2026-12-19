@@ -993,13 +993,12 @@ impl Hub {
         // Older clients do not send a process identity. Keep them compatible
         // by treating the fresh session token as their boot identity; the
         // built-in Agent sends its stable `NodeAgentConfig::boot_id`.
-        let registered_boot_id = request
+        let declared_boot_id = request
             .boot_id
             .as_deref()
             .map(str::trim)
-            .filter(|boot_id| !boot_id.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| session_token.clone());
+            .filter(|boot_id| !boot_id.is_empty());
+        let registered_boot_id = declared_boot_id.unwrap_or(&session_token).to_owned();
         // Labels are durable operator state: re-hydrate them from storage so
         // they survive Hub restarts (the in-memory registry is rebuilt from
         // re-registrations). The registration upsert itself never touches the
@@ -1076,7 +1075,9 @@ impl Hub {
                 bootstrap_unconfirmed: auth_mode == "bootstrap_enroll",
                 bootstrap_rotation_pending: false,
                 boot_id: Some(registered_boot_id.clone()),
+                registered_with_boot_id: declared_boot_id.is_some(),
                 report_seq: 0,
+                initial_unsequenced_report: false,
                 last_report_at_ms: 0,
                 // Pressure history is deliberately not carried across
                 // registrations: a reconnecting node re-earns its streak
@@ -1371,9 +1372,15 @@ impl Hub {
                 Some(current) if current == boot_id => {
                     // Same session: the sequence cursor rejects replays.
                     if report.report_seq <= node.report_seq {
+                        // With no accepted sequence yet, zero identifies an
+                        // unsequenced Agent, not fresh node state.
+                        if node.registered_with_boot_id && node.report_seq == 0 {
+                            node.initial_unsequenced_report = true;
+                        }
                         return Ok(());
                     }
                     node.report_seq = report.report_seq;
+                    node.initial_unsequenced_report = false;
                 }
                 Some(_) => {
                     // A delayed report from an older session (the node has
@@ -1529,7 +1536,7 @@ impl Hub {
                 .await
                 .map_err(HubError::from)?
             {
-                if sequenced_configuration || observed_version.is_some() {
+                if sequenced_configuration {
                     let matches_target = observed_version.is_some()
                         && observed_version == config_target.config_version_id;
                     storage
