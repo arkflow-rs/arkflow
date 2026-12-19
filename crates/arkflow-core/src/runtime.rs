@@ -596,6 +596,40 @@ impl RuntimeManager {
         }
     }
 
+    /// Stamp a successfully executed durable lifecycle target. For a stopped
+    /// Stream instantiated during Agent boot, no task is started at all.
+    pub async fn observe_stream_target(
+        &self,
+        id: &str,
+        desired_state: DesiredState,
+        generation: u64,
+        config_version: Option<String>,
+    ) {
+        let Some(entry) = self.get(id).await else {
+            return;
+        };
+        let mut runtime = entry.lock().await;
+        if generation < runtime.desired_generation {
+            return;
+        }
+        runtime.desired_state = desired_state;
+        runtime.desired_generation = generation;
+        runtime.desired_config_version = config_version;
+        if desired_state == DesiredState::Stopped && runtime.state == StreamState::Created {
+            runtime.state = StreamState::Stopped;
+        }
+        if matches!(
+            (desired_state, runtime.state),
+            (DesiredState::Running, StreamState::Running)
+                | (DesiredState::Stopped, StreamState::Stopped)
+        ) {
+            runtime.observed_generation = Some(generation);
+            runtime.convergence = ConvergenceState::InSync;
+        } else {
+            runtime.convergence = ConvergenceState::Pending;
+        }
+    }
+
     pub async fn set_observed_config_version(&self, version: String) {
         *self.observed_config_version.write().await = Some(version.clone());
         let entries = self.entries.read().await;

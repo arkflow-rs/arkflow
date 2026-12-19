@@ -3,6 +3,7 @@
 //! snapshot, command result, failure report, or source offset.
 
 use super::pause_resume::{HubHarness, ReplayFixture};
+use super::split_topology::{DockerAgent, DockerTopology};
 use super::{empty_control_plane, two_component_job, wait_until, ONE_AT_A_TIME};
 use arkflow_core::checkpoint::{recovery_manifest_key, CheckpointManifest, RecoveryArtifactKind};
 use arkflow_core::job::{EdgeSpec, JobId, JobPlan, OperatorKind, OperatorSpec, PlacementStrategy};
@@ -22,7 +23,12 @@ const BOOT: &str = "ARKFLOW_TEST_SPLIT_AGENT_BOOT";
 /// Every boot has a new reader starting at zero. Only restore_positions
 /// can move it to the cut. Reuse the pause/resume replay and collector probes.
 async fn run_agent(boot: String) {
-    let fixture = ReplayFixture::register(JOB);
+    let job_id = std::env::var("ARKFLOW_TEST_SPLIT_JOB").unwrap();
+    let keys = std::env::var("ARKFLOW_TEST_SPLIT_KEYS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let fixture = ReplayFixture::register_with_keys(&job_id, keys);
     let root = PathBuf::from(std::env::var_os("ARKFLOW_TEST_SPLIT_ROOT").unwrap());
     let hub = std::env::var("ARKFLOW_TEST_SPLIT_HUB").unwrap();
     let config = NodeAgentConfig {
@@ -30,7 +36,7 @@ async fn run_agent(boot: String) {
         hub_urls: vec![hub],
         api_prefix: "/api/v1".into(),
         node_id: boot.split_once('.').unwrap().0.to_owned(),
-        node_token: String::new(),
+        node_token: std::env::var("ARKFLOW_TEST_SPLIT_NODE_TOKEN").unwrap_or_default(),
         boot_id: boot.clone(),
         heartbeat_interval: Duration::from_millis(50),
         report_interval: Duration::from_millis(50),
@@ -41,7 +47,9 @@ async fn run_agent(boot: String) {
                 .parse()
                 .unwrap(),
         ),
-        data_host: Some("127.0.0.1".into()),
+        data_host: Some(
+            std::env::var("ARKFLOW_TEST_SPLIT_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
+        ),
         node_credential_file: None,
         tls_ca: None,
         tls_cert: None,
@@ -70,8 +78,13 @@ async fn run_agent(boot: String) {
     }
 }
 
-struct AgentProcess {
-    child: Child,
+enum AgentChild {
+    Local(Child),
+    Container(DockerAgent),
+}
+
+pub(super) struct AgentProcess {
+    child: AgentChild,
     observation: PathBuf,
 }
 
@@ -82,6 +95,10 @@ impl AgentProcess {
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(BOOT, boot)
+            .env("ARKFLOW_TEST_SPLIT_JOB", JOB)
+            .env("ARKFLOW_TEST_SPLIT_KEYS", "1")
+            .env("ARKFLOW_TEST_SPLIT_HOST", "127.0.0.1")
+            .env_remove("ARKFLOW_TEST_SPLIT_NODE_TOKEN")
             .env("ARKFLOW_TEST_SPLIT_ROOT", root)
             .env("ARKFLOW_TEST_SPLIT_HUB", hub)
             .env("ARKFLOW_TEST_SPLIT_PORT", port.to_string())
@@ -89,19 +106,42 @@ impl AgentProcess {
             .spawn()
             .unwrap();
         Self {
-            child,
+            child: AgentChild::Local(child),
             observation: root.join(boot),
         }
     }
 
-    fn crash(mut self) {
-        self.child.kill().expect("Agent must still be running");
-        let status = self.child.wait().unwrap();
-        assert!(!status.success(), "expected a hard process termination");
-        eprintln!("node-a first boot terminated: {status}");
+    pub(super) fn start_in_container(
+        topology: &DockerTopology,
+        boot: &str,
+        job_id: &str,
+        keys: u64,
+    ) -> Self {
+        Self {
+            child: AgentChild::Container(topology.start(boot, job_id, keys)),
+            observation: topology.root().join(boot),
+        }
     }
 
-    fn feed(&self, source: &str) -> Value {
+    pub(super) fn assert_worker_has_fresh_state(&self) {
+        if let AgentChild::Container(agent) = &self.child {
+            agent.assert_fresh();
+        }
+    }
+
+    pub(super) fn crash(mut self) {
+        match &mut self.child {
+            AgentChild::Local(child) => {
+                child.kill().expect("Agent must still be running");
+                let status = child.wait().unwrap();
+                assert!(!status.success(), "expected a hard process termination");
+                eprintln!("node-a first boot terminated: {status}");
+            }
+            AgentChild::Container(agent) => agent.crash(),
+        }
+    }
+
+    pub(super) fn feed(&self, source: &str) -> Value {
         std::fs::read(&self.observation)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -109,7 +149,12 @@ impl AgentProcess {
             .unwrap_or_default()
     }
 
-    async fn assert_delivery(&self, source: &str, count: u64, expected: &[(u64, i64)]) {
+    pub(super) async fn assert_delivery(
+        &self,
+        source: &str,
+        count: u64,
+        expected: &[(u64, i64)],
+    ) -> Value {
         // A read concurrent with the probe's update is retried, not treated
         // as a delivery. Check both data-plane output and committed cursor.
         let snapshot = tokio::time::timeout(Duration::from_secs(60), async {
@@ -140,13 +185,16 @@ impl AgentProcess {
                 "{source}: wrong recovery offset"
             );
         }
+        snapshot
     }
 }
 
 impl Drop for AgentProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let AgentChild::Local(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -157,9 +205,13 @@ fn rows(range: std::ops::Range<u64>) -> Vec<(u64, i64)> {
 }
 
 fn job(root: &Path) -> JobRecord {
-    let fixture = ReplayFixture::register(JOB);
+    job_with_keys(root, JOB, 1)
+}
+
+pub(super) fn job_with_keys(root: &Path, job_id: &str, keys: u64) -> JobRecord {
+    let fixture = ReplayFixture::register_with_keys(job_id, keys);
     let mut spec = two_component_job(
-        JobId::new(JOB).unwrap(),
+        JobId::new(job_id).unwrap(),
         format!("file://{}", root.display()),
         root.join("state").display().to_string(),
     );
@@ -203,7 +255,7 @@ fn job(root: &Path) -> JobRecord {
         assert_eq!(task.node_id, if on_a { "node-a" } else { "node-b" });
     }
     JobRecord {
-        job_id: JOB.into(),
+        job_id: job_id.into(),
         version: 1,
         spec_json: serde_json::to_string(&spec).unwrap(),
         desired_state: "running".into(),
@@ -353,6 +405,38 @@ async fn lost_split_source_restarts_survivor_from_one_committed_cut() {
     let mut survivor = rows(0..12);
     survivor.extend(rows(8..16));
     b.assert_delivery("source-b", 16, &survivor).await;
+    // A detached kernel can still deliver rows while the Agent no longer
+    // owns a checkpoint handle. Seal a fresh cut to prove both registrations.
+    wait_until(|| async { server.hub.schedule_periodic_checkpoints().await.unwrap() == 1 }).await;
+    let next = server
+        .hub
+        .job(JOB)
+        .await
+        .unwrap()
+        .unwrap()
+        .checkpoint_id
+        .unwrap();
+    assert_ne!(next, checkpoint);
+    wait_until(|| async {
+        server
+            .hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .any(|record| record.checkpoint_id == next && record.status == "completed")
+    })
+    .await;
+    let key = recovery_manifest_key(RecoveryArtifactKind::Checkpoint, &next);
+    let restored: CheckpointManifest =
+        serde_json::from_slice(&std::fs::read(root.join(key)).unwrap()).unwrap();
+    assert!(restored.verify());
+    assert_eq!(restored.generation, 2);
+    assert_eq!(restored.task_attempts.len(), 6);
+    for source in ["source-a-0", "source-b-0"] {
+        assert_eq!(restored.source_positions_by_task[source][0].offset, 16);
+    }
+    eprintln!("committed {next}: six recovered tasks, both offsets = 16");
     drop((replacement, b));
     server.shutdown().await;
 }

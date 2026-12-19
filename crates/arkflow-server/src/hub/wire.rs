@@ -43,6 +43,9 @@ pub struct RegisterResponse {
     /// enrolled or on a volatile Hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_credential: Option<String>,
+    /// Authoritative Stream state for clients that request a managed startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_startup: Option<arkflow_core::control_plane::StreamStartupPlan>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +122,24 @@ pub struct NodeReport {
     /// Agents omit the field.
     #[serde(default)]
     pub connected_hub: Option<String>,
+}
+
+/// Only a live kernel can stamp its task set with this execution identity.
+/// Task ids alone survive version and generation changes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct JobTaskIdentity {
+    pub version: u64,
+    pub generation: u64,
+}
+
+/// The optional HTTP extension keeps both the old JSON report and the
+/// public NodeReport Rust struct usable without adding required fields.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct VersionedNodeReport {
+    #[serde(flatten)]
+    pub report: NodeReport,
+    #[serde(default)]
+    pub job_task_identities: BTreeMap<String, JobTaskIdentity>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

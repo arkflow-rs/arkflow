@@ -310,6 +310,21 @@
   "af.playground.export": {
     "message": "导出 YAML"
   },
+  "af.playground.emptyDlq": {
+    "message": "没有输出。请切到 DLQ 查看被拒绝的记录。"
+  },
+  "af.playground.emptyOutput": {
+    "message": "运行完成，没有输出。请检查输入值和过滤条件。"
+  },
+  "af.playground.rejectedLine": {
+    "message": "JSONL 第 {line} 行解析失败，请检查这一行的输入。"
+  },
+  "af.playground.inputLine": {
+    "message": "JSONL 第 {line} 行"
+  },
+  "af.playground.usingJsonl": {
+    "message": "正在使用下方的 JSONL 数据。清空输入框即可恢复 YAML 中的数据。"
+  },
   "af.playground.inputHint": {
     "message": "每行一条消息，替换单一输入源的数据。留空则使用 YAML 中的输入。分享链接不含这里的数据。"
   },

@@ -265,6 +265,21 @@ async fn conditional_oidc_routes_match_the_registry() {
     );
 }
 
+#[test]
+fn openapi_report_identity_is_optional_and_unsigned() {
+    let schema = render_openapi();
+    let report = &schema["components"]["schemas"]["NodeReport"];
+    assert!(!report["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|key| key == "job_task_identities"));
+    let identity = &report["properties"]["job_task_identities"]["additionalProperties"];
+    for name in ["version", "generation"] {
+        assert_eq!(identity["properties"][name]["minimum"], 0);
+    }
+}
+
 /// The committed artifact matches the rendered registry. Regenerate with:
 /// `ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-server --lib openapi`
 #[test]

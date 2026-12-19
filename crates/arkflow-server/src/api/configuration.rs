@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(super) async fn hub_configuration(
     State(hub): State<hub::Hub>,
@@ -39,10 +39,22 @@ pub(super) async fn hub_configuration(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub(super) struct ConfigVersionsQuery {
+    source: Option<ConfigVersionSource>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ConfigVersionSource {
+    Hub,
+}
+
 pub(super) async fn hub_configuration_versions(
     State(hub): State<hub::Hub>,
     Path(node_id): Path<String>,
     headers: HeaderMap,
+    Query(query): Query<ConfigVersionsQuery>,
 ) -> Response {
     if let Err(response) = require_operator_action(
         &hub,
@@ -61,6 +73,20 @@ pub(super) async fn hub_configuration_versions(
             "node_configuration_unavailable",
             "Node has not reported configuration".into(),
         );
+    }
+    if matches!(query.source, Some(ConfigVersionSource::Hub)) {
+        // Agent-local IDs can never identify a durable Hub publication, and
+        // old Hubs ignore the query. Distinct object responses let clients
+        // fail closed instead of guessing which ID namespace accepts writes.
+        return match hub.storage() {
+            Some(storage) => match storage.applied_config_publications(node_id).await {
+                Ok(items) => {
+                    Json(serde_json::json!({"source": "hub", "items": items})).into_response()
+                }
+                Err(error) => super::hub_problem(error.into()),
+            },
+            None => Json(serde_json::json!({"source": "agent"})).into_response(),
+        };
     }
     Json(hub.config_versions(&node_id).await).into_response()
 }

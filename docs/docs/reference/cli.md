@@ -136,7 +136,7 @@ zero-dependency and run immediately.
 Trial-run one stream in memory — no Kafka, no database, no sockets:
 
 ```bash
-arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|json]
 ```
 
 | Option | Description |
@@ -144,6 +144,18 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
 | `-c, --config <FILE>` | Single-stream config to compile and run (`-` reads stdin). |
 | `--input <FILE>` | JSONL sample that replaces the stream's source. Without it, a local source component (`generate`, `memory`) drives the flow. |
 | `--max-rows <N>` | Cap on captured output rows (default 20). |
+| `--format <FORMAT>` | `text` (default) or `json` for one machine-readable trial report. |
+
+For automation, `--format json` writes one document to stdout, with
+`schema_version: 1`, `max_rows`, and a `streams` array. For each stream,
+`rows_out` counts rows that reached the end of the **trial**; `sampled_rows`
+counts the strings in `outputs`. Only a `stdout` sink captures samples. With 25 output
+rows and `--max-rows 2`, `stdout` reports 25 and 2 with `truncated: true`;
+a `drop` sink instead reports 25 and 0 with `truncated: false`. A successful filter can
+return zero rows. A fatal trial sets `partial: true` and `error`, keeps
+earlier results, and still exits 1. Errors before a report exists (such as
+an invalid config) go to stderr without a JSON document. Always inspect
+`skipped`: the report does not confirm external reads or writes.
 
 The runner compiles the stream through the engine's own compiler, feeds rows
 through the real processors, and reports captured output rows plus any
@@ -159,6 +171,30 @@ stream trial: 3 row(s) in, 2 out, 0 dead-lettered
   out: {"value":3}
   out: {"value":5}
 ```
+
+A fatal trial error exits with code `1`. The diagnostic goes to stderr and
+identifies the physical line of a failing JSONL record, counting blank lines.
+The summary and any output captured before the error stay on stdout; they
+are partial results. Filtering a row, dropping it with `on_error: drop`, or
+routing it with `on_error: dlq` does not by itself make a trial fail.
+
+A processor without `on_error` fails on error unless `error_output` is
+configured. The trial reports the rejected row count and marks the error
+route as skipped; it does not emulate the live error sink, which receives
+the failed batch in legacy mode or an envelope in structured-DLQ mode.
+
+Without `--input`, local `generate` and `memory` runs keep each batch
+delivered by the source. For example, `generate` with `count: 5` and
+`batch_size: 2` delivers batches of 2, 2, and 1; a per-batch `COUNT(*)`
+produces 2, 2, and 1. The trial never cuts a source batch in half to satisfy
+its 10,000-row or 10,000-read limit. A batch that would cross the row limit
+is rejected, and captured results from earlier batches remain visible.
+
+With `--input`, the file replaces the source and is processed a row at a
+time. The summary marks production batch boundaries as untested:
+`COUNT(*)` over two sample rows can return 1 and 1 even if a live source
+would deliver both in one batch. Success does not verify skipped stages,
+connector delivery, acknowledgement, or checkpoint behavior.
 
 ## `completions`
 

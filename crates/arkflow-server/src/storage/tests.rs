@@ -45,6 +45,43 @@ fn sqlite_schema_version_newer_than_binary_is_rejected() {
 }
 
 #[tokio::test]
+async fn postgres_upgrades_existing_v7_overview_indexes() {
+    if std::env::var("ARKFLOW_TEST_POSTGRES_URL").map_or(true, |url| url.is_empty()) {
+        return;
+    }
+    let url = contract_database_url("overview_upgrade_v7").await;
+    let old = postgres::PostgresBackend::open(&url).await.unwrap();
+    // Recreate the previous binary's schema: same tables, v7 stamp and no
+    // overview access paths. Reopening must migrate, not merely bootstrap.
+    sqlx::raw_sql(
+        "DROP INDEX IF EXISTS cp_job_overview_cuts;
+        DROP INDEX IF EXISTS cp_job_overview_starts;
+        DROP INDEX IF EXISTS cp_job_overview_commands;
+        UPDATE cp_schema_meta SET value = 7 WHERE key = 'schema_version';",
+    )
+    .execute(old.pool())
+    .await
+    .unwrap();
+    old.pool().close().await;
+    for _ in 0..2 {
+        let upgraded = postgres::PostgresBackend::open(&url).await.unwrap();
+        for name in [
+            "cp_job_overview_cuts",
+            "cp_job_overview_starts",
+            "cp_job_overview_commands",
+        ] {
+            let exists: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL")
+                .bind(name)
+                .fetch_one(upgraded.pool())
+                .await
+                .unwrap();
+            assert!(exists, "missing upgraded index {name}");
+        }
+        upgraded.pool().close().await;
+    }
+}
+
+#[tokio::test]
 async fn postgres_schema_version_stamps_and_rejects_newer() {
     if std::env::var("ARKFLOW_TEST_POSTGRES_URL")
         .map(|value| value.is_empty())
@@ -953,7 +990,7 @@ async fn conditional_job_write_preserves_a_newer_recovery_pointer() {
         spec_json: "{}".into(),
         desired_state: "stopped".into(),
         observed_state: "stopped".into(),
-        convergence: "pending".into(),
+        convergence: "converged".into(),
         generation: 1,
         node_ids: vec![],
         checkpoint_id: checkpoint_id.map(str::to_owned),

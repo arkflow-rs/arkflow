@@ -1,0 +1,132 @@
+name: Docker split recovery
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/docker-split-recovery.yml'
+      - 'ci/docker-split-recovery/**'
+      - 'crates/arkflow-server/src/**'
+      - 'crates/arkflow-server/tests/two_node_job_smoke.rs'
+      - 'crates/arkflow-server/tests/support/pause_resume.rs'
+      - 'crates/arkflow-server/tests/support/split_*.rs'
+      - 'crates/arkflow-core/src/checkpoint.rs'
+      - 'crates/arkflow-core/src/checkpoint/**'
+      - 'crates/arkflow-core/src/executor/**'
+      - 'crates/arkflow-core/src/job.rs'
+      - 'crates/arkflow-core/src/job/**'
+      - 'crates/arkflow-core/src/runtime/**'
+      - 'crates/arkflow-plugin/src/lib.rs'
+      - 'crates/arkflow-plugin/src/processor/**'
+      - 'crates/arkflow-core/Cargo.toml'
+      - 'crates/arkflow-plugin/Cargo.toml'
+      - 'crates/arkflow-server/Cargo.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  split-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CFLAGS: -std=gnu17
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check fixture sources and Compose
+        run: |
+          evidence="$RUNNER_TEMP/docker-split-evidence"
+          mkdir -p "$evidence"
+          {
+            printf 'tested_commit='; git rev-parse HEAD
+            printf 'tested_crates='; git rev-parse HEAD:crates
+            sha256sum Cargo.lock
+            rustc --version
+            docker version
+            docker compose version
+            cargo fmt --all -- --check
+            python3 -m unittest discover -s ci/docker-split-recovery -p 'test_*.py'
+          } 2>&1 | tee "$evidence/preflight.log"
+          ARKFLOW_ACCEPTANCE_IMAGE=arkflow-docker-split:local ARKFLOW_CASE=handoff \
+            docker compose -f ci/docker-split-recovery/compose.yaml config --format json \
+            > "$evidence/compose-render.json"
+      - name: Build the current test binary and check native smoke
+        id: fixture
+        run: |
+          evidence="$RUNNER_TEMP/docker-split-evidence"
+          {
+            sudo apt-get update
+            sudo apt-get install -y cmake clang pkg-config libsqlite3-dev libssl-dev protobuf-compiler
+          } 2>&1 | tee "$evidence/dependencies.log"
+          cargo test --locked -p arkflow-server --no-default-features \
+            --features engine-minimal --test two_node_job_smoke --no-run --message-format=json \
+            > "$evidence/cargo-build.jsonl" 2> >(tee "$evidence/cargo-build.log" >&2)
+          bin="$(python3 - "$evidence/cargo-build.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          messages = map(json.loads, Path(sys.argv[1]).read_text().splitlines())
+          binary, = {m["executable"] for m in messages
+                     if m.get("reason") == "compiler-artifact"
+                     and m["target"]["name"] == "two_node_job_smoke"
+                     and m.get("executable")}
+          print(Path(binary).resolve(strict=True))
+          PY
+          )"
+          sha256sum "$bin" | tee "$evidence/fixture-elf.sha256"
+          # Normal smoke never executes the ignored Docker-only scenarios.
+          (
+            cd crates/arkflow-server
+            "$bin" --test-threads=1
+          ) 2>&1 | tee "$evidence/native-smoke.log"
+          context="$RUNNER_TEMP/docker-split-build"
+          mkdir -p "$context"
+          cp ci/docker-split-recovery/{Dockerfile,.dockerignore,fixture.py} "$context/"
+          cp "$bin" "$context/two_node_job_smoke"
+          ldd "$bin" | tee "$evidence/fixture-elf-dependencies.txt"
+          docker build --tag arkflow-docker-split:local "$context" 2>&1 \
+            | tee "$evidence/docker-build.log"
+      - name: Run ordinary handoff in four containers
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          evidence="$RUNNER_TEMP/docker-split-evidence"
+          python3 ci/docker-split-recovery/run.py --case handoff \
+            --image arkflow-docker-split:local --output "$evidence/handoff" 2>&1 \
+            | tee "$evidence/handoff-driver.log"
+      - name: Run interrupted checkpoint in four containers
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          evidence="$RUNNER_TEMP/docker-split-evidence"
+          python3 ci/docker-split-recovery/run.py --case interrupted \
+            --image arkflow-docker-split:local --output "$evidence/interrupted" \
+            --prefix 172.29.249 2>&1 | tee "$evidence/interrupted-driver.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: docker-split-recovery
+          path: ${{ runner.temp }}/docker-split-evidence/
+          retention-days: 7
+          if-no-files-found: warn

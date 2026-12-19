@@ -117,6 +117,16 @@ impl Hub {
             return Err(HubError::Unauthorized);
         }
         node.bootstrap_unconfirmed = false;
+        // Invalidate while this authenticated boot is still locked.
+        // A delayed observation must never remove a new session's receipt.
+        if matches!(request.state.as_str(), "failed" | "stopped")
+            && node
+                .checkpoint_starts
+                .get(&request.job_id)
+                .is_some_and(|start| start.generation == request.generation)
+        {
+            node.checkpoint_starts.remove(&request.job_id);
+        }
         drop(nodes);
         // An authenticated session is not an assignment: a node may only
         // observe Jobs it was actually DISPATCHED at this generation. Without
@@ -172,6 +182,17 @@ impl Hub {
                 )
                 .await?;
             }
+        }
+        // This authoritative read must follow local split fencing: it can
+        // block behind storage while old-generation commands remain pollable.
+        let current = self.job(&request.job_id).await?;
+        if current.as_ref().is_some_and(|job| {
+            request.generation == job.generation && job.desired_state != "running"
+        }) {
+            // A local worker can finish while other workers still run.
+            // During Stop/pause only the complete command cohort owns
+            // the Job-level observation.
+            return Ok(current);
         }
         let observed = self
             .observe_job(
@@ -512,19 +533,24 @@ impl Hub {
             .map_err(HubError::from)
     }
 
-    /// Aggregate the Job-level observed state across every assignment
-    /// operation of the same (resource, generation, action). Returns:
-    /// * `Some("running" | "stopped")` when every expected assignment
+    /// Aggregate the Job-level observed state across every start assignment
+    /// of the same resource and generation. Returns:
+    /// * `Some("running")` when every expected assignment
     ///   succeeded (the terminal success form for the action);
     /// * `Some("failed")` when the COMPLETE set has been evaluated and an
     ///   assignment reports a non-retryable execution failure;
     /// * `None` while any assignment is still queued/dispatched/running or
     ///   degraded-but-retryable — the current observed snapshot stays.
-    pub(crate) async fn aggregate_job_observed_state(
+    pub(crate) async fn aggregate_job_start_state(
         &self,
         updated: &HubOperation,
         result: &CommandResult,
     ) -> Result<Option<String>, HubError> {
+        if self.job(&updated.resource_id).await?.is_some_and(|job| {
+            job.generation != updated.generation || job.desired_state != "running"
+        }) {
+            return Ok(None);
+        }
         let peers = self
             .operations
             .read()
@@ -576,13 +602,11 @@ impl Hub {
         if observed_nodes != expected_nodes {
             return Ok(None);
         }
-        let terminal_success = updated.operation == AgentOperation::JobStop;
         // A Running command result renews its lease *before* restore starts.
         // It cannot release the pinned cut to retention or the scheduler.
-        let wait_for_restore = updated.operation == AgentOperation::JobStart
-            && peers
-                .iter()
-                .any(|peer| peer.state == HubOperationState::Running)
+        let wait_for_restore = peers
+            .iter()
+            .any(|peer| peer.state == HubOperationState::Running)
             && self.job(&updated.resource_id).await?.is_some_and(|job| {
                 serde_json::from_str(&job.spec_json)
                     .is_ok_and(|spec| super::placement::coordinated_split(&spec))
@@ -600,11 +624,7 @@ impl Hub {
         // Single-assignment operations keep the direct derivation.
         if peers.len() <= 1 {
             return Ok(Some(if succeeded(&result.state) {
-                if terminal_success {
-                    "stopped".to_string()
-                } else {
-                    "running".to_string()
-                }
+                "running".to_string()
             } else if permanently_failed(&result.state) {
                 "failed".to_string()
             } else {
@@ -613,14 +633,7 @@ impl Hub {
             }));
         }
         if peers.iter().all(|peer| succeeded(&peer.state)) {
-            return Ok(Some(
-                if terminal_success {
-                    "stopped"
-                } else {
-                    "running"
-                }
-                .to_string(),
-            ));
+            return Ok(Some("running".to_string()));
         }
         if peers
             .iter()
