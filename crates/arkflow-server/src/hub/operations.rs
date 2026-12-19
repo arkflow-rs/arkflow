@@ -52,6 +52,11 @@ fn terminal_intent_operation_state(intent_state: &str) -> Option<HubOperationSta
 }
 
 fn apply_intent_metadata(operation: &mut HubOperation, intent: IntentRecord) {
+    // Withdrawal stops further delivery. It does not undo a command that
+    // already has a terminal receipt, or change the reason it finished.
+    let keep_receipt = intent.state == "cancelled"
+        && operation.attempt_id.is_some()
+        && operation.state.is_terminal();
     let terminal_state = terminal_intent_operation_state(&intent.state);
     operation.intent_id = Some(intent.intent_id);
     operation.generation = intent.generation;
@@ -60,13 +65,15 @@ fn apply_intent_metadata(operation: &mut HubOperation, intent: IntentRecord) {
     operation.convergence_state = Some(intent.convergence_state);
     operation.retry_count = intent.retry_count;
     operation.next_retry_at_ms = intent.next_retry_at_ms;
-    operation.failure_class = intent.failure_class;
+    if !keep_receipt {
+        operation.failure_class = intent.failure_class;
+    }
     operation.superseded_by_intent_id = intent.superseded_by_intent_id;
     operation.superseded_generation = intent.superseded_generation;
     operation.created_at_ms = intent.created_at_ms;
     operation.observed_generation = intent.observed_generation;
     operation.observed_state = intent.observed_state;
-    if let Some(state) = terminal_state {
+    if let Some(state) = terminal_state.filter(|_| !keep_receipt) {
         operation.state = state;
         if state == HubOperationState::Succeeded {
             operation.progress = 100;
@@ -1283,17 +1290,21 @@ impl Hub {
             .cloned()
             .collect::<Vec<_>>();
         if let Some(storage) = self.storage.as_ref() {
-            if let Ok(intents) = storage.list_intents(node_id.map(str::to_owned)).await {
-                let known = operations
-                    .iter()
-                    .filter_map(|operation| operation.intent_id.clone())
-                    .collect::<std::collections::BTreeSet<_>>();
-                operations.extend(
-                    intents
-                        .into_iter()
-                        .filter(|intent| !known.contains(&intent.intent_id))
-                        .map(operation_from_intent),
-                );
+            let intents = storage
+                .list_intents(node_id.map(str::to_owned))
+                .await
+                .unwrap_or_default();
+            let known: BTreeSet<_> = operations
+                .iter()
+                .filter_map(|op| op.intent_id.clone())
+                .collect();
+            let mut cancelled = BTreeMap::new();
+            for intent in intents {
+                if intent.state == "cancelled" {
+                    cancelled.insert(intent.intent_id.clone(), intent);
+                } else if !known.contains(&intent.intent_id) {
+                    operations.push(operation_from_intent(intent));
+                }
             }
             if let Ok(persisted) = storage.list_operations(node_id.map(str::to_owned)).await {
                 let known = operations
@@ -1308,6 +1319,25 @@ impl Hub {
                     }
                 }));
             }
+            // One intent may have multiple receipts. Enrich every receipt;
+            // synthesize an intent row only when there is no concrete one.
+            let mut represented = BTreeSet::new();
+            for operation in &mut operations {
+                if let Some(intent) = operation
+                    .intent_id
+                    .as_ref()
+                    .and_then(|id| cancelled.get(id))
+                {
+                    represented.insert(intent.intent_id.clone());
+                    apply_intent_metadata(operation, intent.clone());
+                }
+            }
+            operations.extend(
+                cancelled
+                    .into_iter()
+                    .filter(|(id, _)| !represented.contains(id))
+                    .map(|(_, intent)| operation_from_intent(intent)),
+            );
         }
         operations.sort_by_key(|operation| std::cmp::Reverse(operation.created_at_ms));
         operations.truncate(MAX_OPERATIONS);
@@ -1326,15 +1356,32 @@ impl Hub {
             return Some(operation);
         }
         let storage = self.storage.as_ref()?;
-        if let Ok(Some(intent)) = storage.get_intent(id.to_owned()).await {
-            return Some(operation_from_intent(intent));
+        let intent = storage.get_intent(id.to_owned()).await.ok().flatten();
+        // Keep the established intent view for ordinary intent lookups.
+        // A cancelled intent, however, may still have a completed command.
+        if intent.as_ref().is_some_and(|i| i.state != "cancelled") {
+            return intent.map(operation_from_intent);
         }
-        storage
+        let stored: Option<HubOperation> = storage
             .get_operation(id.to_owned())
             .await
             .ok()
             .flatten()
-            .and_then(|stored| serde_json::from_str(&stored.operation_json).ok())
+            .and_then(|stored| serde_json::from_str(&stored.operation_json).ok());
+        let Some(mut operation) = stored else {
+            return intent.map(operation_from_intent);
+        };
+        if let Some(intent_id) = operation.intent_id.as_deref() {
+            let linked = if intent_id == id {
+                intent
+            } else {
+                storage.get_intent(intent_id).await.ok().flatten()
+            };
+            if let Some(cancelled) = linked.filter(|i| i.state == "cancelled") {
+                apply_intent_metadata(&mut operation, cancelled);
+            }
+        }
+        Some(operation)
     }
 
     pub async fn cancel_operation(&self, id: &str) -> Option<HubOperation> {

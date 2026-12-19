@@ -143,6 +143,76 @@ async fn operator_pause_records_withdrawal_and_resume_mints_a_fresh_attempt() {
 }
 
 #[tokio::test]
+async fn pausing_unconfirmed_rollout_preserves_completed_command_receipt() {
+    let storage = StorageActor::start(
+        ControlPlaneStore::contract("pause_after_command_success").await,
+        8,
+    );
+    let hub = Hub::with_storage(hub_config(), storage.clone());
+    let auth = enroll(&hub).await;
+    let rollout_id = start_rollout(&hub).await;
+    hub.reconcile_rollouts().await.unwrap();
+    let op = hub.reconcile_once("worker").await.unwrap().unwrap();
+    let cmd = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+    let receipt = hub
+        .command_result(
+            auth,
+            CommandResult {
+                command_id: cmd.id,
+                operation_id: op.id.clone(),
+                state: HubOperationState::Succeeded,
+                progress: 100,
+                error: None,
+                correlation_id: None,
+                generation: op.generation,
+                observed_generation: None,
+                action_id: None,
+                failure_class: None,
+                config_version_id: None,
+                rollout_id: None,
+                observed_checkpoint_id: None,
+                checkpoint_manifest_uri: None,
+                result: Some(serde_json::json!({"applied": true})),
+            },
+        )
+        .await
+        .unwrap();
+    hub.act_rollout(&rollout_id, "pause", None, None, None)
+        .await
+        .unwrap();
+    let (rollout, targets) = hub.rollout(&rollout_id).await.unwrap().unwrap();
+    assert_eq!(rollout.state, "paused");
+    assert_eq!(targets[0].state, "paused");
+    let intent_id = targets[0].attempt_id.as_deref().unwrap();
+    // No config observation was supplied. A successful command does not
+    // confirm the release; an unconfirmed release does not cancel a receipt.
+    let cold = Hub::with_storage(hub_config(), storage);
+    for reader in [&hub, &cold] {
+        let listed: Vec<_> = reader
+            .operations(Some("node-1"))
+            .await
+            .into_iter()
+            .filter(|record| record.intent_id.as_deref() == Some(intent_id))
+            .collect();
+        assert_eq!(listed.len(), 1);
+        for actual in [
+            reader.operation(&receipt.id).await.unwrap(),
+            reader.operation(intent_id).await.unwrap(),
+            listed.into_iter().next().unwrap(),
+        ] {
+            assert_eq!(actual.command_id, receipt.command_id);
+            assert_eq!(actual.state, HubOperationState::Succeeded);
+            assert_eq!(actual.progress, 100);
+            assert_eq!(actual.finished_at_ms, receipt.finished_at_ms);
+            assert_eq!(actual.result, receipt.result);
+            assert_eq!(actual.failure_class, None);
+            assert_eq!(actual.intent_state.as_deref(), Some("cancelled"));
+            assert_eq!(actual.convergence_state.as_deref(), Some("degraded"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn rollout_safety_resume_creates_a_new_intent_after_failure() {
     let storage = StorageActor::start(ControlPlaneStore::in_memory().unwrap(), 8);
     let hub = Hub::with_storage(hub_config(), storage.clone());
