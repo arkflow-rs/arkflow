@@ -393,15 +393,14 @@ mod tests {
     fn seeded_sqlite_file() -> (tempfile::TempDir, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("flow.db");
-        let conn = duckdb::Connection::open_in_memory().unwrap();
-        let sql = format!(
-            "INSTALL sqlite; LOAD sqlite; ATTACH '{}' AS flow_db (TYPE sqlite);
-             CREATE TABLE flow_db.events (id INTEGER PRIMARY KEY, kind TEXT);
-             INSERT INTO flow_db.events (id, kind) VALUES (1, 'a'), (2, 'b'), (3, 'c');
-             DETACH flow_db;",
-            path.to_str().unwrap()
-        );
-        conn.execute_batch(&sql).unwrap();
+        // Seed each file directly. Concurrent DuckDB INSTALLs race on the
+        // shared sqlite_scanner extension cache, even with distinct DB files.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT);
+             INSERT INTO events (id, kind) VALUES (1, 'a'), (2, 'b'), (3, 'c');",
+        )
+        .unwrap();
         drop(conn);
         (dir, path.to_str().unwrap().to_string())
     }

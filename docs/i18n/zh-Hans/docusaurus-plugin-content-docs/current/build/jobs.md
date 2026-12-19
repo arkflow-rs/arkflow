@@ -13,7 +13,7 @@ description: Write and run streaming jobs — from a local YAML job to a Hub-man
 | 本地作业 | `jobs:` | 单进程 | 带显式时间、状态、检查点、恢复设置的有状态 DAG 作业。 |
 | 分布式作业 | Hub API / 控制台 | 多计算节点 | 水平扩展、savepoint、集中式运维。 |
 
-三层共享同一份作业规格，本地调好的作业可以原样提交给 Hub。流也编译进同一个内核——运行时契约见[分布式作业](./distributed-jobs.md)。
+本地和 Hub 使用相同的 JobSpec 结构，但组件适配与存储路径可能不同。向 Hub 提交前，请参考[单机 Agent 示例](../get-started/distributed-job.md)。运行时契约见[分布式作业](./distributed-jobs.md)。
 
 ## 什么时候写作业（以及什么时候别写）
 
@@ -45,7 +45,7 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
 ```
 
 ## 最小可跑：一个本地作业
@@ -79,6 +79,8 @@ jobs:
           context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
           interval: 100ms
           batch_size: 10
+        codec:
+          type: json
         time:
           mode: event_time
           timestamp_field: ts
@@ -92,28 +94,29 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
-      durability: durable
-      root: ./data/arkflow-state
       ttl_ms: 3600000
       format_version: 1
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 这份示例维护在 [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml)。逐字段参考：[顶层配置 → job](/zh-Hans/docs/reference/configuration#job)。
 
 ```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
+./target/release/arkflow --config examples/jobs_local.yaml --validate
+./target/release/arkflow --config examples/jobs_local.yaml
 ```
 
-校验与启动执行同一套深度构建检查——未知组件、不支持的状态后端、非法图边，都在任何东西运行之前失败。`./target/release/arkflow schema` 输出整个配置的 JSON Schema（含全部 `jobs` 字段），供编辑器补全。
+`--validate` 能发现未知组件、不支持的状态后端和非法图边，但不会处理真实记录。运行时应持续看到含 `sensor`、`value` 和 `ts` 的 JSON 行。输入解码后才有 `ts` 列，输出也要配置 JSON 编码。示例没有窗口算子，不会打印聚合结果。`./target/release/arkflow schema` 可导出配置的 JSON Schema。
 
 要点：
 
@@ -137,7 +140,7 @@ jobs:
 
 **阶段三——事件时间门。** 行等待自己的窗口能触发。门最多持有 1,048,576 行/门；门的水位线取各源链条的最小值、剔除 idle 输入。晚于 `allowed_lateness_ms` 的行按 `late_event_policy` 处理——`update` 重发修正后的窗口，`route` 送进迟到旁路输出，`drop` 丢弃。
 
-**阶段四——输出写入与屏障。** 输出写批次；确认要等下一道**检查点屏障**穿过了每个算子才算落定，所以写入与检查点之间崩溃会重放该投递（非事务输出是至少一次；事务输出是精确一次）。检查点每 `interval_ms` 把状态写入 `object_store_uri`。
+**阶段四——输出写入与屏障。** 输出写批次；确认要等下一道**检查点屏障**穿过了每个算子才算落定，所以写入与检查点之间崩溃会重放该投递；非事务输出可能产生重复写入。只有[受支持的 Kafka 输入与输出配对](./exactly-once.md)才会同时提交输出与源偏移量。检查点每 `interval_ms` 把状态写入 `object_store_uri`。
 
 ## 生产配置
 
@@ -232,7 +235,7 @@ curl -s -H "$A" -X PUT $H/jobs/sensor-window-job/desired-state \
 | 离线节点 | 停止无法送达离线节点，暂停保持 `reconciling`（意图是持久的），节点回归后继续派发。运维可以 `stop` 作业将其结算为 stopped 并清掉暂停簿记。 |
 | 失败 | 捕获失败或五分钟捕获超时（跨 Hub 重启有有限的重派发轮次）会中止暂停：作业回到 `desired_state = running`，恢复指针还原到暂停前，`last_error` 记 `pause_savepoint_failed` 或 `pause_savepoint_timeout`。 |
 | 恢复 | `resume` 只在 `paused` 阶段被接受。它抬升代际、把恢复指针留在暂停产物上、执行普通的恢复启动；暂停阶段在作业收敛到观测 `running` 后才清除。 |
-| 重放窗口 | 暂停产物屏障之后、拆除完成之前处理的事件在恢复时重放：事务输出精确一次，非事务输出至少一次。没有检查点配置的作业没有产物，恢复即冷启动。 |
+| 重放窗口 | 暂停产物屏障之后、拆除完成之前处理的事件在恢复时重放：非事务输出可能重复；仅在[受支持的 Kafka 配对条件](./exactly-once.md)下，才会同时提交输出与源偏移量。没有检查点配置的作业没有产物，恢复即冷启动。 |
 | 升级 | 暂停阶段存在时升级被拒（`job_paused`）；升级编排进行中时暂停被拒（`orchestration_in_progress`）。见[原子作业升级 → 暂停：编排 vs. 作业](/zh-Hans/docs/operate/control-plane/job-upgrades#pause-orchestration-vs-job)。 |
 
 暂停与恢复要求 Hub 带持久化存储：易失性 Hub 会答 `503 pause_requires_durable_storage`。作业记录新增这些字段：`pause_phase`、`pause_artifact_id`、`pause_prev_checkpoint_id`、`pause_retry_count`、`paused_at_ms`、`paused_by`；阶段转换同时出现在 `GET /events/stream`，事件为 `job.pause_requested`、`job.paused`、`job.resume_requested`、`job.resumed`、`job.pause_failed`。作业暂停期间，`start` 与 `restart` 一律按 `resume` 处理，`stop` 将其结算为 stopped。路由与错误码参考：[HTTP API → 作业暂停与恢复](/zh-Hans/docs/reference/api#job-pause-and-resume)。

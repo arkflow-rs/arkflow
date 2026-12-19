@@ -56,6 +56,14 @@ pub trait InputBuilder: Send + Sync {
 
 #[async_trait]
 pub trait Ack: Send + Sync {
+    /// Optional connector-private evidence bound to this delivery. The kernel
+    /// exposes it to the sink only on a verified direct, local edge. Combining,
+    /// splitting, buffering or otherwise replacing the acknowledgement drops
+    /// the evidence by default. It is not derived from user-controlled columns.
+    fn direct_context(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        None
+    }
+
     /// Acknowledge the message.
     ///
     /// Returns `Err` if the acknowledgement could not be completed (e.g. a

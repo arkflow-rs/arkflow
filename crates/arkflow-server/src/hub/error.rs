@@ -14,6 +14,8 @@ pub enum HubError {
     Capacity,
     #[error("invalid request: {0}")]
     Invalid(String),
+    #[error("Invalid stored Job plan")]
+    InvalidPersistedJob,
     #[error("an orchestration already owns this resource")]
     OrchestrationInProgress,
     #[error("the orchestration phase changed concurrently")]
@@ -44,6 +46,10 @@ pub enum HubError {
     PauseRequiresDurableStorage,
     #[error("the pause phase changed concurrently; retry against the fresh state")]
     JobPauseConflict,
+    #[error(
+        "Previous stop not confirmed. Reconnect the execution nodes before starting the job again."
+    )]
+    JobStopUnconfirmed,
     #[error("managed identity requires durable storage")]
     IdentityStoreUnavailable,
     #[error("at least one enabled admin must remain, or a static operator credential must exist")]
@@ -64,11 +70,12 @@ impl HubError {
             Self::Unauthorized => "authorization",
             Self::NodeUnavailable => "node_unavailable",
             Self::Capacity => "capacity",
-            Self::StorageUnavailable | Self::Storage(_) => "repository",
+            Self::StorageUnavailable | Self::Storage(_) | Self::InvalidPersistedJob => "repository",
             Self::StaleLeader { .. } => "stale_leader",
             Self::NotFound => "not_found",
             Self::OrchestrationInProgress => "orchestration_in_progress",
             Self::OrchestrationPhaseConflict => "orchestration_conflict",
+            Self::JobStopUnconfirmed => "job_stop_unconfirmed",
             Self::IdentityStoreUnavailable => "repository",
             Self::LastAdminRequired
             | Self::UserLimit
@@ -96,6 +103,7 @@ impl From<StorageError> for HubError {
                 current: current_epoch,
             },
             StorageError::JobPauseConflict { .. } => Self::JobPauseConflict,
+            StorageError::JobStopUnconfirmed => Self::JobStopUnconfirmed,
             StorageError::UserAlreadyExists => Self::UserAlreadyExists,
             StorageError::OidcSubjectConflict => Self::OidcSubjectConflict,
             other => Self::Storage(other.to_string()),

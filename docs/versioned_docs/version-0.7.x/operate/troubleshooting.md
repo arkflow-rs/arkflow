@@ -225,14 +225,17 @@ and confirm the broker's certificate hostname.
 **Symptoms.** `unknown ssl mode`, `mysql ssl_mode '…' must parse`, or a server
 rejecting the connection with a TLS requirement.
 
-**Diagnosis.** The SSL mode must be one the driver recognizes (`disabled`,
-`preferred`, `required`, `verify_ca`, `verify_identity` — exact set depends on
-the database type). Check `ssl.root_cert`, `client_cert`, and `client_key` if
-mutual TLS is required.
+**Diagnosis.** In the structured MySQL and PostgreSQL SQL output setting
+`output.output_type.ssl.ssl_mode`, ArkFlow accepts `disable`, `prefer`,
+`require`, `verify_ca`, or `verify_full`. Do not copy SQL input or
+driver URI spellings (such as MySQL input's `verify_identity`) into this field.
 
-**Fix.** Use a supported mode and provide the CA when verifying. For a quick
-local check, `preferred` negotiates TLS when available; production should use
-`verify_identity`/`verify_ca`.
+**Fix.** Use `verify_full` when you need certificate and hostname verification
+(MySQL output maps it to the driver's VerifyIdentity). If you set `root_cert`,
+make sure the engine can read that path; for mutual TLS, also provide readable
+`client_cert` and `client_key` files. `prefer` can fall back to plaintext.
+Validate the configuration, then verify the connection against the target
+database.
 
 **Related.** [SQL output](/docs/components/outputs/sql),
 [SQL input](/docs/components/inputs/sql).

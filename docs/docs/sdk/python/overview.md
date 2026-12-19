@@ -1,5 +1,6 @@
 ---
 sidebar_position: 1
+pagination_next: sdk/python/install-and-wheels
 description: Run ArkFlow pipelines inside a Python process with the embedded SDK.
 ---
 

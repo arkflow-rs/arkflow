@@ -165,6 +165,19 @@ export function useJobDetail(jobId: string | undefined) {
   })
 }
 
+export function useJobOverview(job: Job) {
+  return useQuery({
+    // Job mutations already invalidate the detail prefix. Never carry readiness
+    // over to another job, version, generation or desired state.
+    queryKey: ['live', 'job-detail', job.job_id, 'overview', job.version, job.generation, job.desired_state],
+    queryFn: ({ signal }) => api.jobOverview(job.job_id, signal),
+    staleTime: JOB_DETAIL_INTERVAL_MS * 2,
+    refetchInterval: (query) => (query.state.data === null ? false : JOB_DETAIL_INTERVAL_MS),
+    refetchOnWindowFocus: true,
+    gcTime: 0,
+    retry: false,
+  })
+}
 export function useOperations(query: OperationListQuery = {}) {
   return useQuery({
     queryKey: ['live', 'operations', query],

@@ -41,6 +41,37 @@ may resume. An expired dispatched Attempt remains ambiguous until a fresh
 Agent report establishes whether the target already took effect. This avoids
 duplicating restart or other one-shot actions.
 
+A newly launched managed Agent waits for its Hub before starting Streams. It
+loads the latest durable start/stop targets and the last configuration proven
+applied to that node. It does not apply queued or cancelled rollouts on startup
+or replay one-shot actions. Update the Hub before restarting an Agent using this
+protocol. An already-running Agent does not stop Streams merely because its Hub
+connection drops.
+
+After takeover, a Stop request can be confirmed by all current execution
+nodes while an earlier execution node remains unavailable. The Job remains
+`stopping`. Its Overview shows confirmed stop receipts, nodes still owing a
+receipt, and execution nodes that cannot currently receive a stop command.
+Expiry of a Hub lease is not proof that a remote process exited: a partitioned
+Agent can still be running a kernel. When the earlier Agent is available again,
+the Hub retries the existing stop; there is no need to issue another request.
+If a node remains unavailable, restore its Hub connection so it can acknowledge
+the stop. An Agent still connected during maintenance can receive an explicit
+Stop for a Job it already owns; it remains unavailable for new placements.
+The console disables Start while waiting. Direct Start and Restart requests
+return HTTP 409 with code `job_stop_unconfirmed` and do not change the Job
+generation. A repeated Stop while waiting reuses the same generation and receipts.
+Replacing an existing Job or restoring a version is also rejected until its
+stop is confirmed; these operations cannot erase the pending stop.
+A new Job that has never run and a confirmed stopped Job may start
+normally; this does not change Pause/Resume.
+
+A rollout may advance one batch at a time, but it is only marked converged after
+every target has reported the intended version in its current session. If a
+target has not reported after re-registering, completion waits. If it reports a
+different version, the rollout pauses and resume retries from the affected
+batch. A completed rollout remains a historical record, not a live health check.
+
 When a node's lease expires, the Hub moves its in-flight operations
 (`queued`/`dispatched`/`acknowledged`/`running`) to the terminal
 `NodeUnavailable` state with a `"Node lease expired"` error, and writes every

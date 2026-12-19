@@ -31,9 +31,9 @@ use super::diagnostics::{
 use super::events::{events, hub_audit, hub_event_stream, hub_events};
 use super::jobs::{
     hub_create_job, hub_job, hub_job_action, hub_job_checkpoint, hub_job_checkpoints,
-    hub_job_desired_state, hub_job_detail, hub_job_plan, hub_job_savepoint, hub_job_upgrade,
-    hub_job_upgrade_action, hub_job_upgrade_rollback, hub_job_upgrade_status, hub_job_versions,
-    hub_jobs, hub_validate_job,
+    hub_job_desired_state, hub_job_detail, hub_job_overview, hub_job_plan, hub_job_savepoint,
+    hub_job_upgrade, hub_job_upgrade_action, hub_job_upgrade_rollback, hub_job_upgrade_status,
+    hub_job_versions, hub_jobs, hub_validate_job,
 };
 use super::nodes::{
     hub_create_node_credential, hub_drain_node, hub_maintain_node, hub_node_credentials, hub_nodes,
@@ -115,6 +115,7 @@ pub(crate) fn hub_routes() -> Vec<HubRoute> {
         ("/jobs/validate", post(hub_validate_job)),
         ("/jobs/{id}", get(hub_job)),
         ("/jobs/{id}/detail", get(hub_job_detail)),
+        ("/jobs/{id}/overview", get(hub_job_overview)),
         ("/jobs/{id}/versions", get(hub_job_versions)),
         ("/jobs/{id}/upgrades", post(hub_job_upgrade)),
         (
