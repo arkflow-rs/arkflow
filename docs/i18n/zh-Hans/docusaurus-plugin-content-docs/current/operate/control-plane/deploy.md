@@ -268,6 +268,16 @@ VITE_API_TOKEN=... .`——而不要依赖本地 `.env` 文件:`.dockerignore` �
 控制台的人都能提取它；请仅在受信网络使用，生产环境优先采用 OIDC 认证
 （不设置该令牌）。
 
+### 在控制台核对连接
+
+使用 Bearer 凭证的 Hub 会在当前标签页提示登录。不要把凭证放在 URL 或截图里。
+
+<ControlPlaneScreenshot step="operator-sign-in" alt="运行期凭证输入框为空，下方是使用凭证按钮" />
+
+打开「设置」核对连接的后端。这只能说明控制台连到了服务，不能说明 Agent 已注册。
+
+<ControlPlaneScreenshot step="connection" alt="设置页显示 API 版本、后端版本和刷新间隔" />
+
 ## 从以健康检查为中心的控制台迁移
 
 旧 UI 把后端当作健康与聚合流监控使用。面向资源的控制台使用 `/api/v1/system`、`/nodes`、`/streams`、

@@ -224,6 +224,18 @@ Web 控制台在独立的**用户**页（`/users`）暴露同一套能力，该�
 token——交互细节与 token 存储边界见
 [Web 控制台](./console.md#users-and-credentials)。
 
+以管理员身份进入「用户」，按用户 ID 选中要管理的账号。
+
+<ControlPlaneScreenshot step="users" alt="用户目录显示演示账号 docs-viewer 及其角色" />
+
+选择「创建用户」，先核对角色和资源范围，再为它签发凭证。
+
+<ControlPlaneScreenshot step="user-form" alt="新建用户表单显示角色和资源范围设置" />
+
+从用户行进入「凭证」。新签发的值只显示一次，不要把它放进工单、文档或截图。
+
+<ControlPlaneScreenshot step="credential-metadata" alt="演示用户的凭证面板列出管理入口，图中没有密钥值" />
+
 ## 密级与运维提示
 
 - **明文只有一次。** 把签发的 token 当作密码：立即复制到目标端的 secret store。

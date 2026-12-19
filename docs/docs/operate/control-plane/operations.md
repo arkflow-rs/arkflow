@@ -103,3 +103,13 @@ maintenance, but does not cancel in-flight work.
 Rollback disables the operational mutation or readiness policy at the proxy
 or deployment layer. It does not delete desired state, event history, or audit
 records, and the Hub performs no automatic destructive remediation.
+
+## Follow an operation in the console
+
+Filter Events by the node to see the chronology of registration, publication and node reports.
+
+<ControlPlaneScreenshot step="events-filter" alt="Event log scoped to node-a with the active filter visible" />
+
+In Audit, filter by resource ID and check the actor and outcome. An accepted mutation is not proof of successful execution; compare it with the rollout target.
+
+<ControlPlaneScreenshot step="audit-filter" alt="Audit history filtered to the resource node-a, with actor, action and outcome" />

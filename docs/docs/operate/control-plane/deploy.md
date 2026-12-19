@@ -512,6 +512,16 @@ Vite inlines `VITE_API_TOKEN` into the public JavaScript bundle, anyone who
 can load the console can extract it; use it only on trusted networks and
 prefer OIDC authentication in production (leave the token unset).
 
+### Check the connection in the console
+
+On a token-based Hub, enter your operator credential in this tab. Never paste it in a URL or include it in a screenshot.
+
+<ControlPlaneScreenshot step="operator-sign-in" alt="Empty runtime credential prompt and Use credential button" />
+
+Open Settings to check which backend the console is reading. This only confirms the connection, not that an Agent has registered.
+
+<ControlPlaneScreenshot step="connection" alt="Settings shows the API version, backend and refresh interval" />
+
 ## Migration from the health-centric console
 
 The old UI treated the backend as a health and aggregate-stream monitor. The
