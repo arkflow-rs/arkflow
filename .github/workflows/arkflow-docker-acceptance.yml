@@ -1,0 +1,106 @@
+name: ArkFlow Docker fault acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/arkflow-docker-acceptance.yml'
+      - 'ci/arkflow-docker-acceptance/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arkflow-docker-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  docker-fault-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CFLAGS: -std=gnu17
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify the runner and Docker Compose plan
+        run: |
+          evidence="$RUNNER_TEMP/arkflow-docker-evidence"
+          mkdir -p "$evidence"
+          {
+            printf 'checkout='; git rev-parse HEAD
+            printf 'source_tree='; git rev-parse HEAD:crates
+            sha256sum Cargo.lock
+            (cd ci/arkflow-docker-acceptance && sha256sum -c SHA256SUMS)
+            docker version
+            docker compose version
+          } 2>&1 | tee "$evidence/runner.txt"
+          ARKFLOW_ACCEPTANCE_IMAGE=arkflow-docker-acceptance:local ARKFLOW_CASE=handoff \
+            docker compose -f ci/arkflow-docker-acceptance/compose.yaml config --format json \
+            | tee "$evidence/compose-render.json"
+      - name: Verify the checked-in integration fixture
+        run: |
+          # The PR merge checkout already contains the Docker test modules.
+          # Do not replay archived patches onto the source under test.
+          git diff --exit-code HEAD -- crates Cargo.lock
+          git ls-tree HEAD -- crates Cargo.lock | tee "$RUNNER_TEMP/arkflow-docker-evidence/source.txt"
+      - name: Build the exact fixture executable once
+        id: fixture
+        run: |
+          evidence="$RUNNER_TEMP/arkflow-docker-evidence"
+          {
+            sudo apt-get update
+            sudo apt-get install -y cmake clang pkg-config libsqlite3-dev libssl-dev protobuf-compiler
+            rustup toolchain install 1.100.1 --profile minimal
+            cargo +1.100.1 test --locked -p arkflow-server --no-default-features \
+              --features engine-minimal --test two_node_job_smoke --no-run
+          } 2>&1 | tee "$evidence/fixture-build.log"
+          bin="$(sed -nE 's/^ *Executable tests\/two_node_job_smoke\.rs \(([^)]+)\)$/\1/p' "$evidence/fixture-build.log" | tail -1)"
+          test -n "$bin" && test -x "$bin"
+          "$bin" --list > "$evidence/fixture-tests.txt"
+          "$bin" --ignored --list > "$evidence/fixture-ignored-tests.txt"
+          grep -Fx 'split_recovery::lost_split_source_restarts_survivor_from_one_committed_cut: test' "$evidence/fixture-tests.txt"
+          for case in spare_replaces_lost_owner_while_inputs_continue spare_recovery_ignores_interrupted_periodic_round; do
+            grep -Fx "split_handoff::$case: test" "$evidence/fixture-ignored-tests.txt"
+          done
+          context="$RUNNER_TEMP/arkflow-docker-build"
+          mkdir -p "$context"
+          cp ci/arkflow-docker-acceptance/{Dockerfile,.dockerignore,split_acceptance.py,container_case.py} "$context/"
+          cp "$bin" "$context/two_node_job_smoke"
+          sha256sum "$context/two_node_job_smoke" | tee "$evidence/fixture-elf.sha256"
+          ldd "$context/two_node_job_smoke" | tee "$evidence/fixture-elf-dependencies.txt"
+          docker build --tag arkflow-docker-acceptance:local "$context" 2>&1 | tee "$evidence/docker-build.log"
+      - name: Run ordinary spare handoff in four containers
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          evidence="$RUNNER_TEMP/arkflow-docker-evidence"
+          python3 ci/arkflow-docker-acceptance/run_docker.py --case handoff \
+            --image arkflow-docker-acceptance:local --output "$evidence/handoff" 2>&1 \
+            | tee "$evidence/handoff-driver.log"
+      - name: Run interrupted-checkpoint handoff in four containers
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        run: |
+          evidence="$RUNNER_TEMP/arkflow-docker-evidence"
+          python3 ci/arkflow-docker-acceptance/run_docker.py --case interrupted \
+            --image arkflow-docker-acceptance:local --output "$evidence/interrupted" \
+            --prefix 172.29.249 2>&1 | tee "$evidence/interrupted-driver.log"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: arkflow-docker-fault-acceptance
+          path: ${{ runner.temp }}/arkflow-docker-evidence/
+          retention-days: 7
+          if-no-files-found: warn
