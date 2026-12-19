@@ -48,7 +48,7 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_chain_rows_total` | counter | `job`, `chain` | Rows flowing through the chain. |
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | Processing errors. |
 | `arkflow_job_chain_dlq_routed_total` / `_dlq_dropped_total` | counter | `job`, `chain` | Records routed to `error_output` / discarded by `on_error: drop`. |
-| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ-sink write retries that ran out of attempts: the job fails (fatal) and, for a `NoopAck` source (e.g. the one-shot `file` input), that delivery is really lost. |
+| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ-sink write retries that ran out of attempts: the job fails, but this counter alone does not establish data loss. Replay depends on the source or a retained WAL entry. |
 | `arkflow_job_chain_circuit_breaker_trips_total` | counter | `job`, `chain` | Consecutive-error circuit-breaker trips. |
 | `arkflow_sql_pool_in_use` | gauge | — | Pooled SQL session contexts currently leased across the process (0 when no SQL processor runs; rendered unconditionally). |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | Envelopes parked on the chain's outbound edges (backlog). |

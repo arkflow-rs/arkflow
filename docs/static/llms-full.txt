@@ -844,20 +844,22 @@ backoff (100 ms doubling). Every retry taken increments
 boundary depends on the source's acknowledgement semantics** — the DLQ is a
 delivery aid, not a zero-loss guarantee:
 
-- **At-least-once sources** (Kafka and other ack-based inputs): nothing is
-  lost. The delivery was never acknowledged, so the source's cursor never
-  advanced past it — replay after the failure re-delivers the records
-  (see [delivery semantics](/docs/build/delivery-semantics)).
-- **`NoopAck` sources** (the one-shot `file` input and any source without
-  acknowledgement semantics): that delivery **is really lost**. There is no
-  stored offset to replay from — do not read the DLQ path as a safety net
-  for unacked sources.
+- **Kafka and other acknowledgement-based sources:** the failed delivery is
+  not acknowledged. Replay still requires the records to be retained and the
+  source to restart at or before them. With explicit Kafka partition assignment,
+  group offsets are not used: a restored checkpoint supplies the position for
+  each included partition. With `start_from_latest: true`, a partition without
+  a restored position starts at its current end, potentially skipping both the
+  failed record and later arrivals. See [delivery semantics](/docs/build/delivery-semantics).
+- **Sources with `NoopAck` (such as the one-shot `file` input):** there is no
+  source offset to resume from. An unacknowledged batch retained in a durable
+  WAL can replay. Without a WAL, an unchanged file can be reread from the start
+  (with possible duplicates); if neither the input nor its WAL copy is available,
+  the batch can be lost.
 
-The exhaustion is visible: the
-`arkflow_job_chain_dlq_retry_exhausted_total` counter (below) increments on
-the error-sink chain of every job whose DLQ retries ran out, so operations
-can find jobs where this happened and size the retry budget accordingly
-(configurable retry budget is tracked in the structured-DLQ roadmap).
+The error-sink chain increments `arkflow_job_chain_dlq_retry_exhausted_total`
+when its write retries run out. This signals a failed delivery, not proof of
+data loss.
 
 ## Circuit breaker
 
@@ -877,8 +879,7 @@ Each chain exports `arkflow_job_chain_dlq_routed_total`,
 `arkflow_job_chain_dlq_sink_retries_total` (write retries actually taken,
 bounded by the configured budget),
 `arkflow_job_chain_dlq_retry_exhausted_total` (retries that ran out of
-attempts — the job fails and, for a `NoopAck` source, that delivery is
-really lost) and
+attempts; the job fails, and replay depends on the source or WAL) and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
 only. See [Observability](/docs/operate/observability).
 
@@ -5390,7 +5391,7 @@ The `file` input is a **one-shot batch reader**, not a streaming tailer:
 - **No acknowledgement semantics** (`NoopAck`): batches are not offset-tracked, so nothing can be replayed from a stored position.
 - **No offset persistence**: restarts never resume where the previous run stopped.
 - **No log rotation handling**: an actively-written or rotated file is read as the snapshot present when the engine reads it.
-- **Reconnect/restart re-reads everything**: after a read failure the engine reconnects and re-reads the data from its start — downstream consumers see duplicates unless they deduplicate or use idempotent outputs. There is no tail/watch/resume capability, and none should be assumed from this component.
+- **Reconnects and restarts begin a new scan.** Transient read failures such as a temporary object-store outage trigger a reconnect and reread from the start. Deterministic errors such as permission denial or malformed data fail the run instead. On a retry or manual restart, previously delivered rows can repeat; deduplicate downstream or use an idempotent output. There is no tail/watch/resume capability.
 
 If you need persisted offsets, log-rotation-aware streaming collection, or
 tail semantics, that is the separate `file_tail` component's scope (planned
@@ -9788,7 +9789,7 @@ schema, which is why the next section's rules about `now()` matter.
 | table_name | string | no | `flow` | Table name referencing the incoming batch inside the query |
 | temporary_list | array&lt;object&gt; | no | — | Additional temporary data sources referenceable in the query |
 | pool_size | integer | no | `4` | Number of pooled DataFusion session contexts (the historical hard-coded value; raising it lets more batches query concurrently) |
-| memory_limit_bytes | integer | no | unlimited | DataFusion memory pool cap **per pooled context** (worst-case footprint ≈ `pool_size` × the limit). Memory-reserving operators — the buffered side of a CROSS JOIN, hash joins, hash aggregates, sorts — fail with a structured resources-exhausted error instead of growing the process unbounded |
+| memory_limit_bytes | integer | no | unlimited | DataFusion memory pool cap **per pooled context** (combined pool reservations are bounded by `pool_size` × this limit, not total process memory). Memory-reserving operators — the buffered side of a CROSS JOIN, hash joins, hash aggregates, sorts — fail with a structured resources-exhausted error when a reservation exceeds the limit |
 | query_timeout_ms | integer | no | no timeout | Per-batch query deadline; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker |
 
 ### Resource-bound examples
@@ -9806,8 +9807,9 @@ The memory cap covers DataFusion's pool-reserving operators. Enormous query
 **outputs** are streamed and collected by the processor outside the pool —
 bound batch sizes at the source, and size `memory_limit_bytes` for the
 scratch space of joins/aggregations/sorts, not for the result. A CROSS JOIN
-whose buffered side exceeds the cap fails fast with a structured error; the
-process never dies of an in-query allocation spike.
+whose buffered side exceeds the cap fails with a structured error. Even if the buffered
+side fits, a large result can still exhaust process memory. Bound join cardinality as
+well as the input batch size.
 :::
 
 ### `temporary_list` item
@@ -16274,7 +16276,7 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_chain_rows_total` | counter | `job`, `chain` | Rows flowing through the chain. |
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | Processing errors. |
 | `arkflow_job_chain_dlq_routed_total` / `_dlq_dropped_total` | counter | `job`, `chain` | Records routed to `error_output` / discarded by `on_error: drop`. |
-| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ-sink write retries that ran out of attempts: the job fails (fatal) and, for a `NoopAck` source (e.g. the one-shot `file` input), that delivery is really lost. |
+| `arkflow_job_chain_dlq_retry_exhausted_total` | counter | `job`, `chain` | DLQ-sink write retries that ran out of attempts: the job fails, but this counter alone does not establish data loss. Replay depends on the source or a retained WAL entry. |
 | `arkflow_job_chain_circuit_breaker_trips_total` | counter | `job`, `chain` | Consecutive-error circuit-breaker trips. |
 | `arkflow_sql_pool_in_use` | gauge | — | Pooled SQL session contexts currently leased across the process (0 when no SQL processor runs; rendered unconditionally). |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | Envelopes parked on the chain's outbound edges (backlog). |
@@ -20305,18 +20307,26 @@ YAML without an injected callable does.
 
 ## Build from source
 
+Install Git, Python 3.9+ with venv, native C build tools and `protoc` on PATH.
+Install Rust and Cargo with [rustup](https://rustup.rs/); check that `rustc --version`
+meets `rust-version` in the root `Cargo.toml` of the revision you checked out.
+From the root of that checkout, run these commands in Bash:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install maturin
+python -m pip install "maturin>=1.7,<2.0"
 cd crates/arkflow-py
-maturin develop          # build + install into the active venv
-pytest tests/            # run the SDK test suite
+maturin develop --locked
+
+# Optional: run the SDK test suite
+python -m pip install pytest polars duckdb
+python -m pytest tests/
 ```
 
-`maturin develop` links against the workspace engine, so the full local feature
-set is available in dev builds. Use `maturin build --out dist` to produce a
-wheel.
+A default source build uses the engine features selected by the `arkflow-py`
+manifest, not every connector. To produce a wheel, run
+`maturin build --locked --out dist`.
 
 ## Version pinning
 

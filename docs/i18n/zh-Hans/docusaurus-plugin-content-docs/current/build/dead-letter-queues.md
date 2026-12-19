@@ -115,12 +115,10 @@ streams:
 
 **DLQ 重试耗尽时作业失败（致命熔断），丢失边界取决于源的确认语义**——DLQ 是投递辅助，不是零丢失保证：
 
-- **at-least-once 源**（Kafka 等基于确认的输入）：不丢数据。该投递从未被确认，源位点从未越过它——失败后重放会重新投递（见[投递语义](/zh-Hans/docs/build/delivery-semantics)）。
-- **`NoopAck` 源**（一次性 `file` 输入等无确认语义的源）：该批数据**真实丢失**。没有可回放的已存位点——不要把 DLQ 路径当作无确认源的安全网。
+- **Kafka 等基于确认的源：** 失败的投递不会被确认；能否重放还取决于记录是否保留、重启位置是否在该记录或之前。Kafka 显式分配分区时不使用消费组位点；恢复检查点中包含的分区会从其记录的位置继续。设置 `start_from_latest: true` 时，缺少恢复位点的分区从当前末尾开始，可能跳过失败的记录和停机期间到达的记录。见[投递语义](/zh-Hans/docs/build/delivery-semantics)。
+- **`NoopAck` 源（如一次性 `file` 输入）：** 源不保存可恢复的位点。持久 WAL 中仍保留的未确认批次可以重放。即使没有 WAL，未变化的文件也可以从头读取，但可能出现重复；原始输入和 WAL 副本都不可用时，数据可能丢失。
 
-耗尽可观测：`arkflow_job_chain_dlq_retry_exhausted_total` 计数器（下文）在
-每次 DLQ 重试耗尽的作业 error-sink 链上递增，运维可据此找到发生过耗尽的
-作业并调整重试预算（重试预算可配在 structured-DLQ 路线图中跟踪）。
+错误输出链的写入重试耗尽时，`arkflow_job_chain_dlq_retry_exhausted_total` 递增。它标记投递失败，不代表已证实数据丢失。
 
 ## 熔断器
 
@@ -128,7 +126,7 @@ streams:
 
 ## 指标
 
-每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_sink_retries_total`（实际执行的重试次数，受配置预算约束）、`arkflow_job_chain_dlq_retry_exhausted_total`（重试耗尽——作业失败，对 `NoopAck` 源该批数据真实丢失）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
+每条链导出 `arkflow_job_chain_dlq_routed_total`、`arkflow_job_chain_dlq_dropped_total`、`arkflow_job_chain_dlq_sink_retries_total`（实际执行的重试次数，受配置预算约束）、`arkflow_job_chain_dlq_retry_exhausted_total`（重试耗尽，作业失败；能否重放取决于源或 WAL）与 `arkflow_job_chain_circuit_breaker_trips_total`，仅以 Job 与 chain 为标签。见[可观测性](/zh-Hans/docs/operate/observability)。
 
 ## 三个 DLQ 事故与修复
 

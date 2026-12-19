@@ -18,6 +18,7 @@ const SCAN_ROOTS = [
   path.join(repoRoot, 'README_zh.md'),
   path.join(docsRoot, 'docs'),
   path.join(docsRoot, 'versioned_docs'),
+  path.join(docsRoot, 'i18n'),
   path.join(docsRoot, 'blog'),
   path.join(docsRoot, 'src'),
   path.join(repoRoot, 'crates', 'arkflow-py', 'README.md'),
@@ -28,7 +29,9 @@ const SCAN_ROOTS = [
 // generate-llms.mjs (which regenerates from the sources this gate scans).
 const SKIP_DIRS = new Set(['node_modules', '.docusaurus', 'openspec']);
 
-const CLAIM = /pip\s+install\s+arkflow(?![\w./-])/g;
+// Only match named package installs, not paths, wheel filenames or direct URLs.
+// Keep horizontal whitespace: distinct shell commands cannot span bare newlines.
+const CLAIM = /\bpip(?:3(?:\.\d+)?)?[ \t]+install[ \t]+(?:(?:--upgrade|-U|--force-reinstall|--no-deps|--user|-q|--quiet)[ \t]+)*["']?arkflow(?![\w./-]|[ \t]*@)/gi;
 const errors = [];
 
 function scanFile(file) {

@@ -143,9 +143,7 @@ pub fn kernel_job_families(
     ));
     families.extend(family(
         "arkflow_job_chain_dlq_retry_exhausted_total",
-        "DLQ-sink write retries that ran out of attempts: the delivery could \
-         not be dead-lettered and the job fails (fatal). For a NoopAck source \
-         the delivery is really lost.",
+        "DLQ-sink writes that exhausted the retry budget and failed the job; not a lost-record count.",
         MetricType::COUNTER,
         dlq_retry_exhausted,
     ));

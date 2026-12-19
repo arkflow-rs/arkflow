@@ -14,7 +14,7 @@ The `file` input is a **one-shot batch reader**, not a streaming tailer:
 - **No acknowledgement semantics** (`NoopAck`): batches are not offset-tracked, so nothing can be replayed from a stored position.
 - **No offset persistence**: restarts never resume where the previous run stopped.
 - **No log rotation handling**: an actively-written or rotated file is read as the snapshot present when the engine reads it.
-- **Reconnect/restart re-reads everything**: after a read failure the engine reconnects and re-reads the data from its start — downstream consumers see duplicates unless they deduplicate or use idempotent outputs. There is no tail/watch/resume capability, and none should be assumed from this component.
+- **Reconnects and restarts begin a new scan.** Transient read failures such as a temporary object-store outage trigger a reconnect and reread from the start. Deterministic errors such as permission denial or malformed data fail the run instead. On a retry or manual restart, previously delivered rows can repeat; deduplicate downstream or use an idempotent output. There is no tail/watch/resume capability.
 
 If you need persisted offsets, log-rotation-aware streaming collection, or
 tail semantics, that is the separate `file_tail` component's scope (planned

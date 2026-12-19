@@ -42,7 +42,7 @@ schema, which is why the next section's rules about `now()` matter.
 | table_name | string | no | `flow` | Table name referencing the incoming batch inside the query |
 | temporary_list | array&lt;object&gt; | no | — | Additional temporary data sources referenceable in the query |
 | pool_size | integer | no | `4` | Number of pooled DataFusion session contexts (the historical hard-coded value; raising it lets more batches query concurrently) |
-| memory_limit_bytes | integer | no | unlimited | DataFusion memory pool cap **per pooled context** (worst-case footprint ≈ `pool_size` × the limit). Memory-reserving operators — the buffered side of a CROSS JOIN, hash joins, hash aggregates, sorts — fail with a structured resources-exhausted error instead of growing the process unbounded |
+| memory_limit_bytes | integer | no | unlimited | DataFusion memory pool cap **per pooled context** (combined pool reservations are bounded by `pool_size` × this limit, not total process memory). Memory-reserving operators — the buffered side of a CROSS JOIN, hash joins, hash aggregates, sorts — fail with a structured resources-exhausted error when a reservation exceeds the limit |
 | query_timeout_ms | integer | no | no timeout | Per-batch query deadline; an over-deadline query is cancelled and surfaces as a processing error instead of parking the worker |
 
 ### Resource-bound examples
@@ -60,8 +60,9 @@ The memory cap covers DataFusion's pool-reserving operators. Enormous query
 **outputs** are streamed and collected by the processor outside the pool —
 bound batch sizes at the source, and size `memory_limit_bytes` for the
 scratch space of joins/aggregations/sorts, not for the result. A CROSS JOIN
-whose buffered side exceeds the cap fails fast with a structured error; the
-process never dies of an in-query allocation spike.
+whose buffered side exceeds the cap fails with a structured error. Even if the buffered
+side fits, a large result can still exhaust process memory. Bound join cardinality as
+well as the input batch size.
 :::
 
 ### `temporary_list` item

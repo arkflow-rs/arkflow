@@ -13,13 +13,10 @@ other services required.
 
 ## 1. Install the SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop    # builds the wheel from source and installs it (no PyPI package yet)
-cd ../..
-```
+Follow the [SDK install guide](../sdk/python/install-and-wheels.md) to install a
+compatible wheel or build from source. Keep that virtual environment active.
+For the optional Polars and DuckDB examples in step 3, run
+`python -m pip install polars duckdb`.
 
 First import emits an experimental warning — expected.
 

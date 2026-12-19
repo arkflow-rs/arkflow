@@ -12,12 +12,9 @@ description: 教程——用嵌入式 Python SDK 构建、运行并导出流水�
 
 ## 1. 安装 SDK
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop    # 从源码构建并安装(PyPI 上暂无该包)
-```
+请按 [SDK 安装指南](../sdk/python/install-and-wheels.md) 安装兼容的 wheel 或从源码构建，
+并保持该虚拟环境激活。如果要运行第 3 步的 Polars 和 DuckDB 示例，
+先执行 `python -m pip install polars duckdb`。
 
 首次导入会出现实验性告警——属预期行为。
 

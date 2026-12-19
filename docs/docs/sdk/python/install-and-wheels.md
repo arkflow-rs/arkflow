@@ -55,18 +55,26 @@ YAML without an injected callable does.
 
 ## Build from source
 
+Install Git, Python 3.9+ with venv, native C build tools and `protoc` on PATH.
+Install Rust and Cargo with [rustup](https://rustup.rs/); check that `rustc --version`
+meets `rust-version` in the root `Cargo.toml` of the revision you checked out.
+From the root of that checkout, run these commands in Bash:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install maturin
+python -m pip install "maturin>=1.7,<2.0"
 cd crates/arkflow-py
-maturin develop          # build + install into the active venv
-pytest tests/            # run the SDK test suite
+maturin develop --locked
+
+# Optional: run the SDK test suite
+python -m pip install pytest polars duckdb
+python -m pytest tests/
 ```
 
-`maturin develop` links against the workspace engine, so the full local feature
-set is available in dev builds. Use `maturin build --out dist` to produce a
-wheel.
+A default source build uses the engine features selected by the `arkflow-py`
+manifest, not every connector. To produce a wheel, run
+`maturin build --locked --out dist`.
 
 ## Version pinning
 

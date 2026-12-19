@@ -34,7 +34,7 @@ pipeline:
 | table_name | string | 否 | `flow` | 查询里引用到达批次的表名 |
 | temporary_list | array&lt;object&gt; | 否 | — | 查询可引用的额外临时数据源 |
 | pool_size | integer | 否 | `4` | 池化 DataFusion 会话上下文数（历史硬编码值；调大可让更多批次并发查询） |
-| memory_limit_bytes | integer | 否 | 不限制 | DataFusion 内存池上限，**按每个池化上下文生效**（最坏足迹 ≈ `pool_size` × 该值）。内存预留算子——CROSS JOIN 的缓冲侧、hash join、hash 聚合、排序——超限返回结构化 resources-exhausted 错误，而不是让进程无界增长 |
+| memory_limit_bytes | integer | 否 | 不限制 | DataFusion 内存池上限，**按每个池化上下文生效**（所有池的预留总量上限为 `pool_size` × 该值，并非进程内存上限）。内存预留算子——CROSS JOIN 的缓冲侧、hash join、hash 聚合、排序——申请的预留内存超限时返回结构化 resources-exhausted 错误 |
 | query_timeout_ms | integer | 否 | 无超时 | 单批次查询截止时间；超时查询被取消并以处理错误呈现，不会挂死 worker |
 
 ### 资源边界示例
@@ -51,7 +51,7 @@ pipeline:
 内存上限覆盖的是 DataFusion 池内预留算子。巨大的查询**输出**由处理器流式
 收集，在池外——请在源头控制批大小，并为 join/聚合/排序的暂存空间规划
 `memory_limit_bytes`，而不是为结果集。CROSS JOIN 缓冲侧超限会立即以结构化
-错误失败；进程不会死于查询内的分配尖峰。
+错误失败。即使缓冲侧未超限，庞大的结果集仍可能耗尽进程内存；除了限制输入批大小，还要限制连接结果的行数。
 :::
 
 ### `temporary_list` 条目

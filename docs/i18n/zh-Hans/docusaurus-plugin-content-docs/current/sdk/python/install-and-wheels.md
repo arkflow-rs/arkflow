@@ -53,17 +53,24 @@ Unknown input type: kafka (requires the 'connectors-kafka' feature)
 
 ## 从源码构建
 
+先准备 Git、Python 3.9+（含 venv）、本机 C 编译工具，以及 PATH 上的 `protoc`。
+通过 [rustup](https://rustup.rs/) 安装 Rust 和 Cargo；`rustc --version` 必须满足
+当前检出的仓库根目录 `Cargo.toml` 中的 `rust-version`。下面的命令从该仓库根目录执行（Bash）：
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install maturin
+python -m pip install "maturin>=1.7,<2.0"
 cd crates/arkflow-py
-maturin develop          # 构建并安装到当前 venv
-pytest tests/            # 运行 SDK 测试套件
+maturin develop --locked
+
+# 可选：运行 SDK 测试
+python -m pip install pytest polars duckdb
+python -m pytest tests/
 ```
 
-`maturin develop` 链接 workspace 引擎，因此开发构建可以使用完整本地特性集。
-用 `maturin build --out dist` 产出 wheel。
+默认源码构建使用 `arkflow-py` 清单中指定的引擎特性，并非全部连接器。
+如需生成 wheel，运行 `maturin build --locked --out dist`。
 
 ## 版本固定
 

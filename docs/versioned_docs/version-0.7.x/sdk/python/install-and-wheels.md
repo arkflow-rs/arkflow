@@ -14,29 +14,41 @@ Pin your version and read the changelog before upgrading.
 ## Install
 
 There is **no `arkflow` package on PyPI yet**. Two real install paths exist:
-build from source (works today), or take the wheel attached to an engine
-GitHub Release (each release carries Linux wheels built by CI).
+build from source, or install a compatible wheel if one is available for
+your release.
 
 ### From source
 
+Install Git, Python 3.9+ with venv, native C build tools and `protoc` on PATH.
+Install Rust and Cargo with [rustup](https://rustup.rs/); check that `rustc --version`
+meets `rust-version` in the root `Cargo.toml` of the revision you checked out.
+From the root of that checkout, run these commands in Bash:
+
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow/crates/arkflow-py
-maturin develop          # build + install into the active venv
-pytest tests/            # run the SDK test suite
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "maturin>=1.7,<2.0"
+cd crates/arkflow-py
+maturin develop --locked
+
+# Optional: run the SDK test suite
+python -m pip install pytest polars duckdb
+python -m pytest tests/
 ```
 
-`maturin develop` links against the workspace engine, so the full local feature
-set is available in dev builds. Use `maturin build --out dist` to produce a
-wheel.
+A default source build uses the engine features selected by the `arkflow-py`
+manifest, not every connector. To produce a wheel, run
+`maturin build --locked --out dist`.
 
 ### From a GitHub Release
 
-Engine releases attach Linux wheels to the
-[release assets](https://github.com/arkflow-rs/arkflow/releases):
+Check the [release assets](https://github.com/arkflow-rs/arkflow/releases) for
+a compatible wheel. For example, in the directory containing the downloaded
+CPython 3.12 Linux wheel, set the version to the release you downloaded:
 
 ```bash
-pip install ./arkflow-<version>-cp312-manylinux*.whl
+WHEEL_VERSION=0.6.0
+python -m pip install ./arkflow-"${WHEEL_VERSION}"-cp312-*-manylinux*.whl
 ```
 
 Download the wheel matching your interpreter (wheels are built against one

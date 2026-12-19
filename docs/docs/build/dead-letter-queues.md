@@ -164,20 +164,22 @@ backoff (100 ms doubling). Every retry taken increments
 boundary depends on the source's acknowledgement semantics** — the DLQ is a
 delivery aid, not a zero-loss guarantee:
 
-- **At-least-once sources** (Kafka and other ack-based inputs): nothing is
-  lost. The delivery was never acknowledged, so the source's cursor never
-  advanced past it — replay after the failure re-delivers the records
-  (see [delivery semantics](/docs/build/delivery-semantics)).
-- **`NoopAck` sources** (the one-shot `file` input and any source without
-  acknowledgement semantics): that delivery **is really lost**. There is no
-  stored offset to replay from — do not read the DLQ path as a safety net
-  for unacked sources.
+- **Kafka and other acknowledgement-based sources:** the failed delivery is
+  not acknowledged. Replay still requires the records to be retained and the
+  source to restart at or before them. With explicit Kafka partition assignment,
+  group offsets are not used: a restored checkpoint supplies the position for
+  each included partition. With `start_from_latest: true`, a partition without
+  a restored position starts at its current end, potentially skipping both the
+  failed record and later arrivals. See [delivery semantics](/docs/build/delivery-semantics).
+- **Sources with `NoopAck` (such as the one-shot `file` input):** there is no
+  source offset to resume from. An unacknowledged batch retained in a durable
+  WAL can replay. Without a WAL, an unchanged file can be reread from the start
+  (with possible duplicates); if neither the input nor its WAL copy is available,
+  the batch can be lost.
 
-The exhaustion is visible: the
-`arkflow_job_chain_dlq_retry_exhausted_total` counter (below) increments on
-the error-sink chain of every job whose DLQ retries ran out, so operations
-can find jobs where this happened and size the retry budget accordingly
-(configurable retry budget is tracked in the structured-DLQ roadmap).
+The error-sink chain increments `arkflow_job_chain_dlq_retry_exhausted_total`
+when its write retries run out. This signals a failed delivery, not proof of
+data loss.
 
 ## Circuit breaker
 
@@ -197,8 +199,7 @@ Each chain exports `arkflow_job_chain_dlq_routed_total`,
 `arkflow_job_chain_dlq_sink_retries_total` (write retries actually taken,
 bounded by the configured budget),
 `arkflow_job_chain_dlq_retry_exhausted_total` (retries that ran out of
-attempts — the job fails and, for a `NoopAck` source, that delivery is
-really lost) and
+attempts; the job fails, and replay depends on the source or WAL) and
 `arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
 only. See [Observability](/docs/operate/observability).
 

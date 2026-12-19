@@ -2429,8 +2429,7 @@ async fn dlq_sink_persistent_failure_fails_without_acknowledging() {
     );
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 0);
     // The exhaustion itself must be visible: every retry attempt ran out on
-    // the error-sink chain, so `dlq_retry_exhausted` counts the delivery
-    // (input-durability: for a NoopAck source that delivery is really lost).
+    // the error-sink chain, so `dlq_retry_exhausted` counts the delivery.
     let snapshot = metrics.kernel.snapshot();
     let exhausted: u64 = snapshot
         .chains

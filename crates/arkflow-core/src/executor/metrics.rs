@@ -39,9 +39,8 @@ pub struct ChainMetrics {
     /// Records discarded by `on_error: drop`.
     pub dlq_dropped: AtomicU64,
     /// DLQ-sink write retries that ran out of attempts on this chain: the
-    /// delivery could not be dead-lettered and the job fails (fatal). For a
-    /// NoopAck source (e.g. the one-shot `file` input) that delivery is
-    /// really lost — this counter is how ops finds jobs where it happened.
+    /// delivery could not be dead-lettered and the job fails (fatal).
+    /// The count does not distinguish recoverable deliveries from lost data.
     pub dlq_retry_exhausted: AtomicU64,
     /// Consecutive-error circuit-breaker trips on this chain.
     pub circuit_breaker_trips: AtomicU64,
