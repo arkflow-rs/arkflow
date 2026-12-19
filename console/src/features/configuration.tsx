@@ -35,6 +35,7 @@ type ConfigurationProps = {
   nodesPending?: boolean
   nodesUnavailable?: boolean
   onSelectNode?: (id: string) => void
+  onUnsavedNodeCandidate?: (node: string | null) => void
   canMutate?: boolean
 }
 
@@ -51,6 +52,7 @@ function ConfigurationPane({
   nodesPending = false,
   nodesUnavailable = false,
   onSelectNode,
+  onUnsavedNodeCandidate,
   canMutate = true,
 }: ConfigurationProps) {
   const t = useT()
@@ -127,6 +129,22 @@ function ConfigurationPane({
   const dirty =
     content !== saved || format !== savedFormat || (!isHub && editable && !draftQuery.data?.content)
   const hubCandidate = isHub && editable
+  // Expose only the candidate's scope, never its YAML. Clearing on unmount
+  // prevents a later page or node from inheriting this editor's prompt.
+  const protectedNode = hubCandidate && content.trim() ? nodeId : undefined
+  useEffect(() => {
+    if (!protectedNode || !onUnsavedNodeCandidate) return
+    onUnsavedNodeCandidate(protectedNode)
+    const onUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      onUnsavedNodeCandidate(null)
+    }
+  }, [protectedNode, onUnsavedNodeCandidate])
   const validationKey = isHub ? `${nodeId}\u0000${saved}\u0000${identity}` : identity
   const validated =
     editable && (isHub || !dirty) && validatedCandidate === validationKey && issues.length === 0
