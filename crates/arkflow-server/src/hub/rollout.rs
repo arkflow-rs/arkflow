@@ -106,6 +106,7 @@ impl Hub {
             correlation_id: correlation_id.clone(),
             created_at_ms: now,
             updated_at_ms: now,
+            revision: None,
         };
         let targets = node_ids
             .into_iter()
@@ -179,6 +180,7 @@ impl Hub {
             correlation_id: correlation_id.clone(),
             created_at_ms: now,
             updated_at_ms: now,
+            revision: None,
         };
         let targets = vec![RolloutTargetRecord {
             rollout_id: rollout.rollout_id.clone(),
