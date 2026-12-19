@@ -186,8 +186,16 @@ async fn pausing_unconfirmed_rollout_preserves_completed_command_receipt() {
     let intent_id = targets[0].attempt_id.as_deref().unwrap();
     // No config observation was supplied. A successful command does not
     // confirm the release; an unconfirmed release does not cancel a receipt.
-    let cold = Hub::with_storage(hub_config(), storage);
-    for reader in [&hub, &cold] {
+    let cold = Hub::with_storage(hub_config(), storage.clone());
+    // A reader may have captured a pre-completion operation. Both public
+    // reads must choose the durable terminal receipt over this stale copy.
+    let stale_reader = Hub::with_storage(hub_config(), storage);
+    stale_reader
+        .operations
+        .write()
+        .await
+        .insert(op.id.clone(), op);
+    for reader in [&hub, &cold, &stale_reader] {
         let listed: Vec<_> = reader
             .operations(Some("node-1"))
             .await
