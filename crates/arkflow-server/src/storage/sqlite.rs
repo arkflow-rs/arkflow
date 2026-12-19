@@ -4321,6 +4321,22 @@ impl StorageBackend for SqliteBackend {
     ) -> Result<Vec<RolloutTargetRecord>, StorageError> {
         self.list_rollout_targets(rollout_id)
     }
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(super::APPLIED_CONFIG_PUBLICATIONS)?;
+            let rows = statement.query_map((node_id, version_id), |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
     async fn update_rollout(
         &self,
         rollout_id: &str,

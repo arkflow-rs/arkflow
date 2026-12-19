@@ -17,7 +17,9 @@
 //! The config is parsed, deep-validated and compiled by the ordinary paths;
 //! the operator chain is built through [`StreamJobAdapter`] — the kernel's
 //! own component builder — and rows flow processor by processor into the
-//! capture sink. Failed rows dead-letter through the kernel's real envelope
+//! capture sink. Local inputs keep the batch boundaries delivered by their
+//! own reads; a JSONL sample deliberately uses a row-at-a-time feed.
+//! DLQ rows use the kernel's real envelope
 //! builder (`build_envelope_batch`), the same seven-column contract the
 //! engine and the WASM L2 sandbox share (`__capture_*`/DLQ envelope).
 //!
@@ -30,12 +32,12 @@
 
 use crate::codec::CodecConfig;
 use crate::config::EngineConfig;
-use crate::executor::dlq::{build_envelope_batch, dlq_error_kind, DlqStage};
+use crate::executor::dlq::{build_envelope_batch, dlq_error_kind, DlqStage, OperatorDisposition};
 use crate::executor::stream_adapter::StreamJobAdapter;
 use crate::executor::stream_compiler;
 use crate::job::{JobComponentAdapter, JobSpec, OperatorKind, SinkSpec};
 use crate::processor::Processor;
-use crate::{Error, MessageBatch, ProcessResult, Resource};
+use crate::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource};
 
 use futures::executor::block_on;
 use std::sync::Arc;
@@ -46,9 +48,10 @@ const LOCAL_INPUT_TYPES: &[&str] = &["generate", "memory"];
 const LOCAL_PROCESSOR_TYPES: &[&str] = &["json_to_arrow", "arrow_to_json", "sql"];
 /// Sinks executable in-memory (`stdout` captures instead of printing).
 const LOCAL_OUTPUT_TYPES: &[&str] = &["stdout", "drop"];
-/// Hard execution bound for component sources without a natural end (a
-/// `generate` without `count` never EOFs): the run reports truncated.
-const MAX_SOURCE_ROWS: usize = 10_000;
+/// Bound local-source work even if a generator never reaches EOF or returns
+/// empty batches. Never clip a delivery: partial batches change SQL results.
+const MAX_SOURCE_ROWS: u64 = 10_000;
+const MAX_SOURCE_READS: usize = 10_000;
 
 /// One dead-lettered row, projected from the kernel's real envelope.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -102,12 +105,17 @@ pub fn run_test(
 /// and what is honestly skipped.
 struct TestPlan {
     source_codec: Option<CodecConfig>,
-    stages: Vec<Arc<dyn Processor>>,
-    stage_labels: Vec<String>,
+    stages: Vec<TestStage>,
     /// `stdout` captures rows; `drop` only counts.
     sink_captures: bool,
     skipped: Vec<String>,
     dlq_max_payload_bytes: u64,
+}
+
+struct TestStage {
+    processor: Arc<dyn Processor>,
+    label: String,
+    disposition: OperatorDisposition,
 }
 
 /// Walks the compiled spec's main flow (edges into `error-sink` are error
@@ -173,7 +181,6 @@ fn preflight(spec: &JobSpec, input: Option<&str>) -> Result<TestPlan, Error> {
     let adapter = StreamJobAdapter::new(None)?;
     let resource = sandbox_resource();
     let mut stages = Vec::new();
-    let mut stage_labels = Vec::new();
     let mut current = source.operator_id.clone();
     loop {
         let next: Vec<&str> = spec
@@ -203,7 +210,6 @@ fn preflight(spec: &JobSpec, input: Option<&str>) -> Result<TestPlan, Error> {
                         return Ok(TestPlan {
                             source_codec: source.codec.clone(),
                             stages,
-                            stage_labels,
                             sink_captures,
                             skipped,
                             dlq_max_payload_bytes: error_sink
@@ -228,8 +234,23 @@ fn preflight(spec: &JobSpec, input: Option<&str>) -> Result<TestPlan, Error> {
                             })?;
                         if LOCAL_PROCESSOR_TYPES.contains(&processor_type) {
                             let processor = adapter.build_processor(operator, &resource)?;
-                            stage_labels.push(format!("processor:{processor_type}"));
-                            stages.push(processor);
+                            let policy = operator
+                                .config
+                                .get("__arkflow_on_error")
+                                .and_then(serde_json::Value::as_str);
+                            // An omitted policy has a legacy error route only
+                            // if the live job actually has an error output.
+                            let disposition = match OperatorDisposition::parse(policy) {
+                                OperatorDisposition::Legacy if error_sink.is_none() => {
+                                    OperatorDisposition::Fail
+                                }
+                                other => other,
+                            };
+                            stages.push(TestStage {
+                                processor,
+                                label: format!("processor:{processor_type}"),
+                                disposition,
+                            });
                         } else {
                             skipped.push(format!(
                                 "test skipped: requires external service or unsupported locally \
@@ -273,6 +294,7 @@ struct DlqCollector {
     job_id: String,
     max_payload_bytes: u64,
     entries: Vec<TestDlqEntry>,
+    legacy_errors: u64,
 }
 
 impl DlqCollector {
@@ -281,6 +303,7 @@ impl DlqCollector {
             job_id: job_id.to_string(),
             max_payload_bytes,
             entries: Vec::new(),
+            legacy_errors: 0,
         }
     }
 
@@ -436,6 +459,11 @@ fn run_spec(
     if input.is_none() && !source_local {
         return Ok(report);
     }
+    if input.is_some() {
+        report.skipped.push(
+            "test skipped: production batch boundaries (--input runs one row at a time)".into(),
+        );
+    }
 
     let mut capture = CaptureSink::new(plan.sink_captures, max_rows);
     let mut dlq = DlqCollector::new(spec.id.as_str(), plan.dlq_max_payload_bytes);
@@ -466,8 +494,23 @@ fn run_spec(
     report.outputs = capture.outputs;
     report.truncated = plan.sink_captures && report.rows_out > report.outputs.len() as u64;
     report.dlq = dlq.entries;
-    report.skipped = plan.skipped;
+    if dlq.legacy_errors != 0 {
+        report.skipped.push(format!(
+            "test skipped: legacy error_output forwarding ({} rejected row(s), no DLQ envelope)",
+            dlq.legacy_errors
+        ));
+    }
     Ok(report)
+}
+
+// Preserve physical line numbers, including blank lines. A decoder's
+// own line/column is local to the individual JSON record.
+fn jsonl_error(line: usize, error: Error) -> Error {
+    let detail = match error {
+        Error::Process(message) => message,
+        other => other.to_string(),
+    };
+    Error::Process(format!("JSONL line {line}: {detail}"))
 }
 
 /// Feeds every JSONL line through the source codec (when configured) and the
@@ -505,7 +548,10 @@ fn run_jsonl_source(
             .unwrap_or("unknown")
     );
 
-    for (index, line) in input.lines().filter(|line| !line.is_empty()).enumerate() {
+    for (index, line) in input.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
         let raw = line.as_bytes().to_vec();
         let batch = match &codec {
             Some(codec) => match block_on(codec.decode(vec![raw])) {
@@ -522,16 +568,18 @@ fn run_jsonl_source(
                         continue;
                     }
                     Some(crate::codec::CodecOnError::Drop) => continue,
-                    _ => return Err(error),
+                    _ => return Err(jsonl_error(index + 1, error)),
                 },
             },
             None => MessageBatch::new_binary(vec![raw])?,
         };
-        let rows = split_rows(&batch)?;
+        let rows = split_rows(&batch).map_err(|error| jsonl_error(index + 1, error))?;
         for row in rows {
             report.rows_in += 1;
             if codec_isolating {
-                if let Some(marker) = row_error_marker(&row)? {
+                if let Some(marker) =
+                    row_error_marker(&row).map_err(|error| jsonl_error(index + 1, error))?
+                {
                     if policy == Some(crate::codec::CodecOnError::Dlq) {
                         let (reason, payload) = marker;
                         dlq.record(
@@ -545,9 +593,9 @@ fn run_jsonl_source(
                     continue;
                 }
             }
-            process_row(row, plan, capture, dlq)?;
+            process_delivery(Arc::new(row), plan, capture, dlq)
+                .map_err(|error| jsonl_error(index + 1, error))?;
         }
-        let _ = index;
     }
     Ok(())
 }
@@ -566,17 +614,13 @@ fn run_component_source(
     let source = &spec.sources[0];
     let input = adapter.build_input(source, resource)?;
     block_on(input.connect())?;
-    // The input component applies the source codec internally; an isolating
-    // decoder emits marker rows beside the survivors, split here like the
-    // native source loop does.
-    let codec_policy = plan
+    // The input component applies its codec internally. Only a DLQ decoder
+    // can deliver explicit marker rows beside the good rows.
+    let split_codec_dlq = plan
         .source_codec
         .as_ref()
-        .and_then(|config| config.on_error);
-    let codec_isolating = matches!(
-        codec_policy,
-        Some(crate::codec::CodecOnError::Drop) | Some(crate::codec::CodecOnError::Dlq)
-    );
+        .and_then(|config| config.on_error)
+        == Some(crate::codec::CodecOnError::Dlq);
     let codec_label = format!(
         "codec:{}",
         plan.source_codec
@@ -585,31 +629,28 @@ fn run_component_source(
             .unwrap_or("unknown")
     );
 
-    loop {
+    for _ in 0..MAX_SOURCE_READS {
         match block_on(input.read()) {
             Ok((batch, _ack)) => {
-                let rows = split_rows(&batch)?;
-                for row in rows {
-                    report.rows_in += 1;
-                    if codec_isolating {
-                        if let Some(marker) = row_error_marker(&row)? {
-                            if codec_policy == Some(crate::codec::CodecOnError::Dlq) {
-                                let (reason, payload) = marker;
-                                dlq.record(
-                                    DlqStage::Codec,
-                                    &codec_label,
-                                    &Error::Process(reason),
-                                    None,
-                                    Some(&payload),
-                                )?;
-                            }
-                            continue;
-                        }
-                    }
-                    process_row(row, plan, capture, dlq)?;
+                let remaining = MAX_SOURCE_ROWS - report.rows_in;
+                if batch.len() as u64 > remaining {
+                    return Err(Error::Process(format!(
+                        "source delivered {} row(s), but only {remaining} remain in the \
+                         {MAX_SOURCE_ROWS}-row trial limit; the batch was not split or processed",
+                        batch.len(),
+                    )));
                 }
-                if report.rows_in >= MAX_SOURCE_ROWS as u64 {
-                    return Ok(());
+                report.rows_in += batch.len() as u64;
+                let batch = if split_codec_dlq {
+                    retain_codec_survivors(batch, &codec_label, dlq)?
+                } else {
+                    Some(batch)
+                };
+                if let Some(batch) = batch {
+                    process_delivery(batch, plan, capture, dlq)?;
+                }
+                if report.rows_in == MAX_SOURCE_ROWS {
+                    break;
                 }
             }
             Err(Error::EOF) => return Ok(()),
@@ -621,45 +662,150 @@ fn run_component_source(
             }
         }
     }
+    report.skipped.push(format!(
+        "test stopped: reached the local-source limit ({MAX_SOURCE_ROWS} rows or \
+         {MAX_SOURCE_READS} reads); no further source deliveries were read"
+    ));
+    Ok(())
 }
 
-/// Feeds one row through the processor chain; a rejected row is dead-lettered
-/// and the main flow continues.
-fn process_row(
-    row: MessageBatch,
+/// Record codec marker rows without breaking up the surviving Arrow batch.
+fn retain_codec_survivors(
+    batch: MessageBatchRef,
+    label: &str,
+    dlq: &mut DlqCollector,
+) -> Result<Option<MessageBatchRef>, Error> {
+    use crate::codec::{ROW_ERROR_COLUMN, ROW_PAYLOAD_COLUMN};
+    use datafusion::arrow::array::{BooleanArray, StringArray};
+    use datafusion::arrow::compute::filter_record_batch;
+
+    let record = batch.record_batch();
+    let Some(errors) = record.column_by_name(ROW_ERROR_COLUMN) else {
+        return Ok(Some(batch));
+    };
+    let errors = errors
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .ok_or_else(|| Error::Process("codec marker batch has a malformed error column".into()))?;
+    let mut survivors = Vec::with_capacity(batch.len());
+    for (index, error) in errors.iter().enumerate() {
+        survivors.push(error.is_none());
+        if let Some(reason) = error {
+            dlq.record(
+                DlqStage::Codec,
+                label,
+                &Error::Process(reason.to_string()),
+                None,
+                Some(&codec_marker_payload(&batch, index)?),
+            )?;
+        }
+    }
+    if survivors.iter().all(|&is_good| !is_good) {
+        return Ok(None);
+    }
+
+    // Strip internal codec columns exactly once, even if all markers are
+    // null. Preserve the input name and the delivery's surviving row order.
+    let schema = record.schema();
+    let columns = schema
+        .fields()
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| {
+            ![ROW_ERROR_COLUMN, ROW_PAYLOAD_COLUMN].contains(&field.name().as_str())
+        })
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let projected = record
+        .project(&columns)
+        .and_then(|batch| filter_record_batch(&batch, &BooleanArray::from(survivors)))
+        .map_err(|error| Error::Process(format!("codec marker split: {error}")))?;
+    let mut cleaned = MessageBatch::new_arrow(projected);
+    cleaned.set_input_name(batch.get_input_name());
+    Ok(Some(Arc::new(cleaned)))
+}
+
+/// Run one source delivery through the linear local stages. In particular,
+/// a successful stage sees the entire batch (or the intact surviving part),
+/// not one row at a time.
+fn process_delivery(
+    batch: MessageBatchRef,
     plan: &TestPlan,
     capture: &mut CaptureSink,
     dlq: &mut DlqCollector,
 ) -> Result<(), Error> {
-    let mut current = row;
-    for (stage, label) in plan.stages.iter().zip(plan.stage_labels.iter()) {
-        let next = match block_on(stage.process(Arc::new(current.clone()))) {
-            Ok(ProcessResult::Single(next)) => (*next).clone(),
-            Ok(ProcessResult::Multiple(mut batches)) if batches.len() == 1 => {
-                (*batches.remove(0)).clone()
-            }
-            Ok(_) => {
-                return Err(Error::Process(
-                    "a processor produced a fan-out result; arkflow test executes linear \
-                     pipelines only"
-                        .into(),
-                ));
-            }
-            Err(error) => {
-                dlq.record(DlqStage::Processor, label, &error, Some(&current), None)?;
-                return Ok(());
-            }
-        };
-        current = next;
+    let mut batches = vec![batch];
+    let mut next = Vec::new();
+    for stage in &plan.stages {
+        for batch in batches.drain(..) {
+            process_stage(stage, batch, &mut next, dlq)?;
+        }
+        if next.is_empty() {
+            return Ok(());
+        }
+        std::mem::swap(&mut batches, &mut next);
     }
-    capture.write(&current)
+    for output in batches {
+        capture.write(&output)?;
+    }
+    Ok(())
+}
+
+/// Only retry the failing stage for isolation, not the whole pipeline.
+/// Like the kernel, try halves only after failure; a successful half stays
+/// intact for downstream processors.
+fn process_stage(
+    stage: &TestStage,
+    batch: MessageBatchRef,
+    next: &mut Vec<MessageBatchRef>,
+    dlq: &mut DlqCollector,
+) -> Result<(), Error> {
+    match block_on(stage.processor.process(batch.clone())) {
+        Ok(ProcessResult::None) => {}
+        Ok(ProcessResult::Single(output)) => next.push(output),
+        Ok(ProcessResult::Multiple(outputs)) if outputs.len() <= 1 => next.extend(outputs),
+        Ok(_) => {
+            return Err(Error::Process(
+                "a processor produced an unsupported result; arkflow test executes linear \
+                 pipelines only"
+                    .into(),
+            ));
+        }
+        Err(error) => match stage.disposition {
+            OperatorDisposition::Fail | OperatorDisposition::ErrorColumn => return Err(error),
+            OperatorDisposition::Legacy => dlq.legacy_errors += batch.len() as u64,
+            OperatorDisposition::Dlq | OperatorDisposition::Drop if batch.len() > 1 => {
+                let half = batch.len() / 2;
+                let slice = |start, count| {
+                    let mut part =
+                        MessageBatch::new_arrow(batch.record_batch().slice(start, count));
+                    part.set_input_name(batch.get_input_name());
+                    Arc::new(part)
+                };
+                // Recurse left first so downstream still sees source order.
+                process_stage(stage, slice(0, half), next, dlq)?;
+                process_stage(stage, slice(half, batch.len() - half), next, dlq)?;
+            }
+            OperatorDisposition::Drop => {}
+            OperatorDisposition::Dlq => {
+                dlq.record(
+                    DlqStage::Processor,
+                    &stage.label,
+                    &error,
+                    Some(&batch),
+                    None,
+                )?;
+            }
+        },
+    }
+    Ok(())
 }
 
 /// A codec-isolation marker row: `Some((reason, raw payload))` when the
 /// decoded row carries the engine's `__arkflow_row_error` /
 /// `__arkflow_row_payload` columns, `None` for a normal row.
 fn row_error_marker(row: &MessageBatch) -> Result<Option<(String, Vec<u8>)>, Error> {
-    use crate::codec::{ROW_ERROR_COLUMN, ROW_PAYLOAD_COLUMN};
+    use crate::codec::ROW_ERROR_COLUMN;
     use datafusion::arrow::array::Array;
 
     let record = row.record_batch();
@@ -673,24 +819,31 @@ fn row_error_marker(row: &MessageBatch) -> Result<Option<(String, Vec<u8>)>, Err
     if errors.is_null(0) {
         return Ok(None);
     }
-    let reason = errors.value(0).to_string();
-    let payload = match record.column_by_name(ROW_PAYLOAD_COLUMN) {
-        Some(column) => {
-            let payloads = column
-                .as_any()
-                .downcast_ref::<datafusion::arrow::array::BinaryArray>()
-                .ok_or_else(|| {
-                    Error::Process("codec marker row has a malformed payload column".into())
-                })?;
-            payloads.value(0).to_vec()
-        }
-        None => Vec::new(),
-    };
-    Ok(Some((reason, payload)))
+    Ok(Some((
+        errors.value(0).to_string(),
+        codec_marker_payload(row, 0)?,
+    )))
 }
 
-/// Splits one delivered batch into one-row batches so a single bad row can
-/// be dead-lettered without losing its neighbours.
+fn codec_marker_payload(batch: &MessageBatch, index: usize) -> Result<Vec<u8>, Error> {
+    use crate::codec::ROW_PAYLOAD_COLUMN;
+    use datafusion::arrow::array::Array;
+    let Some(column) = batch.record_batch().column_by_name(ROW_PAYLOAD_COLUMN) else {
+        return Ok(Vec::new());
+    };
+    let payloads = column
+        .as_any()
+        .downcast_ref::<datafusion::arrow::array::BinaryArray>()
+        .ok_or_else(|| Error::Process("codec marker row has a malformed payload column".into()))?;
+    Ok(if payloads.is_null(index) {
+        Vec::new()
+    } else {
+        payloads.value(index).to_vec()
+    })
+}
+
+/// Keep the JSONL sample path row-oriented, including for codecs that
+/// decode more than one row from a supplied line.
 fn split_rows(batch: &MessageBatch) -> Result<Vec<MessageBatch>, Error> {
     let rows = batch.len();
     let mut out = Vec::with_capacity(rows);

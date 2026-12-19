@@ -295,6 +295,8 @@ export const en = {
   'config.hubFleetNotice':
     'Hub deployments manage configuration per node. Drafts are a local-control-plane feature.',
   'config.activeRedacted': 'Active configuration is redacted and read-only',
+  'config.readbackFailed':
+    'Change confirmed, but the active configuration could not be loaded. Retry only refreshes the snapshot.',
   'config.unsavedDraft': 'Unsaved draft',
   'config.draftSaved': 'Draft is saved',
   'config.validateBeforePublish': ' · Validate current content before publishing',
@@ -306,6 +308,23 @@ export const en = {
   'config.formatLabel': 'Configuration format',
   'config.editorLabel': 'Configuration editor',
   'config.newDraft': 'New blank draft',
+  'config.newCandidate': 'New blank YAML',
+  'config.importYaml': 'Import YAML',
+  'config.pasteYaml': 'Paste the complete configuration for this node. The redacted snapshot is not copied.',
+  'config.temporaryCandidate': 'Temporary candidate · Not saved when you leave this page or switch nodes',
+  'config.discard': 'Discard candidate',
+  'config.confirmDiscard': 'Discard your unsaved configuration?',
+  'config.approvalRequired':
+    'This Hub requires approval. Nothing was published or submitted for review. Keep a copy before leaving. If a matching Hub version exists, select it and the node in Rollouts and submit for approval.',
+  'config.confirmPublish': 'Publish to {node}?',
+  'config.publishReplaces':
+    'This replaces the node configuration. Streams omitted from the candidate may stop.',
+  'config.invalidFile': 'Choose a non-empty YAML text file.',
+  'config.fileTooLarge': 'Choose a YAML file no larger than 1 MiB.',
+  'config.requestTooLarge':
+    'The configuration exceeds the 2 MiB Hub request limit after JSON encoding. Shorten it and try again.',
+  'config.replaceMasked':
+    'Replace redaction markers with the original values or secret references before validating.',
   'config.saveDraft': 'Save draft',
   'config.validate': 'Validate',
   'config.publish': 'Publish',
@@ -314,7 +333,14 @@ export const en = {
   'config.rollback': 'Rollback',
   'config.restoredWithDraft': 'Restored {id}. The editor still shows your saved draft.',
   'config.confirmRollback': 'Rollback {id}?',
+  'config.confirmNodeRollback': 'Rollback {node} to {id}?',
+  'config.agentVersionHistory': 'Agent versions for comparison',
+  'config.publicationHistory': 'Hub releases for rollback',
+  'config.publicationUnsupported':
+    'This Hub does not report verified release history. Local version IDs cannot be used for Hub rollback.',
+  'config.noPublications': 'No confirmed releases for this node.',
   'config.validationIssues': '{count} validation issue(s)',
+  'config.invalidDocument': 'Check the candidate syntax before validating.',
   'config.document': 'document',
   'config.versionHistory': 'Version history',
   'config.comparing': 'Comparing {from} → {to}',
@@ -329,6 +355,10 @@ export const en = {
   'components.noMatches': 'No matching components.',
   'components.example': 'Example',
   'components.schema': 'Configuration schema',
+  'components.allowedValues': 'Allowed values',
+  'components.defaultValue': 'Default',
+  'components.noDefault': 'No declared default',
+  'components.requiredInParent': 'Required in parent',
   'components.selectPrompt': 'Select a component to inspect its configuration.',
 
   // Events
@@ -712,6 +742,12 @@ export const en = {
   'rollouts.batchSize': 'batch size {size}',
   'rollouts.targetNotObserved': 'target not observed',
   'rollouts.auditHistory': 'Audit history',
+  'rollouts.auditCount': 'Showing {shown} of {total} audit events',
+  'rollouts.auditMore': 'Load more audit events',
+  'rollouts.auditPageFailed': 'Could not load the next page. Previously loaded events are still shown.',
+  'rollouts.auditChanged': 'Audit history changed while loading. Refresh to include the latest events.',
+  'rollouts.auditRefreshFailed': 'Could not refresh audit history. Previously loaded events are still shown.',
+  'rollouts.auditRefresh': 'Refresh audit history',
   'rollouts.noAuditRecords': 'No audit records.',
   'rollouts.unknownActor': 'unknown',
   'approvals.title': 'Configuration approvals',

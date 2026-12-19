@@ -40,7 +40,7 @@
 - [Durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Verify local WAL replay after a process crash with a uniquely identified record.
 - [Install](https://arkflow-rs.com/docs/get-started/install)
 - [Python SDK pipeline](https://arkflow-rs.com/docs/get-started/python-sdk): Tutorial — build, run, and export a pipeline with the embedded Python SDK.
-- [Quickstart](https://arkflow-rs.com/docs/get-started/quickstart): Run a pipeline in the browser, diagnose a rejected JSON reading, then filter the repaired data with SQL.
+- [Quickstart](https://arkflow-rs.com/docs/get-started/quickstart): Filter three sensor readings with SQL, try ten lines of your own JSONL, and tell an empty result from an input error.
 - [ArkFlow documentation](https://arkflow-rs.com/docs): Build a stream in your browser with ArkFlow’s Rust engine. No installation needed.
 - [Introduction](https://arkflow-rs.com/docs/intro)
 - [Migrating from Flink SQL](https://arkflow-rs.com/docs/migration/from-flink-sql): Move Flink SQL pipelines to ArkFlow — dialect differences, windows, state, and watermarks.

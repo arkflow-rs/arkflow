@@ -619,9 +619,24 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
             planes: &[Plane::Hub],
             op: json!({
                 "summary": "List the configuration versions a node reports.",
-                "parameters": [json!({"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "node-a"})],
+                "parameters": [
+                    json!({"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "node-a"}),
+                    json!({"name": "source", "in": "query", "required": false, "schema": {"type": "string", "enum": ["hub"]}, "description": "Omit for Agent versions used by diff. Request hub for confirmed releases that can be offered as rollback targets."}),
+                ],
                 "responses": {
-                    "200": json_response("Version metadata from the node's report.", json!({"type": "array", "items": sref("ConfigVersion")}), json!([config_version_example()])),
+                    "200": json_response("Agent version metadata by default, or Hub release metadata when source=hub. A volatile Hub identifies Agent-local rollback support explicitly.", json!({
+                        "oneOf": [
+                            {"type": "array", "items": sref("ConfigVersion")},
+                            {"type": "object", "required": ["source", "items"], "properties": {
+                                "source": {"const": "hub"},
+                                "items": {"type": "array", "items": {"type": "object", "required": ["id", "applied_at_ms"], "properties": {
+                                    "id": {"type": "string"},
+                                    "applied_at_ms": {"type": "integer", "minimum": 0},
+                                }}},
+                            }},
+                            {"type": "object", "required": ["source"], "properties": {"source": {"const": "agent"}}},
+                        ]
+                    }), json!([config_version_example()])),
                     "404": json_response("The node has not reported configuration.", api_error(), json!({"code": "node_configuration_unavailable", "message": "Node has not reported configuration", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },

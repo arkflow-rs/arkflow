@@ -121,6 +121,17 @@ async fn rollout_safety_resume_creates_a_new_intent_after_failure() {
     assert_eq!(paused.state, "paused");
     assert_eq!(failed[0].state, "failed");
 
+    // A failed target can carry the requested version; that is not proof.
+    assert!(storage
+        .applied_config_publications("node-1")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!hub
+        .version_was_applied_to("cfg-safety", &["node-1".into()])
+        .await
+        .unwrap());
+
     hub.act_rollout(&rollout_id, "resume", None, None, None)
         .await
         .unwrap();
@@ -397,6 +408,10 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
         );
         assert_eq!(targets[1].state, "succeeded");
         if report_drift {
+            let storage = hub.storage().unwrap();
+            let before = storage.applied_config_publications("node-a").await.unwrap();
+            assert_eq!(before.len(), 1);
+            assert_eq!(before[0].id, "cfg-fleet");
             report_startup(&hub, &fresh_a, "boot-a-second", 1, None).await;
             hub.reconcile_rollouts().await.unwrap();
             let (paused, targets) = hub.rollout(&roll.rollout_id).await.unwrap().unwrap();
@@ -405,11 +420,24 @@ async fn fleet_rollout_rechecks_previous_target_after_new_boot() {
             assert_eq!(targets[0].state, "failed");
             assert_eq!(targets[0].observed_config_version, None);
             assert_eq!(targets[1].state, "succeeded");
+            assert_eq!(
+                storage.applied_config_publications("node-a").await.unwrap(),
+                before
+            );
             // Resume retries only the stale batch, retaining B's completed work.
             hub.act_rollout(&roll.rollout_id, "resume", None, None, None)
                 .await
                 .unwrap();
             hub.reconcile_rollouts().await.unwrap();
+            // Replacing attempt_id must not lose A's earlier confirmation.
+            assert_eq!(
+                storage.applied_config_publications("node-a").await.unwrap(),
+                before
+            );
+            assert!(hub
+                .version_was_applied_to("cfg-fleet", &["node-a".into(), "node-b".into()])
+                .await
+                .unwrap());
         }
         report_startup(&hub, &fresh_a, "boot-a-second", 2, Some("cfg-fleet")).await;
         hub.reconcile_rollouts().await.unwrap();
