@@ -2101,14 +2101,26 @@
         {
           "name": "proto_inputs",
           "type": "array",
-          "required": true,
-          "desc": "Paths to .proto files."
+          "required": false,
+          "desc": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
         },
         {
           "name": "proto_includes",
           "type": "array",
           "required": false,
           "desc": "Include paths for proto resolution."
+        },
+        {
+          "name": "schema_text",
+          "type": "string",
+          "required": false,
+          "desc": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g"
+        },
+        {
+          "name": "descriptor_base64",
+          "type": "string",
+          "required": false,
+          "desc": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
         },
         {
           "name": "fields_to_include",
@@ -2750,14 +2762,26 @@
         {
           "name": "proto_inputs",
           "type": "array",
-          "required": true,
-          "desc": "Paths to .proto files."
+          "required": false,
+          "desc": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
         },
         {
           "name": "proto_includes",
           "type": "array",
           "required": false,
           "desc": "Include paths for proto resolution."
+        },
+        {
+          "name": "schema_text",
+          "type": "string",
+          "required": false,
+          "desc": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g"
+        },
+        {
+          "name": "descriptor_base64",
+          "type": "string",
+          "required": false,
+          "desc": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
         },
         {
           "name": "value_field",
@@ -3226,14 +3250,26 @@
         {
           "name": "proto_inputs",
           "type": "array",
-          "required": true,
-          "desc": "Paths to .proto files."
+          "required": false,
+          "desc": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
         },
         {
           "name": "proto_includes",
           "type": "array",
           "required": false,
           "desc": "Include paths for proto resolution."
+        },
+        {
+          "name": "schema_text",
+          "type": "string",
+          "required": false,
+          "desc": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g"
+        },
+        {
+          "name": "descriptor_base64",
+          "type": "string",
+          "required": false,
+          "desc": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
         }
       ],
       "href": "/docs/components/codecs/protobuf"

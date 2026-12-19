@@ -3094,7 +3094,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths to .proto files."
+            "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
           },
           "proto_includes": {
             "type": "array",
@@ -3102,6 +3102,14 @@
               "type": "string"
             },
             "description": "Include paths for proto resolution."
+          },
+          "schema_text": {
+            "type": "string",
+            "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."
+          },
+          "descriptor_base64": {
+            "type": "string",
+            "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
           },
           "fields_to_include": {
             "type": "array",
@@ -3112,8 +3120,7 @@
           }
         },
         "required": [
-          "message_type",
-          "proto_inputs"
+          "message_type"
         ]
       },
       "feature": "codecs-protobuf",
@@ -3777,7 +3784,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths to .proto files."
+            "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
           },
           "proto_includes": {
             "type": "array",
@@ -3786,14 +3793,21 @@
             },
             "description": "Include paths for proto resolution."
           },
+          "schema_text": {
+            "type": "string",
+            "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."
+          },
+          "descriptor_base64": {
+            "type": "string",
+            "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
+          },
           "value_field": {
             "type": "string",
             "description": "Name of the binary column holding the Protobuf wire-format bytes (defaults to '__value')."
           }
         },
         "required": [
-          "message_type",
-          "proto_inputs"
+          "message_type"
         ]
       },
       "feature": "codecs-protobuf",
@@ -4366,7 +4380,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Paths to .proto files."
+            "description": "Paths to .proto files (one of proto_inputs / schema_text / descriptor_base64 is required)."
           },
           "proto_includes": {
             "type": "array",
@@ -4374,11 +4388,18 @@
               "type": "string"
             },
             "description": "Include paths for proto resolution."
+          },
+          "schema_text": {
+            "type": "string",
+            "description": "Inline .proto schema source: replaces proto_inputs where no shared filesystem exists (e.g. the browser sandbox)."
+          },
+          "descriptor_base64": {
+            "type": "string",
+            "description": "Base64-encoded serialized FileDescriptorSet: replaces proto_inputs with a pre-compiled descriptor."
           }
         },
         "required": [
-          "message_type",
-          "proto_inputs"
+          "message_type"
         ]
       },
       "feature": "codecs-protobuf",
