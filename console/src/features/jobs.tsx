@@ -145,7 +145,10 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const confirm = useConfirm()
   const copilot = useCopilot()
   const jobsQuery = useJobs()
-  const jobs = useMemo(() => jobsQuery.data?.items ?? [], [jobsQuery.data?.items])
+  const listStatus = (jobsQuery.error as { status?: number } | null)?.status
+  const listData = [401, 403, 404].includes(listStatus ?? 0) ? undefined : jobsQuery.data
+  const jobs = useMemo(() => listData?.items ?? [], [listData])
+  const listFailed = jobsQuery.isError
   const nodes = useNodes().data?.items ?? []
   const [params, setParams] = useSearchParams()
   const selectedJobId = params.get('job_id') || undefined
@@ -235,6 +238,15 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       reportJobFailure(cause)
     }
   }
+  // A confirmation dialog may outlive the last successful list read.
+  // Recheck the query at submission rather than trusting that render's row.
+  const actionFromJob = async (label: string, fn: () => Promise<unknown>) => {
+    if (queryClient.getQueryState(['live', 'jobs'])?.status === 'error') {
+      toast.warning(t('jobs.refreshBeforeAction'))
+      return
+    }
+    await action(label, fn)
+  }
   const setStateFor = async (job: Job) => {
     if (stopNeedsConfirmation(job)) return
     const stopping = job.desired_state === 'running'
@@ -245,7 +257,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
+    void actionFromJob(t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
       await api.setJobState(job.job_id, stopping ? 'stopped' : 'running')
       toast.success(t('toast.accepted'))
     })
@@ -259,7 +271,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.pausing'), async () => {
+    void actionFromJob(t('jobs.pausing'), async () => {
       await api.pauseJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -273,7 +285,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.resuming'), async () => {
+    void actionFromJob(t('jobs.resuming'), async () => {
       await api.resumeJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -287,7 +299,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.stopping'), async () => {
+    void actionFromJob(t('jobs.stopping'), async () => {
       await api.setJobState(job.job_id, 'stopped')
       toast.success(t('toast.accepted'))
     })
@@ -299,7 +311,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
         <PaneTitle
           title={t('jobs.title')}
           count={
-            jobsQuery.data
+            listData
               ? t('jobs.countSummary', { visible: visible.length, total: jobs.length })
               : undefined
           }
@@ -357,11 +369,21 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
             </button>
           )}
         </div>
+        {listFailed && (
+          <div className="warning" role="status">
+            <span>{t(listData ? 'jobs.listRefreshFailed' : 'jobs.listLoadFailed')}</span>{' '}
+            <button
+              type="button"
+              disabled={jobsQuery.isFetching}
+              onClick={() => void jobsQuery.refetch({ cancelRefetch: false })}
+            >
+              {t('jobs.retryList')}
+            </button>
+          </div>
+        )}
         {jobsQuery.isPending ? (
           <SkeletonRows rows={4} />
-        ) : jobsQuery.isError && !jobsQuery.data ? (
-          <Blank icon="offline" text={t('shell.unavailable')} />
-        ) : visible.length === 0 ? (
+        ) : listFailed && !visible.length ? null : visible.length === 0 ? (
           <Blank icon="jobs" text={jobs.length ? t('jobs.empty') : t('work.noJobs')} />
         ) : (
           <div className="job-rows">
@@ -439,7 +461,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                   <PauseResumeAction
                     job={job}
                     canMutate={canMutate}
-                    busy={!!busy}
+                    busy={!!busy || listFailed}
                     onPause={() => void pauseFor(job)}
                     onResume={() => void resumeFor(job)}
                   />
@@ -449,7 +471,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                     </button>
                   ) : (
                     <button
-                      disabled={!canMutate || !!busy}
+                      disabled={!canMutate || !!busy || listFailed}
                       onClick={() => (job.pause_phase ? void stopPausedFor(job) : void setStateFor(job))}
                     >
                       {job.pause_phase || job.desired_state === 'running' ? t('jobs.stop') : t('jobs.start')}
@@ -485,11 +507,11 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           pollError={pollError}
           nodes={nodes}
           canMutate={canMutate && !pollError}
-          busy={!!busy}
+          busy={!!busy || listFailed}
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
           onRefresh={invalidateJobs}
-          onAction={action}
+          onAction={actionFromJob}
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
           onViewPlan={(planJson) =>
