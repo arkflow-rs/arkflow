@@ -16,12 +16,52 @@ window operators. You reach that kernel through three configuration levels:
 | Local job | `jobs:` | Single process | Stateful DAG jobs with explicit time, state, checkpoint, and recovery settings. |
 | Distributed job | Hub API / console | Multiple compute nodes | Horizontal scale, savepoints, centralized operations. |
 
-All three share the same job specification, so a job you debug locally can be
-submitted to the Hub unchanged. Streams compile into the same kernel as jobs —
-see [Distributed jobs](./distributed-jobs.md) for the runtime
-contract.
+Local jobs and the Hub share a JobSpec shape, but component adapters and
+storage paths can differ. See the [single-Agent walkthrough](../get-started/distributed-job.md)
+before submitting this example, and [Distributed jobs](./distributed-jobs.md)
+for the runtime contract.
 
-## Write a local job
+## When to write a job (and when not to)
+
+Write a job when any of these is true: two sources need to join on event
+time; aggregation must close on **event time** with watermarks instead of wall
+clock; keyed state must survive restarts via checkpoints; or the topology
+branches. A stream cannot express these — the compiler rejects window joins
+and legacy window buffers rather than guessing.
+
+Keep a stream when the path is linear and stateless (or its "state" is just
+the WAL). The anti-pattern to avoid: reaching for a job when a stream plus a
+`durability` block would do — jobs carry operator graphs, state backends,
+and checkpoint machinery that a stateless pipeline pays for without using:
+
+```yaml validate=foreign reason="anti-pattern illustration — a stateless pass-through declared as a Job; a Stream with durability is the right shape"
+jobs:
+  - id: pointless-job
+    operators:
+      - id: source
+        kind: source
+      - id: sink
+        kind: sink
+    edges:
+      - {id: e1, from: source, to: sink, partitioned: true}
+    sources:
+      - operator_id: source
+        input_type: generate
+        config: {type: generate, context: 'x', interval: 1s}
+    sinks:
+      - operator_id: sink
+        output_type: stdout
+    state:
+      backend: embedded_kv
+      durability: durable
+      root: ./data/arkflow-state
+    checkpoint:
+      interval_ms: 30000
+      retention: 3
+      object_store_uri: "./data/checkpoints"
+```
+
+## Minimal runnable: a local job
 
 A job is a directed acyclic graph: `operators` connected by `edges`, with
 component `sources` and `sinks` attached to the graph's `source` and `sink`
@@ -54,6 +94,8 @@ jobs:
           context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
           interval: 100ms
           batch_size: 10
+        codec:
+          type: json
         time:
           mode: event_time
           timestamp_field: ts
@@ -67,22 +109,35 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
-      durability: durable
-      root: ./data/arkflow-state
       ttl_ms: 3600000
       format_version: 1
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 This example is maintained as [`examples/jobs_local.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/jobs_local.yaml).
 Field-by-field reference: [Top-level configuration → job](../reference/configuration.md#job).
+
+```bash
+./target/release/arkflow --config examples/jobs_local.yaml --validate
+./target/release/arkflow --config examples/jobs_local.yaml
+```
+
+`--validate` catches unknown components, unsupported state backends and
+illegal graph edges, but it does not process records. Run the example and
+look for JSON lines with `sensor`, `value` and `ts`. The source decodes JSON
+to expose `ts`; stdout needs its own JSON encoder. This graph has no window
+operator, so it prints rows, not aggregates. `./target/release/arkflow schema`
+emits the configuration's JSON Schema.
 
 Key points:
 
@@ -139,24 +194,40 @@ Key points:
   ownership instead of failing closed. See
   [Distributed Jobs → Rescaling on recovery](distributed-jobs.md#rescaling-on-recovery).
 
-### Validate and run
+## The same event, four stages through a DAG
 
-Validation performs the same deep build checks as startup — unknown
-components, unsupported state backends, and illegal graph edges fail before
-anything runs:
+One sensor reading crossing the job graph above — with the checkpoint
+behavior each stage pays:
 
-```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
-```
+**Stage 1 — source ingest.** The `generate` source emits a batch and stamps
+event time from `ts`; the watermark tracker advances to
+`max(ts) − out_of_orderness_ms`. The source position rides in the delivery.
 
-`./target/release/arkflow schema` emits the JSON Schema for the whole
-configuration, including all `jobs` fields, for editor completion.
+**Stage 2 — partitioned edge.** The `partitioned: true` edge hashes the
+key-group and routes the batch to the owning subtask — with `parallelism: 1`
+that is trivially the only task, but the routing (and its checkpointed
+key-group map) is what makes a later rescale safe.
 
-## Distribute a job across nodes
+**Stage 3 — event-time gate.** Rows wait until their window can fire. The
+gate holds at most 1,048,576 rows per gate; its watermark comes from the
+minimum across source chains, minus idle inputs. A row later than
+`allowed_lateness_ms` follows `late_event_policy` — `update` re-fires the
+corrected window, `route` sends it to the late side output, `drop` discards
+it.
 
-A Hub plus two compute nodes is enough to run a job on multiple machines.
-Start from the maintained examples:
+**Stage 4 — sink write and barrier.** The sink writes the batch; the
+acknowledgement only settles when the next **checkpoint barrier** has passed
+every operator, so a crash between write and checkpoint replays the delivery
+and can repeat an external write. Only a [supported Kafka source/output
+pairing](./exactly-once.md) commits the source offset with the output. Checkpoints write state to `object_store_uri` every `interval_ms`.
+
+## Production configuration
+
+The local job above already carries the production skeleton — the parts you
+tune, not add: checkpoint interval against replay-window tolerance, `state
+ttl_ms` against key cardinality, `resources` for placement fairness, and
+`late_event_policy` against business semantics. A fleet deployment swaps
+submit mechanics for Hub API calls:
 
 ```bash
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server  # the Hub
@@ -283,7 +354,7 @@ The pause sequence and its boundaries:
 | Offline nodes | A stop cannot reach an offline node, so the pause stays `reconciling` (the intent is durable) and dispatch resumes when the node returns. An operator can `stop` the Job to settle it as stopped and clear the pause bookkeeping. |
 | Failure | A failed capture or the five-minute capture deadline (with a bounded number of re-dispatch rounds across Hub restarts) aborts the pause: the Job returns to `desired_state = running`, the pre-pause recovery pointer is restored, and `last_error` records `pause_savepoint_failed` or `pause_savepoint_timeout`. |
 | Resume | `resume` is accepted only in the `paused` phase. It bumps the generation, keeps the recovery pointer on the pause artifact, and runs the ordinary recovery start; the pause phase clears only after the Job converges to observed `running`. |
-| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: exactly-once for transactional sinks, at-least-once for non-transactional sinks. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
+| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: non-transactional sinks may observe duplicates; only a [supported Kafka pairing](./exactly-once.md) commits offsets with the output. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
 | Upgrade | Upgrades are rejected while a pause phase is present (`job_paused`); pause is rejected while an upgrade orchestration is active (`orchestration_in_progress`). See [Atomic job upgrades → Pause: orchestration vs. Job](../operate/control-plane/job-upgrades.md#pause-orchestration-vs-job). |
 
 Pause and resume require a Hub with durable storage: a volatile Hub answers
@@ -323,6 +394,40 @@ Task placement has two modes, selected by the job's `placement` field:
 
 Either way the operational model stays light: one Hub, N nodes, and a data
 plane only on the nodes you opt in.
+
+## Three job incidents (and their fixes)
+
+**1. Windows never fire; state grows until the eviction warning.**
+The watermark never advances past the window end. Root cause: one source
+partition went quiet (or the timestamp field is wrong — e.g. milliseconds
+read as seconds), and the chain watermark is the minimum across active
+partitions. Fix: give silent partitions an `idle_timeout_ms`, and verify the
+timestamp field units.
+
+```diff
+         time:
+           mode: event_time
+           timestamp_field: ts
+           watermark:
+             strategy: bounded_out_of_orderness
+             out_of_orderness_ms: 2000
+-            idle_timeout_ms: 60000
++            idle_timeout_ms: 10000
+```
+
+**2. Restart replays hours of data; the sink cannot absorb it.**
+The recovery artifact is older than expected. Root cause: checkpoints were
+failing (`arkflow_job_checkpoint_failures_total` increasing), so the newest
+valid artifact is hours back — the job replays from there. Fix the checkpoint
+cause first (writable `object_store_uri`, task participation), and keep
+`retention` high enough that a valid artifact always exists.
+
+**3. `insufficient capacity` on submit although nodes look idle.**
+A declared `resources` request multiplied by task count no longer fits any
+node's effective headroom — other Jobs' declared allocations already
+occupy the accounting. The error is the placement gate working as designed;
+lower the request, add a node, or drop the declaration (undeclared Jobs
+behave as before).
 
 ## Checklist
 

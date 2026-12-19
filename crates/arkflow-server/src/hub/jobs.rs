@@ -1,10 +1,30 @@
 //! Job record store: CRUD, versioned updates, desired-state edits.
 
 use super::error::HubError;
-use super::{now_ms, Hub};
+use super::{now_ms, Hub, MAX_HUB_JOBS};
 use crate::storage::{JobRecord, JobVersionRecord, StorageError};
 
 impl Hub {
+    /// Storage calls can complete out of order. The delivery fence reads
+    /// this cache, so a late result must never put an older generation
+    /// back in front of the command poller. Same-generation updates keep
+    /// their existing semantics. In-memory writes are atomic under jobs.
+    pub(super) async fn cache_job(&self, job: &JobRecord) {
+        let mut jobs = self.jobs.write().await;
+        if jobs
+            .get(&job.job_id)
+            .is_none_or(|old| old.generation <= job.generation)
+        {
+            if jobs
+                .get(&job.job_id)
+                .is_some_and(|old| old.generation < job.generation)
+            {
+                self.split_runtime_fences.write().await.remove(&job.job_id);
+            }
+            jobs.insert(job.job_id.clone(), job.clone());
+        }
+    }
+
     pub async fn jobs(&self) -> Result<Vec<JobRecord>, HubError> {
         if let Some(storage) = &self.storage {
             return storage.list_jobs().await.map_err(HubError::from);
@@ -44,6 +64,25 @@ impl Hub {
                 ));
             }
         }
+        // New-Job admission is bounded (MAX_HUB_JOBS); an already-existing
+        // Job may always be updated, upgraded, paused, or stopped. On the
+        // storage-backed path the existence check and the count are separate
+        // actor round trips, so concurrent creations of distinct new Jobs can
+        // transiently overshoot the bound — it is a safety limit against
+        // runaway inventory, not a hard quota (see design.md). The in-memory
+        // branch checks and inserts under one write lock, so it is atomic.
+        if let Some(storage) = self.storage.as_ref() {
+            let is_new_job = storage
+                .get_job(job.job_id.clone())
+                .await
+                .map_err(HubError::from)?
+                .is_none();
+            if is_new_job
+                && storage.list_jobs().await.map_err(HubError::from)?.len() >= MAX_HUB_JOBS
+            {
+                return Err(HubError::Capacity);
+            }
+        }
         let version_record = serde_json::from_str::<arkflow_core::job::JobSpec>(&job.spec_json)
             .ok()
             .and_then(|spec| {
@@ -71,6 +110,18 @@ impl Hub {
             }
         } else {
             let mut jobs = self.jobs.write().await;
+            // Same bound as the storage path, checked under the write lock
+            // that performs the insert so concurrent new-Job creations cannot
+            // overshoot the bound.
+            if !jobs.contains_key(&job.job_id) && jobs.len() >= MAX_HUB_JOBS {
+                return Err(HubError::Capacity);
+            }
+            if jobs
+                .get(&job.job_id)
+                .is_some_and(JobRecord::stop_requires_confirmation)
+            {
+                return Err(HubError::JobStopUnconfirmed);
+            }
             job.generation = jobs
                 .get(&job.job_id)
                 .map(|current| current.generation.saturating_add(1))
@@ -93,10 +144,7 @@ impl Hub {
             entries.sort_by_key(|entry| std::cmp::Reverse(entry.version));
         }
         if self.storage.is_some() {
-            self.jobs
-                .write()
-                .await
-                .insert(job.job_id.clone(), job.clone());
+            self.cache_job(&job).await;
         }
         if job.desired_state != "stopped" {
             self.reconcile_job_as(&job, actor).await?;
@@ -153,15 +201,15 @@ impl Hub {
                     .await
                     .map_err(HubError::from)?;
             }
-            self.jobs
-                .write()
-                .await
-                .insert(updated.job_id.clone(), updated.clone());
+            self.cache_job(&updated).await;
             updated
         } else {
             let mut jobs = self.jobs.write().await;
             match jobs.get(&job.job_id) {
                 Some(current) if current.generation == expected_generation => {
+                    if current.stop_requires_confirmation() {
+                        return Err(HubError::JobStopUnconfirmed);
+                    }
                     // Same rule as the storage backend: the recovery pointer
                     // belongs to the checkpoint path, which moves it without
                     // bumping the generation, so this write must not copy the
@@ -264,10 +312,7 @@ impl Hub {
             // write lock; re-inserting the stale clone here would roll a
             // concurrent mutation back (see update_job_desired_state_as).
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
             self.reconcile_job(job).await?;
         }
@@ -318,6 +363,13 @@ impl Hub {
             if job.pause_phase.is_some() {
                 return Err(HubError::JobPauseConflict);
             }
+            if job.stop_requires_confirmation() {
+                match desired_state {
+                    "running" => return Err(HubError::JobStopUnconfirmed),
+                    "stopped" => return Ok(Some(job.clone())),
+                    _ => {}
+                }
+            }
             job.desired_state = desired_state.into();
             job.convergence = "reconciling".into();
             job.generation = expected_generation.saturating_add(1);
@@ -332,6 +384,15 @@ impl Hub {
                 .insert(job_id.to_owned(), actor.to_owned());
             Some(updated)
         };
+        // A durable repeated Stop returned the same record; it did not
+        // create an intent, replace its requester, or need new dispatch.
+        if desired_state == "stopped"
+            && updated
+                .as_ref()
+                .is_some_and(|job| job.generation == expected_generation)
+        {
+            return Ok(updated);
+        }
         #[cfg(test)]
         Self::pass_test_gate(&self.test_after_write_gate).await;
         if let Some(job) = &updated {
@@ -339,10 +400,7 @@ impl Hub {
             // one critical section; re-inserting here would let an older
             // record overwrite a newer concurrent mutation.
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
             self.reconcile_job_as(job, actor).await?;
         }

@@ -98,6 +98,7 @@ fn local_router_with_token(token: &str) -> axum::Router {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: Default::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {

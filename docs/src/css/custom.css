@@ -12,7 +12,7 @@
  *    limitations under the License.
  */
 
-@import '@fontsource-variable/inter';
+@import './typography.css';
 
 /* Global theme: Infima design tokens plus the ArkFlow visual system
  * ("Engine × Premium"): a polished base carrying terminal/flow motifs.
@@ -21,6 +21,13 @@
 
 :root {
   color-scheme: light;
+
+  /* Document-domain layout tokens (SPEC §1.1). Theme-independent. */
+  --doc-prose: 720px;
+  --doc-gutter: 24px;
+  --doc-toc-w: 200px;
+  --doc-rail-w: 264px;
+  --af-spacebar-h: 40px;
 
   /* Primary palette — blue-600 scale (dark = more saturated for hovers). */
   --ifm-color-primary: #2563eb;
@@ -31,13 +38,7 @@
   --ifm-color-primary-lighter: #60a5fa;
   --ifm-color-primary-lightest: #93c5fd;
 
-  --ifm-font-family-base:
-    'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, sans-serif;
-  --ifm-font-family-monospace:
-    ui-monospace, 'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas,
-    monospace;
-  --ifm-heading-font-weight: 700;
+  --ifm-heading-font-weight: 650;
   --ifm-code-font-size: 95%;
   --ifm-line-height-base: 1.7;
 
@@ -221,38 +222,35 @@ body {
  * Docs body polish
  * ------------------------------------------------------------ */
 
+/* Publication-grade type ladder (SPEC §1.1): body 15/1.75, h1 28/600,
+ * h2 20/600 (40 above / 16 below), h3 16/600. */
 .markdown {
-  font-size: 1.035rem;
+  font-size: 15px;
+  line-height: 1.75;
 }
 
 .markdown h1 {
-  letter-spacing: -0.025em;
-  /* Display headings carry the brand gradient; body text stays solid. */
-  background: var(--af-gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-@supports not (
-  (background-clip: text) or (-webkit-background-clip: text)
-) {
-  .markdown h1 {
-    background: none;
-    color: var(--ifm-heading-color);
-  }
+  letter-spacing: -0.01em;
+  background: none;
+  color: var(--afh-fg);
 }
 
 article .markdown h2 {
-  margin-top: 3rem;
-  margin-bottom: 1rem;
-  letter-spacing: -0.015em;
+  margin-top: 40px;
+  margin-bottom: 16px;
+  letter-spacing: -0.01em;
+  scroll-margin-top: calc(
+    var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px
+  );
 }
 
 article .markdown h3 {
-  margin-top: 2.1rem;
-  margin-bottom: 0.75rem;
-  letter-spacing: -0.01em;
+  margin-top: 32px;
+  margin-bottom: 12px;
+  letter-spacing: -0.005em;
+  scroll-margin-top: calc(
+    var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px
+  );
 }
 
 article .markdown p {
@@ -445,7 +443,7 @@ code {
 .markdown table td:first-child,
 .markdown table th:first-child {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.88em;
+  font-size: max(12px, 0.88em);
 }
 
 .markdown table tr:nth-child(2n) {
@@ -465,16 +463,17 @@ code {
 }
 
 /* ------------------------------------------------------------
- * Admonitions: rounded panel with a gradient accent bar and a
- * tinted icon chip per type.
+ * Admonitions (SPEC §1.5 tri-state): hairline box, 2px state bar
+ * on the left edge, state-soft background, 13px bold title. The
+ * per-type colors live in the direction-D block further down.
  * ------------------------------------------------------------ */
 
 .admonition {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--af-card-border);
+  border: 1px solid var(--afh-border);
   border-left: none;
-  border-radius: var(--af-radius-code);
+  border-radius: 10px;
 }
 
 .admonition::before {
@@ -483,36 +482,8 @@ code {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 3px;
-  background: var(--af-gradient);
-}
-
-.admonition .admonition-icon {
-  align-items: center;
-  justify-content: center;
-  padding: 0.16rem;
-  border-radius: 0.5rem;
-}
-
-.admonition-note .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-primary) 12%, transparent);
-}
-
-.admonition-tip .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-success) 12%, transparent);
-}
-
-.admonition-info .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-info) 12%, transparent);
-}
-
-.admonition-warning .admonition-icon,
-.admonition-caution .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-warning) 16%, transparent);
-}
-
-.admonition-danger .admonition-icon {
-  background: color-mix(in srgb, var(--ifm-color-danger) 12%, transparent);
+  width: 2px;
+  background: var(--afh-accent);
 }
 
 /* ------------------------------------------------------------
@@ -600,40 +571,48 @@ code {
 }
 
 /* ------------------------------------------------------------
- * Prev/next pagination: the af-cards surface language applied to
- * the most-seen links at the bottom of every doc page. Side
- * arrows point outward and light up on hover; below 640px the
- * cards stack, so the arrows drop and padding relaxes.
+ * Prev/next pagination (SPEC §1.5): bottom-border cards — quiet
+ * blocks separated by the hairline, page name + direction arrow,
+ * bg-shell on hover. Below 640px they stack.
  * ------------------------------------------------------------ */
+
+.pagination-nav {
+  gap: 0;
+}
 
 .pagination-nav a.pagination-nav__link {
   position: relative;
-  padding: 0.85rem 2.75rem;
-  border: 1px solid var(--af-card-border);
-  border-radius: var(--af-radius-card);
-  background: color-mix(in srgb, var(--af-card-bg) 88%, transparent);
-  transition:
-    transform var(--af-motion-base) var(--af-motion-ease),
-    box-shadow var(--af-motion-base) var(--af-motion-ease),
-    border-color var(--af-motion-base) var(--af-motion-ease);
+  padding: 0.9rem 2.75rem 0.9rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--afh-border);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.pagination-nav a.pagination-nav__link--next {
+  padding: 0.9rem 1rem 0.9rem 2.75rem;
 }
 
 .pagination-nav a.pagination-nav__link:hover {
-  transform: translateY(-3px);
-  border-color: var(--ifm-color-primary-light);
-  box-shadow: var(--af-glow-md);
+  transform: none;
+  border-color: var(--afh-border);
+  box-shadow: none;
+  background: var(--afh-surface-2);
+  text-decoration: none;
 }
 
 .pagination-nav .pagination-nav__sublabel {
-  font-size: 0.7rem;
-  font-weight: 700;
+  font-family: var(--afh-mono);
+  font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ifm-color-emphasis-500);
+  color: var(--afh-faint);
 }
 
 .pagination-nav .pagination-nav__label {
+  font-size: 14px;
   font-weight: 600;
+  color: var(--afh-fg);
 }
 
 /* The stock «/» glyphs are dropped: the side arrows carry the
@@ -649,44 +628,35 @@ code {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border: 1px solid var(--af-card-border);
-  border-radius: var(--af-radius-pill);
-  background: color-mix(in srgb, var(--af-card-bg) 70%, transparent);
-  font-size: 0.95rem;
+  font-size: 1rem;
   line-height: 1;
-  color: var(--ifm-color-primary);
-  opacity: 0.9;
-  transition:
-    transform var(--af-motion-fast) var(--af-motion-ease),
-    border-color var(--af-motion-fast) var(--af-motion-ease),
-    background-color var(--af-motion-fast) var(--af-motion-ease);
+  color: var(--afh-faint);
+  transition: color var(--af-motion-fast) var(--af-motion-ease),
+    transform var(--af-motion-fast) var(--af-motion-ease);
 }
 
 .pagination-nav a.pagination-nav__link--prev::after {
   content: '←';
-  left: 0.9rem;
+  left: 0.65rem;
   transform: translateY(-50%);
 }
 
 .pagination-nav a.pagination-nav__link--next::after {
   content: '→';
-  right: 0.9rem;
+  right: 0.65rem;
   transform: translateY(-50%);
 }
 
 .pagination-nav a.pagination-nav__link:hover::after {
-  border-color: var(--af-badge-border);
-  background: var(--af-badge-bg);
+  color: var(--afh-accent-strong);
 }
 
 .pagination-nav a.pagination-nav__link--prev:hover::after {
-  transform: translateY(-50%) translateX(-3px);
+  transform: translateY(-50%) translateX(-2px);
 }
 
 .pagination-nav a.pagination-nav__link--next:hover::after {
-  transform: translateY(-50%) translateX(3px);
+  transform: translateY(-50%) translateX(2px);
 }
 
 @media (max-width: 640px) {
@@ -1058,6 +1028,17 @@ button[class*='announcementBarClose'] {
   font-size: 0.78rem;
 }
 
+/* Pipeline role strip: the DocItem header action bar (copy / AI buttons,
+ * ~90px wide, absolute at right:0 top:44px) shares this row, so the
+ * content box reserves that width on desktop — otherwise the OUTPUT chip
+ * renders underneath the icons (N1). Below 768px the bar docks to its own
+ * static row and no reservation is needed. */
+@media (min-width: 768px) {
+  .af-pipeline {
+    padding-right: 114px;
+  }
+}
+
 .af-pipeline__types {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1216,15 +1197,5494 @@ button[class*='announcementBarClose'] {
 }
 
 /* Mermaid renders at natural width (useMaxWidth: false, see
- * docusaurus.config.ts) so diagram text stays legible on phones.
- * Infima clamps every svg to max-width: 100%, which would rescale
- * the diagram back down to the column, so release it inside the
- * theme's mermaid container and scroll that container instead —
- * same UX as the landing-page architecture diagram. */
+ * docusaurus.config.ts) so diagram text stays legible. The container is
+ * the horizontal scroller in every layout, and the svg rescales to the
+ * container on ALL viewports: letting the svg keep natural width on
+ * phones left node/edge labels poking 100–800px past the 390px
+ * viewport behind the invisible scrollbar (P1-3/P1-5) — a scaled
+ * diagram is always fully inside the frame instead. */
 .docusaurus-mermaid-container {
   overflow-x: auto;
 }
 
 .docusaurus-mermaid-container svg {
-  max-width: none;
+  max-width: 100%;
+  height: auto;
+}
+
+/* ------------------------------------------------------------
+ * Homepage (direction D, modern minimal) — palette + canvas.
+ *
+ * The landing page defines its own three-layer palette (canvas/ink,
+ * surfaces, state) under the --afh-* namespace and maps the Infima
+ * variables it sits on. Every rule is scoped to html[data-af-home], an
+ * attribute the page sets while mounted, so docs pages keep their
+ * existing engine theme untouched. Colors are declared once per theme;
+ * no component styles hardcode a canvas/surface value.
+ * ------------------------------------------------------------ */
+
+:root {
+  color-scheme: light;
+
+  --afh-bg: #fafafb;
+  --afh-surface: #ffffff;
+  --afh-surface-2: #f5f5f7;
+  --afh-surface-raised: #ffffff;
+  --afh-fg: #0a0a0f;
+  --afh-fg-2: #27272a;
+  --afh-muted: #52525b;
+  --afh-faint: #71717a;
+  --afh-border: #e4e4e7;
+  --afh-border-strong: #d4d4d8;
+  --afh-hairline: rgba(10, 10, 15, 0.08);
+  --afh-accent: #2563eb;
+  --afh-accent-strong: #1d4ed8;
+  --afh-accent-soft: rgba(37, 99, 235, 0.09);
+  --afh-violet: #7c3aed;
+  --afh-grad: linear-gradient(92deg, #2563eb 8%, #7c3aed 90%);
+  --afh-btn-bg: #2563eb;
+  --afh-btn-bg-hover: #1d4ed8;
+  --afh-btn-shadow: rgba(37, 99, 235, 0.28);
+  --afh-ok: #15803d;
+  --afh-ok-soft: rgba(21, 128, 61, 0.1);
+  --afh-warn: #b45309;
+  --afh-warn-soft: rgba(180, 83, 9, 0.11);
+  --afh-danger: #b91c1c;
+  --afh-danger-soft: rgba(185, 28, 28, 0.07);
+  --afh-code-bg: #f7f7f9;
+  --afh-code-fg: #18181b;
+  --afh-syn-comment: #6e6e78;
+  --afh-syn-key: #1d4ed8;
+  --afh-syn-str: #a16207;
+  --afh-syn-num: #7c3aed;
+  --afh-syn-fn: #0e7490;
+  --afh-glow-a: rgba(37, 99, 235, 0.14);
+  --afh-glow-b: rgba(124, 58, 237, 0.09);
+  --afh-window-glow: rgba(37, 99, 235, 0.06);
+  --afh-window-line: rgba(37, 99, 235, 0.35);
+  --afh-window-shadow:
+    0 30px 70px -30px rgba(15, 23, 42, 0.22),
+    0 2px 6px rgba(15, 23, 42, 0.05);
+  --afh-menu-shadow:
+    0 18px 40px -18px rgba(15, 23, 42, 0.28),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  --afh-nav-bg: rgba(250, 250, 251, 0.82);
+  --afh-dot: rgba(10, 10, 15, 0.13);
+  --afh-traffic-r: #ff5f57;
+  --afh-traffic-y: #febc2e;
+  --afh-traffic-g: #28c840;
+  --afh-card-inset: rgba(255, 255, 255, 0.55);
+  --afh-tab-shadow: rgba(15, 23, 42, 0.1);
+  --afh-selection: rgba(37, 99, 235, 0.2);
+  --afh-ease: var(--af-motion-ease);
+  --afh-sans: var(--ifm-font-family-base);
+  --afh-mono: var(--ifm-font-family-monospace);
+
+  /* Infima surfaces the page sits on (search, toggles, any nested theme
+   * chrome that survives). */
+  --ifm-background-color: #fafafb;
+  --ifm-background-surface-color: #ffffff;
+  --ifm-heading-color: #0a0a0f;
+  --ifm-font-color-base: #27272a;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --afh-bg: #0a0a0b;
+  --afh-surface: #121214;
+  --afh-surface-2: #17171a;
+  --afh-surface-raised: #1b1b1f;
+  --afh-fg: #fafafa;
+  --afh-fg-2: #e4e4e7;
+  --afh-muted: #a1a1aa;
+  --afh-faint: #8b8b93;
+  --afh-border: #26262b;
+  --afh-border-strong: #3a3a42;
+  --afh-hairline: rgba(250, 250, 250, 0.1);
+  --afh-accent: #3b82f6;
+  --afh-accent-strong: #60a5fa;
+  --afh-accent-soft: rgba(59, 130, 246, 0.16);
+  --afh-violet: #a78bfa;
+  --afh-grad: linear-gradient(92deg, #60a5fa 8%, #a78bfa 90%);
+  --afh-ok: #4ade80;
+  --afh-ok-soft: rgba(74, 222, 128, 0.12);
+  --afh-warn: #fbbf24;
+  --afh-warn-soft: rgba(251, 191, 36, 0.12);
+  --afh-danger: #f87171;
+  --afh-danger-soft: rgba(248, 113, 113, 0.1);
+  --afh-code-bg: #0d0d10;
+  --afh-code-fg: #e4e4e7;
+  --afh-syn-comment: #71717a;
+  --afh-syn-key: #7ea6ff;
+  --afh-syn-str: #fbbf24;
+  --afh-syn-num: #c4b5fd;
+  --afh-syn-fn: #67e8f9;
+  --afh-glow-a: rgba(59, 130, 246, 0.2);
+  --afh-glow-b: rgba(139, 92, 246, 0.13);
+  --afh-window-glow: rgba(59, 130, 246, 0.1);
+  --afh-window-line: rgba(96, 165, 250, 0.45);
+  --afh-window-shadow:
+    0 30px 70px -30px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  --afh-menu-shadow:
+    0 18px 40px -18px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  --afh-nav-bg: rgba(10, 10, 11, 0.82);
+  --afh-dot: rgba(250, 250, 250, 0.14);
+  --afh-card-inset: rgba(255, 255, 255, 0.035);
+  --afh-tab-shadow: rgba(0, 0, 0, 0.35);
+  --afh-selection: rgba(59, 130, 246, 0.32);
+
+  --ifm-background-color: #0a0a0b;
+  --ifm-background-surface-color: #121214;
+  --ifm-heading-color: #fafafa;
+  --ifm-font-color-base: #e4e4e7;
+}
+
+/* The canvas must equal html's background so overscroll never shows a
+ * mismatch. Both are declared explicitly; the body's docs gradient is
+ * suppressed on the landing. */
+html[data-af-home],
+html[data-af-home] body {
+  background-color: var(--afh-bg);
+}
+
+html[data-af-home] body {
+  background-image: none;
+}
+
+/* The landing carries its own sticky nav and footer. The theme navbar and
+ * announcement bar are display:none while the page is mounted (the page
+ * removes data-af-home on unmount, restoring them for docs routes). */
+html[data-af-home] .navbar,
+html[data-af-home] div[class*='announcementBar'] {
+  display: none;
+}
+
+/* No-JS / pre-hydration fallback: the landing page's static DOM carries the
+ * af-home-page marker, so the theme chrome stays hidden even when the
+ * pre-paint script has not run. */
+body:has(.af-home-page) .navbar,
+body:has(.af-home-page) div[class*='announcementBar'] {
+  display: none;
+}
+
+/* ------------------------------------------------------------
+ * Direction D canvas for the whole site (docs, blog, homepage):
+ * flat canvas in both themes, html and body identical so
+ * overscroll never reveals a different color.
+ * ------------------------------------------------------------ */
+
+:root,
+[data-theme='dark'] {
+  background-color: var(--afh-bg);
+}
+
+:root body {
+  background-color: var(--afh-bg);
+  background-image: none;
+}
+
+/* ============================================================
+ * Direction D — site chrome (docs + blog)
+ * Navbar, sidebar, TOC, prose, code windows, admonitions and
+ * blog surfaces share the homepage's --afh-* layer.
+ * ============================================================ */
+
+/* ---- Navbar ---- */
+.navbar {
+  height: 60px;
+  background-color: transparent;
+  border-bottom: 1px solid transparent;
+  box-shadow: none;
+}
+
+.navbar::before {
+  background: var(--afh-nav-bg);
+  backdrop-filter: blur(14px) saturate(135%);
+  border-bottom: 1px solid var(--afh-border);
+  opacity: 1;
+}
+
+.navbar__inner {
+  gap: 24px;
+}
+
+.navbar__brand {
+  margin-right: 4px;
+}
+
+.navbar__title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--afh-fg);
+}
+
+.navbar__logo {
+  height: 24px;
+  width: 24px;
+}
+
+.navbar__item,
+.navbar__link {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--afh-muted);
+}
+
+.navbar__link:hover,
+.navbar__link--active {
+  color: var(--afh-fg);
+}
+
+.navbar__items--right {
+  gap: 10px;
+}
+
+.af-nav-version {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-muted);
+  border: 1px solid var(--afh-border);
+  border-radius: 999px;
+  padding: 5px 10px;
+  white-space: nowrap;
+  background: var(--afh-surface);
+}
+
+/* Keep the CTA visible when the production optimizer reorders Infima's
+ * mobile .navbar__item rule. The homepage supplies a separate masthead. */
+.navbar .af-nav-cta {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 12px !important;
+  border-radius: 8px;
+  background: var(--afh-btn-bg);
+  border: 1px solid var(--afh-btn-bg);
+  color: #fff !important;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--afh-btn-shadow);
+}
+
+.af-nav-cta:hover {
+  background: var(--afh-btn-bg-hover);
+  border-color: var(--afh-btn-bg-hover);
+  color: #fff !important;
+}
+
+/* Navbar folding (P0-2): desktop items render down to Infima's 996px
+ * breakpoint, so between 996 and ~1280 the zh labels + right-side stack
+ * must fit on their own. Never let a nav label wrap vertically (a 38px
+ * "基准测试" crushed to 4 lines), and retire the decorative pieces
+ * progressively as the viewport narrows. */
+.navbar__link,
+.navbar__item,
+.dropdown__link,
+.af-nav-kbtn,
+.af-nav-version,
+.af-nav-cta {
+  white-space: nowrap;
+}
+
+@media (max-width: 1279.98px) {
+  /* "v0.7.0 · Apache-2.0" pill is decoration — the version dropdown
+   * already carries the number. */
+  .af-nav-version {
+    display: none;
+  }
+}
+
+@media (max-width: 1149.98px) {
+  .navbar__inner {
+    gap: 16px;
+  }
+
+  .navbar__items--right {
+    gap: 6px;
+  }
+
+  /* Keep the ⌘K affordance, drop the "Search…" word. */
+  .af-nav-kbtn span {
+    display: none;
+  }
+
+  .navbar__item {
+    padding: var(--ifm-navbar-item-padding-vertical)
+      calc(var(--ifm-navbar-item-padding-horizontal) * 0.6);
+  }
+}
+
+.navbar__search-input {
+  height: 32px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-size: 12.5px;
+}
+
+/* A8: the plugin draws a square outline on focus that stacked with the
+ * rounded border. Replace it with one rounded ring (box-shadow follows the
+ * border radius); element+class specificity beats the plugin's module rule. */
+input.navbar__search-input:focus,
+input.navbar__search-input:focus-visible {
+  outline: none;
+  border-color: var(--ifm-color-primary);
+  box-shadow: 0 0 0 3px var(--search-local-highlight-color);
+}
+
+.navbar__toggle svg {
+  color: var(--afh-muted);
+}
+
+/* ---- Docs shell ---- */
+.theme-doc-sidebar-container {
+  border-right: 1px solid var(--afh-border) !important;
+  background: var(--afh-bg);
+}
+
+.theme-doc-sidebar-container .menu {
+  padding: 18px 12px 24px;
+  font-size: 13.5px;
+}
+
+.menu__list .menu__list {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--afh-hairline);
+}
+
+.menu__link {
+  color: var(--afh-muted);
+  border-radius: 7px;
+  padding: 6px 10px;
+  line-height: 1.45;
+}
+
+.menu__link:hover {
+  background: var(--afh-surface-2);
+  color: var(--afh-fg);
+}
+
+.menu__list-item-collapsible > .menu__link {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.menu__list-item-collapsible:hover {
+  background: transparent;
+}
+
+
+.menu__link--active:not(.menu__link--sublist) {
+  position: relative;
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  font-weight: 600;
+}
+
+.menu__link--active:not(.menu__link--sublist)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--afh-accent);
+}
+
+.theme-doc-sidebar-menu .theme-doc-sidebar-item-link-level-1 > .menu__link {
+  font-size: 13.5px;
+}
+
+/* ---- Breadcrumbs ---- */
+/* nav. prefix outranks the theme's CSS-module rule (.breadcrumbsContainer,
+ * margin-bottom: .8rem), which is bundled after this file and silently
+ * overrides a bare class selector. */
+nav.theme-doc-breadcrumbs {
+  margin-bottom: 18px;
+}
+
+.breadcrumbs__item .breadcrumbs__link {
+  font-size: 12px;
+  color: var(--afh-muted);
+  background: transparent;
+  padding: 0;
+}
+
+.breadcrumbs__item--active .breadcrumbs__link {
+  color: var(--afh-fg);
+  font-weight: 500;
+}
+
+/* Infima draws its chevron as a background image inside a fixed-size box on
+ * this same ::after element, so overriding only `content` leaves both glyphs
+ * visible. Clear the artwork, the box and the dark-mode filter.
+ * https://github.com/facebookincubator/infima/blob/main/packages/core/styles/components/breadcrumb.pcss */
+.breadcrumbs__item:not(:last-child)::after {
+  content: '/';
+  color: var(--afh-border-strong);
+  opacity: 1;
+  width: auto;
+  height: auto;
+  background: none;
+  filter: none;
+}
+
+/* ---- Article ---- */
+.theme-doc-markdown,
+.markdown {
+  color: var(--afh-fg-2);
+}
+
+.theme-doc-markdown header h1,
+article .markdown h1 {
+  font-size: 28px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--afh-fg);
+  margin-bottom: 12px;
+}
+
+.theme-doc-markdown > p,
+.markdown > p {
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--afh-fg-2);
+  margin-bottom: 1.15rem;
+}
+
+.markdown h2 {
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+  color: var(--afh-fg);
+  margin-top: 40px;
+  margin-bottom: 16px;
+}
+
+.markdown h3 {
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  font-weight: 600;
+  color: var(--afh-fg);
+  margin-top: 32px;
+  margin-bottom: 12px;
+}
+
+.markdown h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--afh-fg);
+}
+
+.markdown h2 .hash-link,
+.markdown h3 .hash-link {
+  color: var(--afh-faint);
+}
+
+.markdown a {
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+.markdown a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.markdown strong {
+  color: var(--afh-fg);
+  font-weight: 650;
+}
+
+.markdown ul > li::marker {
+  color: var(--afh-accent);
+}
+
+.markdown ol > li::marker {
+  color: var(--afh-faint);
+  font-family: var(--afh-mono);
+  font-size: 0.9em;
+}
+
+.markdown blockquote {
+  border-left: 3px solid var(--afh-accent);
+  border-radius: 0 10px 10px 0;
+  background: var(--afh-accent-soft);
+  color: var(--afh-fg-2);
+  padding: 10px 16px;
+}
+
+.markdown blockquote::before {
+  content: none;
+}
+
+.markdown :not(pre) > code {
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  color: var(--afh-fg-2);
+  font-size: 12.5px;
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+.markdown table {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.markdown th {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  border-bottom: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+}
+
+/* Markdown tables sized by their content can overrun the reading
+ * column (API route tables at 1024 overflowed by 51–69px); a direct
+ * table child of the prose becomes a scrollable block instead of
+ * pushing the page wide (P1-8/P1-10). Component-internal tables
+ * (.af-*) keep their own layout. */
+.theme-doc-markdown > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Admonition paragraphs pack several inline links; at phone widths a
+ * link wrapping across two lines made its union rect intersect the
+ * neighboring link's box (wal warning, P1-9). Links keep to one line. */
+.theme-admonition p a {
+  white-space: nowrap;
+}
+
+.markdown td {
+  border-color: var(--afh-border);
+}
+
+.markdown tr:nth-child(2n) {
+  background-color: color-mix(in srgb, var(--afh-surface-2) 60%, transparent);
+}
+
+/* ---- TOC ---- */
+.theme-doc-toc-desktop {
+  font-size: 13px;
+}
+
+.table-of-contents {
+  border-left: 1px solid var(--afh-border);
+  padding-left: 16px;
+  font-size: 13px;
+}
+
+.table-of-contents__link {
+  display: block;
+  color: var(--afh-muted);
+  padding: 3px 0;
+}
+
+.table-of-contents__link:hover {
+  color: var(--afh-fg);
+}
+
+.table-of-contents__link--active {
+  position: relative;
+  color: var(--afh-accent-strong);
+  font-weight: 600;
+}
+
+.table-of-contents__link--active::before {
+  content: '';
+  position: absolute;
+  left: -17px;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--afh-accent);
+}
+
+.theme-doc-toc-mobile {
+  font-size: 13px;
+}
+
+.theme-edit-this-page {
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.theme-edit-this-page:hover {
+  color: var(--afh-accent-strong);
+}
+
+.theme-last-updated {
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+/* ---- Pagination ---- */
+.pagination-nav a.pagination-nav__link {
+  border: none;
+  border-bottom: 1px solid var(--afh-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.pagination-nav a.pagination-nav__link:hover {
+  border-color: var(--afh-border);
+  transform: none;
+  box-shadow: none;
+  background: var(--afh-surface-2);
+}
+
+.pagination-nav .pagination-nav__sublabel {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--afh-faint);
+}
+
+.pagination-nav .pagination-nav__label {
+  font-size: 14px;
+  color: var(--afh-fg);
+}
+
+/* ---- Code windows ---- */
+.theme-code-block {
+  /* The prism theme is chosen at render time and arrives as inline custom
+   * properties on the block; !important lets the direction-D palette win in
+   * both themes and across the color-mode toggle. */
+  --prism-background-color: var(--afh-code-bg) !important;
+  --prism-color: var(--afh-fg-2) !important;
+  position: relative;
+  border: 1px solid var(--afh-border);
+  border-radius: 14px;
+  background: var(--afh-code-bg);
+  padding-top: 2.4rem;
+  padding-bottom: 2rem;
+  box-shadow: var(--afh-window-shadow);
+  overflow: hidden;
+}
+
+.theme-code-block::before {
+  height: 2.4rem;
+  background: var(--afh-surface-2);
+  border-bottom: 1px solid var(--afh-border);
+  box-shadow: none;
+}
+
+.theme-code-block::after {
+  top: 0.72rem;
+  left: 1rem;
+  height: 0.9rem;
+  width: 2.4rem;
+  background-image:
+    radial-gradient(circle at 0.45rem 50%, var(--afh-traffic-r) 0.22rem, transparent 0.24rem),
+    radial-gradient(circle at 1.2rem 50%, var(--afh-traffic-y) 0.22rem, transparent 0.24rem),
+    radial-gradient(circle at 1.95rem 50%, var(--afh-traffic-g) 0.22rem, transparent 0.24rem);
+  background-size: 2.4rem 100%;
+  background-repeat: no-repeat;
+}
+
+.theme-code-block [class^='codeBlockTitle'],
+.theme-code-block [class*=' codeBlockTitle'] {
+  height: 2.4rem;
+  line-height: 2.4rem;
+  padding-left: 3.6rem;
+  font-size: 12px;
+  color: var(--afh-muted);
+}
+
+.theme-code-block [class^='buttonGroup'],
+.theme-code-block [class*=' buttonGroup'] {
+  top: -1.2rem;
+}
+
+.theme-code-block [class^='buttonGroup'] button,
+.theme-code-block [class*=' buttonGroup'] button {
+  color: var(--afh-faint);
+  opacity: 0.8;
+}
+
+.theme-code-block [class^='buttonGroup'] button:hover,
+.theme-code-block [class*=' buttonGroup'] button:hover {
+  color: var(--afh-accent-strong);
+}
+
+/* Language label lives in the terminal bar's left slot, right after the
+ * traffic dots (1rem–3.4rem) — the buttonGroup owns the right side on
+ * untitled blocks, and an absolutely-positioned label there collided
+ * with the copy/word-wrap buttons on narrow blocks (P1-1). Titled
+ * blocks keep the label in the traffic bar while the title sits on its
+ * own line below, so the two never share a slot. */
+.af-code-lang {
+  top: 0.55rem;
+  left: 3.6rem;
+  right: auto;
+  height: 1.3rem;
+  line-height: 1.3rem;
+  padding: 0 6px;
+  border: 1px solid var(--afh-border);
+  border-radius: 5px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-code-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-top: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.af-code-foot__receipt {
+  margin-left: auto;
+  color: var(--afh-ok);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.af-code-foot__receipt[data-visible='true'] {
+  opacity: 1;
+}
+
+/* Brand syntax palette (both themes) */
+.theme-code-block .token.comment,
+.theme-code-block .token.prolog,
+.theme-code-block .token.doctype,
+.theme-code-block .token.cdata {
+  color: var(--afh-syn-comment) !important;
+}
+
+.theme-code-block .token.keyword,
+.theme-code-block .token.atrule,
+.theme-code-block .token.important {
+  color: var(--afh-syn-key) !important;
+}
+
+.theme-code-block .token.string,
+.theme-code-block .token.char,
+.theme-code-block .token.attr-value {
+  color: var(--afh-syn-str) !important;
+}
+
+.theme-code-block .token.number,
+.theme-code-block .token.boolean,
+.theme-code-block .token.constant {
+  color: var(--afh-syn-num) !important;
+}
+
+.theme-code-block .token.function,
+.theme-code-block .token.class-name {
+  color: var(--afh-syn-fn) !important;
+}
+
+.theme-code-block .token.punctuation,
+.theme-code-block .token.operator {
+  color: var(--afh-muted);
+}
+
+.theme-code-block pre {
+  background: transparent !important;
+  padding-bottom: 0.4rem;
+}
+
+.codeBlockLines {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ---- Admonitions (tri-state: info accent / warn unlock / danger alarm) ---- */
+.theme-admonition {
+  border: 1px solid var(--afh-border);
+  border-left: none;
+  border-radius: 10px;
+  background: var(--afh-surface-2);
+  box-shadow: none;
+}
+
+.theme-admonition::before {
+  width: 2px;
+  background: var(--afh-accent);
+}
+
+/* Title row: 13px bold, sentence case — the state bar + tint carry the
+ * severity, so the label itself stays quiet. */
+.theme-admonition .admonition-heading h5 {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--afh-fg);
+}
+
+.theme-admonition-info,
+.theme-admonition-note,
+.theme-admonition-tip,
+.alert--success {
+  background: var(--afh-accent-soft);
+  border-color: color-mix(in srgb, var(--afh-accent) 16%, transparent);
+}
+
+.theme-admonition-info::before,
+.theme-admonition-note::before,
+.theme-admonition-tip::before,
+.alert--success::before {
+  background: var(--afh-accent);
+}
+
+.theme-admonition-warning,
+.theme-admonition-caution {
+  background: var(--afh-warn-soft);
+  border-color: color-mix(in srgb, var(--afh-warn) 22%, transparent);
+}
+
+.theme-admonition-warning::before,
+.theme-admonition-caution::before {
+  background: var(--afh-warn);
+}
+
+.theme-admonition-danger {
+  background: var(--afh-danger-soft);
+  border-color: color-mix(in srgb, var(--afh-danger) 22%, transparent);
+}
+
+.theme-admonition-danger::before {
+  background: var(--afh-danger);
+}
+
+/* ============================================================
+ * Reading surfaces: a still, cacheable variation of the homepage artwork.
+ * Keep the canvas, animation and playback controls on the homepage only.
+ * ============================================================ */
+
+.af-reading-sky {
+  background:
+    var(--sail-shade, linear-gradient(90deg, #040812 18%, #0408126b 44%, transparent 70%)),
+    url('../components/reading/sails.svg') var(--sail-position, right center) / var(--sail-width, 57%) auto no-repeat,
+    #040812;
+  color: #f4f7ff;
+}
+
+.af-reading-mark {
+  display: inline-block;
+  flex: none;
+  height: 15px;
+  width: 3px;
+  margin-inline: 6px;
+  transform: skewX(-19deg);
+  border-radius: 1px;
+  background: #529afe;
+  box-shadow: -6px 2px #ff9644, 6px -2px #9adfff;
+}
+
+.af-blog-page {
+  padding-bottom: clamp(48px, 7vw, 96px);
+  background: var(--afh-bg);
+  color: var(--afh-fg);
+}
+
+.af-blog-container {
+  width: min(1100px, 100% - 2 * clamp(18px, 5vw, 64px));
+  margin-inline: auto;
+}
+
+.af-blog-hero {
+  padding-block: clamp(36px, 4.3vw, 72px);
+  --sail-width: clamp(570px, 58vw, 1100px);
+}
+
+.af-blog-hero-copy {
+  max-width: min(56%, 620px);
+}
+
+.af-blog-kicker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 500 .875rem/1.4 var(--afh-mono);
+  color: #b0cef3;
+  letter-spacing: .1em;
+  margin: 0 0 18px;
+}
+
+.af-blog-hero-title {
+  margin: 0;
+  font-size: clamp(2.25rem, 4.3vw, 3.8rem);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: var(--af-display-tracking);
+  color: inherit;
+  text-wrap: balance;
+}
+
+.af-blog-grad {
+  color: #a8ccff;
+  background: linear-gradient(100deg, #e8f2ff, #94c9ff 63%, #a8b8fa);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.af-blog-hero-sub {
+  margin: 18px 0 0;
+  max-width: 49ch;
+  color: #bdcbe1;
+  font-size: clamp(1rem, 1.25vw, 1.125rem);
+  line-height: 1.65;
+  text-wrap: balance;
+}
+
+.af-blog-topics,
+.af-blog-topics-list,
+.af-blog-links,
+.af-blog-tags,
+.af-blog-byline,
+.af-blog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: .875rem;
+  color: var(--afh-muted);
+}
+
+.af-blog-topics {
+  padding-block: 18px;
+}
+
+.af-blog-topics-title,
+.af-blog-featured-label {
+  font: 600 .75rem/1.5 var(--afh-mono);
+  letter-spacing: .06em;
+}
+
+.af-blog-topic,
+.af-blog-links a,
+.af-blog-tag,
+.af-blog-read,
+.af-blog-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  font-weight: 550;
+  color: var(--afh-muted);
+}
+
+.af-blog-topic,
+.af-blog-tag {
+  padding-inline: 11px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  color: var(--afh-fg-2);
+  overflow-wrap: anywhere;
+}
+
+.af-blog-topic span {
+  color: var(--afh-muted);
+  font: .75rem/1 var(--afh-mono);
+}
+
+.af-blog-links {
+  margin-inline-start: auto;
+  column-gap: 20px;
+}
+
+.af-blog-topic:hover,
+.af-blog-tag:hover {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+.af-blog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.af-blog-grid > article {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--afh-border);
+  border-radius: 16px;
+  padding: clamp(20px, 2.2vw, 32px);
+  background: var(--afh-surface);
+}
+
+.af-blog-grid .af-blog-featured {
+  grid-column: 1 / -1;
+  background: linear-gradient(120deg, var(--afh-surface) 48%, var(--afh-accent-soft)), var(--afh-surface);
+  padding: clamp(20px, 2.7vw, 40px);
+}
+
+.af-blog-featured-label {
+  color: var(--afh-accent-strong);
+  border-inline-end: 1px solid var(--afh-border-strong);
+  padding-inline-end: 12px;
+}
+
+.af-blog-byline {
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  gap: 6px 10px;
+}
+
+.af-blog-title {
+  margin: 14px 0 10px;
+  font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+  font-weight: 650;
+  line-height: 1.26;
+  letter-spacing: var(--af-heading-tracking);
+  overflow-wrap: anywhere;
+  color: var(--afh-fg);
+  text-wrap: balance;
+}
+
+.af-blog-featured .af-blog-title {
+  font-size: clamp(1.5rem, 2.6vw, 2.2rem);
+  max-width: 44ch;
+}
+
+.af-blog-title a {
+  color: inherit;
+}
+
+.af-blog-title a:hover,
+.af-blog-meta .af-blog-read,
+.af-blog-back:hover {
+  color: var(--afh-accent-strong);
+}
+
+.af-blog-desc {
+  margin: 0 0 18px;
+  max-width: 72ch;
+  font-size: 1rem;
+  line-height: var(--af-reading-line-height);
+  color: var(--afh-muted);
+  text-wrap: pretty;
+}
+
+.af-blog-featured .af-blog-desc {
+  font-size: 1rem;
+}
+
+.af-blog-meta {
+  margin-top: auto;
+}
+
+.af-blog-tag {
+  min-height: 32px;
+  font-size: .8125rem;
+  background: var(--afh-surface-2);
+}
+
+.af-blog-read {
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
+.af-blog-page .pagination-nav {
+  margin-top: 28px;
+}
+
+/* Blog articles use the same quiet paper and outline as the docs. */
+.af-blog-post {
+  display: grid;
+  align-items: start;
+  justify-content: center;
+  grid-template-columns: minmax(0, 740px);
+  padding-block: clamp(20px, 3vw, 48px) 72px;
+}
+
+@media (min-width: 997px) {
+  .af-blog-post:has(.af-reading-outline) {
+    grid-template-columns: minmax(0, 740px) minmax(210px, 24%);
+    gap: clamp(32px, 5vw, 80px);
+  }
+
+  .af-blog-post .af-reading-outline {
+    margin-top: 50px;
+  }
+}
+
+.af-blog-back {
+  margin-bottom: 14px;
+  font-size: .875rem;
+}
+
+.af-blog-post article > header {
+  margin-bottom: 24px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--afh-border);
+  color: var(--afh-muted);
+}
+
+.af-blog-post header h1 {
+  margin: 16px 0;
+  font-size: clamp(2rem, 3.6vw, 2.95rem);
+  line-height: 1.15;
+  letter-spacing: var(--af-heading-tracking);
+  font-weight: 650;
+  text-wrap: balance;
+  color: var(--afh-fg);
+  overflow-wrap: anywhere;
+}
+
+.af-blog-post header h1 a {
+  color: inherit;
+}
+
+.af-blog-post header .avatar__photo-link {
+  display: none;
+}
+
+.af-blog-post header .avatar__intro {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 4px 12px;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 0;
+  font-size: .9375rem;
+}
+
+.af-blog-post header .avatar__intro small {
+  color: var(--afh-muted);
+}
+
+.af-blog-post header .avatar__intro [class*='authorSocials'] {
+  margin-top: 0;
+}
+
+.af-blog-post header [class*='authorCol'] {
+  margin-bottom: 0;
+}
+
+.af-blog-post .markdown {
+  font-size: 1.0625rem;
+  line-height: var(--af-reading-line-height);
+  overflow-wrap: anywhere;
+}
+
+.af-blog-post .markdown > p {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.af-blog-post .markdown > h2 {
+  margin-top: 2em;
+  font-size: clamp(1.25rem, 2vw, 1.5rem);
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 20px);
+}
+
+.af-blog-post .markdown > :is(p, li, ul, ol) a {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+.af-blog-edit {
+  font-size: .8125rem;
+  color: var(--afh-muted);
+}
+
+:is(.af-blog-post, .af-blog-page) :is(a, summary):focus-visible {
+  outline: 2px solid var(--afh-accent-strong);
+  outline-offset: 2px;
+}
+
+:lang(zh-Hans) :is(.af-blog-hero-title, .af-blog-title, .af-blog-post h1) {
+  line-height: 1.3;
+}
+
+@media (max-width: 820px) {
+  .af-blog-hero {
+    --sail-width: 560px;
+    --sail-position: right -170px bottom -38px;
+    --sail-shade: linear-gradient(90deg, #040812 6%, #040812cc 53%, #04081236 100%);
+  }
+
+  .af-blog-hero-copy {
+    max-width: min(90%, 490px);
+  }
+
+  .af-blog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .af-blog-hero {
+    --sail-width: 390px;
+    --sail-position: right -24px bottom -52px;
+    --sail-shade: linear-gradient(0deg, transparent 62px, #040812d9 117px, #040812 180px);
+    padding-bottom: 102px;
+  }
+
+  .af-blog-hero-copy {
+    max-width: 100%;
+  }
+
+  .af-blog-topics {
+    padding-block: 14px;
+  }
+
+  .af-blog-links {
+    margin-inline-start: 0;
+  }
+
+  .af-blog-topics-list {
+    gap: 6px;
+  }
+
+  .af-blog-topic {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 360px) {
+  .af-blog-featured-label {
+    flex-basis: 100%;
+    border: 0;
+    padding: 0;
+  }
+}
+
+@media print, (forced-colors: active) {
+  .af-blog-grad {
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* Docs chrome details */
+.navbar {
+  --ifm-navbar-height: 60px;
+}
+
+.theme-doc-version-badge {
+  display: none;
+}
+
+.theme-doc-sidebar-container {
+  /* Element-level var beats the theme module's :root value regardless of
+   * stylesheet order. Width is the --doc-rail-w document token (SPEC §1.1). */
+  --doc-sidebar-width: var(--doc-rail-w);
+  position: relative;
+}
+
+/* hideOnScroll removes the stock sidebar top padding, which put the logo and
+ * the collapse control underneath the fixed navbar. Restore it, plus the
+ * L2 space bar height on desktop, so the rail starts below both chrome
+ * rows (the bar pins over the rail's padding zone while scrolling). */
+.theme-doc-sidebar-container [class*='sidebarWithHideableNavbar'] {
+  padding-top: var(--ifm-navbar-height);
+}
+
+@media (min-width: 997px) {
+  .theme-doc-sidebar-container [class*='sidebarWithHideableNavbar'] {
+    padding-top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h));
+  }
+}
+
+/* Stock hideable-sidebar collapse control, restyled as the prototype's
+ * small square in the sidebar header. */
+button[class*='collapseSidebarButton'] {
+  position: absolute;
+  top: calc(var(--ifm-navbar-height) + 12px);
+  right: 16px;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  color: var(--afh-faint);
+  box-shadow: none;
+}
+
+@media (min-width: 997px) {
+  button[class*='collapseSidebarButton'] {
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 12px);
+  }
+}
+
+button[class*='collapseSidebarButton']:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+button[class*='collapseSidebarButton'] span {
+  display: none;
+}
+
+button[class*='collapseSidebarButton'] svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Redline 3: mobile navbar height is constant across both nav states
+ * (52-56px band; 54px chosen) — the variable also keeps the mobile drawer
+ * and hideable-sidebar offsets aligned. Desktop stays at 60px. */
+@media (max-width: 996px) {
+  :root {
+    --ifm-navbar-height: 54px;
+  }
+
+  .navbar {
+    height: 54px;
+  }
+}
+
+/* ============================================================
+ * S1 — document-space shell (SPEC §1.2–§1.5) and the MDX
+ * component family (SPEC §2). Everything below is scoped to
+ * .af-* classes or existing theme hooks, direction-D tokens
+ * only, motion 150–200ms opacity/transform (reduced-motion
+ * killed by the sitewide net).
+ * ============================================================ */
+
+/* ------------------------------------------------------------
+ * L2 space segmented bar. Sticky below the navbar; versioned
+ * (frozen) docs render no bar (SpaceBar returns null).
+ * ------------------------------------------------------------ */
+
+.af-spacebar {
+  position: sticky;
+  top: var(--ifm-navbar-height);
+  transition: top var(--af-motion-fast) var(--af-motion-ease);
+  z-index: calc(var(--ifm-z-index-fixed, 200) - 10);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: var(--af-spacebar-h);
+  padding: 0 var(--doc-gutter);
+  background: var(--afh-surface-2);
+  border-bottom: 1px solid var(--afh-border);
+}
+
+/* D6: with the navbar hidden on scroll down, the bar docks to the top
+ * edge — otherwise a transparent band of scrolling content shows between
+ * the viewport top and the bar. html[data-af-navbar-hidden] is maintained
+ * by the IntersectionObserver in Root.tsx (the theme's hidden state is a
+ * CSS-modules hash class we cannot target). */
+html[data-af-navbar-hidden='true'] .af-spacebar {
+  top: 0;
+}
+
+.af-spacebar__search {
+  display: none;
+}
+
+.af-spacebar__tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.af-spacebar__tab {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--afh-muted);
+  border-bottom: 2px solid transparent;
+  transition: color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-spacebar__tab:hover {
+  color: var(--afh-muted);
+  text-decoration: none;
+}
+
+.af-spacebar__tab--active,
+.af-spacebar__tab--active:hover {
+  color: var(--afh-fg);
+  border-bottom-color: var(--afh-accent);
+}
+
+.af-spacebar__hint {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--afh-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mobile: the tabs become a horizontally scrollable pill row with an
+ * 8px fade at the right edge (SPEC §1.2 390px folding). The bar grows to
+ * 48px so the pills keep a >=40px touch target (SPEC §5.2). */
+@media (max-width: 996px) {
+  :root {
+    --af-spacebar-h: 48px;
+  }
+
+  .af-spacebar {
+    gap: 8px;
+    padding: 0 0 0 8px;
+    height: var(--af-spacebar-h);
+  }
+
+  .af-spacebar__search {
+    display: grid;
+    place-items: center;
+    flex: 0 0 44px;
+    height: 44px;
+    border: 0;
+    border-left: 1px solid var(--afh-border);
+    color: var(--afh-fg);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .af-spacebar__tabs {
+    flex: 1 1 auto;
+    align-items: center;
+    height: 100%;
+    gap: 6px;
+    padding-right: 16px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      #000 calc(100% - 8px),
+      transparent
+    );
+    mask-image: linear-gradient(90deg, #000 calc(100% - 8px), transparent);
+  }
+
+  .af-spacebar__tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .af-spacebar__tab {
+    min-height: 40px;
+    padding: 4px 14px;
+    white-space: nowrap;
+    border: 1px solid var(--afh-border);
+    border-radius: var(--af-radius-pill);
+  }
+
+  .af-spacebar__tab--active,
+  .af-spacebar__tab--active:hover {
+    border-color: transparent;
+    background: var(--afh-accent-soft);
+    color: var(--afh-accent-strong);
+  }
+
+  .af-spacebar__hint {
+    display: none;
+  }
+}
+
+/* On phones use the full row for the five labels and one search target.
+ * At high text zoom the inherited horizontal scroll remains available. */
+@media (max-width: 479.98px) {
+  .af-spacebar {
+    gap: 2px;
+    padding-left: 4px;
+  }
+
+  .af-spacebar__tabs {
+    gap: 2px;
+    padding-right: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .af-spacebar__tab {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 0 3px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    font-size: 12px;
+  }
+
+  .af-spacebar__tab:lang(zh-Hans) {
+    font-size: 13px;
+  }
+
+  .af-spacebar__tab--active,
+  .af-spacebar__tab--active:hover {
+    border-bottom-color: var(--afh-accent);
+    background: transparent;
+  }
+}
+
+/* ------------------------------------------------------------
+ * L3 space rail: only the active space's subtree renders here
+ * (one sidebar per space in sidebars.ts). Typography per SPEC
+ * §1.2; the subtree fades in over 150ms when the space changes
+ * (the sidebar remounts because its content is keyed by name).
+ * ------------------------------------------------------------ */
+
+.theme-doc-sidebar-container .menu__list-item-collapsible > .menu__link {
+  color: var(--afh-muted);
+  font: 600 13px/1.5 var(--ifm-font-family-base);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.theme-doc-sidebar-container .sidebarViewport {
+  animation: af-l3-fade var(--af-motion-fast) ease;
+}
+
+@keyframes af-l3-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-doc-sidebar-container .sidebarViewport {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------
+ * Reading layout: prose column capped at --doc-prose, centered
+ * between the rail and the TOC; TOC column fixed at --doc-toc-w
+ * with a >=48px gutter to the prose. TOC sticks below the pinned
+ * chrome rows.
+ * ------------------------------------------------------------ */
+
+.af-version,
+.af-version > * {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.af-version {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  margin: 0 auto 8px;
+  padding: 0 12px;
+  background: var(--afh-accent-soft);
+  border-radius: 8px;
+  color: var(--afh-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.af-version > * {
+  min-height: 36px;
+  padding: 6px 0;
+}
+
+.af-version a {
+  color: var(--afh-accent-strong);
+  font-weight: 600;
+}
+
+.af-docitem :is(a, button, summary):focus-visible,
+.af-spacebar :is(a, button):focus-visible {
+  outline: 2px solid var(--afh-accent-strong);
+  outline-offset: -2px;
+}
+
+.af-docitem .theme-doc-breadcrumbs {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding-right: 118px;
+}
+
+.af-docitem .breadcrumbs {
+  margin-bottom: 0;
+}
+
+.af-docitem article .markdown h1 {
+  margin: 0 0 14px;
+  font-size: clamp(28px, 3vw, 36px);
+  line-height: 1.22;
+  letter-spacing: var(--af-heading-tracking);
+  font-weight: 650;
+  text-wrap: balance;
+}
+
+.af-docitem[data-layout='reading'] .markdown > :is(p, ol, ul) {
+  font-size: 1.0625rem;
+  line-height: var(--af-reading-line-height);
+}
+
+.af-docitem:not([data-layout='reading']) .markdown > :is(p, ol, ul) {
+  font-size: 1rem;
+  line-height: var(--af-reading-line-height);
+}
+
+.af-docitem .markdown > :is(p, ol, ul) a[href] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+
+.af-docitem .markdown > h2 {
+  margin: 2em 0 0.7em;
+  font-size: clamp(20px, 2vw, 23px);
+  letter-spacing: var(--af-heading-tracking);
+  font-weight: 650;
+}
+
+.af-docitem .table-of-contents__link {
+  line-height: 1.5;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+
+.af-docitem[data-layout='reading'] .af-version {
+  max-width: var(--doc-prose);
+}
+
+@media (min-width: 997px) {
+  .af-docitem > .row {
+    column-gap: clamp(20px, 3vw, 48px);
+    flex-wrap: nowrap;
+  }
+
+  .af-docitem > .row > .col {
+    min-width: 0;
+  }
+
+  .af-docitem > .row > .col--3 {
+    flex: 0 0 var(--doc-toc-w);
+    width: var(--doc-toc-w);
+    padding-left: 0;
+  }
+
+  .af-docitem article,
+  .af-docitem[data-layout='reading'] .pagination-nav {
+    max-width: var(--doc-prose);
+    margin-inline: auto;
+  }
+
+  .af-docitem[data-layout='wide']:has(.af-tracks) {
+    max-width: 1056px;
+    margin-inline: auto;
+  }
+
+  .af-docitem .theme-doc-toc-desktop {
+    position: sticky;
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 16px);
+    max-height: calc(100vh - var(--ifm-navbar-height) - var(--af-spacebar-h) - 32px);
+    overflow: auto;
+  }
+}
+
+/* ------------------------------------------------------------
+ * Workbench layout (SPEC §1.3): front matter `layout: workbench`
+ * pages split a single MDX source into a 55% narrative column and
+ * a 45% sticky panel via <Workbench>/<WorkbenchMain>/
+ * <WorkbenchPanel>. Below 1200px it stacks back into the reading
+ * flow. Workbench pages declare hide_table_of_contents.
+ * ------------------------------------------------------------ */
+
+.af-workbench {
+  margin: 24px 0;
+}
+
+@media (min-width: 1200px) {
+  /* Workbench pages give the split the full content width; the prose
+   * measure lives on the left column instead of the article. `wide`
+   * pages (API workbench) drop the prose cap the same way: a two-pane
+   * workbench in a 720px reading column squeezes the pane grids to
+   * one-character columns (P0-3). */
+  [data-layout='workbench'] article,
+  [data-layout='wide'] article {
+    max-width: none;
+    margin-inline: 0;
+  }
+
+  .af-workbench {
+    display: grid;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+    column-gap: 32px;
+    align-items: start;
+  }
+
+  .af-workbench__main {
+    max-width: var(--doc-prose);
+  }
+
+  .af-workbench__panel {
+    position: sticky;
+    top: calc(var(--ifm-navbar-height) + var(--af-spacebar-h) + 24px);
+    max-height: calc(100vh - var(--ifm-navbar-height) - var(--af-spacebar-h) - 48px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding-bottom: 24px;
+  }
+
+  /* Bottom fade hinting that the panel scrolls (SPEC §1.3). */
+  .af-workbench__panel::after {
+    content: '';
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 16px;
+    margin: -16px 0 0;
+    background: linear-gradient(180deg, transparent, var(--afh-bg));
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 1199.98px) {
+  .af-workbench__panel {
+    margin-top: 8px;
+  }
+}
+
+/* ------------------------------------------------------------
+ * Chinese typography (SPEC §1.1): line-height 1.85, no widened
+ * letter-spacing on body copy or headings.
+ * ------------------------------------------------------------ */
+
+html[lang='zh-Hans'] .markdown,
+html[lang='zh-Hans'] .markdown p,
+html[lang='zh-Hans'] .markdown li {
+  line-height: 1.85;
+}
+
+html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --doc-gutter: 16px;
+  }
+}
+
+/* ============================================================
+ * S1 — MDX component family (SPEC §2)
+ * ============================================================ */
+
+/* ---- 2.1 <Steps> vertical step rail ---- */
+
+.af-steps {
+  margin: 20px 0;
+}
+
+.af-steps__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 14px;
+  padding-bottom: 24px;
+}
+
+.af-steps__step:last-child {
+  padding-bottom: 0;
+}
+
+.af-steps__step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 11.25px;
+  top: 28px;
+  bottom: 4px;
+  width: 1.5px;
+  background: var(--afh-border);
+}
+
+.af-steps__num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--afh-border);
+  border-radius: 50%;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-muted);
+}
+
+.af-steps__step--done .af-steps__num {
+  background: var(--afh-accent);
+  border-color: var(--afh-accent);
+  color: #fff;
+}
+
+.af-steps__title {
+  margin: 2px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--afh-fg);
+}
+
+.af-steps__body {
+  font-size: 13.5px;
+  color: var(--afh-fg-2);
+}
+
+.af-steps__body > :last-child {
+  margin-bottom: 0;
+}
+
+/* ---- 2.2 <Tabs groupId> capsule styling (W1 CodeTabs language) ---- */
+
+.tabs {
+  margin: 12px 0;
+}
+
+.tab-item__label,
+.tab-label {
+  font-size: 12.5px;
+}
+
+.tabs__item {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.tabs__item:hover {
+  color: var(--afh-fg);
+}
+
+.tabs__item--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+.tabs__item--active:hover {
+  color: var(--afh-accent-strong);
+}
+
+/* ---- 2.3 <CodeGroup> multi-file code card ---- */
+
+.af-codegroup {
+  margin: 16px 0;
+}
+
+.af-codegroup__tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.af-codegroup__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__tab:hover {
+  color: var(--afh-fg);
+}
+
+.af-codegroup__tab--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+.af-codegroup__tab svg {
+  flex: none;
+}
+
+.af-codegroup__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.af-codegroup__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-muted);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__copy:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-codegroup__copy[data-state='copied'] {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+}
+
+.af-codegroup__copy[data-state='failed'] {
+  color: var(--afh-danger);
+  border-color: var(--afh-danger);
+}
+
+/* Diff + focus line marks. Applied to rendered code lines. */
+.af-line--add {
+  display: block;
+  background: var(--afh-ok-soft);
+  box-shadow: inset 2px 0 0 var(--afh-ok);
+}
+
+.af-line--del {
+  display: block;
+  background: var(--afh-danger-soft);
+  box-shadow: inset 2px 0 0 var(--afh-danger);
+}
+
+.af-line--focus {
+  display: block;
+  background: var(--afh-accent-soft);
+  box-shadow: inset 2px 0 0 var(--afh-accent);
+}
+
+/* ---- 2.4 <ParamField> parameter definition cards ---- */
+
+.af-params {
+  margin: 16px 0;
+}
+
+.af-param {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  background: var(--afh-surface);
+  overflow: hidden;
+}
+
+.af-param__row {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+}
+
+@media (max-width: 1023.98px) {
+  .af-param__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.af-param__name {
+  padding: 12px 14px;
+  border-right: 1px solid var(--afh-border);
+}
+
+@media (max-width: 1023.98px) {
+  .af-param__name {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+}
+
+.af-param__name code {
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.af-param__type {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--afh-faint);
+  overflow-wrap: anywhere;
+}
+
+.af-param__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.af-param__badge--required {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--afh-danger) 45%, transparent);
+  border-radius: 5px;
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--afh-danger);
+}
+
+.af-param__badge--pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-param__detail {
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--afh-fg-2);
+}
+
+.af-param__detail > :last-child {
+  margin-bottom: 0;
+}
+
+/* ---- 2.5 <HoverCard> inline reference popover ---- */
+
+.af-hovercard-trigger {
+  display: inline-block;
+  color: inherit;
+  text-decoration: underline dotted 1px;
+  text-decoration-color: var(--afh-faint);
+  text-underline-offset: 3px;
+  cursor: help;
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+
+.af-hovercard-trigger:hover,
+.af-hovercard-trigger[data-open='true'] {
+  color: var(--afh-accent-strong);
+  text-decoration-style: solid;
+  text-decoration-color: var(--afh-accent-strong);
+}
+
+/* ---- Topology figure family (SPEC §1.4) ---- */
+
+.af-topology {
+  position: relative;
+  margin: 20px 0;
+  padding: 20px;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  /* 8px dot grid, line color at low opacity — same canvas language as the
+   * homepage Hub window cards. */
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+}
+
+.af-topology__title {
+  margin: 0 0 14px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-topology__flow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-topology__flow--horizontal {
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: safe center;
+}
+
+.af-topology-card {
+  width: 100%;
+  max-width: 300px;
+  padding: 10px 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface-raised);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-theme='dark'] .af-topology-card {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.af-topology-card--accent {
+  border-color: var(--afh-accent);
+}
+
+.af-topology-card__type {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-topology-card__name {
+  margin-top: 2px;
+  font-family: var(--afh-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-topology-card__desc {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.af-topology-edge {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--afh-faint);
+}
+
+.af-topology-edge__line {
+  width: 1.5px;
+  height: 26px;
+  background: currentColor;
+  position: relative;
+}
+
+.af-topology-edge__line::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: -3.25px;
+  border: 4px solid transparent;
+  border-top-color: currentColor;
+}
+
+.af-topology__flow--horizontal .af-topology-edge__line {
+  width: 26px;
+  height: 1.5px;
+}
+
+.af-topology__flow--horizontal .af-topology-edge__line::after {
+  bottom: -3.25px;
+  left: -1px;
+  border: 4px solid transparent;
+  border-left-color: currentColor;
+  border-top-color: transparent;
+}
+
+.af-topology-edge__label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-statedot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-statedot__glyph {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.af-statedot--running .af-statedot__glyph {
+  color: var(--afh-ok);
+}
+
+.af-statedot--probing .af-statedot__glyph,
+.af-statedot--stopped .af-statedot__glyph {
+  color: var(--afh-faint);
+}
+
+.af-statedot--alerting .af-statedot__glyph {
+  color: var(--afh-warn);
+}
+
+.af-lanebadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-muted);
+}
+
+/* ---- Mermaid container: direction-D frame + title bar, no stock grey
+ * (SPEC §1.4). The diagram palette itself is themed via mermaid
+ * themeVariables in docusaurus.config.ts. Fences that map to a
+ * node-edge model are converted to <Topology> cards instead. ---- */
+
+.docusaurus-mermaid-container {
+  margin: 20px 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 36px 16px 16px;
+  position: relative;
+  overflow-x: auto;
+}
+
+.docusaurus-mermaid-container::before {
+  content: 'DIAGRAM';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--afh-faint);
+}
+
+/* ---- HoverCard card body (SPEC §2.5): 320px, canvas surface, hairline
+ * + deep shadow (dark theme adds the 1px highlight stroke) ---- */
+
+.af-hovercard {
+  position: fixed;
+  z-index: 70;
+  width: 320px;
+  padding: 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  font-size: 13px;
+  color: var(--afh-fg-2);
+  cursor: default;
+  outline: none;
+}
+
+[data-theme='dark'] .af-hovercard {
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.af-hovercard__term {
+  font-family: var(--afh-mono);
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-hovercard__def {
+  margin: 6px 0;
+  line-height: 1.6;
+}
+
+.af-hovercard__snippet {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 7px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--afh-fg-2);
+  overflow-x: auto;
+}
+
+.af-hovercard__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+.af-hovercard__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- CodeGroup card chrome + brand syntax palette ---- */
+
+.af-codegroup__card {
+  position: relative;
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-code-bg);
+  overflow: hidden;
+}
+
+.af-codegroup__pre {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: var(--afh-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  color: var(--afh-fg-2);
+}
+
+/* Same bare prism-react-renderer <pre> situation as .af-tutorial__pre:
+ * without block-level lines, adjacent line spans glue together
+ * (kafka component page, P0-1). */
+.af-codegroup__pre code {
+  display: block;
+  white-space: pre;
+}
+
+.af-codegroup__pre .token-line {
+  display: block;
+}
+
+/* D7: the codegroup card hosts the overflow fades (data-overflow-* set
+ * by attachOverflowFade on the pre's parent card). NOTE: the card has
+ * `overflow: hidden`, which would clip absolutely-positioned overlays if
+ * they escaped; they stay inside, so the fades render at the card edges. */
+.af-codegroup__card::before,
+.af-codegroup__card::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__card::before {
+  left: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(to right, var(--afh-code-bg) 20%, transparent);
+}
+
+.af-codegroup__card::after {
+  right: 0;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(to left, var(--afh-code-bg) 20%, transparent);
+}
+
+.af-codegroup__card[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-codegroup__card[data-overflow-end='true']::after {
+  opacity: 1;
+}
+
+.af-codegroup .token.comment,
+.af-codegroup .token.prolog,
+.af-codegroup .token.doctype,
+.af-codegroup .token.cdata {
+  color: var(--afh-syn-comment);
+}
+
+.af-codegroup .token.keyword,
+.af-codegroup .token.atrule,
+.af-codegroup .token.important {
+  color: var(--afh-syn-key);
+}
+
+.af-codegroup .token.string,
+.af-codegroup .token.char,
+.af-codegroup .token.attr-value {
+  color: var(--afh-syn-str);
+}
+
+.af-codegroup .token.number,
+.af-codegroup .token.boolean,
+.af-codegroup .token.constant {
+  color: var(--afh-syn-num);
+}
+
+.af-codegroup .token.function,
+.af-codegroup .token.class-name {
+  color: var(--afh-syn-fn);
+}
+
+.af-codegroup .token.punctuation,
+.af-codegroup .token.operator {
+  color: var(--afh-muted);
+}
+
+.af-codegroup .token.attr-name,
+.af-codegroup .token.property {
+  color: var(--afh-syn-key);
+}
+
+/* Diff lines carry their own washes; keep token colors readable on them. */
+.af-codegroup__pre .af-line--add,
+.af-codegroup__pre .af-line--del,
+.af-codegroup__pre .af-line--focus {
+  border-radius: 3px;
+}
+
+/* ---- Mermaid re-theme (SPEC §1.4): direction-D tokens over the
+ * 'base' theme, in both color modes. Inline mermaid styles are
+ * overridden with !important because mermaid paints them at render
+ * time. ---- */
+
+.docusaurus-mermaid-container .node rect,
+.docusaurus-mermaid-container .node circle,
+.docusaurus-mermaid-container .node polygon,
+.docusaurus-mermaid-container .node path,
+.docusaurus-mermaid-container .cluster rect {
+  fill: var(--afh-surface) !important;
+  stroke: var(--afh-border-strong) !important;
+}
+
+[data-theme='dark'] .docusaurus-mermaid-container .node rect,
+[data-theme='dark'] .docusaurus-mermaid-container .node circle,
+[data-theme='dark'] .docusaurus-mermaid-container .node polygon,
+[data-theme='dark'] .docusaurus-mermaid-container .node path,
+[data-theme='dark'] .docusaurus-mermaid-container .cluster rect {
+  stroke: var(--afh-border-strong) !important;
+}
+
+.docusaurus-mermaid-container .edgePath .path,
+.docusaurus-mermaid-container .flowchart-link {
+  stroke: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .arrowheadPath {
+  fill: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .nodeLabel,
+.docusaurus-mermaid-container .edgeLabel,
+.docusaurus-mermaid-container .label {
+  color: var(--afh-fg-2) !important;
+  background-color: transparent !important;
+}
+
+.docusaurus-mermaid-container .cluster-label {
+  color: var(--afh-faint) !important;
+}
+
+.docusaurus-mermaid-container .edgeLabel .labelBabel,
+.docusaurus-mermaid-container .edgeLabel rect,
+.docusaurus-mermaid-container .edgeLabel foreignObject > div {
+  background-color: transparent !important;
+}
+
+.docusaurus-mermaid-container .labelBabel,
+.docusaurus-mermaid-container .label > foreignObject > div {
+  font-family: var(--afh-mono);
+}
+
+/* ============================================================
+ * S1b — Docs Home Learning Tracks + space entries (SPEC §3.1)
+ * ============================================================ */
+
+.af-tracks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 274px), 1fr));
+  gap: 14px;
+}
+
+.af-tracks .af-track {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  padding: 18px 20px;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 13px;
+  text-decoration: none;
+}
+
+.af-tracks .af-track:is(:hover, :focus-visible) {
+  border-color: var(--afh-accent);
+  text-decoration: none;
+}
+
+.af-track__icon {
+  align-self: center;
+  color: var(--afh-accent-strong);
+}
+
+.af-tracks .af-track__title {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--afh-fg);
+  line-height: 1.45;
+}
+
+.af-track:hover .af-track__title {
+  color: var(--afh-accent-strong);
+}
+
+.af-tracks .af-track__desc {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--afh-muted);
+}
+
+.af-track__bar {
+  grid-column: 1 / -1;
+  height: 2px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--afh-border);
+  overflow: hidden;
+}
+
+.af-track__bar i {
+  display: block;
+  height: 100%;
+  background: var(--afh-accent);
+}
+
+.af-track__cta {
+  grid-area: 1 / 2;
+  font-size: 13px;
+  line-height: 1.75;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+}
+
+/* Docs Home space entries + quick links */
+
+.af-homespaces {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0 24px;
+}
+
+.af-homespaces__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.af-homespaces__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-muted);
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-homespaces__pill:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+  background: var(--afh-surface-2);
+  text-decoration: none;
+}
+
+.af-homespaces__quick {
+  display: inline-flex;
+  padding: 4px 10px;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-faint);
+}
+
+.af-homespaces__quick:hover {
+  color: var(--afh-accent-strong);
+  text-decoration: none;
+}
+
+/* ---- AI Action Bar (SPEC §2.6): three 24px ghost buttons pinned right
+ * of the h1 region; below 768px it docks under the header as a row. ---- */
+
+.af-docitem article {
+  position: relative;
+}
+
+.af-aibar {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.af-docitem article .markdown {
+  position: static;
+}
+
+/* Align actions with the breadcrumb, not the variable-length title.
+ * Some legacy pages omit the breadcrumb. Keep those actions in flow. */
+.af-docitem article:not(:has(.theme-doc-breadcrumbs)) .af-aibar {
+  position: static;
+  margin: 0 0 8px;
+}
+
+.af-aibar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-aibar__btn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border);
+  text-decoration: none;
+}
+
+/* ---- Navbar ⌘K button (replaces the stock search input, SPEC §3.2) ---- */
+
+.af-nav-kbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  color: var(--afh-faint);
+  font-family: var(--ifm-font-family-base);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-nav-kbtn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-nav-kbtn kbd {
+  padding: 0 4px;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+/* ---- Command palette (SPEC §3.2): 560px centered (>=768), full-screen
+ * top-docked below 768; z-80 over a 0.4 scrim. ---- */
+
+.af-palette-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12vh 16px 16px;
+}
+
+@media (max-width: 767.98px) {
+  .af-palette-scrim {
+    padding: 0;
+  }
+}
+
+.af-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(62vh, 560px);
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+}
+
+@media (max-width: 767.98px) {
+  .af-palette {
+    width: 100%;
+    max-height: 100vh;
+    height: 100vh;
+    border-radius: 0;
+    border: none;
+  }
+}
+
+[data-theme='dark'] .af-palette {
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.af-palette__input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-palette__input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--ifm-font-family-base);
+  font-size: 14px;
+  color: var(--afh-fg);
+}
+
+.af-palette__input::placeholder {
+  color: var(--afh-faint);
+}
+
+.af-palette__esc {
+  padding: 0 5px;
+  background: transparent;
+  cursor: pointer;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+.af-palette__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-palette__chip {
+  padding: 2px 10px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-palette__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-palette__chip--on {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-palette__results {
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+}
+
+.af-palette__group-title {
+  padding: 8px 10px 2px;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-palette__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--afh-fg-2);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.af-palette__row--sel {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+}
+
+.af-palette__badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+}
+
+.af-palette__row-title {
+  font-weight: 600;
+  color: var(--afh-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-palette__row--sel .af-palette__row-title {
+  color: var(--afh-accent-strong);
+}
+
+.af-palette__row-desc {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--afh-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-palette__alias {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-palette__empty {
+  padding: 24px 12px;
+  font-size: 13px;
+  color: var(--afh-faint);
+  text-align: center;
+}
+
+.af-palette__footer {
+  display: flex;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--afh-border);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+.af-palette__flash {
+  color: var(--afh-ok);
+}
+
+.af-palette__count {
+  margin-left: auto;
+}
+
+/* The search dialog is a portal. Scope the document reading controls to
+ * Docusaurus' route class so the landing page keeps its own visual scale. */
+.docs-wrapper .af-palette {
+  --afh-faint: var(--afh-muted);
+}
+
+.docs-wrapper .af-palette__input {
+  min-width: 0;
+  font-size: 16px;
+}
+
+.docs-wrapper .af-palette__esc {
+  min-width: 44px;
+  min-height: 36px;
+  font: 500 13px var(--ifm-font-family-base);
+}
+
+.docs-wrapper .af-palette__chip {
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.docs-wrapper .af-palette__alias {
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+  .docs-wrapper .af-palette {
+    max-height: 100dvh;
+    height: 100dvh;
+  }
+
+  .docs-wrapper .af-palette__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    min-height: 48px;
+    padding: 12px;
+  }
+
+  .docs-wrapper .af-palette__badge {
+    grid-area: 1 / 2;
+  }
+
+  .docs-wrapper .af-palette__row-title {
+    grid-area: 1 / 1;
+    font-size: 15px;
+  }
+
+  .docs-wrapper .af-palette__row-desc {
+    display: -webkit-box;
+    grid-column: 1 / -1;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .docs-wrapper .af-palette__alias {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    justify-self: start;
+    max-width: 100%;
+  }
+
+  .docs-wrapper .af-palette__footer > :not(.af-palette__flash, .af-palette__count) {
+    display: none;
+  }
+}
+
+/* The stock search-local input has no affordance since the ⌘K palette
+ * took over (SPEC §3.2); the plugin chunk still ships, so hide the
+ * whole search container — its absolutely-positioned magnifier svg
+ * hung 12px past the navbar's right edge on every docs page at every
+ * viewport (the constant +12px page overflow, P1-2). Attribute
+ * selector because the plugin ships a hashed CSS-module class. */
+.navbar__search-input {
+  display: none;
+}
+
+[class*='navbarSearchContainer'] {
+  display: none !important;
+}
+
+/* ============================================================
+ * S2 — Live Playground (SPEC §4.1)
+ * ============================================================ */
+
+.af-playground {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  margin: 18px 0;
+}
+
+/* Placeholder shell before the editor chunk loads (visibility-gated). */
+.af-playground__placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+}
+
+.af-playground__placeholder-chip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+}
+
+.af-playground__placeholder-btn {
+  border: none;
+  background: var(--afh-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 9px 18px;
+  cursor: pointer;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__placeholder-btn:hover {
+  background: var(--afh-btn-bg-hover, var(--afh-accent-strong));
+}
+
+.af-playground__frame {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--afh-surface);
+}
+
+.af-playground__pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.af-playground__pane--editor {
+  border-right: 1px solid var(--afh-border);
+}
+
+.af-playground__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  min-height: 42px;
+  background: var(--afh-surface-2);
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-playground__fname {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-playground__rslabel {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--afh-faint);
+}
+
+.af-playground__headgrow {
+  flex: 1;
+}
+
+.af-playground__preset {
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--afh-border-strong);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  color: var(--afh-fg);
+  cursor: pointer;
+}
+
+.af-playground__presetdesc,
+.af-playground__jsonl,
+.af-playground__scope {
+  padding: 10px 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--afh-border);
+  color: var(--afh-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.af-playground__scope {
+  overflow-wrap: anywhere;
+  background: var(--afh-surface-2);
+}
+
+.af-playground__jsonl {
+  border-top: 1px solid var(--afh-border);
+}
+
+.af-playground__jsonl summary {
+  color: var(--afh-accent-strong);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.af-playground__jsonl label,
+.af-playground__jsonl textarea {
+  display: block;
+  margin-top: 8px;
+}
+
+.af-playground__jsonl textarea {
+  width: 100%;
+  resize: vertical;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border-strong);
+  border-radius: 6px;
+  color: var(--afh-fg);
+  padding: 8px;
+  font: 13px/1.5 var(--afh-mono);
+}
+
+.af-playground__support {
+  margin-top: 12px;
+  color: var(--afh-fg);
+}
+
+.af-playground__ghostbtn {
+  border: 1px solid var(--afh-border);
+  border-radius: 6px;
+  background: var(--afh-surface);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-muted);
+  padding: 4px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__ghostbtn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-playground__ghostbtn[data-state='copied'] {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+}
+
+.af-playground__runbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: var(--afh-accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: 7px;
+  padding: 6px 14px;
+  min-height: 32px;
+  cursor: pointer;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__runbtn:hover {
+  background: var(--afh-accent-strong);
+}
+
+/* ⌘⏎ shortcut hint inside the Run button (D5) */
+.af-playground__runkbd {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.16);
+  border: none;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* Edited-after-success state (D3): chip next to the RESULT label plus a
+ * dimmed result pane, so the stale result reads as stale at a glance. */
+.af-playground__stalechip {
+  font-size: 11px;
+  color: var(--afh-accent-strong);
+  background: var(--afh-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--afh-accent) 35%, transparent);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-playground__pane--result[data-stale] .af-playground__panel {
+  opacity: 0.55;
+  filter: saturate(0.6);
+  transition:
+    opacity var(--af-motion-fast) var(--af-motion-ease),
+    filter var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__runbtn:disabled {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.af-playground__spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: af-pg-spin 0.8s linear infinite;
+}
+
+@keyframes af-pg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.af-playground__editor {
+  flex: 1;
+  min-height: 220px;
+}
+
+.af-playground__editor .cm-editor {
+  height: 100%;
+}
+
+/* Validation marks: line wash + left bar + wavy underline (engine-true
+ * error positions; verbatim message shows in the bar below). */
+.af-pg-errline {
+  background: color-mix(in srgb, var(--afh-danger) 9%, transparent);
+  box-shadow: inset 3px 0 0 var(--afh-danger);
+  text-decoration: underline wavy var(--afh-danger);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.af-playground__errbar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-top: 2px solid var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+.af-playground__errbar-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--afh-danger);
+}
+
+.af-playground__errbar-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.af-playground__errbar-msg {
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  word-break: break-word;
+}
+
+.af-playground__errline-jump {
+  flex: none;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-danger);
+  border: 1px solid var(--afh-danger);
+  border-radius: 5px;
+  background: transparent;
+  padding: 0 6px;
+  min-height: 22px;
+  cursor: pointer;
+}
+
+.af-playground__errline-jump:hover {
+  background: color-mix(in srgb, var(--afh-danger) 12%, transparent);
+}
+
+/* Result tabs */
+.af-playground__rstabs {
+  display: flex;
+  gap: 4px;
+  padding: 10px 12px 0;
+}
+
+.af-playground__rstab {
+  border: 1px solid var(--afh-border);
+  border-radius: 7px;
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 10px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__rstab:hover {
+  color: var(--afh-fg);
+}
+
+.af-playground__rstab--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-playground__panel {
+  padding: 12px;
+  min-height: 180px;
+  overflow: auto;
+}
+
+/* Success feedback (D9): the panel re-keys on every successful Run, so
+ * this plays once per run. The sitewide prefers-reduced-motion net
+ * collapses it to a plain appearance switch. */
+@keyframes af-panel-pop {
+  from {
+    opacity: 0.4;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.af-playground__panel {
+  animation: af-panel-pop var(--af-motion-fast) var(--af-motion-ease);
+}
+
+/* Honest run summary under the DAG (D9) */
+.af-playground__dagstat {
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  text-align: center;
+}
+
+/* Edge fades for horizontally/vertically clipped boxes (D4/D7). The
+ * wrapper div carries data-overflow-* flags set by attachOverflowFade();
+ * gradients only appear when content actually continues past an edge. */
+.af-fadewrap,
+.af-playground__tablefade {
+  position: relative;
+}
+
+.af-fadewrap::before,
+.af-fadewrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-fadewrap::before {
+  left: 0;
+  border-radius: 8px 0 0 8px;
+  background: linear-gradient(to right, var(--afh-surface) 20%, transparent);
+}
+
+.af-fadewrap::after {
+  right: 0;
+  border-radius: 0 8px 8px 0;
+  background: linear-gradient(to left, var(--afh-surface) 20%, transparent);
+}
+
+.af-fadewrap[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-fadewrap[data-overflow-end='true']::after {
+  opacity: 1;
+}
+
+/* Truncated-sample footnote under the output table (D4). The output table
+ * scrolls vertically, so its wrapper paints top/bottom gradient overlays
+ * (data-voverflow-* from attachOverflowFade) — the cut-off row reads as
+ * "continues" instead of vanishing mid-line. */
+.af-playground__tablefade::before,
+.af-playground__tablefade::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 26px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-playground__tablefade::before {
+  top: 1px;
+  border-radius: 8px 8px 0 0;
+  background: linear-gradient(to bottom, var(--afh-surface) 20%, transparent);
+}
+
+.af-playground__tablefade::after {
+  bottom: 1px;
+  border-radius: 0 0 8px 8px;
+  background: linear-gradient(to top, var(--afh-surface) 20%, transparent);
+}
+
+.af-playground__tablefade[data-voverflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-playground__tablefade[data-voverflow-end='true']::after {
+  opacity: 1;
+}
+
+/* Truncated-sample footnote under the output table (D4): the wasm sandbox
+ * captures at most 1000 sample rows (CAPTURE_ROWS), so the note only
+ * appears when the pipeline produced more than that. */
+.af-playground__tablefoot {
+  margin: 4px 2px 0;
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-playground__panelnote {
+  font-size: 12.5px;
+  color: var(--afh-faint);
+  margin: 8px 2px;
+}
+
+.af-playground__wasmchip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+/* Honest degradation card — the only thing shown when the engine is
+ * unavailable. Never a fabricated result. */
+.af-playground__degrade {
+  margin: 12px;
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 10px;
+  background: var(--afh-surface-2);
+  padding: 14px;
+}
+
+.af-playground__degrade-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+
+.af-playground__degrade-body {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  margin: 0 0 10px;
+}
+
+.af-playground__cmd {
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  white-space: pre;
+  margin: 0 0 10px;
+}
+
+.af-playground__degrade-links {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.af-playground__degrade-links a {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+}
+
+/* Honest L2 capability card (Output / DLQ tabs) */
+.af-playground__l2card {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface-2);
+  padding: 14px;
+}
+
+.af-playground__l2title {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+
+.af-playground__l2body {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  margin: 0 0 10px;
+}
+
+.af-playground__l2row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.af-playground__enginelabel {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-faint);
+}
+
+/* L2 result views: real output sample / dead-letter tables */
+.af-playground__runblock {
+  margin: 4px 2px 10px;
+}
+
+.af-playground__runstat {
+  font-size: 12px;
+  color: var(--afh-muted);
+  margin: 6px 0;
+}
+
+.af-playground__runstat-id {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--afh-accent-strong);
+  margin-right: 8px;
+}
+
+.af-playground__runerror {
+  border: 1px solid var(--afh-border-strong);
+  border-left: 3px solid var(--afh-danger);
+  border-radius: 8px;
+  background: var(--afh-surface-2);
+  color: var(--afh-fg-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  margin: 8px 2px;
+}
+
+.af-playground__tablewrap {
+  overflow: auto;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  max-height: 320px;
+}
+
+.af-playground__table {
+  display: table;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+}
+
+.af-playground__table th {
+  position: sticky;
+  top: 0;
+  background: var(--afh-surface-2);
+  color: var(--afh-faint);
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--afh-border);
+  white-space: nowrap;
+}
+
+.af-playground__table td {
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  color: var(--afh-fg-2);
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--afh-border);
+  white-space: nowrap;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-playground__dlqmsg {
+  white-space: normal;
+  max-width: 360px;
+}
+
+.af-playground__codechip {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.af-playground__codechip--err {
+  color: var(--afh-danger);
+  border-color: var(--afh-border-strong);
+}
+
+/* Footer: persistent privacy line + whitelist disclosure */
+.af-playground__foot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-top: 1px solid var(--afh-border);
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+  background: var(--afh-surface-2);
+}
+
+.af-playground__wl {
+  margin-left: auto;
+}
+
+.af-playground__wl[open] {
+  width: 100%;
+}
+
+.af-playground__wl summary {
+  cursor: pointer;
+  color: var(--afh-faint);
+}
+
+.af-playground__wl summary:hover {
+  color: var(--afh-fg);
+}
+
+.af-playground__wlchips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.af-playground__wlchip {
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  color: var(--afh-muted);
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  padding: 1px 8px;
+}
+
+.af-playground__wlchip em {
+  font-style: normal;
+  color: var(--afh-danger);
+  margin-left: 4px;
+}
+
+/* Compiled DAG view (real export_dag output) */
+.af-dagview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+}
+
+.af-dagview__chain {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-dagview__step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-dagview__card {
+  width: min(340px, 100%);
+  text-align: left;
+}
+
+/* Hover-only engine facts on DAG nodes (D9): rows out on the sink,
+ * input truncation on the source. Hidden otherwise — numbers only come
+ * from a real run response, never fabricated for the static view. */
+.af-dagview__stat {
+  margin-top: 6px;
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-accent-strong);
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-dagview__card:hover .af-dagview__stat,
+.af-dagview__card:focus-within .af-dagview__stat {
+  opacity: 1;
+}
+
+.af-dagview__card--error {
+  border-color: var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+.af-dagview__errorlane {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.af-dagview__errorlane-title {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-danger);
+}
+
+/* Fullscreen playground page */
+.af-pgpage {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 28px var(--doc-gutter) 56px;
+}
+
+.af-pgpage__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.af-pgpage__title {
+  font-size: 28px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.af-pgpage__lead {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--afh-muted);
+  max-width: 64ch;
+  margin: 6px 0 0;
+}
+
+.af-pgpage__note {
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--afh-faint);
+  margin: 12px 2px 0;
+}
+
+/* Narrow viewports: single column + Editor|Result segmented switcher */
+.af-playground__seg {
+  display: none;
+}
+
+@media (max-width: 899.98px) {
+  .af-playground__frame {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .af-playground__pane--editor {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+  }
+
+  .af-playground__pane:not([data-mobile-active]) {
+    display: none;
+  }
+
+  .af-playground__seg {
+    grid-row: 1;
+    display: flex;
+    gap: 6px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+}
+
+.af-playground__segbtn {
+  flex: 1;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-faint);
+  padding: 8px 0;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.af-playground__segbtn--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+}
+
+/* ============================================================
+ * S2 — ConceptScope (SPEC §4.3)
+ * Geometry constants: row pitch 92px = card 64px + edge 28px.
+ * Keep in sync with ConceptScope.tsx (ROW / CARD).
+ * ============================================================ */
+
+.af-scope {
+  position: relative;
+  margin: 22px 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(var(--afh-dot, rgba(10, 10, 15, 0.13)) 1px, transparent 1px);
+  background-size: 16px 16px;
+  padding: 18px 18px 14px;
+  --af-scope-side: 132px;
+}
+
+.af-scope__badge {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: var(--af-radius-pill);
+  padding: 2px 9px;
+  background: var(--afh-surface);
+}
+
+.af-scope__canvas {
+  position: relative;
+  max-width: 420px;
+  margin: 10px auto 0;
+}
+
+.af-scope__rowwrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-scope__rowwrap--chained {
+  margin-top: 0;
+}
+
+.af-scope__rowwrap--side {
+  margin-top: 0;
+}
+
+/* Edge inside the scope: exactly 28px so the row pitch stays 92px. */
+.af-scope .af-topology-edge {
+  height: 28px;
+}
+
+.af-scope .af-topology-edge__line {
+  height: 26px;
+}
+
+.af-scope__connector {
+  position: relative;
+  height: 0;
+  width: 100%;
+}
+
+.af-scope__connector::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 28px;
+  width: calc(var(--af-scope-side) * 1.02);
+  height: 1.5px;
+  background: var(--afh-faint);
+  transform-origin: left center;
+  transform: rotate(12deg);
+}
+
+.af-scope__rowwrap--side {
+  transform: translateX(var(--af-scope-side));
+}
+
+.af-scope__card {
+  height: 64px;
+  width: min(240px, 100%);
+  padding: 8px 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  transition:
+    opacity var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease),
+    box-shadow var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-scope__card--glow {
+  border-color: var(--afh-accent);
+  box-shadow: 0 0 0 1px var(--afh-accent);
+}
+
+.af-scope__card--glow-ok {
+  border-color: var(--afh-ok);
+  box-shadow: 0 0 0 1px var(--afh-ok);
+}
+
+.af-scope__card--glow-alarm {
+  border-color: var(--afh-danger);
+  box-shadow: 0 0 0 1px var(--afh-danger);
+}
+
+.af-scope__card--dim {
+  opacity: 0.45;
+}
+
+.af-scope__card--flash-alarm {
+  animation: af-scope-flash-danger 0.5s ease;
+}
+
+.af-scope__card--flash-accent {
+  animation: af-scope-flash-accent 0.5s ease;
+}
+
+@keyframes af-scope-flash-danger {
+  0% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--afh-danger) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+@keyframes af-scope-flash-accent {
+  0% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--afh-accent) 30%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+.af-scope__gauge {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 5px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  overflow: hidden;
+}
+
+.af-scope__gaugefill {
+  display: block;
+  height: 100%;
+  background: var(--afh-accent);
+  transition: width var(--af-motion-base) var(--af-motion-ease);
+}
+
+/* Event dots: deterministic, constant speed along the edges. */
+.af-scope__dots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.af-scope__dot {
+  position: absolute;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: var(--af-radius-pill);
+  white-space: nowrap;
+  transition:
+    top 0.7s linear,
+    transform 0.7s linear,
+    opacity 0.18s ease;
+}
+
+.af-scope__dot--ok {
+  background: var(--afh-ok-soft);
+  border: 1px solid var(--afh-ok);
+  color: var(--afh-ok);
+}
+
+.af-scope__dot--alarm {
+  background: var(--afh-danger-soft);
+  border: 1px solid var(--afh-danger);
+  color: var(--afh-danger);
+}
+
+.af-scope__dot--accent {
+  background: var(--afh-accent-soft);
+  border: 1px solid var(--afh-accent);
+  color: var(--afh-accent-strong);
+}
+
+.af-scope__dot--faint {
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border-strong);
+  color: var(--afh-faint);
+}
+
+.af-scope__counters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+.af-scope__counter {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  color: var(--afh-muted);
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  padding: 2px 10px;
+}
+
+.af-scope__caption {
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--afh-muted);
+  max-width: 52ch;
+  margin: 10px auto 0;
+  min-height: 48px;
+}
+
+.af-scope__controls {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.af-scope__btn {
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-muted);
+  padding: 5px 14px;
+  min-height: 34px;
+  min-width: 44px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-scope__btn:hover {
+  color: var(--afh-fg);
+  border-color: var(--afh-border-strong);
+}
+
+.af-scope__btn--inject {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-scope__btn--inject:hover {
+  color: var(--afh-accent-strong);
+  background: color-mix(in srgb, var(--afh-accent) 16%, transparent);
+}
+
+@media (max-width: 479.98px) {
+  /* 36px keeps the translated side lane inside the viewport at 390px:
+   * canvas width (≈344px) + 36 ≤ 390. */
+  .af-scope {
+    --af-scope-side: 36px;
+    padding: 14px 10px 12px;
+  }
+
+  .af-scope__card {
+    width: min(190px, 86%);
+  }
+
+  .af-scope__badge {
+    position: static;
+    display: inline-block;
+    margin: 0 0 8px;
+  }
+}
+
+/* CodeGroup Try in Playground action (S2) */
+.af-codegroup__try {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-accent-strong);
+  border-radius: 6px;
+  padding: 3px 8px;
+  transition: background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-codegroup__try:hover {
+  background: var(--afh-accent-soft);
+  text-decoration: none;
+}
+
+/* ConceptScope lazy placeholder: reserves vertical space before the scene
+ * chunk loads (kept in the shared docs chunk, so tiny). */
+.af-scope--pending {
+  min-height: 320px;
+  background-image: none;
+}
+
+/* ============================================================
+ * S2 — Stripe-style API workbench (SPEC §4.4)
+ * ============================================================ */
+
+.af-lazy-apiwb,
+.af-lazy-explorer {
+  contain: content;
+}
+
+.af-apiwb {
+  display: grid;
+  /* Left endpoint tree capped at 320px (was minmax(280px, 400px)): the
+   * workbench content pane needs the room — a 400px rail in a 720px
+   * reading column left 318px for the content and 52px for the param
+   * detail column (P0-3). */
+  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  margin: 20px 0;
+}
+
+.af-apiwb__rail {
+  border-right: 1px solid var(--afh-border);
+  background: var(--afh-surface-2);
+  padding: 14px;
+  overflow: auto;
+  max-height: calc(100vh - 140px);
+  position: sticky;
+  top: 90px;
+}
+
+.af-apiwb__filters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.af-apiwb__chip {
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 11px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-apiwb__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-apiwb__chip--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-apiwb__treegrouplabel {
+  font-family: var(--afh-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  margin: 14px 0 6px;
+}
+
+.af-apiwb__treegroup:first-child .af-apiwb__treegrouplabel {
+  margin-top: 0;
+}
+
+.af-apiwb__treeitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 7px;
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  color: var(--afh-muted);
+  padding: 5px 8px;
+  min-height: 30px;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-apiwb__treeitem:hover {
+  color: var(--afh-fg);
+  background: var(--afh-surface);
+}
+
+.af-apiwb__treeitem--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+}
+
+.af-apiwb__treepath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Method badges: GET ok / POST accent / PUT·PATCH accent-soft outline /
+ * DELETE alarm — all stroke-style per SPEC §4.4. */
+.af-apibadge {
+  flex: none;
+  display: inline-block;
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border-radius: 4px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+}
+
+.af-apibadge--get {
+  color: var(--afh-ok);
+  border-color: var(--afh-ok);
+  background: var(--afh-ok-soft);
+}
+
+.af-apibadge--post {
+  color: var(--afh-accent-strong);
+  border-color: var(--afh-accent);
+  background: var(--afh-accent-soft);
+}
+
+.af-apibadge--put,
+.af-apibadge--patch {
+  color: var(--afh-warn);
+  border-color: var(--afh-warn);
+  background: var(--afh-warn-soft);
+}
+
+.af-apibadge--delete {
+  color: var(--afh-danger);
+  border-color: var(--afh-danger);
+  background: var(--afh-danger-soft);
+}
+
+/* Dark: the soft tokens are translucent tints whose raw channels equal
+ * the border hue exactly, so the hairline melts into the badge fill.
+ * Opaque color-mix fills keep the stroke legible (P2-2). */
+[data-theme='dark'] .af-apibadge--get {
+  background: color-mix(in srgb, var(--afh-ok) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--post {
+  background: color-mix(in srgb, var(--afh-accent) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--put,
+[data-theme='dark'] .af-apibadge--patch {
+  background: color-mix(in srgb, var(--afh-warn) 12%, var(--afh-surface));
+}
+
+[data-theme='dark'] .af-apibadge--delete {
+  background: color-mix(in srgb, var(--afh-danger) 12%, var(--afh-surface));
+}
+
+.af-apiwb__content {
+  padding: 18px 22px 26px;
+  min-width: 0;
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  position: sticky;
+  top: 90px;
+  align-self: start;
+  /* The workbench pane can be narrower than any viewport breakpoint
+   * (the wide layout keeps the page span full-width at 1200–1350px),
+   * so the param card's two-column row keys off the pane width via a
+   * container query, not the viewport (P0-3: a 52px detail column). */
+  container: af-apiwb-content / inline-size;
+}
+
+/* Narrow pane: drop the param card to a single column (detail ≥96px is
+ * unreachable once the pane is under ~360px). */
+@container af-apiwb-content (max-width: 359.98px) {
+  .af-apiwb__content .af-param__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .af-apiwb__content .af-param__name {
+    border-right: none;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+}
+
+.af-apiwb__planeheading {
+  font-size: 15px;
+  font-family: var(--afh-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+  border-bottom: 1px solid var(--afh-border);
+  padding-bottom: 8px;
+}
+
+.af-apiwb__section {
+  padding: 14px 0 10px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-apiwb__section:last-child {
+  border-bottom: none;
+}
+
+.af-apiwb__eptitle {
+  position: sticky;
+  top: -18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--afh-surface);
+  padding: 10px 0;
+  z-index: 1;
+}
+
+.af-apiwb__eppath {
+  font-family: var(--afh-mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--afh-fg);
+  word-break: break-all;
+}
+
+.af-apiwb__epsummary {
+  font-size: 12.5px;
+  color: var(--afh-muted);
+  margin: 2px 0 10px;
+}
+
+.af-apiwb__params {
+  margin: 10px 0;
+}
+
+.af-apiwb__params .af-param {
+  margin: 0 0 8px;
+}
+
+.af-apiwb__examples {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+
+.af-apiwb__example {
+  flex: 1 1 280px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  overflow: hidden;
+}
+
+.af-apiwb__example summary {
+  cursor: pointer;
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  padding: 5px 10px;
+  background: var(--afh-surface-2);
+}
+
+.af-apiwb__cmd {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--afh-fg-2);
+  background: var(--afh-surface);
+  padding: 8px 10px;
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.af-apiwb__schema summary {
+  cursor: pointer;
+  font-family: var(--afh-mono);
+  font-size: 11.5px;
+  color: var(--afh-muted);
+  padding: 3px 0;
+}
+
+.af-apiwb__staticnote {
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  background: var(--afh-surface-2);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+/* Mobile: single column; rail becomes a dropdown */
+.af-apiwb__mobiledropdown {
+  display: none;
+}
+
+@media (max-width: 1199.98px) {
+  .af-apiwb {
+    grid-template-columns: 1fr;
+  }
+
+  .af-apiwb__rail {
+    display: none;
+  }
+
+  .af-apiwb__mobiledropdown {
+    display: block;
+    grid-row: 1;
+    border-bottom: 1px solid var(--afh-border);
+    background: var(--afh-surface-2);
+  }
+
+  .af-apiwb__mobiledropdown summary {
+    cursor: pointer;
+    padding: 10px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--afh-muted);
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .af-apiwb__mobilecurrent {
+    font-family: var(--afh-mono);
+    font-size: 10.5px;
+    color: var(--afh-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .af-apiwb__mobilelist {
+    max-height: 320px;
+    overflow: auto;
+    padding: 4px 14px 12px;
+  }
+
+  .af-apiwb__mobileitem {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font-family: var(--afh-mono);
+    font-size: 11.5px;
+    color: var(--afh-muted);
+    padding: 6px 4px;
+    min-height: 32px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--afh-border);
+  }
+
+  .af-apiwb__content {
+    max-height: none;
+    position: static;
+    overflow: visible;
+  }
+}
+
+/* ============================================================
+ * S2 — Component explorer (SPEC §4.4)
+ * ============================================================ */
+
+.af-explorer__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.af-explorer__search {
+  width: 100%;
+  max-width: 460px;
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  background: var(--afh-surface);
+  color: var(--afh-fg);
+  font-size: 13px;
+  padding: 8px 12px;
+  min-height: 40px;
+}
+
+.af-explorer__search:focus {
+  border-color: var(--afh-accent);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--afh-accent);
+}
+
+.af-explorer__chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.af-explorer__chip {
+  border: 1px solid var(--afh-border);
+  border-radius: var(--af-radius-pill);
+  background: var(--afh-surface);
+  font-size: 11.5px;
+  color: var(--afh-faint);
+  padding: 3px 11px;
+  min-height: 26px;
+  cursor: pointer;
+  transition:
+    color var(--af-motion-fast) var(--af-motion-ease),
+    background-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-explorer__chip:hover {
+  color: var(--afh-fg);
+}
+
+.af-explorer__chip--active {
+  background: var(--afh-accent-soft);
+  color: var(--afh-accent-strong);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.af-explorer__count {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-explorer__empty {
+  font-size: 13px;
+  color: var(--afh-faint);
+  border: 1px dashed var(--afh-border-strong);
+  border-radius: 10px;
+  padding: 18px;
+  text-align: center;
+}
+
+.af-explorer__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 899.98px) {
+  .af-explorer__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.af-explorer__card {
+  border: 1px solid var(--afh-border);
+  border-radius: 10px;
+  background: var(--afh-surface);
+  overflow: hidden;
+  transition: border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-explorer__card:hover {
+  border-color: var(--afh-border-strong);
+}
+
+.af-explorer__card--open {
+  border-color: var(--afh-accent);
+}
+
+.af-explorer__cardhead {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 10px 12px;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.af-explorer__cardname {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-explorer__cardkind {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--afh-faint);
+  border: 1px solid var(--afh-border);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+.af-explorer__carddesc {
+  display: block;
+  font-size: 12px;
+  color: var(--afh-muted);
+  margin-top: 4px;
+  line-height: 1.6;
+}
+
+.af-explorer__cardalias {
+  display: block;
+  font-size: 10.5px;
+  color: var(--afh-faint);
+  margin-top: 4px;
+  font-family: var(--afh-mono);
+}
+
+.af-explorer__cardcaps {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.af-explorer__cappill {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-accent-strong);
+  background: var(--afh-accent-soft);
+  border-radius: var(--af-radius-pill);
+  padding: 1px 8px;
+}
+
+.af-explorer__cardbody {
+  border-top: 1px solid var(--afh-border);
+  padding: 10px 12px;
+  background: var(--afh-surface-2);
+}
+
+.af-explorer__yaml {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  margin: 0 0 10px;
+}
+
+.af-explorer__props {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  margin-bottom: 10px;
+}
+
+.af-explorer__props th {
+  text-align: left;
+  font-family: var(--afh-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--afh-faint);
+  border-bottom: 1px solid var(--afh-border);
+  padding: 4px 8px 4px 0;
+}
+
+.af-explorer__props td {
+  border-bottom: 1px solid var(--afh-border);
+  padding: 5px 8px 5px 0;
+  vertical-align: top;
+  color: var(--afh-muted);
+}
+
+.af-explorer__req {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-danger);
+  border: 1px solid var(--afh-danger);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+
+.af-explorer__def {
+  font-family: var(--afh-mono);
+  font-size: 9.5px;
+  color: var(--afh-faint);
+  margin-right: 6px;
+}
+
+.af-explorer__propdesc {
+  display: block;
+  color: var(--afh-faint);
+  margin-top: 2px;
+}
+
+.af-explorer__link {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--afh-accent-strong);
+}
+
+/* ============================================================
+ * S2 — Scrollytelling tutorial (SPEC §4.2)
+ * Narrative LEFT, sticky panel RIGHT (≥1200px); below 1200px the panel
+ * inlines as a mini card after each step.
+ * ============================================================ */
+
+.af-tutorial {
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  grid-template-areas: 'steps panel';
+  gap: 28px;
+  margin: 22px 0;
+}
+
+.af-tutorial__steps {
+  min-width: 0;
+  grid-area: steps;
+}
+
+.af-tutorial__step {
+  padding-bottom: 26px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--afh-border);
+}
+
+.af-tutorial__step:last-child {
+  border-bottom: none;
+}
+
+.af-tutorial__stepnum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--afh-border);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  background: var(--afh-surface);
+  margin-right: 8px;
+  transition:
+    background-color var(--af-motion-fast) var(--af-motion-ease),
+    color var(--af-motion-fast) var(--af-motion-ease),
+    border-color var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-tutorial__step--active .af-tutorial__stepnum {
+  background: var(--afh-accent);
+  border-color: var(--afh-accent);
+  color: #fff;
+}
+
+.af-tutorial__steptitle {
+  display: flex;
+  align-items: center;
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.af-tutorial__panel {
+  min-width: 0;
+  grid-area: panel;
+}
+
+.af-tutorial__panelsticky {
+  position: sticky;
+  top: 104px;
+  max-height: calc(100vh - 104px - 24px);
+  overflow: auto;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 12px;
+}
+
+.af-tutorial__codehead {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--afh-muted);
+  background: var(--afh-surface-2);
+  border: 1px solid var(--afh-border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 5px 10px;
+}
+
+.af-tutorial__pre {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--afh-surface);
+  border: 1px solid var(--afh-border);
+  border-radius: 0 0 8px 8px;
+  padding: 10px 12px;
+  margin: 0;
+  overflow-x: auto;
+}
+
+/* This bare prism-react-renderer <pre> sits outside Docusaurus's themed
+ * code block container, so Infima's block-level line rules don't reach
+ * it: inline line spans stacked with shared line boxes glued adjacent
+ * lines together (P0-1). Block-ify the lines — one box per line, no
+ * sticking, and long lines scroll on the pre instead of clipping. */
+.af-tutorial__pre code {
+  display: block;
+  white-space: pre;
+}
+
+.af-tutorial__pre .token-line {
+  display: block;
+}
+
+.af-tutorial__code--mini .af-tutorial__pre {
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* D7: the code card is the fade host (attachOverflowFade sets
+ * data-overflow-* on the pre's parent); gradients fade from the card's
+ * own surface so clipped long lines read as "continues" not "missing". */
+.af-tutorial__code {
+  position: relative;
+}
+
+.af-tutorial__code::before,
+.af-tutorial__code::after {
+  content: '';
+  position: absolute;
+  top: 23px; /* below the codehead strip */
+  bottom: 1px;
+  width: 36px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+  border-radius: 8px;
+}
+
+.af-tutorial__code::before {
+  left: 1px;
+  background: linear-gradient(to right, var(--afh-surface) 20%, transparent);
+}
+
+.af-tutorial__code::after {
+  right: 1px;
+  background: linear-gradient(to left, var(--afh-surface) 20%, transparent);
+}
+
+.af-tutorial__code[data-overflow-start='true']::before {
+  opacity: 1;
+}
+
+.af-tutorial__code[data-overflow-end='true']::after {
+  opacity: 1;
+}
+
+.af-tutorial__nodes {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-tutorial__nodewrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.af-tutorial__node {
+  transition: opacity var(--af-motion-fast) var(--af-motion-ease);
+}
+
+.af-tutorial__node--dim {
+  opacity: 0.35;
+}
+
+/* Mini inline panels: desktop hides them, mobile hides the sticky panel. */
+.af-tutorial__mini {
+  display: none;
+  margin-top: 14px;
+}
+
+@media (max-width: 1199.98px) {
+  .af-tutorial {
+    grid-template-columns: 1fr;
+    grid-template-areas: 'steps';
+  }
+
+  .af-tutorial__panel {
+    display: none;
+  }
+
+  .af-tutorial__mini {
+    display: block;
+  }
+}
+
+.af-tutorial__codehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.af-tutorial__codeaction {
+  margin-left: auto;
+}
+
+/* ---------------------------------------------------------------------------
+ * Competitive comparison matrix (S3 evaluator loop) — same canvas language
+ * as the topology figure family: mono labels on the 8px dot grid, hairline
+ * rows, accent reserved for the self column and the selected cell.
+ * ------------------------------------------------------------------------- */
+
+.af-cmp {
+  margin: 20px 0;
+}
+
+.af-cmp__grid {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot, var(--afh-hairline)) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+  overflow: hidden;
+}
+
+.af-cmp__row {
+  display: grid;
+  grid-template-columns: 150px repeat(4, 1fr);
+  border-top: 1px solid var(--afh-hairline);
+}
+
+.af-cmp__row:first-child {
+  border-top: none;
+}
+
+.af-cmp__row--head {
+  background: var(--afh-surface-2);
+}
+
+.af-cmp__dim {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+}
+
+.af-cmp__row--head .af-cmp__dim,
+.af-cmp__prod {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-cmp__dim-label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--afh-muted);
+}
+
+.af-cmp__prod {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.af-cmp__prod-name {
+  color: var(--afh-fg);
+  font-size: 12px;
+}
+
+.af-cmp__prod-accent {
+  color: var(--afh-accent);
+  margin-left: 6px;
+  font-size: 9px;
+  vertical-align: 1px;
+}
+
+.af-cmp__prod-note,
+.af-cmp__prod-ver {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--afh-faint);
+}
+
+.af-cmp__prod-ver {
+  font-size: 10px;
+}
+
+.af-cmp__cell {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--afh-hairline);
+  border-top: none;
+  background: transparent;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  min-height: 56px;
+  transition: background 120ms ease;
+}
+
+.af-cmp__cell:hover {
+  background: var(--afh-accent-soft);
+}
+
+.af-cmp__cell:focus-visible {
+  outline: 2px solid var(--afh-accent);
+  outline-offset: -2px;
+}
+
+.af-cmp__cell--self {
+  background: var(--afh-accent-soft);
+}
+
+.af-cmp__cell--self:hover {
+  background: var(--afh-accent-soft);
+  filter: brightness(0.97);
+}
+
+.af-cmp__cell--sel {
+  box-shadow: inset 0 0 0 2px var(--afh-accent);
+  border-radius: 8px;
+}
+
+.af-cmp__chip {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--afh-fg);
+  line-height: 1.35;
+}
+
+.af-cmp__uv {
+  font-family: var(--afh-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-warn);
+  background: var(--afh-warn-soft);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.af-cmp__panel {
+  margin-top: 12px;
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background: var(--afh-surface);
+  padding: 16px 18px;
+}
+
+.af-cmp__panel-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.af-cmp__panel-dim {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--afh-faint);
+}
+
+.af-cmp__panel-prod {
+  font-family: var(--afh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-cmp__panel-detail {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--afh-fg-2);
+}
+
+.af-cmp__panel-src {
+  margin: 0;
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  color: var(--afh-muted);
+}
+
+.af-cmp__panel-src a {
+  color: var(--afh-accent-strong);
+}
+
+.af-cmp__panel-src--uv {
+  color: var(--afh-warn);
+}
+
+.af-cmp__panel-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--afh-faint);
+}
+
+.af-cmp__foot {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--afh-faint);
+}
+
+/* Below 900px: dimension label spans the full row, products fall into a
+ * 2×2 grid so chips stay readable at phone widths. */
+@media (max-width: 900px) {
+  .af-cmp__row {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .af-cmp__row--head {
+    display: none;
+  }
+
+  .af-cmp__dim {
+    grid-column: 1 / -1;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed var(--afh-hairline);
+  }
+
+  .af-cmp__cell {
+    border-top: 1px solid var(--afh-hairline);
+    min-height: 48px;
+  }
+
+  .af-cmp__cell:nth-child(odd) {
+    border-right: 1px solid var(--afh-hairline);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+ * Deployment tiers (S3 evaluator loop) — tab rail + SVG canvas on the
+ * topology-figure language: mono labels, rounded node cards, solid data
+ * edges, dashed control edges. Colors ride the afh variables.
+ * ------------------------------------------------------------------------- */
+
+.af-deploy {
+  margin: 20px 0;
+}
+
+.af-deploy__tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.af-deploy__tab {
+  appearance: none;
+  border: 1px solid var(--afh-border);
+  background: var(--afh-surface);
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.af-deploy__tab:hover {
+  border-color: var(--afh-accent);
+}
+
+.af-deploy__tab:focus-visible {
+  outline: 2px solid var(--afh-accent);
+  outline-offset: 1px;
+}
+
+.af-deploy__tab--active {
+  border-color: var(--afh-accent);
+  background: var(--afh-accent-soft);
+}
+
+.af-deploy__tab-name {
+  font-family: var(--afh-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--afh-fg);
+}
+
+.af-deploy__tab-tag {
+  font-size: 11px;
+  color: var(--afh-faint);
+}
+
+.af-deploy__figure {
+  margin: 0;
+}
+
+.af-deploy__canvas {
+  border: 1px solid var(--afh-border);
+  border-radius: 12px;
+  background-color: var(--afh-surface);
+  background-image: radial-gradient(
+    circle,
+    var(--afh-dot, var(--afh-hairline)) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+  padding: 12px;
+}
+
+.af-deploy__canvas svg {
+  display: block;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  height: auto;
+}
+
+.af-deploy__node {
+  fill: var(--afh-surface-raised);
+  stroke: var(--afh-border-strong);
+  stroke-width: 1;
+}
+
+.af-deploy__node--accent {
+  fill: var(--afh-accent-soft);
+  stroke: var(--afh-accent);
+}
+
+.af-deploy__node--side {
+  fill: var(--afh-surface-2);
+}
+
+.af-deploy__edge {
+  fill: none;
+  stroke: var(--afh-border-strong);
+  stroke-width: 1.5;
+}
+
+.af-deploy__edge--control {
+  stroke-dasharray: 4 3;
+  stroke-width: 1;
+}
+
+.af-deploy__label {
+  font-family: var(--afh-mono);
+  font-size: 11px;
+  fill: var(--afh-fg);
+}
+
+.af-deploy__label--faint {
+  font-size: 9px;
+  fill: var(--afh-faint);
+}
+
+.af-deploy__caption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--afh-muted);
+}
+
+.af-deploy__caption strong {
+  color: var(--afh-fg);
+}
+
+@media (max-width: 900px) {
+  .af-deploy__tabs {
+    grid-template-columns: 1fr 1fr;
+  }
 }

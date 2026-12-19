@@ -42,10 +42,29 @@ export function ComponentBrowserControls({
             role="tab"
             aria-selected={kind === value}
             className={kind === value ? 'active' : ''}
+            aria-label={t(`work.${value}`)}
+            tabIndex={kind === value ? 0 : -1}
+            onKeyDown={(event) => {
+              const index = componentKinds.indexOf(value)
+              const next =
+                event.key === 'ArrowLeft'
+                  ? (index + componentKinds.length - 1) % componentKinds.length
+                  : event.key === 'ArrowRight'
+                    ? (index + 1) % componentKinds.length
+                    : event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? componentKinds.length - 1
+                        : null
+              if (next === null) return
+              event.preventDefault()
+              onKindChange(componentKinds[next])
+              event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+            }}
             key={value}
             onClick={() => onKindChange(value)}
           >
-            {value}
+            {t(`work.${value}`)}
           </button>
         ))}
       </div>

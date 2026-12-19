@@ -41,6 +41,90 @@ may resume. An expired dispatched Attempt remains ambiguous until a fresh
 Agent report establishes whether the target already took effect. This avoids
 duplicating restart or other one-shot actions.
 
+A newly launched managed Agent waits for its Hub before starting Streams. It
+loads the latest durable start/stop targets and the last configuration proven
+applied to that node. It does not apply queued or cancelled rollouts on startup
+or replay one-shot actions. Update the Hub before restarting an Agent using this
+protocol. An already-running Agent does not stop Streams merely because its Hub
+connection drops.
+
+After takeover, a Stop request can be confirmed by all current execution
+nodes while an earlier execution node remains unavailable. The Job remains
+`stopping`. Its Overview shows confirmed stop receipts, nodes still owing a
+receipt, and execution nodes that cannot currently receive a stop command.
+Expiry of a Hub lease is not proof that a remote process exited: a partitioned
+Agent can still be running a kernel. When the earlier Agent is available again,
+the Hub retries the existing stop; there is no need to issue another request.
+If a node remains unavailable, restore its Hub connection so it can acknowledge
+the stop. An Agent still connected during maintenance can receive an explicit
+Stop for a Job it already owns; it remains unavailable for new placements.
+The console disables Start while waiting. Direct Start and Restart requests
+return HTTP 409 with code `job_stop_unconfirmed` and do not change the Job
+generation. A repeated Stop while waiting reuses the same generation and receipts.
+Replacing an existing Job or restoring a version is also rejected until its
+stop is confirmed; these operations cannot erase the pending stop.
+A new Job that has never run and a confirmed stopped Job may start
+normally; this does not change Pause/Resume.
+
+A rollout may advance one batch at a time, but it is only marked converged after
+every target has reported the intended version in its current session. If a
+target has not reported after re-registering, completion waits. If it reports a
+different version, the rollout pauses and resume retries from the affected
+batch. A completed rollout remains a historical record, not a live health check.
+
+When a node's lease expires, the Hub moves its in-flight operations
+(`queued`/`dispatched`/`acknowledged`/`running`) to the terminal
+`NodeUnavailable` state with a `"Node lease expired"` error, and writes every
+transition through to durable storage after releasing the in-memory locks. A
+restarted Hub (or HA standby) therefore reloads those operations as
+`NodeUnavailable` instead of resurrecting in-flight ghosts.
+
+## Bounded control-plane state
+
+Several control-plane surfaces carry explicit bounds so a misbehaving client
+or a long-running fleet cannot grow Hub memory or storage without limit:
+
+- **Rollout and approval targets** (`MAX_ROLLOUT_TARGETS = 256`, matching
+  `MAX_NODES`): an oversized target list is rejected with
+  `invalid_rollout` / `invalid_approval_request` before any durable write.
+- **Hub job inventory** (`MAX_HUB_JOBS = 1024`): creating a new distinct Job
+  at the cap fails closed with a capacity error; updating, upgrading,
+  pausing, or stopping an existing Job always remains allowed.
+- **Operation records**: each compute node keeps a bounded in-memory
+  operation table (`MAX_OPERATIONS = 256`) for its lifecycle operations.
+  Eviction considers terminal operations only, in oldest-completion order
+  (never id order), and never evicts an in-flight (`queued`/`running`)
+  operation; if every entry is in flight the table temporarily exceeds the
+  bound and reclaims back under it as operations reach terminal states.
+
+:::note
+
+**Upgrading from a release without the target cap.** Target lists were never
+length-checked before this bound existed (and never required the targets to
+be registered), so pending approval requests and stored rollouts with more
+than 256 targets can already exist. After the upgrade, approving such a
+request fails repeatedly — it returns to pending with a failure note until it
+is rejected or expires — and rolling back an oversized rollout fails the same
+way. Find and settle them (reject, let expire, or re-submit with at most 256
+targets) before or during the upgrade:
+
+```sql
+-- SQLite: pending approval requests over the cap
+SELECT request_id, json_array_length(targets_json) AS targets
+FROM cp_config_approval_requests
+WHERE status = 'pending' AND json_array_length(targets_json) > 256;
+
+-- SQLite: stored rollouts over the cap
+SELECT rollout_id, COUNT(*) AS targets
+FROM cp_rollout_targets
+GROUP BY rollout_id HAVING COUNT(*) > 256;
+```
+
+On a PostgreSQL backend, replace `json_array_length(targets_json)` with
+`jsonb_array_length(targets_json)`; the rest is identical.
+
+:::
+
 ## Node labels and selector targeting
 
 Nodes carry an optional operator-managed label map (`PUT /api/v1/nodes/{id}/labels`,

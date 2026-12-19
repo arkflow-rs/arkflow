@@ -1378,6 +1378,101 @@ fn claimed_record(
     }
 }
 
+/// A cancelled read may already have claimed a leading tombstone. Keep the
+/// detached ACK behind its normal lock until the next clean read is ready.
+#[tokio::test]
+async fn direct_read_does_not_overtake_a_detached_tombstone() {
+    let mut config = base_config();
+    config["consumer_group"] = serde_json::json!("detached-marker");
+    config["transactional_offsets"] = serde_json::json!(true);
+    let input = input_with(config);
+    // Manual assignment is only for this offline fixture: no bootstrap
+    // brokers and no group coordinator, but the production KafkaAck runs.
+    let consumer: StreamConsumer = ClientConfig::new()
+        .set("group.id", "detached-marker")
+        .set("enable.auto.commit", "false")
+        .create_with_context(ConsumerEpoch::default())
+        .unwrap();
+    let mut assignment = TopicPartitionList::new();
+    assignment.add_partition("orders", 0);
+    consumer.assign(&assignment).unwrap();
+    let owner = direct::Generation::capture(&consumer);
+    let context = consumer.context().clone();
+    *input.consumer.write().await = Some(consumer);
+
+    let held = input.ack_lock.lock().await;
+    input.settle_tombstone(
+        TombstoneSite {
+            topic: "orders".into(),
+            partition: 0,
+            offset: 0,
+        },
+        &context,
+    );
+    let row = SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 1,
+    };
+    input.frontier.anchor_delivery(&row);
+    let segments = [AckSegment {
+        topic: "orders".into(),
+        partition: 0,
+        first: 1,
+        last: 1,
+    }];
+    let fences = owner.take_tombstones(&segments);
+    let ready = tombstones::wait(&fences, &input.close);
+    tokio::pin!(ready);
+    assert!(futures::poll!(&mut ready).is_pending());
+    assert!(!input.frontier.is_next_delivery(&row, 1));
+    assert_eq!(input.frontier.next_offset_of(Some("orders"), 0), Some(0));
+
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(2), ready)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(input.frontier.is_next_delivery(&row, 1));
+    assert_eq!(input.frontier.next_offset_of(Some("orders"), 0), Some(1));
+    input.close().await.unwrap();
+}
+
+#[test]
+fn direct_offsets_reject_reordered_duplicate_foreign_or_invalid_claims() {
+    let row = |partition, offset| claimed_record("orders", partition, offset, b"x", None);
+    assert!(direct::ordered(
+        &[row(0, 1), row(1, 5), row(0, 3)],
+        "orders"
+    ));
+    assert!(!direct::ordered(&[], "orders"));
+    for invalid in [
+        vec![row(0, 2), row(0, 1)],
+        vec![row(0, 2), row(0, 2)],
+        vec![row(0, -1)],
+        vec![row(-1, 5)],
+        vec![row(0, i64::MAX)],
+        vec![claimed_record("other", 0, 1, b"x", None)],
+    ] {
+        assert!(!direct::ordered(&invalid, "orders"));
+    }
+}
+
+#[test]
+fn direct_offsets_disable_consumer_group_autocommit_only_for_transactional_inputs() {
+    let mut normal = base_config();
+    assert!(input_with(normal.clone())
+        .build_client_config()
+        .unwrap()
+        .get("enable.auto.commit")
+        .is_none());
+    normal["transactional_offsets"] = serde_json::json!(true);
+    normal["consumer_group"] = serde_json::json!("direct-autocommit");
+    let config = input_with(normal).build_client_config().unwrap();
+    assert_eq!(config.get("enable.auto.commit"), Some("false"));
+    assert_eq!(config.get("enable.auto.offset.store"), Some("false"));
+}
+
 /// The drain aggregates buffered messages up to the row bound and stops
 /// with `Complete`; a single unclaimed queue is a one-record batch.
 #[test]
@@ -1395,7 +1490,7 @@ fn drain_aggregates_up_to_the_row_bound() {
         3,
         u64::MAX,
         source(&[2, 3, 4, 5]),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(
@@ -1409,7 +1504,7 @@ fn drain_aggregates_up_to_the_row_bound() {
         1024,
         u64::MAX,
         source(&[]),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 1);
@@ -1428,7 +1523,7 @@ fn drain_stops_at_the_byte_bound() {
         1024,
         25,
         move || pending.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 3, "bytes 10+10+10=30 crosses the 25 bound");
@@ -1440,7 +1535,7 @@ fn drain_stops_at_the_byte_bound() {
 /// already-claimed record; a fatal error propagates.
 #[test]
 fn drain_settles_tombstones_and_classifies_errors() {
-    let mut settled: Vec<i64> = Vec::new();
+    let mut settled = Vec::new();
     let mut pending: VecDeque<Result<Claim, KafkaError>> = VecDeque::from(vec![
         Ok(Claim::Data(claimed_record("t", 0, 2, b"x", None))),
         Ok(Claim::Tombstone(TombstoneSite {
@@ -1449,13 +1544,23 @@ fn drain_settles_tombstones_and_classifies_errors() {
             offset: 3,
         })),
         Ok(Claim::Data(claimed_record("t", 0, 4, b"x", None))),
+        Ok(Claim::Tombstone(TombstoneSite {
+            topic: "t".into(),
+            partition: 0,
+            offset: 5,
+        })),
     ]);
     let (records, stop) = KafkaInput::drain_records(
         claimed_record("t", 0, 1, b"x", None),
         1024,
         u64::MAX,
         move || pending.pop_front(),
-        |site| settled.push(site.offset),
+        |site, earlier| {
+            settled.push((
+                site.offset,
+                earlier.iter().map(|r| r.offset).collect::<Vec<_>>(),
+            ));
+        },
     )
     .unwrap();
     assert_eq!(
@@ -1463,7 +1568,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         [1, 2, 4]
     );
     assert_eq!(stop, DrainStop::QueueEmpty);
-    assert_eq!(settled, [3]);
+    assert_eq!(settled, [(3, vec![1, 2]), (5, vec![4])]);
 
     let mut retryable: VecDeque<Result<Claim, KafkaError>> = VecDeque::from(vec![
         Ok(Claim::Data(claimed_record("t", 0, 2, b"x", None))),
@@ -1476,7 +1581,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         1024,
         u64::MAX,
         move || retryable.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .unwrap();
     assert_eq!(records.len(), 2, "claimed records survive a reconnect");
@@ -1490,7 +1595,7 @@ fn drain_settles_tombstones_and_classifies_errors() {
         1024,
         u64::MAX,
         move || fatal.pop_front(),
-        |_| {},
+        |_, _| {},
     )
     .is_err());
 }

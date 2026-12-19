@@ -14,7 +14,9 @@ import {
 import { useT } from '../i18n'
 import { useMutationFailure, useUserCredentials, useUsers } from '../queries'
 import { useConfirm } from './confirm'
-import { SkeletonRows } from './shared'
+import { Blank, SkeletonRows } from './shared'
+import { Glyph } from './console-icons'
+import { Note, PaneTitle, SearchBox, useReveal } from './workbench'
 
 const ROLES: UserRole[] = ['admin', 'operator', 'viewer']
 
@@ -82,7 +84,7 @@ export function Users({
         <div className="panel-title">
           <h3>{t('users.title')}</h3>
         </div>
-        <p className="empty">{t('perm.requires', { action: 'manage_users' })}</p>
+        <Blank icon="lock" text={t('perm.requires', { action: 'manage_users' })} />
       </section>
     )
   }
@@ -100,7 +102,14 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
   const [issued, setIssued] = useState<IssuedCredential | null>(null)
   const [notice, setNotice] = useState('')
 
+  const [nameFilter, setNameFilter] = useState('')
+  const [roleFilter, setRoleFilter] = useState('all')
   const users = usersQuery.data ?? []
+  const visible = users.filter(
+    (user) =>
+      (roleFilter === 'all' || roleFilter === user.role) &&
+      (user.user_id + ' ' + user.display_name).toLowerCase().includes(nameFilter.trim().toLowerCase()),
+  )
   const selected = users.find((user) => user.user_id === selectedId)
   const credentials = useUserCredentials(selected?.user_id)
 
@@ -271,52 +280,96 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
 
   return (
     <>
-      <section className="panel">
-        <div className="panel-title">
-          <h3>{t('users.title')}</h3>
-          <span>{t('users.subtitle')}</span>
+      <section className="panel work-pane users-directory">
+        <PaneTitle
+          title={t('work.members')}
+          count={usersQuery.data ? t('work.userCount', { count: visible.length }) : undefined}
+        >
+          <button type="button" className="primary-action" onClick={openCreate}>
+            <Glyph name="plus" size={16} />
+            {t('users.create')}
+          </button>
+        </PaneTitle>
+        <div className="work-tools">
+          <SearchBox label={t('work.userFilter')} value={nameFilter} onChange={setNameFilter} />
+          <select
+            aria-label={t('work.roleFilter')}
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
+          >
+            <option value="all">{t('work.allRoles')}</option>
+            {ROLES.map((role) => (
+              <option key={role} value={role}>
+                {t(ROLE_KEYS[role])}
+              </option>
+            ))}
+          </select>
+          {(nameFilter || roleFilter !== 'all') && (
+            <button
+              className="reset-filter"
+              onClick={() => {
+                setNameFilter('')
+                setRoleFilter('all')
+              }}
+            >
+              {t('common.clearFilters')}
+            </button>
+          )}
         </div>
-        <p>{t('users.directoryNote')}</p>
         {usersQuery.isError ? (
           <p className="error-text">{t('users.unavailable', { message: errorMessage(usersQuery.error) })}</p>
         ) : usersQuery.isLoading ? (
           <SkeletonRows rows={2} />
         ) : (
-          <table className="table">
+          <table className="table adaptive-table directory-table">
             <thead>
               <tr>
-                <th>{t('users.id')}</th>
-                <th>{t('users.displayName')}</th>
+                <th>{t('work.account')}</th>
                 <th>{t('users.role')}</th>
                 <th>{t('users.status')}</th>
                 <th>{t('users.scopes')}</th>
-                <th>{t('users.oidcSubject')}</th>
+                <th>{t('work.method')}</th>
                 <th>{t('users.actions')}</th>
               </tr>
             </thead>
             <tbody>
-              {users.length === 0 ? (
+              {visible.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>{t('users.empty')}</td>
+                  <td colSpan={6}>
+                    <Blank icon="users" text={users.length ? t('work.noMatch') : t('users.empty')} />
+                  </td>
                 </tr>
               ) : (
-                users.map((user) => (
+                visible.map((user) => (
                   <tr
                     key={user.user_id}
                     className={user.user_id === selectedId ? 'selected' : undefined}
                     data-testid={`user-row-${user.user_id}`}
                   >
-                    <td>
-                      <code>{user.user_id}</code>
+                    <td className="user-cell">
+                      <div className="user-info">
+                        <span className="user-initial" aria-hidden="true">
+                          {Array.from(user.display_name || user.user_id)[0]?.toUpperCase()}
+                        </span>
+                        <span>
+                          {user.display_name && <strong>{user.display_name}</strong>}
+                          <code>{user.user_id}</code>
+                        </span>
+                      </div>
                     </td>
-                    <td>{user.display_name || '—'}</td>
-                    <td>{t(ROLE_KEYS[user.role as UserRole] ?? 'users.role.operator')}</td>
-                    <td>
-                      <span className={`state ${user.disabled ? 'blocked' : 'running'}`}>
+                    <td data-label={t('users.role')} className="user-role">
+                      <span className={`role-label ${user.role}`}>
+                        {ROLES.includes(user.role as UserRole)
+                          ? t(ROLE_KEYS[user.role as UserRole])
+                          : user.role}
+                      </span>
+                    </td>
+                    <td className="user-state">
+                      <span className={`state state-dot ${user.disabled ? 'blocked' : 'running'}`}>
                         {user.disabled ? t('users.disabled') : t('users.enabled')}
                       </span>
                     </td>
-                    <td>
+                    <td data-label={t('users.scopes')} className="user-scope">
                       {user.scopes.length === 0
                         ? t('common.none')
                         : user.scopes
@@ -327,8 +380,10 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
                             )
                             .join(', ')}
                     </td>
-                    <td>{user.oidc_subject ?? '—'}</td>
-                    <td>
+                    <td data-label={t('work.method')} className="user-oidc">
+                      {user.oidc_subject ?? '—'}
+                    </td>
+                    <td className="user-controls">
                       <div className="toolbar">
                         <button type="button" onClick={() => openEdit(user)}>
                           {t('users.edit')}
@@ -347,7 +402,7 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
                         <button type="button" onClick={() => void toggleDisabled(user)}>
                           {user.disabled ? t('users.enable') : t('users.disable')}
                         </button>
-                        <button type="button" onClick={() => void removeUser(user)}>
+                        <button type="button" className="danger-action" onClick={() => void removeUser(user)}>
                           {t('users.delete')}
                         </button>
                       </div>
@@ -358,11 +413,10 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
             </tbody>
           </table>
         )}
-        <div className="toolbar">
-          <button type="button" onClick={openCreate}>
-            {t('users.create')}
-          </button>
-        </div>
+        <details className="work-help">
+          <summary>{t('work.usersNote')}</summary>
+          <p>{t('users.directoryNote')}</p>
+        </details>
         {notice ? <p className="muted">{notice}</p> : null}
         {form ? (
           <UserForm
@@ -388,9 +442,9 @@ function UsersPanel({ onError }: { onError: (message: string) => void }) {
           onError={onError}
         />
       ) : (
-        <section className="panel">
-          <p className="empty">{t('users.selectHint')}</p>
-        </section>
+        <div className="user-foot">
+          <Note icon="lock">{t('users.selectHint')}</Note>
+        </div>
       )}
     </>
   )
@@ -410,11 +464,14 @@ function UserForm({
   const t = useT()
   // The discriminated union keeps the fields shared; `userId` exists only in
   // create mode and is read from the narrowed branch below.
+  const pane = useReveal<HTMLFormElement>(state.mode === 'create' ? state.mode : state.user.user_id)
   const scopes = state.scopes
   const setScopes = (next: ScopeDraft[]) => onChange({ ...state, scopes: next })
   return (
     <form
-      className="stack"
+      className="stack user-form"
+      ref={pane}
+      tabIndex={-1}
       data-testid="user-form"
       onSubmit={(event) => {
         event.preventDefault()
@@ -514,7 +571,9 @@ function UserForm({
         </button>
       </div>
       <div className="toolbar">
-        <button type="submit">{state.mode === 'create' ? t('users.create') : t('users.save')}</button>
+        <button className="primary-action" type="submit">
+          {state.mode === 'create' ? t('users.create') : t('users.save')}
+        </button>
         <button type="button" onClick={onCancel}>
           {t('common.cancel')}
         </button>
@@ -552,6 +611,7 @@ function CredentialsPanel({
   const [label, setLabel] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
   const [copied, setCopied] = useState(false)
+  const pane = useReveal<HTMLElement>(user.user_id)
 
   const copyToken = async () => {
     if (!issued) return
@@ -564,7 +624,7 @@ function CredentialsPanel({
   }
 
   return (
-    <section className="panel">
+    <section className="panel work-pane user-credentials" ref={pane} tabIndex={-1}>
       <div className="panel-title">
         <h3>{t('users.credentials.title')}</h3>
         <span>{t('users.credentials.subtitle')}</span>
@@ -627,7 +687,7 @@ function CredentialsPanel({
           {t('users.credentials.issue')}
         </button>
       </form>
-      <table className="table">
+      <table className="table adaptive-table credentials-table">
         <thead>
           <tr>
             <th>{t('users.credentials.credentialId')}</th>
@@ -656,12 +716,16 @@ function CredentialsPanel({
                   <td>
                     <code>{credential.credential_id}</code>
                   </td>
-                  <td>{credential.label || '—'}</td>
-                  <td>{formatTime(credential.created_at_ms)}</td>
-                  <td>{formatTime(credential.expires_at_ms ?? undefined)}</td>
-                  <td>{formatTime(credential.last_used_at_ms ?? undefined)}</td>
+                  <td data-label={t('users.credentials.label')}>{credential.label || '—'}</td>
+                  <td data-label={t('users.credentials.issuedAt')}>{formatTime(credential.created_at_ms)}</td>
+                  <td data-label={t('users.credentials.expiresAt')}>
+                    {formatTime(credential.expires_at_ms ?? undefined)}
+                  </td>
+                  <td data-label={t('users.credentials.lastUsed')}>
+                    {formatTime(credential.last_used_at_ms ?? undefined)}
+                  </td>
                   <td>
-                    <span className={`state ${revoked ? 'blocked' : 'running'}`}>
+                    <span className={`state state-dot ${revoked ? 'blocked' : 'running'}`}>
                       {revoked ? t('users.credentials.revoked') : t('users.credentials.active')}
                     </span>
                   </td>

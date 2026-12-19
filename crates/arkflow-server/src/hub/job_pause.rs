@@ -44,13 +44,6 @@ impl Hub {
         self.command_metrics.record_pause_outcome(outcome);
     }
 
-    async fn cache_job(&self, job: &JobRecord) {
-        self.jobs
-            .write()
-            .await
-            .insert(job.job_id.clone(), job.clone());
-    }
-
     fn parse_spec(job: &JobRecord) -> Result<arkflow_core::job::JobSpec, HubError> {
         serde_json::from_str(&job.spec_json)
             .map_err(|error| HubError::Invalid(format!("invalid persisted Job spec: {error}")))

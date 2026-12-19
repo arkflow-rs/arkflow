@@ -45,10 +45,10 @@ Prebuilt images are published to GHCR (the entrypoint is
 `arkflow --config /app/etc/config.yaml`):
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0
+  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 Control plane (Hub) and console images are also available:
@@ -363,6 +363,16 @@ streams:
 ## Users
 
 - Conalog(Country: South Korea)
+
+Using ArkFlow? Tell us by commenting on [issue #252, "Who's using ArkFlow?"](https://github.com/arkflow-rs/arkflow/issues/252) with the
+template below. Posting that comment opts in to being listed in this section.
+
+```text
+Organization/Company:
+Country:
+Usage scenario:
+Usage environment: testing / production
+```
 
 ## ArkFlow Plugin
 

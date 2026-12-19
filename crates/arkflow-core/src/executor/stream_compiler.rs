@@ -299,6 +299,8 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
                     "structured": structured,
                     "max_payload_bytes": dlq_settings.max_payload_bytes,
                     "max_consecutive_errors": dlq_settings.max_consecutive_errors,
+                    "sink_retry_max_attempts": dlq_settings.sink_retry_max_attempts,
+                    "sink_retry_max_backoff_ms": dlq_settings.sink_retry_max_backoff_ms,
                     "codec_operator": stream
                         .input
                         .codec

@@ -51,13 +51,17 @@ mod wire;
 mod tests;
 
 pub use auth::{DataPlaneCredentials, PeerExpectation};
-pub use manager::{LiveEdgeUpdate, NetworkManager, NetworkManagerConfig, RemoteEdge};
+pub use manager::{
+    data_plane_active, process_rejected_connections, LiveEdgeUpdate, NetworkManager,
+    NetworkManagerConfig, RemoteEdge,
+};
 pub use transport::{DataPlaneTlsConfig, EdgeTransport, RemoteStream};
 pub use wire::Quad;
 
 // Crate-internal items reached by executor siblings through
 // `super::remote::X` (graph.rs, task.rs).
 pub(crate) use manager::{capture_trace_context, extract_trace_context};
+#[cfg(not(target_family = "wasm"))]
 pub(crate) use transport::TcpEdgeTransport;
 
 // Names below exist for the extracted `tests` module (and any in-crate test

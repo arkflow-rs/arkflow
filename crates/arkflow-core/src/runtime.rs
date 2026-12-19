@@ -40,6 +40,47 @@ pub struct OperationStore {
     operations: Arc<RwLock<BTreeMap<String, OperationRecord>>>,
 }
 
+/// Evict oldest-finished TERMINAL operations until the map holds fewer than
+/// `target_len` entries. Candidates are terminal records only
+/// (`Succeeded | Failed | Cancelled | TimedOut`) — `Queued` and `Running`
+/// operations are never evicted; when no terminal record exists the map is
+/// allowed to exceed `target_len` temporarily and converges back under it as
+/// operations finish. Ordering is `(finished_at_ms.unwrap_or(created_at_ms),
+/// created_at_ms, id)` ascending: completion order, never the map's
+/// lexicographic id iteration order (`"op-10"` sorts before `"op-2"`).
+fn evict_terminal_to_capacity(
+    operations: &mut BTreeMap<String, OperationRecord>,
+    target_len: usize,
+) {
+    while operations.len() >= target_len {
+        let oldest_terminal = operations
+            .values()
+            .filter(|record| {
+                matches!(
+                    record.state,
+                    OperationState::Succeeded
+                        | OperationState::Failed
+                        | OperationState::Cancelled
+                        | OperationState::TimedOut
+                )
+            })
+            .min_by(|left, right| {
+                left.finished_at_ms
+                    .unwrap_or(left.created_at_ms)
+                    .cmp(&right.finished_at_ms.unwrap_or(right.created_at_ms))
+                    .then(left.created_at_ms.cmp(&right.created_at_ms))
+                    .then(left.id.cmp(&right.id))
+            })
+            .map(|record| record.id.clone());
+        let Some(id) = oldest_terminal else {
+            // Every entry is active: keep them all and let the map exceed the
+            // bound until operations reach terminal states.
+            break;
+        };
+        operations.remove(&id);
+    }
+}
+
 impl OperationStore {
     pub async fn find_or_create(
         &self,
@@ -79,11 +120,7 @@ impl OperationStore {
             error: None,
             result: None,
         };
-        if operations.len() >= MAX_OPERATIONS {
-            if let Some(oldest) = operations.keys().next().cloned() {
-                operations.remove(&oldest);
-            }
-        }
+        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
         operations.insert(id, record.clone());
         record
     }
@@ -112,11 +149,7 @@ impl OperationStore {
             result: None,
         };
         let mut operations = self.operations.write().await;
-        if operations.len() >= MAX_OPERATIONS {
-            if let Some(oldest) = operations.keys().next().cloned() {
-                operations.remove(&oldest);
-            }
-        }
+        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
         operations.insert(id, record.clone());
         record
     }
@@ -164,17 +197,28 @@ impl OperationStore {
         if record.started_at_ms.is_none() && state == OperationState::Running {
             record.started_at_ms = Some(now);
         }
-        if matches!(
+        let terminal_transition = matches!(
             state,
             OperationState::Succeeded
                 | OperationState::Failed
                 | OperationState::Cancelled
                 | OperationState::TimedOut
-        ) {
+        );
+        if terminal_transition {
             record.finished_at_ms = Some(now);
         }
         record.error = error;
-        Some(record.clone())
+        let updated = record.clone();
+        if terminal_transition && operations.len() > MAX_OPERATIONS {
+            // The map may temporarily exceed MAX_OPERATIONS while every
+            // entry was active; reclaim the surplus back under the bound
+            // as soon as an operation finishes instead of letting the
+            // overflow linger without new creations. The just-finished
+            // record has the newest completion time, so strictly older
+            // terminal entries are evicted first.
+            evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
+        }
+        Some(updated)
     }
 
     pub async fn set_result(
@@ -254,6 +298,13 @@ impl RuntimeMetrics {
             .map(|metrics| metrics.mean_latency_us)
             .max()
             .unwrap_or_default();
+        // Error-sink retries surface at the stream level as the sum over the
+        // Job's chains (the chain counters are the single write site).
+        let dlq_sink_retries = kernel
+            .chains
+            .values()
+            .map(|metrics| metrics.dlq_sink_retries)
+            .sum();
         StreamMetricsSnapshot {
             input_batches: load(&self.input_batches),
             input_messages: load(&self.input_messages),
@@ -272,6 +323,7 @@ impl RuntimeMetrics {
             watermark_lag_ms: kernel.watermark_lag_ms,
             late_events: kernel.late_events,
             wal_flush_failures: kernel.wal_flush_failures,
+            dlq_sink_retries,
         }
     }
 }
@@ -428,6 +480,15 @@ impl JobMetricsRegistry {
     }
 }
 
+/// Lifecycle tracking for the standalone local Jobs declared in the engine
+/// configuration: state machine, counters, and snapshot accessor. Kept in its
+/// own module (see `runtime/local_job_status.rs`) within this file's size
+/// budget; the types stay re-exported here so `crate::runtime::LocalJob*`
+/// paths are stable.
+mod local_job_status;
+
+pub use local_job_status::{LocalJobState, LocalJobStatus, LocalJobStatusRegistry};
+
 /// Process-local registry of independently managed Stream runtimes.
 #[derive(Clone)]
 pub struct RuntimeManager {
@@ -435,6 +496,7 @@ pub struct RuntimeManager {
     events: EventStore,
     observed_config_version: Arc<RwLock<Option<String>>>,
     job_metrics: JobMetricsRegistry,
+    local_job_statuses: LocalJobStatusRegistry,
     /// Monotonically increasing stream-index counter: never reused after
     /// de-registration, so derived job IDs / state namespaces / checkpoint
     /// paths cannot collide across the registry's lifetime.
@@ -475,6 +537,7 @@ impl Default for RuntimeManager {
             events: EventStore::default(),
             observed_config_version: Arc::new(RwLock::new(None)),
             job_metrics: JobMetricsRegistry::default(),
+            local_job_statuses: LocalJobStatusRegistry::default(),
             next_index: Arc::new(AtomicU64::new(0)),
             settlement: Arc::new(StreamSettlement::default()),
         }
@@ -489,6 +552,12 @@ impl RuntimeManager {
     /// Metrics registry for locally running kernel Jobs (observability).
     pub fn job_metrics(&self) -> JobMetricsRegistry {
         self.job_metrics.clone()
+    }
+
+    /// Lifecycle registry of the standalone local Jobs declared in the
+    /// engine configuration (observability).
+    pub fn local_job_statuses(&self) -> LocalJobStatusRegistry {
+        self.local_job_statuses.clone()
     }
 
     /// Register a Stream without awaiting while holding the registry lock.
@@ -524,6 +593,40 @@ impl RuntimeManager {
     pub async fn set_last_completed_action(&self, id: &str, action_id: String) {
         if let Some(entry) = self.get(id).await {
             entry.lock().await.last_completed_action_id = Some(action_id);
+        }
+    }
+
+    /// Stamp a successfully executed durable lifecycle target. For a stopped
+    /// Stream instantiated during Agent boot, no task is started at all.
+    pub async fn observe_stream_target(
+        &self,
+        id: &str,
+        desired_state: DesiredState,
+        generation: u64,
+        config_version: Option<String>,
+    ) {
+        let Some(entry) = self.get(id).await else {
+            return;
+        };
+        let mut runtime = entry.lock().await;
+        if generation < runtime.desired_generation {
+            return;
+        }
+        runtime.desired_state = desired_state;
+        runtime.desired_generation = generation;
+        runtime.desired_config_version = config_version;
+        if desired_state == DesiredState::Stopped && runtime.state == StreamState::Created {
+            runtime.state = StreamState::Stopped;
+        }
+        if matches!(
+            (desired_state, runtime.state),
+            (DesiredState::Running, StreamState::Running)
+                | (DesiredState::Stopped, StreamState::Stopped)
+        ) {
+            runtime.observed_generation = Some(generation);
+            runtime.convergence = ConvergenceState::InSync;
+        } else {
+            runtime.convergence = ConvergenceState::Pending;
         }
     }
 
@@ -1506,6 +1609,128 @@ mod tests {
         );
     }
 
+    /// The eviction helper is exercised directly so completion-order
+    /// semantics are deterministic: IDs are minted from a process-global
+    /// sequence, so a store-level test cannot control them.
+    #[test]
+    fn terminal_eviction_follows_completion_time_not_lexicographic_id() {
+        let record = |id: &str, state: OperationState, finished: Option<u64>| OperationRecord {
+            id: id.into(),
+            operation: "start".into(),
+            resource_type: "stream".into(),
+            resource_id: "orders".into(),
+            state,
+            progress: 100,
+            created_at_ms: 1,
+            started_at_ms: None,
+            finished_at_ms: finished,
+            correlation_id: None,
+            error: None,
+            result: None,
+        };
+        let mut operations = BTreeMap::new();
+        // Lexicographically "op-10" < "op-2"; by completion time op-2 is the
+        // oldest terminal record and must be evicted first.
+        operations.insert(
+            "op-10".into(),
+            record("op-10", OperationState::Succeeded, Some(200)),
+        );
+        operations.insert(
+            "op-2".into(),
+            record("op-2", OperationState::Succeeded, Some(100)),
+        );
+        evict_terminal_to_capacity(&mut operations, 2);
+        assert!(!operations.contains_key("op-2"), "op-2 completed earlier");
+        assert!(operations.contains_key("op-10"));
+    }
+
+    #[test]
+    fn timed_out_is_an_evictable_terminal_and_active_operations_survive() {
+        let record = |id: &str, state: OperationState, finished: Option<u64>| OperationRecord {
+            id: id.into(),
+            operation: "start".into(),
+            resource_type: "stream".into(),
+            resource_id: "orders".into(),
+            state,
+            progress: 100,
+            created_at_ms: 1,
+            started_at_ms: None,
+            finished_at_ms: finished,
+            correlation_id: None,
+            error: None,
+            result: None,
+        };
+        let mut operations = BTreeMap::new();
+        operations.insert(
+            "op-10".into(),
+            record("op-10", OperationState::TimedOut, Some(50)),
+        );
+        operations.insert(
+            "op-2".into(),
+            record("op-2", OperationState::Succeeded, Some(100)),
+        );
+        operations.insert("op-3".into(), record("op-3", OperationState::Queued, None));
+        operations.insert("op-4".into(), record("op-4", OperationState::Running, None));
+        evict_terminal_to_capacity(&mut operations, 4);
+        // The oldest terminal record is the TimedOut one; the newer terminal
+        // survives, and neither active entry is ever a candidate.
+        assert!(!operations.contains_key("op-10"));
+        assert!(operations.contains_key("op-2"));
+        assert!(operations.contains_key("op-3") && operations.contains_key("op-4"));
+    }
+
+    /// Spec scenario: with the table full of terminal records plus two active
+    /// entries, capacity pressure evicts only oldest terminal records and the
+    /// Running/Queued operations remain.
+    #[tokio::test]
+    async fn active_operations_survive_capacity_pressure() {
+        let store = OperationStore::default();
+        for _ in 0..(MAX_OPERATIONS - 1) {
+            let record = store.create("start", "stream", "orders", None).await;
+            store
+                .update(&record.id, OperationState::Succeeded, 100, None)
+                .await;
+        }
+        let running = store.create("start", "stream", "orders", None).await;
+        store
+            .update(&running.id, OperationState::Running, 10, None)
+            .await;
+        let queued = store.create("start", "stream", "orders", None).await;
+        for _ in 0..8 {
+            store.create("start", "stream", "orders", None).await;
+        }
+        let records = store.list().await;
+        for id in [&running.id, &queued.id] {
+            let record = records
+                .iter()
+                .find(|record| record.id == *id)
+                .unwrap_or_else(|| panic!("active operation {id} must survive"));
+            assert!(matches!(
+                record.state,
+                OperationState::Running | OperationState::Queued
+            ));
+        }
+    }
+
+    /// All-active creation may push the map past MAX_OPERATIONS; reclaiming
+    /// starts as soon as operations finish, without waiting for new creates.
+    #[tokio::test]
+    async fn temporary_overflow_reclaims_once_operations_finish() {
+        let store = OperationStore::default();
+        let mut ids = Vec::new();
+        for _ in 0..(MAX_OPERATIONS + 8) {
+            ids.push(store.create("start", "stream", "orders", None).await.id);
+        }
+        assert_eq!(store.list().await.len(), MAX_OPERATIONS + 8);
+        // Each finishing operation is (initially) the only terminal record,
+        // so reclaim removes exactly one entry per finish until the table is
+        // back under the bound.
+        for id in &ids[..9] {
+            store.update(id, OperationState::Succeeded, 100, None).await;
+        }
+        assert!(store.list().await.len() <= MAX_OPERATIONS);
+    }
+
     #[tokio::test]
     async fn manager_registers_and_snapshots_entries() {
         let manager = RuntimeManager::new();
@@ -1640,6 +1865,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: crate::config::LoggingConfig::default(),
             node: crate::config::NodeConfig::default(),
         };
@@ -1657,6 +1883,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1679,6 +1906,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![invalid],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };
@@ -1692,6 +1920,7 @@ mod tests {
         let config = EngineConfig {
             streams: vec![stream_config()],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         };

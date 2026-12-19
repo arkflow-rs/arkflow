@@ -7,6 +7,16 @@
       "kind": "yaml"
     },
     {
+      "name": "case-cdc-warehouse",
+      "path": "../examples/case_cdc_warehouse.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "case-fleet-rollout",
+      "path": "../examples/case_fleet_rollout.yaml",
+      "kind": "yaml"
+    },
+    {
       "name": "case-order-stream-sql",
       "path": "../examples/case_order_stream_sql.yaml",
       "kind": "yaml"
@@ -269,6 +279,16 @@
       "kind": "yaml"
     },
     {
+      "name": "semantic-search-pgvector",
+      "path": "../examples/semantic_search_pgvector.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "sql-dedup",
+      "path": "../examples/sql_dedup.yaml",
+      "kind": "yaml"
+    },
+    {
       "name": "sql-input",
       "path": "../examples/sql_input_example.yaml",
       "kind": "yaml"
@@ -281,6 +301,26 @@
     {
       "name": "sql-output-upsert",
       "path": "../examples/sql_output_upsert.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "sql-scd",
+      "path": "../examples/sql_scd.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "sql-sessionization",
+      "path": "../examples/sql_sessionization.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "sql-temporal-join",
+      "path": "../examples/sql_temporal_join.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "sql-top-n-per-key",
+      "path": "../examples/sql_top_n_per_key.yaml",
       "kind": "yaml"
     },
     {

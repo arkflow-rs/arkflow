@@ -1,9 +1,7 @@
 ## Purpose
 
 Define Cargo feature gating across the workspace so minimal builds exclude heavy connector families while default builds remain unchanged.
-
 ## Requirements
-
 ### Requirement: The workspace SHALL define a connector feature layer with default-all compatibility
 The workspace SHALL define Cargo features `connectors-sql`, `connectors-kafka`, `connectors-python`, `connectors-mongodb`, `connectors-pulsar`, `connectors-hdfs`, `connectors-mqtt`, `connectors-nats`, `connectors-amqp09`, `connectors-iceberg`, `connectors-redis`, `connectors-websocket`, `connectors-modbus`, `ai-vector`, `processors-vrl`, `codecs-protobuf`, and `engine-minimal` on `arkflow-plugin`, mirrored by identical forwarding features on the `arkflow` binary and `arkflow-server` crates. The default feature set SHALL enable every gated family, so a default build registers every component of every family — no component is dropped by gating, and a component added under a family after the feature layer was introduced (such as the `iceberg` output under `connectors-iceberg`) is registered by default. Each feature in `Cargo.toml` SHALL carry a comment naming the dependencies and components it covers.
 
@@ -77,3 +75,15 @@ When the feature layer lands, the change SHALL record measured cold-build time a
 #### Scenario: Structural exclusion is machine-checked
 - **WHEN** CI runs the minimal feature combination
 - **THEN** the dependency-tree assertion confirming absence of gated families passes
+
+### Requirement: The ai-vector family SHALL have a rustls TLS twin for embedded hosts
+The workspace SHALL define `ai-vector-rustls` on `arkflow-plugin` as a twin of `ai-vector` that enables `dep:sqlx` with the `tls-rustls` backend (the base sqlx workspace dependency carries no TLS backend; `ai-vector` re-adds `tls-native-tls`). The default feature set SHALL NOT enable `ai-vector-rustls`, and embedded hosts (the Python SDK wheel) SHALL use the twin so their build graph needs no OpenSSL. When both TLS features are unified in one build graph, the standalone binary's sqlx TLS behavior SHALL remain native-tls (sqlx prefers native-tls).
+
+#### Scenario: Wheel build uses rustls without OpenSSL
+- **WHEN** `arkflow-py` is built with `ai-vector-rustls` on manylinux
+- **THEN** the build succeeds without OpenSSL headers and `openssl-sys` does not appear in the dependency graph
+
+#### Scenario: Default builds keep native-tls
+- **WHEN** the standalone binary builds with default features
+- **THEN** sqlx TLS resolves through native-tls exactly as before the twin was added
+

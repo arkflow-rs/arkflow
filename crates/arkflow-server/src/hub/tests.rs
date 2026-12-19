@@ -7,8 +7,8 @@ use super::wire::{
     HubOperationState, NodeConnectionState, NodeReport, RegisterRequest,
 };
 use super::{
-    default_session_ttl_ms, now_ms, Hub, HubConfig, MAX_COMMANDS_PER_NODE,
-    SUPPORTED_PROTOCOL_VERSION,
+    default_session_ttl_ms, now_ms, Hub, HubConfig, MAX_COMMANDS_PER_NODE, MAX_HUB_JOBS,
+    MAX_ROLLOUT_TARGETS, SUPPORTED_PROTOCOL_VERSION,
 };
 use crate::api_contract::OperatorAction;
 use crate::storage::{
@@ -153,6 +153,7 @@ async fn session_tokens_are_random_and_unique() {
                 protocol_version: "v1".into(),
                 capabilities: vec!["stream_lifecycle".into()],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -182,6 +183,7 @@ async fn session_tokens_are_random_and_unique() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -207,6 +209,7 @@ async fn terminal_failure_intent_reenqueues_a_fresh_command_on_retry() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -269,6 +272,7 @@ async fn terminal_failure_intent_reenqueues_a_fresh_command_on_retry() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -305,6 +309,7 @@ async fn restart_restores_persisted_operations_and_skips_satisfied_starts() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -386,6 +391,7 @@ async fn restart_restores_persisted_operations_and_skips_satisfied_starts() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -444,6 +450,7 @@ async fn declared_resources_over_capacity_fail_the_reconcile_loudly() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -548,6 +555,7 @@ async fn declared_resources_within_capacity_dispatch_normally() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -628,6 +636,7 @@ async fn durable_replacement_without_checkpoint_fails_closed_before_dispatch() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -735,6 +744,7 @@ async fn current_generation_recovery_required_failure_overrides_running_observat
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: Some("boot-a".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -769,6 +779,7 @@ async fn current_generation_recovery_required_failure_overrides_running_observat
             operation: AgentOperation::parse("job_start"),
             resource_id: job.job_id.clone(),
             checkpoint_id: None,
+            job_start_cohort: Vec::new(),
             generation: job.generation,
             attempt_id: None,
             config_version_id: None,
@@ -855,6 +866,7 @@ async fn a_stopped_job_is_not_recommanded_once_its_stop_succeeds() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -863,8 +875,8 @@ async fn a_stopped_job_is_not_recommanded_once_its_stop_succeeds() {
         version: 1,
         spec_json: job_spec_json("orders"),
         desired_state: "stopped".into(),
-        observed_state: "stopped".into(),
-        convergence: "converged".into(),
+        observed_state: "running".into(),
+        convergence: "reconciling".into(),
         generation: 1,
         node_ids: vec!["node-a".into()],
         checkpoint_id: None,
@@ -953,6 +965,7 @@ async fn one_jobs_dispatch_failure_does_not_stall_the_scan() {
                 "state_backend".into(),
             ],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1096,6 +1109,7 @@ async fn stale_operation_and_checkpoint_records_are_reclaimed() {
         operation: AgentOperation::parse("job_stop"),
         resource_id: "orders".into(),
         checkpoint_id: None,
+        job_start_cohort: Vec::new(),
         generation: 1,
         expires_at_ms: None,
         attempt_id: None,
@@ -1233,6 +1247,7 @@ async fn replaced_placement_supersedes_abandoned_start_and_stops_it() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1306,6 +1321,7 @@ async fn replaced_placement_supersedes_abandoned_start_and_stops_it() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1412,6 +1428,7 @@ async fn secure_hub_fails_closed_for_missing_credentials_without_mutation() {
             capabilities: vec![],
             boot_id: None,
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await;
     assert!(matches!(result, Err(HubError::Unauthorized)));
@@ -1469,6 +1486,7 @@ async fn register_and_report_resources_with_token(
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1548,6 +1566,7 @@ async fn resource_gauges_are_ephemeral_across_a_hub_restart() {
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1805,6 +1824,7 @@ async fn persisted_intent_survives_hub_restart_before_dispatch() {
         protocol_version: "v1".into(),
         capabilities: vec!["stream_lifecycle".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1922,6 +1942,7 @@ async fn rollout_dispatch_keeps_reference_when_secret_missing() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1970,6 +1991,7 @@ async fn rollout_dispatch_preresolves_secret_references() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2033,6 +2055,7 @@ async fn reconcile_once_pre_resolution_failure_blocks_the_intent() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2114,6 +2137,7 @@ async fn rollout_reconciler_dispatches_only_the_current_batch() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2164,6 +2188,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2240,6 +2265,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2250,6 +2276,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -2440,6 +2467,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
                 protocol_version: "v1".into(),
                 capabilities: vec!["configuration".into()],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2535,6 +2563,7 @@ async fn dispatched_attempt_waits_for_fresh_report_after_hub_restart() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2572,6 +2601,7 @@ async fn dispatched_attempt_waits_for_fresh_report_after_hub_restart() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2622,6 +2652,7 @@ async fn registers_reports_and_dispatches_targeted_commands() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await,
         Err(HubError::Unauthorized)
@@ -2634,6 +2665,7 @@ async fn registers_reports_and_dispatches_targeted_commands() {
             protocol_version: "v1".into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2731,6 +2763,7 @@ async fn expired_lease_is_not_commandable() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2778,6 +2811,7 @@ async fn report_without_job_snapshots_exports_no_data_plane_series() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -2822,6 +2856,7 @@ async fn reported_job_metrics_carry_node_and_job_labels() {
                 protocol_version: "v1".into(),
                 capabilities: vec![],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2886,6 +2921,7 @@ async fn expired_lease_stops_data_plane_export() {
                 protocol_version: "v1".into(),
                 capabilities: vec![],
                 boot_id: None,
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -2954,17 +2990,18 @@ async fn unsupported_capability_is_rejected_before_dispatch() {
     let storage = crate::storage::StorageActor::start(store, 8);
     let hub = Hub::with_storage(config(), storage.clone());
     assert!(matches!(
-        hub.register(RegisterRequest {
-            data_address: None,
-            node_id: "incompatible".into(),
-            node_token: "node-secret".into(),
-            protocol_version: "v0".into(),
-            capabilities: vec![],
-            boot_id: None,
-        })
-        .await,
-        Err(HubError::Invalid(message)) if message.contains("protocol")
-    ));
+            hub.register(RegisterRequest {
+                data_address: None,
+                node_id: "incompatible".into(),
+                node_token: "node-secret".into(),
+                protocol_version: "v0".into(),
+                capabilities: vec![],
+                boot_id: None,
+                        data_plane_max_connections: None,
+    })
+            .await,
+            Err(HubError::Invalid(message)) if message.contains("protocol")
+        ));
     let protocol_audit = hub.audit(Some("incompatible")).await.unwrap();
     assert_eq!(
         protocol_audit[0].failure_code.as_deref(),
@@ -2977,6 +3014,7 @@ async fn unsupported_capability_is_rejected_before_dispatch() {
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -3005,6 +3043,7 @@ async fn ignores_replayed_reports_from_the_same_boot() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3071,6 +3110,7 @@ async fn reconciler_dispatches_persisted_intent_with_generation() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3150,6 +3190,7 @@ async fn reconnect_replaces_session_but_preserves_node_resources() {
             protocol_version: "v1".into(),
             capabilities: vec!["first".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3161,6 +3202,7 @@ async fn reconnect_replaces_session_but_preserves_node_resources() {
             protocol_version: "v1".into(),
             capabilities: vec!["second".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3206,6 +3248,7 @@ async fn command_queues_are_bounded_and_isolated_per_node() {
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -3217,6 +3260,7 @@ async fn command_queues_are_bounded_and_isolated_per_node() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap()
@@ -3431,6 +3475,7 @@ async fn running_job_is_dispatched_to_compatible_agent() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3708,6 +3753,7 @@ async fn running_job_is_dispatched_to_compatible_agent() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: Some("boot-after-process-restart".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3746,6 +3792,7 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3757,6 +3804,7 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3969,6 +4017,7 @@ async fn job_observed_state_reports_failed_when_a_peer_permanently_fails() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -3980,6 +4029,7 @@ async fn job_observed_state_reports_failed_when_a_peer_permanently_fails() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4107,6 +4157,7 @@ async fn periodic_job_reconciliation_retries_a_failed_runtime() {
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4213,6 +4264,7 @@ async fn periodic_job_reconciliation_stops_persisted_divergence_after_recovery()
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4261,6 +4313,7 @@ async fn periodic_job_reconciliation_stops_persisted_divergence_after_recovery()
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4300,6 +4353,7 @@ async fn audited_job_hub(secret_marker: &str) -> (Hub, crate::hub::RegisterRespo
             protocol_version: "v1".into(),
             capabilities: vec!["job_runtime".into(), "state_backend".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -4582,6 +4636,88 @@ async fn expired_job_operations_retry_then_reach_the_terminal_cap() {
 }
 
 #[tokio::test]
+async fn periodic_checkpoint_waits_for_the_current_job_start() {
+    for start_stopped in [false, true] {
+        let hub = Hub::new(HubConfig {
+            lease_ttl_ms: 60_000,
+            ..config()
+        });
+        let session = hub
+            .register(RegisterRequest {
+                data_address: None,
+                node_id: "compute-1".into(),
+                node_token: "node-secret".into(),
+                protocol_version: "v1".into(),
+                capabilities: vec!["job_runtime".into(), "state_backend".into()],
+                boot_id: None,
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        let auth = AgentAuth {
+            node_id: session.node_id,
+            session_token: session.session_token,
+        };
+        let mut job = ha_job_record("orders");
+        job.spec_json = durable_job_spec_json("orders");
+        job.desired_state = if start_stopped { "stopped" } else { "running" }.into();
+        job.observed_state = "validated".into();
+        job.convergence = "pending".into();
+        job.node_ids = vec![auth.node_id.clone()];
+        hub.upsert_job(job).await.unwrap();
+        if start_stopped {
+            hub.update_job_desired_state("orders", "running", 1)
+                .await
+                .unwrap();
+        }
+
+        // Hold the start command at each boundary; no clock or sleep needed.
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        let start = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+        assert_eq!(start.operation, AgentOperation::JobStart);
+        let result = |cmd: &AgentCommand, state: HubOperationState| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id,
+                "operation_id": cmd.operation_id,
+                "generation": cmd.generation,
+                "state": state,
+                "progress": if state.is_terminal() { 100 } else { 5 },
+                "observed_generation": state.is_terminal().then_some(cmd.generation),
+                "observed_checkpoint_id": cmd.payload.as_ref().and_then(|p| p.get("checkpoint_id"))
+            }))
+            .unwrap()
+        };
+        hub.command_result(auth.clone(), result(&start, HubOperationState::Running))
+            .await
+            .unwrap();
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        assert!(hub.job_checkpoints("orders").await.unwrap().is_empty());
+        assert!(hub
+            .job("orders")
+            .await
+            .unwrap()
+            .unwrap()
+            .checkpoint_id
+            .is_none());
+
+        hub.command_result(auth.clone(), result(&start, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 1);
+        let capture = hub.commands(auth.clone()).await.unwrap().pop().unwrap();
+        assert_eq!(capture.operation, AgentOperation::JobCheckpoint);
+        assert_eq!(capture.generation, start.generation);
+        // A real capture failure after startup must remain visible.
+        hub.command_result(auth, result(&capture, HubOperationState::Failed))
+            .await
+            .unwrap();
+        let records = hub.job_checkpoints("orders").await.unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].status, "failed");
+    }
+}
+
+#[tokio::test]
 async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
     // The periodic scheduler funnels through the same dispatch path as
     // operator triggers; only the latter is a mutation and may appear in
@@ -4594,16 +4730,18 @@ async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
         8,
     );
     let hub = Hub::with_storage(config(), storage);
-    hub.register(RegisterRequest {
-        data_address: None,
-        node_id: "compute-1".into(),
-        node_token: "node-secret".into(),
-        protocol_version: "v1".into(),
-        capabilities: vec!["job_runtime".into(), "state_backend".into()],
-        boot_id: None,
-    })
-    .await
-    .unwrap();
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "compute-1".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec!["job_runtime".into(), "state_backend".into()],
+            boot_id: None,
+            data_plane_max_connections: None,
+        })
+        .await
+        .unwrap();
     hub.upsert_job(JobRecord {
             job_id: "orders".into(),
             version: 1,
@@ -4639,6 +4777,11 @@ async fn periodic_checkpoint_scheduling_writes_no_audit_rows() {
         })
         .await
         .unwrap();
+    let auth = AgentAuth {
+        node_id: session.node_id,
+        session_token: session.session_token,
+    };
+    assert!(succeed_command(&hub, &auth, "job_start").await.is_some());
     // One scheduling round dispatches the auto checkpoint; the second is
     // deduplicated by the pending record's created_at gate.
     let scheduled = hub.schedule_periodic_checkpoints().await.unwrap();
@@ -5207,6 +5350,7 @@ async fn atomic_upgrade_fixture(job_id: &str) -> (Hub, AgentAuth) {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -5603,6 +5747,7 @@ async fn orchestration_survives_hub_restart_and_keeps_the_fence() {
             protocol_version: "v1".into(),
             capabilities: vec![],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -6185,3 +6330,1944 @@ fn label_filter_terms_parse_or_reject() {
     assert!(parse_label_term("=prod").is_err());
     assert!(parse_label_term("env=").is_err());
 }
+
+#[tokio::test]
+async fn rollout_target_count_is_bounded_and_borderline_accepted() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    store
+        .with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO cp_config_versions (config_version_id, content_digest, content_ref, format, created_at_ms) VALUES ('cfg-bounded', 'digest', '{}', 'json', 1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    let oversized: Vec<String> = (0..=MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let HubError::Invalid(message) = hub
+        .create_rollout("cfg-bounded".into(), oversized, 1, None, None)
+        .await
+        .unwrap_err()
+    else {
+        panic!("expected Invalid for an oversized target list");
+    };
+    assert!(
+        message.contains("257") && message.contains("256"),
+        "error must name the requested count and the maximum: {message}"
+    );
+    assert!(
+        hub.rollouts().await.unwrap().is_empty(),
+        "an oversized request must not persist any rollout"
+    );
+    let at_bound: Vec<String> = (0..MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let rollout = hub
+        .create_rollout("cfg-bounded".into(), at_bound, 1, None, None)
+        .await
+        .unwrap();
+    assert_eq!(rollout.total_targets as usize, MAX_ROLLOUT_TARGETS);
+}
+
+#[tokio::test]
+async fn job_creation_is_bounded_but_existing_jobs_remain_updatable() {
+    let hub = Hub::with_storage(
+        config(),
+        StorageActor::start(crate::storage::ControlPlaneStore::in_memory().unwrap(), 8),
+    );
+    let job = |job_id: &str, version: u64| JobRecord {
+        job_id: job_id.into(),
+        version,
+        spec_json: "not-a-job-spec".into(),
+        desired_state: "stopped".into(),
+        observed_state: "stopped".into(),
+        convergence: "converged".into(),
+        generation: 1,
+        node_ids: vec![],
+        checkpoint_id: None,
+        last_error: None,
+        updated_at_ms: 0,
+        pause_phase: None,
+        pause_artifact_id: None,
+        pause_prev_checkpoint_id: None,
+        pause_retry_count: 0,
+        paused_at_ms: None,
+        paused_by: None,
+    };
+    for index in 0..MAX_HUB_JOBS {
+        hub.upsert_job(job(&format!("job-{index}"), 1))
+            .await
+            .unwrap();
+    }
+    let rejected = hub.upsert_job(job("job-over", 1)).await.unwrap_err();
+    assert!(matches!(rejected, HubError::Capacity));
+    // An already-existing Job is never capacity-rejected: versions may
+    // advance and desired-state edits must keep working at the bound.
+    let updated = hub.upsert_job(job("job-0", 2)).await.unwrap();
+    assert_eq!(updated.version, 2);
+}
+
+/// Regression: `mark_stale` used to flip in-flight operations to
+/// `NodeUnavailable` in memory only, so a Hub restart (or HA failover)
+/// reloaded them as `Dispatched`/`Running` ghosts. The sweep must write
+/// every transition through `persist_operation`.
+#[tokio::test]
+async fn mark_stale_persists_node_unavailable_across_restart() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store.clone(), 8));
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "node-a".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec![],
+            boot_id: None,
+            data_plane_max_connections: None,
+        })
+        .await
+        .unwrap();
+    let operation = hub
+        .enqueue(
+            "node-a".into(),
+            AgentOperation::parse("start"),
+            "orders".into(),
+            Some("corr".into()),
+        )
+        .await
+        .unwrap();
+    let commands = hub
+        .commands(AgentAuth {
+            node_id: "node-a".into(),
+            session_token: session.session_token,
+        })
+        .await
+        .unwrap();
+    assert_eq!(commands.len(), 1);
+
+    // The node loses its lease (partition); the expiry sweep must move the
+    // in-flight operation to NodeUnavailable in memory AND in storage.
+    hub.nodes
+        .write()
+        .await
+        .get_mut("node-a")
+        .unwrap()
+        .resource
+        .lease_expires_at_ms = now_ms();
+    hub.mark_stale().await;
+    let persisted = crate::storage::StorageBackend::list_operations(&store, None)
+        .await
+        .unwrap();
+    assert!(persisted.iter().any(|record| {
+        record.operation_id == operation.id && record.state == "node_unavailable"
+    }));
+
+    // Restart from the same store: the reloaded operation must keep the
+    // persisted terminal state instead of reverting to an in-flight ghost.
+    let restarted = Hub::with_storage(config(), StorageActor::start(store, 8));
+    restarted.recover_persisted_state().await.unwrap();
+    restarted.restore_persisted_operations().await.unwrap();
+    let reloaded = restarted
+        .operations(None)
+        .await
+        .into_iter()
+        .find(|reloaded| reloaded.id == operation.id)
+        .expect("operation must survive the restart");
+    assert_eq!(reloaded.state, HubOperationState::NodeUnavailable);
+    assert!(reloaded.finished_at_ms.is_some());
+    assert_eq!(reloaded.error.as_deref(), Some("Node lease expired"));
+}
+
+/// The in-memory branch admits and inserts under one write lock, so the
+/// MAX_HUB_JOBS bound is atomic there (unlike the best-effort storage path).
+#[tokio::test]
+async fn volatile_hub_job_creation_is_bounded_but_existing_jobs_remain_updatable() {
+    let hub = Hub::new(config());
+    let job = |job_id: &str, version: u64| JobRecord {
+        job_id: job_id.into(),
+        version,
+        spec_json: "not-a-job-spec".into(),
+        desired_state: "stopped".into(),
+        observed_state: "stopped".into(),
+        convergence: "converged".into(),
+        generation: 1,
+        node_ids: vec![],
+        checkpoint_id: None,
+        last_error: None,
+        updated_at_ms: 0,
+        pause_phase: None,
+        pause_artifact_id: None,
+        pause_prev_checkpoint_id: None,
+        pause_retry_count: 0,
+        paused_at_ms: None,
+        paused_by: None,
+    };
+    for index in 0..MAX_HUB_JOBS {
+        hub.upsert_job(job(&format!("job-{index}"), 1))
+            .await
+            .unwrap();
+    }
+    let rejected = hub.upsert_job(job("job-over", 1)).await.unwrap_err();
+    assert!(matches!(rejected, HubError::Capacity));
+    let updated = hub.upsert_job(job("job-0", 2)).await.unwrap();
+    assert_eq!(updated.version, 2);
+}
+
+/// Regression: a progress report that mutates the operation BEFORE the
+/// lease-expiry sweep runs must not persist its pre-sweep snapshot AFTER the
+/// sweep persisted `NodeUnavailable` — the stored row would regress behind
+/// memory and a restart would reload the operation as in-flight. The result
+/// path must persist the CURRENT in-memory record.
+#[tokio::test]
+async fn command_result_persists_the_current_state_not_a_stale_snapshot() {
+    let store = crate::storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = Hub::with_storage(config(), StorageActor::start(store.clone(), 8));
+    let session = hub
+        .register(RegisterRequest {
+            data_address: None,
+            node_id: "node-a".into(),
+            node_token: "node-secret".into(),
+            protocol_version: "v1".into(),
+            capabilities: vec!["stream_lifecycle".into()],
+            boot_id: None,
+            data_plane_max_connections: None,
+        })
+        .await
+        .unwrap();
+    let auth = AgentAuth {
+        node_id: "node-a".into(),
+        session_token: session.session_token.clone(),
+    };
+    // An attempt-bearing operation: its result path parks in the
+    // complete_attempt storage round trip between the in-memory mutation and
+    // the persist — exactly the window the sweep can interleave in.
+    let operation = hub
+        .enqueue_attempt(crate::storage::AttemptRecord {
+            attempt_id: "attempt-1".into(),
+            intent_id: "intent-1".into(),
+            command_id: "cmd-1".into(),
+            state: "dispatched".into(),
+            failure_class: None,
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            generation: 1,
+            operation: "start".into(),
+            action_id: None,
+            config_version_id: None,
+            payload_json: None,
+        })
+        .await
+        .unwrap();
+    // The node's lease expires; the sweep is armed.
+    hub.nodes
+        .write()
+        .await
+        .get_mut("node-a")
+        .unwrap()
+        .resource
+        .lease_expires_at_ms = now_ms();
+
+    let writer = {
+        let hub = hub.clone();
+        let auth = auth.clone();
+        let operation_id = operation.id.clone();
+        tokio::spawn(async move {
+            hub.command_result(
+                auth,
+                CommandResult {
+                    command_id: "cmd-1".into(),
+                    operation_id,
+                    state: HubOperationState::Acknowledged,
+                    progress: 25,
+                    error: None,
+                    correlation_id: Some("corr".into()),
+                    generation: 1,
+                    observed_generation: None,
+                    action_id: None,
+                    failure_class: None,
+                    config_version_id: None,
+                    rollout_id: None,
+                    observed_checkpoint_id: None,
+                    checkpoint_manifest_uri: None,
+                    result: None,
+                },
+            )
+            .await
+        })
+    };
+    // Wait until the report is applied in memory (the writer is parked in its
+    // storage round trip), then run the sweep into that window.
+    loop {
+        let state = hub
+            .operations
+            .read()
+            .await
+            .get(&operation.id)
+            .map(|operation| operation.state);
+        if state == Some(HubOperationState::Acknowledged) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    hub.mark_stale().await;
+    writer.await.unwrap().unwrap();
+
+    let persisted = crate::storage::StorageBackend::list_operations(&store, None)
+        .await
+        .unwrap();
+    let row = persisted
+        .iter()
+        .find(|row| row.operation_id == operation.id)
+        .expect("the operation is persisted");
+    assert_eq!(
+        row.state, "node_unavailable",
+        "storage must hold the sweep's terminal state, not the stale progress snapshot"
+    );
+}
+
+mod split_recovery_tests {
+    use super::*;
+    use crate::hub::wire::JobObservationRequest;
+
+    const JOB: &str = "split-cut-test";
+
+    async fn register(hub: &Hub, node: &str) -> AgentAuth {
+        let session = hub
+            .register(RegisterRequest {
+                node_id: node.into(),
+                node_token: String::new(),
+                protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+                capabilities: vec![
+                    "network_shuffle".into(),
+                    "job_runtime".into(),
+                    "state_backend".into(),
+                ],
+                boot_id: Some(format!("boot-{node}")),
+                data_address: Some(format!(
+                    "127.0.0.1:{}",
+                    match node {
+                        "node-a" => 10001,
+                        "node-b" => 10002,
+                        "node-c" => 10003,
+                        "node-d" => 10004,
+                        _ => panic!("unknown split test node"),
+                    }
+                )),
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        AgentAuth {
+            node_id: node.into(),
+            session_token: session.session_token,
+        }
+    }
+
+    async fn fixture(
+        root: &std::path::Path,
+        split: bool,
+        sqlite: bool,
+    ) -> (Hub, AgentAuth, AgentAuth) {
+        let cfg = HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        };
+        let hub = if sqlite {
+            let store =
+                crate::storage::ControlPlaneStore::open(root.join("hub.sqlite").to_str().unwrap())
+                    .await
+                    .unwrap();
+            Hub::with_storage(cfg, StorageActor::start(store, 16))
+        } else {
+            Hub::new(cfg)
+        };
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.display()));
+        let mut nodes = vec!["node-a"];
+        if split {
+            spec["placement"] = serde_json::json!("split");
+            nodes.push("node-b");
+        }
+        if sqlite {
+            spec["checkpoint"]["retention"] = serde_json::json!(1);
+        }
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB,
+            "version": 1,
+            "spec_json": spec.to_string(),
+            "desired_state": "running",
+            "observed_state": "validated",
+            "convergence": "pending",
+            "generation": 1,
+            "node_ids": nodes,
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &b).await, usize::from(split));
+        (hub, a, b)
+    }
+
+    async fn fail(hub: &Hub, auth: &AgentAuth, generation: u64) {
+        hub.report_job_observation(JobObservationRequest {
+            auth: auth.clone(),
+            job_id: JOB.into(),
+            generation,
+            state: "failed".into(),
+            error: Some("test kernel ended".into()),
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn probe_split_runtime_failure_after_success_eviction_from_live_command_ring() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "before-success-eviction", "checkpoint").await;
+        let c = register(&hub, "node-c").await;
+        let original_start = hub
+            .operations
+            .read()
+            .await
+            .values()
+            .find(|op| {
+                op.resource_id == JOB
+                    && op.operation == AgentOperation::JobStart
+                    && op.node_id == a.node_id
+                    && op.state == HubOperationState::Succeeded
+            })
+            .unwrap()
+            .id
+            .clone();
+        let mut ordinary_commands = 0;
+        for sequence in 0..=crate::hub::MAX_OPERATIONS {
+            if !hub.operations.read().await.contains_key(&original_start) {
+                break;
+            }
+            // Exercise real enqueue, lease, result and SQLite writes; do not
+            // remove the successful record from memory in the fixture.
+            hub.enqueue(
+                c.node_id.clone(),
+                AgentOperation::JobStop,
+                format!("ordinary-history-{sequence:04}"),
+                None,
+            )
+            .await
+            .unwrap();
+            succeed_command(&hub, &c, "job_stop").await.unwrap();
+            ordinary_commands += 1;
+        }
+        assert!(!hub.operations.read().await.contains_key(&original_start));
+        let storage = hub.storage.as_ref().unwrap();
+        let stored_before = storage
+            .get_operation(original_start.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored_before.state, "succeeded");
+        fail(&hub, &a, 1).await;
+        let stored_after = storage
+            .get_operation(original_start)
+            .await
+            .unwrap()
+            .unwrap();
+        let marked = serde_json::from_str::<HubOperation>(&stored_after.operation_json).unwrap();
+        eprintln!(
+            "ordinary_commands={ordinary_commands} cached_success_evicted=true SQLite_before={} SQLite_after={} failure_class={:?}",
+            stored_before.state, stored_after.state, marked.failure_class
+        );
+        let observed = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(observed.observed_state, "failed");
+        hub.reconcile_job(&observed).await.unwrap();
+        let generation = hub.job(JOB).await.unwrap().unwrap().generation;
+        let commands = hub.commands(a).await.unwrap();
+        let starts = commands
+            .iter()
+            .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+            .map(|cmd| cmd.generation)
+            .collect::<Vec<_>>();
+        assert!(!starts.contains(&1),
+            "failure report did not fence the live Job: current generation={generation}, starts actually leased to the failed owner={starts:?}");
+        assert_eq!(generation, 2);
+    }
+
+    #[tokio::test]
+    async fn cached_split_runtime_failure_fences_delivery_before_storage_wait() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, true).await;
+        let original = hub
+            .operations
+            .read()
+            .await
+            .values()
+            .find(|op| {
+                op.resource_id == JOB
+                    && op.node_id == a.node_id
+                    && op.operation == AgentOperation::JobStart
+                    && op.state == HubOperationState::Succeeded
+            })
+            .unwrap()
+            .id
+            .clone();
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let connection = rusqlite::Connection::open(root.path().join("hub.sqlite")).unwrap();
+        // Park the async report on a real SQLite writer. Its first poll
+        // executes local authentication/locking, but no write can finish.
+        connection.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let mut report = Box::pin(hub.report_job_observation(JobObservationRequest {
+            auth: a.clone(),
+            job_id: JOB.into(),
+            generation: 1,
+            state: "failed".into(),
+            error: Some("fixture kernel error".into()),
+        }));
+        assert!(futures_util::poll!(report.as_mut()).is_pending());
+        assert_eq!(
+            hub.operations.read().await[&original]
+                .failure_class
+                .as_deref(),
+            Some("recovery_required"),
+            "cached success must be replaced before awaiting observation storage"
+        );
+        let mut delivery = Box::pin(hub.commands(a));
+        assert!(futures_util::poll!(delivery.as_mut()).is_pending());
+        assert_eq!(
+            hub.operations.read().await[&stale.id].state,
+            HubOperationState::Superseded
+        );
+        connection.execute_batch("ROLLBACK;").unwrap();
+        let (observed, delivered) = tokio::join!(report, delivery);
+        observed.unwrap();
+        assert!(delivered
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        let row = hub
+            .storage
+            .as_ref()
+            .unwrap()
+            .get_operation(original)
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = serde_json::from_str::<HubOperation>(&row.operation_json).unwrap();
+        assert_eq!(marker.failure_class.as_deref(), Some("recovery_required"));
+    }
+
+    #[tokio::test]
+    async fn uncached_split_failure_retries_without_another_report_after_storage_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "before-storage-failures", "checkpoint").await;
+        let (old_a, old_b) = {
+            let mut operations = hub.operations.write().await;
+            let op = |node: &str| {
+                operations
+                    .values()
+                    .find(|op| {
+                        op.resource_id == JOB
+                            && op.operation == AgentOperation::JobStart
+                            && op.node_id == node
+                            && op.state == HubOperationState::Succeeded
+                    })
+                    .unwrap()
+                    .id
+                    .clone()
+            };
+            let (old_a, old_b) = (op("node-a"), op("node-b"));
+            operations.remove(&old_a);
+            operations.remove(&old_b);
+            (old_a, old_b)
+        };
+        let packet = |auth| JobObservationRequest {
+            auth,
+            job_id: JOB.into(),
+            generation: 1,
+            state: "failed".into(),
+            error: Some("fixture runtime stopped".into()),
+        };
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let connection = rusqlite::Connection::open(root.path().join("hub.sqlite")).unwrap();
+
+        // First force an actual lookup error. A queued start must be
+        // deferred (not dispatched or permanently rejected) while proof is unresolved.
+        connection
+            .execute_batch("ALTER TABLE cp_operations RENAME TO parked_operations;")
+            .unwrap();
+        assert!(matches!(
+            hub.report_job_observation(packet(a.clone())).await,
+            Err(HubError::Storage(_))
+        ));
+        assert!(hub
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Queued
+        );
+        connection
+            .execute_batch("ALTER TABLE parked_operations RENAME TO cp_operations;")
+            .unwrap();
+
+        // B's own persisted success is missing. Its new report must not
+        // clear A's outstanding, authenticated failure, even if writing A
+        // as a recovery marker fails in the database.
+        connection
+            .execute(
+                "DELETE FROM cp_operations WHERE operation_id = ?1",
+                [&old_b],
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                r#"CREATE TRIGGER reject_recovery_write BEFORE UPDATE ON cp_operations
+               WHEN NEW.operation_json LIKE '%"failure_class":"recovery_required"%'
+               BEGIN SELECT RAISE(ABORT, 'fixture storage rejects recovery write'); END;"#,
+            )
+            .unwrap();
+        assert!(matches!(
+            hub.report_job_observation(packet(b.clone())).await,
+            Err(HubError::Storage(_))
+        ));
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        assert!(matches!(
+            hub.reconcile_job(&failed).await,
+            Err(HubError::Storage(_))
+        ));
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        assert!(hub
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .iter()
+            .all(|cmd| cmd.operation_id != stale.id));
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Queued
+        );
+
+        // No new Agent observation. The ordinary reconciliation entry
+        // point retries the same proven fence and now advances the Job.
+        connection
+            .execute_batch("DROP TRIGGER reject_recovery_write;")
+            .unwrap();
+        assert_eq!(hub.reconcile_job(&failed).await.unwrap(), 0);
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 2);
+        assert_eq!(
+            next.checkpoint_id.as_deref(),
+            Some("before-storage-failures")
+        );
+        let stored = hub
+            .storage
+            .as_ref()
+            .unwrap()
+            .get_operation(old_a)
+            .await
+            .unwrap()
+            .unwrap();
+        let marker = serde_json::from_str::<HubOperation>(&stored.operation_json).unwrap();
+        assert_eq!(marker.failure_class.as_deref(), Some("recovery_required"));
+        assert!(hub.split_runtime_fences.read().await.get(JOB).is_none());
+    }
+
+    #[tokio::test]
+    async fn uncached_split_failure_does_not_invent_proof_when_only_another_node_succeeded() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = StorageActor::start(
+            crate::storage::ControlPlaneStore::open(
+                root.path().join("hub.sqlite").to_str().unwrap(),
+            )
+            .await
+            .unwrap(),
+            16,
+        );
+        let hub = Hub::with_storage(
+            HubConfig {
+                lease_ttl_ms: 60_000,
+                node_token: None,
+                insecure_local: true,
+                ..config()
+            },
+            storage.clone(),
+        );
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        let job = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated", "convergence": "pending",
+            "generation": 1, "node_ids": ["node-a", "node-b"], "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert!(hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .iter()
+            .any(|cmd| cmd.operation == AgentOperation::JobStart));
+        fail(&hub, &b, 1).await;
+        assert!(!hub.split_runtime_fences.read().await.contains_key(JOB));
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        assert!(storage
+            .list_job_start_operations(JOB.to_owned())
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| { !row.operation_json.contains("recovery_required") }));
+    }
+
+    #[tokio::test]
+    async fn current_split_failure_survives_a_later_peer_success_and_cold_hub_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("hub.sqlite");
+        let open = || async {
+            StorageActor::start(
+                crate::storage::ControlPlaneStore::open(path.to_str().unwrap())
+                    .await
+                    .unwrap(),
+                16,
+            )
+        };
+        let cfg = || HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        };
+        let storage = open().await;
+        let hub = Hub::with_storage(cfg(), storage.clone());
+        let a = register(&hub, "node-a").await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        let job = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": ["node-a", "node-b"],
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.upsert_job(job).await.unwrap();
+        let first = succeed_command(&hub, &a, "job_start").await.unwrap();
+        // B already leased its start. A's later failure cannot recall a
+        // command under execution, so B can report success legitimately.
+        let later = hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        complete_artifact(&hub, JOB, "before-peer-success", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        assert_eq!(
+            hub.operation(&first.operation_id)
+                .await
+                .unwrap()
+                .failure_class
+                .as_deref(),
+            Some("recovery_required")
+        );
+        let success = serde_json::from_value(serde_json::json!({
+            "command_id": later.id, "operation_id": later.operation_id,
+            "generation": 1, "observed_generation": 1, "state": "succeeded", "progress": 100
+        }))
+        .unwrap();
+        hub.command_result(b, success).await.unwrap();
+        // Preserve the actual command/result payloads. Only disambiguate
+        // update order so the test cannot depend on a wall-clock millisecond.
+        for (id, timestamp) in [(&first.operation_id, 10), (&later.operation_id, 20)] {
+            let mut row = storage.get_operation(id.clone()).await.unwrap().unwrap();
+            row.updated_at_ms = timestamp;
+            storage.upsert_operation(row).await.unwrap();
+        }
+        storage.prune_operation_history(i64::MAX, 0).await.unwrap();
+        drop(hub);
+        drop(storage);
+
+        // Both endpoints are already available when cold reconciliation
+        // starts. Node loss or an endpoint change cannot accidentally make
+        // this test pass by triggering a different recovery path.
+        let mut restarted = Hub::new(cfg());
+        let a = register(&restarted, "node-a").await;
+        let b = register(&restarted, "node-b").await;
+        restarted.storage = Some(open().await);
+        restarted.recover_persisted_state().await.unwrap();
+        let failed = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(failed.generation, 1);
+        restarted.reconcile_job(&failed).await.unwrap();
+        for member in [&a, &b] {
+            assert!(
+                restarted
+                    .commands(member.clone())
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|cmd| {
+                        cmd.operation != AgentOperation::JobStart || cmd.generation != 1
+                    }),
+                "an old-generation start reached an Agent after a recorded kernel failure"
+            );
+        }
+        let recovery = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(recovery.generation, 2);
+        assert_eq!(
+            recovery.checkpoint_id.as_deref(),
+            Some("before-peer-success")
+        );
+        assert_eq!(restarted.reconcile_job(&recovery).await.unwrap(), 2);
+        for member in [a, b] {
+            let start = restarted
+                .commands(member)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 2);
+            assert_eq!(
+                start.payload.unwrap()["recovery"]["checkpoint_id"],
+                "before-peer-success"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn current_split_failure_survives_in_memory_age_pruning() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, false).await;
+        complete_artifact(&hub, JOB, "before-age-prune", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        {
+            let mut ops = hub.operations.write().await;
+            for op in ops
+                .values_mut()
+                .filter(|op| op.operation == AgentOperation::JobStart)
+            {
+                let timestamp = if op.node_id == "node-a" { 1 } else { 2 };
+                op.created_at_ms = timestamp;
+                op.finished_at_ms = Some(timestamp);
+            }
+        }
+        hub.prune_operation_history().await.unwrap();
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        hub.reconcile_job(&failed).await.unwrap();
+        let recovery = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(
+            recovery.generation, 2,
+            "a later peer start cannot erase an unresolved split failure"
+        );
+        assert_eq!(recovery.checkpoint_id.as_deref(), Some("before-age-prune"));
+        hub.prune_operation_history().await.unwrap();
+        assert!(
+            hub.operations.read().await.values().all(|op| {
+                op.generation != 1 || op.failure_class.as_deref() != Some("recovery_required")
+            }),
+            "the independent marker pin ends at the generation advance"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_in_memory_command_ring_does_not_unfence_a_current_split_start() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), true, false).await;
+        fail(&hub, &a, 1).await;
+        {
+            let mut ops = hub.operations.write().await;
+            let mark = ops
+                .values_mut()
+                .find(|op| op.failure_class.as_deref() == Some("recovery_required"))
+                .unwrap();
+            mark.created_at_ms = 1;
+            let mut filler = mark.clone();
+            filler.created_at_ms = 2;
+            filler.failure_class = None;
+            filler.operation = AgentOperation::JobStop;
+            filler.state = HubOperationState::Succeeded;
+            let missing = crate::hub::MAX_OPERATIONS - ops.len();
+            for n in 0..missing {
+                let mut entry = filler.clone();
+                entry.id = format!("history-{n}");
+                entry.command_id = entry.id.clone();
+                entry.resource_id = entry.id.clone();
+                ops.insert(entry.id.clone(), entry);
+            }
+        }
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.operations.read().await.len(),
+            crate::hub::MAX_OPERATIONS
+        );
+        assert!(
+            hub.commands(a)
+                .await
+                .unwrap()
+                .iter()
+                .all(|cmd| cmd.operation_id != stale.id),
+            "ring eviction must not allow a stale split start to be leased"
+        );
+        assert_eq!(
+            hub.operation(&stale.id).await.unwrap().state,
+            HubOperationState::Superseded
+        );
+    }
+
+    #[tokio::test]
+    async fn a_same_boot_refresh_is_inert_and_recovery_never_uses_a_missing_or_mixed_cut() {
+        use arkflow_core::checkpoint::{
+            recovery_manifest_key, CheckpointManifest, RecoveryArtifactKind,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let (hub, _, b) = fixture(root.path(), true, false).await;
+        let a = register(&hub, "node-a").await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+        fail(&hub, &a, 1).await;
+        assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 0);
+        let check_blocked = || async {
+            let job = hub.job(JOB).await.unwrap().unwrap();
+            let error = hub.reconcile_job(&job).await.unwrap_err();
+            assert!(error.to_string().contains("requires recovery"), "{error}");
+            assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 1);
+            for auth in [&a, &b] {
+                assert!(hub
+                    .commands(auth.clone())
+                    .await
+                    .unwrap()
+                    .iter()
+                    .all(|cmd| cmd.operation != AgentOperation::JobStart));
+            }
+        };
+        check_blocked().await;
+        complete_artifact(&hub, JOB, "older", "checkpoint").await;
+        complete_artifact(&hub, JOB, "mixed", "checkpoint").await;
+        let path = root.path().join(recovery_manifest_key(
+            RecoveryArtifactKind::Checkpoint,
+            "mixed",
+        ));
+        let mut manifest: CheckpointManifest =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        // Even a self-consistent checksum cannot join state and a barrier
+        // from two executions. An explicitly selected cut may not fall back.
+        manifest.in_flight_barrier.generation += 1;
+        manifest.seal();
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        check_blocked().await;
+    }
+
+    #[tokio::test]
+    async fn failed_periodic_pin_preserves_the_selected_non_split_cut_until_replaced() {
+        use arkflow_core::checkpoint::{recovery_manifest_key, RecoveryArtifactKind};
+
+        const A: &str = "checkpoint-a";
+        const B: &str = "checkpoint-b";
+        let root = tempfile::tempdir().unwrap();
+        let (hub, _, _) = fixture(root.path(), false, true).await;
+        let storage = hub.storage.as_ref().unwrap();
+        let manifest = |id| {
+            root.path()
+                .join(recovery_manifest_key(RecoveryArtifactKind::Checkpoint, id))
+        };
+        let uri = |id| format!("file://{}", manifest(id).display());
+        complete_artifact(&hub, JOB, A, "checkpoint").await;
+        hub.complete_job_checkpoint(JOB, A, "completed", Some(uri(A)))
+            .await
+            .unwrap();
+        let job = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(job.checkpoint_id.as_deref(), Some(A));
+        let spec: arkflow_core::job::JobSpec = serde_json::from_str(&job.spec_json).unwrap();
+        assert!(!super::super::placement::coordinated_split(&spec));
+        assert_eq!(spec.checkpoint.unwrap().retention, 1);
+
+        // The Agent can already have B when the conditional pin declines.
+        // Use an independent writer for its real manifest, without selecting
+        // B on the storage-backed Hub. Order both records deterministically.
+        let (writer, _, _) = fixture(root.path(), false, false).await;
+        complete_artifact(&writer, JOB, B, "checkpoint").await;
+        let old = hub.job_checkpoints(JOB).await.unwrap().pop().unwrap();
+        storage
+            .upsert_job_checkpoint(JobCheckpointRecord {
+                checkpoint_id: B.into(),
+                status: "pending".into(),
+                manifest_uri: None,
+                created_at_ms: old.created_at_ms + 1,
+                ..old
+            })
+            .await
+            .unwrap();
+        assert!(!storage
+            .pin_periodic_checkpoint(JOB, job.generation + 1, B)
+            .await
+            .unwrap());
+        hub.complete_job_checkpoint(JOB, B, "completed", Some(uri(B)))
+            .await
+            .unwrap();
+
+        let cuts = hub.job_checkpoints(JOB).await.unwrap();
+        assert_eq!(cuts.len(), 2);
+        for id in [A, B] {
+            let row = cuts.iter().find(|c| c.checkpoint_id == id).unwrap();
+            assert!(crate::agent::checkpoint_record_is_valid_at_own_uri(row));
+        }
+        assert_eq!(
+            hub.job(JOB)
+                .await
+                .unwrap()
+                .unwrap()
+                .checkpoint_id
+                .as_deref(),
+            Some(A)
+        );
+
+        // Once B really is the selected cut, a sweep can reclaim A. The
+        // selected B consumes the only retention slot in the non-split case.
+        assert!(storage
+            .pin_periodic_checkpoint(JOB, job.generation, B)
+            .await
+            .unwrap());
+        hub.complete_job_checkpoint(JOB, B, "completed", Some(uri(B)))
+            .await
+            .unwrap();
+        let cuts = hub.job_checkpoints(JOB).await.unwrap();
+        assert_eq!(cuts.len(), 1);
+        assert_eq!(cuts[0].checkpoint_id, B);
+        assert!(crate::agent::checkpoint_record_is_valid_at_own_uri(
+            &cuts[0]
+        ));
+        assert!(!manifest(A).exists());
+    }
+
+    #[tokio::test]
+    async fn competing_reconcilers_pin_the_previous_sealed_cut_once_and_ignore_late_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, true).await;
+        complete_artifact(&hub, JOB, "checkpoint-good", "checkpoint").await;
+        let now = now_ms() + 1;
+        let late_id = format!("checkpoint-{JOB}-1-{now}");
+        let round = JobCheckpointRecord {
+            job_id: JOB.into(),
+            job_version: 1,
+            checkpoint_id: late_id.clone(),
+            kind: "checkpoint".into(),
+            status: "pending".into(),
+            manifest_uri: None,
+            format_version: 1,
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        hub.record_job_checkpoint(round.clone()).await.unwrap();
+        fail(&hub, &a, 1).await;
+        let old = hub.job(JOB).await.unwrap().unwrap();
+        let (left, right) = tokio::join!(hub.reconcile_job(&old), hub.reconcile_job(&old));
+        assert_eq!((left.unwrap(), right.unwrap()), (0, 0));
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 2);
+        assert_eq!(next.checkpoint_id.as_deref(), Some("checkpoint-good"));
+        assert_eq!(next.convergence, "reconciling");
+        // Model a delayed storage response publishing its old Job row
+        // only AFTER the generation CAS. Inspect the actual lease cache,
+        // not hub.job(), which would mask the bug by reading SQLite.
+        hub.cache_job(&old).await;
+        assert_eq!(hub.jobs.read().await[JOB].generation, 2);
+        assert_eq!(hub.reconcile_job(&old).await.unwrap(), 0);
+        let (left, right) = tokio::join!(hub.reconcile_job(&next), hub.reconcile_job(&next));
+        left.unwrap();
+        right.unwrap();
+        let poll = |auth: AgentAuth| {
+            let hub = &hub;
+            async move {
+                let mut starts = hub
+                    .commands(auth)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+                    .collect::<Vec<_>>();
+                assert_eq!(starts.len(), 1);
+                let start = starts.pop().unwrap();
+                assert_eq!(start.generation, 2);
+                assert_eq!(
+                    start.payload.as_ref().unwrap()["recovery"]["checkpoint_id"],
+                    "checkpoint-good"
+                );
+                start
+            }
+        };
+        let ca = poll(a.clone()).await;
+        let cb = poll(b.clone()).await;
+        // A generation must have a single edge-key set even when two
+        // reconcilers see an empty key cache at the same time.
+        let keys = &ca.payload.as_ref().unwrap()["edge_secrets"];
+        assert!(keys.as_array().is_some_and(|keys| !keys.is_empty()));
+        assert!(keys == &cb.payload.as_ref().unwrap()["edge_secrets"]);
+        let result = |cmd: &AgentCommand, state: HubOperationState| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id,
+                "operation_id": cmd.operation_id,
+                "generation": cmd.generation,
+                "observed_generation": cmd.generation,
+                "state": state,
+                "progress": if state == HubOperationState::Running { 1 } else { 100 }
+            }))
+            .unwrap()
+        };
+        hub.command_result(a.clone(), result(&ca, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        hub.command_result(b.clone(), result(&cb, HubOperationState::Running))
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "reconciling"
+        );
+        assert!(hub.record_job_checkpoint(round.clone()).await.is_err());
+
+        // Finish the prior round while B is only renewing its lease. Use
+        // a second fixture to write a real late manifest without moving
+        // this Hub's pointer. With retention=1 the new seal would evict
+        // checkpoint-good if the first success had released the pin.
+        let (writer, _, _) = fixture(root.path(), true, false).await;
+        complete_artifact(&writer, JOB, &late_id, "checkpoint").await;
+        let key = arkflow_core::checkpoint::recovery_manifest_key(
+            arkflow_core::checkpoint::RecoveryArtifactKind::Checkpoint,
+            &late_id,
+        );
+        let uri = format!("file://{}/{}", root.path().display(), key);
+        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri.clone()))
+            .await
+            .unwrap();
+        assert!(hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.checkpoint_id == "checkpoint-good"));
+        let current = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(current.checkpoint_id.as_deref(), Some("checkpoint-good"));
+        // Reconciliation may revisit the running command, but it must
+        // neither create another operation nor lease a second start.
+        let before = hub.operations(None).await.len();
+        hub.reconcile_job(&current).await.unwrap();
+        assert_eq!(hub.operations(None).await.len(), before);
+        assert!(hub.commands(b.clone()).await.unwrap().is_empty());
+        hub.command_result(b.clone(), result(&cb, HubOperationState::Succeeded))
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+        // A scheduler that read generation 1 can resume even later, after
+        // the restoring guard has cleared. It must not create a stale row,
+        // enqueue a command or replace generation 2's restore pointer.
+        let delayed = JobCheckpointRecord {
+            checkpoint_id: format!("checkpoint-{JOB}-1-{}", now + 1),
+            created_at_ms: now + 1,
+            updated_at_ms: now + 1,
+            ..round
+        };
+        let before = hub.operations(None).await.len();
+        assert!(hub
+            .record_job_checkpoint_for_generation(delayed.clone(), "system", Some(old.generation))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(hub
+            .job_checkpoints(JOB)
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.checkpoint_id != delayed.checkpoint_id));
+        assert_eq!(hub.operations(None).await.len(), before);
+        assert_eq!(
+            hub.job(JOB)
+                .await
+                .unwrap()
+                .unwrap()
+                .checkpoint_id
+                .as_deref(),
+            Some("checkpoint-good")
+        );
+        fail(&hub, &b, 1).await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 2);
+
+        // A late result can arrive after the last Agent's start succeeds.
+        // It did not move the referenced recovery pointer. A second failure
+        // must still be able to restore that exact cut rather than fail closed
+        // because retention deleted the referenced artifact.
+        hub.complete_job_checkpoint(JOB, &late_id, "completed", Some(uri))
+            .await
+            .unwrap();
+        assert!(
+            hub.job_checkpoints(JOB)
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.checkpoint_id == "checkpoint-good"),
+            "retention collected the still-referenced recovery cut after convergence"
+        );
+        fail(&hub, &a, 2).await;
+        let current = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(hub.reconcile_job(&current).await.unwrap(), 0);
+        let next = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(next.generation, 3);
+        assert_eq!(next.checkpoint_id.as_deref(), Some("checkpoint-good"));
+    }
+
+    #[tokio::test]
+    async fn automatic_split_recovers_when_an_unused_cohort_member_is_at_capacity() {
+        let root = tempfile::tempdir().unwrap();
+        let hub = Hub::new(HubConfig {
+            lease_ttl_ms: 60_000,
+            node_token: None,
+            insecure_local: true,
+            ..config()
+        });
+        let order = ["node-a", "node-b", "node-c", "node-d"];
+        let a = register(&hub, order[0]).await;
+        let b = register(&hub, order[1]).await;
+        let c = register(&hub, order[2]).await;
+        let spare = register(&hub, order[3]).await;
+        let record = |id: &str, spec: serde_json::Value, nodes: &[&str]| -> JobRecord {
+            serde_json::from_value(serde_json::json!({
+                "job_id": id, "version": 1, "spec_json": spec.to_string(),
+                "desired_state": "running", "observed_state": "validated",
+                "convergence": "pending", "generation": 1, "node_ids": nodes,
+                "updated_at_ms": 0
+            }))
+            .unwrap()
+        };
+
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        spec["resources"] = serde_json::json!({"cpu_millicores": 250});
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        hub.upsert_job(record(JOB, spec, &[])).await.unwrap();
+        for member in [&a, &b, &c] {
+            assert_eq!(succeed_all_starts(&hub, member).await, 1);
+        }
+        assert!(hub.commands(spare.clone()).await.unwrap().is_empty());
+        assert_eq!(
+            hub.recorded_split_cohort(JOB, 1, &[])
+                .await
+                .unwrap()
+                .unwrap(),
+            order
+        );
+        complete_artifact(&hub, JOB, "checkpoint-before-spare-load", "checkpoint").await;
+
+        // A second Job uses all of the spare's one declared core. The
+        // three-task split layout still assigns no work to that fourth slot.
+        let mut occupant: serde_json::Value =
+            serde_json::from_str(&job_spec_json("occupant")).unwrap();
+        occupant["resources"] = serde_json::json!({"cpu_millicores": 500});
+        hub.upsert_job(record("occupant", occupant, &["node-d"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &spare).await, 1);
+        hub.report(NodeReport {
+            auth: spare.clone(),
+            version: "test".into(),
+            state: "online".into(),
+            capabilities: vec![
+                "job_runtime".into(),
+                "state_backend".into(),
+                "network_shuffle".into(),
+            ],
+            streams: vec![],
+            operations: vec![],
+            events: vec![],
+            metrics: BTreeMap::from([("node_cpu_cores".into(), 1.0)]),
+            jobs: BTreeMap::new(),
+            configuration: None,
+            configuration_version: None,
+            boot_id: Some("boot-node-d".into()),
+            connected_hub: None,
+            report_seq: 1,
+            config_versions: Vec::new(),
+            job_tasks: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(hub.declared_node_allocations(JOB).await["node-d"].0, 1_000);
+
+        fail(&hub, &a, 1).await;
+        let failed = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(hub.reconcile_job(&failed).await.unwrap(), 0);
+        let restoring = hub.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restoring.generation, 2);
+        assert_eq!(hub.reconcile_job(&restoring).await.unwrap(), 3);
+        for member in [a, b, c] {
+            let start = hub
+                .commands(member.clone())
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 2);
+            let payload = start.payload.unwrap();
+            assert_eq!(
+                payload["recovery"]["checkpoint_id"],
+                "checkpoint-before-spare-load"
+            );
+            assert_eq!(payload["job_start_cohort"], serde_json::json!(order));
+            assert_eq!(payload["assignments"].as_array().unwrap().len(), 1);
+            assert_eq!(payload["assignments"][0]["node_id"], member.node_id);
+            assert!(payload["node_data_ports"].get("node-d").is_none());
+        }
+        assert!(hub.commands(spare).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn automatic_split_waits_for_the_persisted_cohort_after_a_partial_dispatch() {
+        async fn open_hub(path: &std::path::Path) -> Hub {
+            let store = crate::storage::ControlPlaneStore::open(path.to_str().unwrap())
+                .await
+                .unwrap();
+            Hub::with_storage(
+                HubConfig {
+                    lease_ttl_ms: 60_000,
+                    node_token: None,
+                    insecure_local: true,
+                    ..config()
+                },
+                StorageActor::start(store, 16),
+            )
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("hub.sqlite");
+        let hub = open_hub(&path).await;
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["checkpoint"]["object_store_uri"] =
+            serde_json::json!(format!("file://{}", root.path().display()));
+        spec["placement"] = serde_json::json!("split");
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": [],
+            "updated_at_ms": 0
+        }))
+        .unwrap();
+        hub.storage
+            .as_ref()
+            .unwrap()
+            .upsert_job_attributed(job.clone(), None)
+            .await
+            .unwrap();
+        hub.cache_job(&job).await;
+
+        // One real command lease and terminal result, before the second
+        // planned enqueue was persisted. Use non-lexical placement order.
+        let ordered = ["node-b", "node-a"];
+        hub.enqueue_with_metadata(
+            b.node_id.clone(),
+            AgentOperation::JobStart,
+            JOB.into(),
+            None,
+            Some(serde_json::json!({"job_start_cohort": ordered})),
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        assert_ne!(
+            hub.job(JOB).await.unwrap().unwrap().convergence,
+            "converged",
+            "one successful lease cannot satisfy a two-node plan"
+        );
+        drop(hub);
+
+        let restarted = open_hub(&path).await;
+        restarted.recover_persisted_state().await.unwrap();
+        let b = register(&restarted, "node-b").await;
+        let pending = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restarted.reconcile_job(&pending).await.unwrap(), 0);
+        assert!(restarted.commands(b.clone()).await.unwrap().is_empty());
+        assert_eq!(restarted.job(JOB).await.unwrap().unwrap().generation, 1);
+        let a = register(&restarted, "node-a").await;
+        restarted.reconcile_job(&pending).await.unwrap();
+        let ca = restarted
+            .commands(a.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        let cb = restarted
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStart)
+            .unwrap();
+        for cmd in [&ca, &cb] {
+            assert_eq!(cmd.generation, 1);
+            let payload = cmd.payload.as_ref().unwrap();
+            assert_eq!(payload["job_start_cohort"], serde_json::json!(ordered));
+            assert_eq!(payload["task_nodes"]["source-0"], "node-b");
+        }
+        let succeed = |cmd: &AgentCommand| -> CommandResult {
+            serde_json::from_value(serde_json::json!({
+                "command_id": cmd.id, "operation_id": cmd.operation_id,
+                "generation": cmd.generation, "observed_generation": cmd.generation,
+                "state": "succeeded", "progress": 100
+            }))
+            .unwrap()
+        };
+        restarted.command_result(b, succeed(&cb)).await.unwrap();
+        assert_ne!(
+            restarted.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+        restarted.command_result(a, succeed(&ca)).await.unwrap();
+        assert_eq!(
+            restarted.job(JOB).await.unwrap().unwrap().convergence,
+            "converged"
+        );
+    }
+
+    #[tokio::test]
+    async fn incomplete_split_cohort_start_is_retried_after_hub_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::storage::ControlPlaneStore::open(
+            root.path().join("hub.sqlite").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let storage = StorageActor::start(store, 16);
+        let new_hub = || {
+            Hub::with_storage(
+                HubConfig {
+                    lease_ttl_ms: 60_000,
+                    node_token: None,
+                    insecure_local: true,
+                    ..config()
+                },
+                storage.clone(),
+            )
+        };
+        let hub = new_hub();
+        let b = register(&hub, "node-b").await;
+        let mut spec: serde_json::Value =
+            serde_json::from_str(&durable_job_spec_json(JOB)).unwrap();
+        spec["placement"] = serde_json::json!("split");
+        let job: JobRecord = serde_json::from_value(serde_json::json!({
+            "job_id": JOB, "version": 1, "spec_json": spec.to_string(),
+            "desired_state": "running", "observed_state": "validated",
+            "convergence": "pending", "generation": 1, "node_ids": [], "updated_at_ms": 0
+        }))
+        .unwrap();
+        storage
+            .upsert_job_attributed(job.clone(), None)
+            .await
+            .unwrap();
+        hub.cache_job(&job).await;
+        let ordered = ["node-b", "node-a"];
+        let first = hub
+            .enqueue_with_metadata(
+                b.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                None,
+                Some(serde_json::json!({"job_start_cohort":ordered})),
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let command = hub
+            .commands(b.clone())
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let running = serde_json::from_value(serde_json::json!({
+            "command_id": command.id, "operation_id": command.operation_id,
+            "generation": 1, "observed_generation": 1, "state":"running", "progress": 1
+        }))
+        .unwrap();
+        hub.command_result(b, running).await.unwrap();
+        drop(hub);
+
+        let restarted = new_hub();
+        restarted.recover_persisted_state().await.unwrap();
+        assert_eq!(
+            restarted.operations.read().await[&first.id].state,
+            HubOperationState::TimedOut,
+            "a Running start on a dead Hub command queue must become retryable"
+        );
+        storage.prune_operation_history(i64::MAX, 0).await.unwrap();
+        restarted.operations.write().await.clear();
+        let b = register(&restarted, "node-b").await;
+        let pending = restarted.job(JOB).await.unwrap().unwrap();
+        assert_eq!(restarted.reconcile_job(&pending).await.unwrap(), 0);
+        assert!(restarted.commands(b.clone()).await.unwrap().is_empty());
+        let a = register(&restarted, "node-a").await;
+        restarted.reconcile_job(&pending).await.unwrap();
+        for auth in [b, a] {
+            let start = restarted
+                .commands(auth)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|cmd| cmd.operation == AgentOperation::JobStart)
+                .unwrap();
+            assert_eq!(start.generation, 1);
+            assert_eq!(
+                start.payload.as_ref().unwrap()["job_start_cohort"],
+                serde_json::json!(ordered)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_split_starts_queued_across_failure_never_reach_an_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, b) = fixture(root.path(), true, false).await;
+        complete_artifact(&hub, JOB, "checkpoint-good", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        // Model a reconciler which already passed the placement checks
+        // before the failure, but only now got the enqueue lock.
+        let stale = hub
+            .enqueue_intent(
+                a.node_id.clone(),
+                AgentOperation::JobStart,
+                JOB.into(),
+                1,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let before_cas = hub.commands(a.clone()).await.unwrap();
+        assert!(!before_cas
+            .iter()
+            .any(|cmd| cmd.operation == AgentOperation::JobStart));
+        assert!(hub
+            .operations(None)
+            .await
+            .iter()
+            .any(|op| op.id == stale.id && op.state == HubOperationState::Superseded));
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 0);
+        assert_eq!(hub.job(JOB).await.unwrap().unwrap().generation, 2);
+
+        // A still older command has no matching failure marker. The
+        // published generation itself must invalidate that queued lease.
+        hub.enqueue_intent(
+            b.node_id.clone(),
+            AgentOperation::JobStart,
+            JOB.into(),
+            0,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 2);
+        for auth in [a, b] {
+            let generations = hub
+                .commands(auth)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|cmd| cmd.operation == AgentOperation::JobStart)
+                .map(|cmd| cmd.generation)
+                .collect::<Vec<_>>();
+            assert_eq!(generations, [2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn colocated_kernel_keeps_its_existing_per_node_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (hub, a, _) = fixture(root.path(), false, false).await;
+        complete_artifact(&hub, JOB, "checkpoint-local", "checkpoint").await;
+        fail(&hub, &a, 1).await;
+        assert_eq!(hub.reconcile_jobs().await.unwrap(), 1);
+        let start = succeed_command(&hub, &a, "job_start").await.unwrap();
+        assert_eq!(start.generation, 1);
+        assert_eq!(
+            start.payload.unwrap()["recovery"]["checkpoint_id"],
+            "checkpoint-local"
+        );
+    }
+}
+
+mod stop_convergence {
+    use super::*;
+
+    const JOB: &str = "stop-scope";
+
+    type Registration = (AgentAuth, Option<String>);
+
+    async fn register(hub: &Hub, id: &str, token: &str) -> Registration {
+        let session = hub
+            .register(RegisterRequest {
+                node_id: id.into(),
+                node_token: token.into(),
+                protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
+                capabilities: vec![
+                    "network_shuffle".into(),
+                    "job_runtime".into(),
+                    "state_backend".into(),
+                ],
+                boot_id: Some(format!("boot-{id}")),
+                data_address: Some(format!(
+                    "127.0.0.1:{}",
+                    match id {
+                        "node-a" => 33001,
+                        "node-b" => 33002,
+                        "node-c" => 33003,
+                        _ => unreachable!(),
+                    }
+                )),
+                data_plane_max_connections: None,
+            })
+            .await
+            .unwrap();
+        (
+            AgentAuth {
+                node_id: id.into(),
+                session_token: session.session_token,
+            },
+            session.node_credential,
+        )
+    }
+
+    async fn fixture() -> (StorageActor, Hub, [Registration; 3]) {
+        let storage = StorageActor::start(
+            crate::storage::ControlPlaneStore::contract("job_stop_scope").await,
+            16,
+        );
+        let hub = Hub::with_storage(
+            HubConfig {
+                lease_ttl_ms: 60_000,
+                ..config()
+            },
+            storage.clone(),
+        );
+        let nodes = [
+            register(&hub, "node-a", "node-secret").await,
+            register(&hub, "node-b", "node-secret").await,
+            register(&hub, "node-c", "node-secret").await,
+        ];
+        (storage, hub, nodes)
+    }
+
+    fn job(split: bool, nodes: &[&str]) -> JobRecord {
+        let mut spec: serde_json::Value = serde_json::from_str(&job_spec_json(JOB)).unwrap();
+        if split {
+            spec["placement"] = serde_json::json!("split");
+        }
+        serde_json::from_value(serde_json::json!({
+            "job_id": JOB,
+            "version": 1,
+            "spec_json": spec.to_string(),
+            "desired_state": "running",
+            "observed_state": "validated",
+            "convergence": "pending",
+            "generation": 1,
+            "node_ids": nodes,
+            "updated_at_ms": 0,
+        }))
+        .unwrap()
+    }
+
+    async fn observe_stop(
+        hub: &Hub,
+        node: &AgentAuth,
+        command: &AgentCommand,
+        state: HubOperationState,
+    ) {
+        hub.command_result(
+            node.clone(),
+            CommandResult {
+                command_id: command.id.clone(),
+                operation_id: command.operation_id.clone(),
+                state,
+                progress: if state.is_terminal() { 100 } else { 5 },
+                error: (state == HubOperationState::Failed).then(|| "test stop failed".into()),
+                correlation_id: None,
+                generation: command.generation,
+                observed_generation: Some(command.generation),
+                action_id: None,
+                failure_class: None,
+                config_version_id: None,
+                rollout_id: None,
+                observed_checkpoint_id: None,
+                checkpoint_manifest_uri: None,
+                result: (state == HubOperationState::Succeeded)
+                    .then(|| serde_json::json!({"stopped_through_generation": command.generation})),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn poll_stop(hub: &Hub, node: &AgentAuth) -> AgentCommand {
+        let commands = hub.commands(node.clone()).await.unwrap();
+        let command = commands
+            .into_iter()
+            .find(|cmd| cmd.operation == AgentOperation::JobStop)
+            .expect("actual start owner receives its stop");
+        assert_eq!(command.payload.as_ref().unwrap()["terminal_stop"], true);
+        command
+    }
+
+    async fn assert_stopped(hub: &Hub, storage: &StorageActor, generation: u64) {
+        let job = hub.job(JOB).await.unwrap().unwrap();
+        let row = storage.get_job(JOB.to_owned()).await.unwrap().unwrap();
+        for job in [&job, &row] {
+            assert_eq!(job.generation, generation);
+            assert_eq!(job.desired_state, "stopped");
+            assert_eq!(job.observed_state, "stopped");
+            assert_eq!(job.convergence, "converged");
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_ignores_surplus_candidates_but_not_running_or_failed_receipts() {
+        for (split, pins, expected) in [
+            (true, vec!["node-a", "node-b"], 2),
+            (true, vec!["node-a", "node-b", "node-c"], 2),
+            (true, vec![], 2),
+            (false, vec!["node-a", "node-b", "node-c"], 1),
+        ] {
+            let (storage, hub, nodes) = fixture().await;
+            let agents = nodes.map(|(auth, _)| auth);
+            let running = hub.upsert_job(job(split, &pins)).await.unwrap();
+            let mut owners = Vec::new();
+            for agent in &agents {
+                if succeed_all_starts(&hub, agent).await != 0 {
+                    owners.push(agent);
+                }
+            }
+            assert_eq!(owners.len(), expected);
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+
+            // An unused extra candidate being offline cannot hold a Job stop
+            // hostage. An owner that is still executing the stop can.
+            for agent in agents.iter().filter(|agent| {
+                pins.is_empty() && !owners.iter().any(|owner| owner.node_id == agent.node_id)
+            }) {
+                hub.nodes
+                    .write()
+                    .await
+                    .get_mut(&agent.node_id)
+                    .unwrap()
+                    .resource
+                    .state = NodeConnectionState::Stale;
+            }
+            let stopped = hub
+                .update_job_desired_state(JOB, "stopped", running.generation)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut issued = Vec::new();
+            for owner in owners {
+                let command = poll_stop(&hub, owner).await;
+                observe_stop(&hub, owner, &command, HubOperationState::Running).await;
+                issued.push((owner, command));
+            }
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+
+            for (agent, command) in &issued[..issued.len() - 1] {
+                observe_stop(&hub, agent, command, HubOperationState::Succeeded).await;
+            }
+            let (agent, command) = issued.last().unwrap();
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "running"
+            );
+            observe_stop(&hub, agent, command, HubOperationState::Failed).await;
+            assert_eq!(
+                hub.job(JOB).await.unwrap().unwrap().observed_state,
+                "failed"
+            );
+
+            hub.reconcile_jobs().await.unwrap();
+            let retry = poll_stop(&hub, agent).await;
+            assert_ne!(retry.id, command.id);
+            observe_stop(&hub, agent, &retry, HubOperationState::Succeeded).await;
+            assert_stopped(&hub, &storage, stopped.generation).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_after_replacement_waits_for_the_old_owner_and_reconciles_after_hub_restart() {
+        let (storage, hub, [(a, _), (b, b_token), (c, c_token)]) = fixture().await;
+        let old = hub
+            .upsert_job(job(true, &["node-a", "node-b"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&hub, &a).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        hub.nodes
+            .write()
+            .await
+            .get_mut("node-a")
+            .unwrap()
+            .resource
+            .state = NodeConnectionState::Stale;
+
+        // Move the execution to B/C; A's earlier start is still an
+        // obligation because a partition does not prove its kernel stopped.
+        let current = hub
+            .upsert_job(job(true, &["node-b", "node-c"]))
+            .await
+            .unwrap();
+        assert!(current.generation > old.generation);
+        assert_eq!(succeed_all_starts(&hub, &b).await, 1);
+        assert_eq!(succeed_all_starts(&hub, &c).await, 1);
+
+        // Warm-ring eviction of the old start cannot drop A from the stop.
+        hub.operations
+            .write()
+            .await
+            .retain(|_, op| !(op.node_id == "node-a" && op.operation == AgentOperation::JobStart));
+        let stopped = hub
+            .update_job_desired_state(JOB, "stopped", current.generation)
+            .await
+            .unwrap()
+            .unwrap();
+        for agent in [&b, &c] {
+            let command = poll_stop(&hub, agent).await;
+            observe_stop(&hub, agent, &command, HubOperationState::Succeeded).await;
+        }
+        assert_ne!(
+            hub.job(JOB).await.unwrap().unwrap().observed_state,
+            "stopped"
+        );
+
+        hub.nodes
+            .write()
+            .await
+            .get_mut("node-a")
+            .unwrap()
+            .resource
+            .state = NodeConnectionState::Online;
+        hub.reconcile_jobs().await.unwrap();
+        let command = poll_stop(&hub, &a).await;
+        observe_stop(&hub, &a, &command, HubOperationState::Succeeded).await;
+        assert_stopped(&hub, &storage, stopped.generation).await;
+
+        // Emulate a crash after persisting the last receipt but before
+        // publishing the observed Job state.
+        storage
+            .update_job_observation(
+                JOB,
+                "running",
+                "reconciling",
+                stopped.generation,
+                stopped.generation,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let restarted = Hub::with_storage(config(), storage.clone());
+        restarted.recover_persisted_state().await.unwrap();
+        restarted.reconcile_jobs().await.unwrap();
+        assert_stopped(&restarted, &storage, stopped.generation).await;
+
+        // A has sent a verified stop fence through the last generation.
+        // Another execution on B/C is not obliged to contact that retired
+        // owner again, even if it now stays offline.
+        let (b, _) = register(&restarted, "node-b", &b_token.unwrap()).await;
+        let (c, _) = register(&restarted, "node-c", &c_token.unwrap()).await;
+        let fresh = restarted
+            .upsert_job(job(true, &["node-b", "node-c"]))
+            .await
+            .unwrap();
+        assert_eq!(succeed_all_starts(&restarted, &b).await, 1);
+        assert_eq!(succeed_all_starts(&restarted, &c).await, 1);
+        let next = restarted
+            .update_job_desired_state(JOB, "stopped", fresh.generation)
+            .await
+            .unwrap()
+            .unwrap();
+        for agent in [&b, &c] {
+            let command = poll_stop(&restarted, agent).await;
+            observe_stop(&restarted, agent, &command, HubOperationState::Succeeded).await;
+        }
+        assert_stopped(&restarted, &storage, next.generation).await;
+    }
+}
+
+#[path = "periodic_checkpoint_tests.rs"]
+mod periodic_checkpoint_tests;

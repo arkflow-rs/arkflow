@@ -7,6 +7,12 @@ description: ArkFlow documentation page.
 
 The MQTT output publishes each message to an MQTT broker topic. It supports QoS 0/1/2, clean sessions, keep-alive, retained messages, and optional username/password authentication.
 
+With QoS 1, a write waits for the broker's `PUBACK`; with QoS 2, it waits
+for `PUBCOMP`. With QoS 0, it waits only for the socket write and has no
+broker confirmation. If a confirmation is lost, a retry can redeliver
+a previously accepted message; MQTT QoS 2 is not an end-to-end
+exactly-once guarantee for the ArkFlow pipeline.
+
 ## Configuration
 
 | Field | Type | Required | Default | Description |

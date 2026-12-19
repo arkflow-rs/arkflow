@@ -1,18 +1,47 @@
 ---
-description: ArkFlow documentation page.
+description: How at-least-once, exactly-once, WAL, acknowledgements, and checkpoints fit together — and how every input behaves across crashes.
 ---
 
 # Input Delivery Semantics
 
 How ArkFlow handles messages across crashes depends on whether an input can
 **re-deliver** a message that has not yet been acknowledged. This page classifies
-every input and explains the at-least-once delivery contract.
+the built-in inputs and explains when at-least-once delivery is possible.
+
+## The four durability mechanisms
+
+At-least-once delivery requires **a source that can redeliver, or a durable
+WAL entry**. Four mechanisms answer different questions:
+
+| Mechanism | Question it answers |
+| --- | --- |
+| Source acknowledgement | Has this delivery reached the connector or error-policy acknowledgement point? |
+| WAL | If the process dies before acknowledgement, can the input be replayed? |
+| Checkpoint / savepoint | Where do state and source positions restart from? |
+| Exactly-once output | Can a sink commit a whole batch atomically and fence zombies? |
+
+They compose; none of them replaces another.
+
+```mermaid
+flowchart LR
+    SRC["source read"] --> PROC["process"]
+    PROC --> SINK["sink write_batch"]
+    SINK -->|confirmed| ACK["ack source<br/>(offset advances)"]
+    ACK --> STATE["state journal commit"]
+    STATE --> CKPT["checkpoint:<br/>positions + watermarks + state refs"]
+    SRC -. crash before ack .-> WAL["WAL replays input<br/>(non-replayable sources)"]
+    WAL --> PROC
+    CKPT -. restart .-> SRC
+```
 
 ## Background: the ack-after-output rule
 
-For every input, the source is only acknowledged **after** the downstream output
-confirms the write. This means a crash between reading a message and writing it
-out does not silently drop the message — *provided the source can re-deliver it*.
+For a normal successful delivery, the engine settles the source acknowledgement
+after the downstream connector reports success. What success means depends on
+the connector; it need not mean storage is durable or an external business
+operation finished. An error policy can instead route a record to a dead-letter
+queue or intentionally discard it. An HTTP input response acknowledges
+**admission to an in-memory queue**, not WAL persistence or delivery to the sink.
 
 ## Replayable vs non-replayable inputs
 
@@ -25,12 +54,13 @@ is persisted locally first.
 | Input | Replayable? | Source-side ack |
 |-------|-------------|-----------------|
 | **Kafka** | Yes | `store_offset` on ack only; `enable.auto.offset.store=false` |
-| **MQTT** | Yes (QoS ≥ 1) | manual ack (`set_manual_acks(true)`); default QoS 1 |
+| **MQTT** | Conditional: QoS 1 or 2, stable client ID, `clean_session: false`, and the broker retains the session and messages. QoS 0 cannot replay. | manual acknowledgement for QoS 1/2 |
 | **NATS (JetStream)** | Yes | `message.ack()` on ack only |
-| **Pulsar** | Yes | `consumer.ack()` on ack only |
+| **Pulsar** | Yes, with retained messages and a durable subscription | `consumer.ack()` on ack only |
+| **AMQP 0-9-1 (Next)** | Conditional: manual acknowledgement and a queue that retains or requeues unacknowledged deliveries | `auto_ack: false` (default); `auto_ack: true` removes this protection |
 | **Redis (List / Pub/Sub)** | **No** (Lists are consumed destructively; Pub/Sub is fire-and-forget; Streams consumer groups are not implemented) | none |
 | **SQL** | **No** (one-shot `SELECT` — the configured query is executed once and its rows are emitted as batches) | none |
-| **HTTP (server)** | **No** (webhook) | none — fire-and-forget |
+| **HTTP (server)** | **No** (unless the caller retries independently) | HTTP success means acceptance into the input queue |
 | **HTTP (client poll)** | **No** | none |
 | **File** | **No** (read-once stream) | none |
 | **Generate** | **No** | none |
@@ -40,29 +70,33 @@ is persisted locally first.
 
 ## What this means for durability
 
-- **Replayable sources** are crash-safe by design: the source only commits/acks
-  on ack, so on restart it re-delivers any in-flight messages that were never
-  confirmed. No local persistence is needed. The Kafka input, for example, sets
-  `enable.auto.offset.store=false` so the offset advances only inside `ack()`.
+- **Replayable sources** can redeliver if the broker still retains the
+  message and the consumer resumes the same position or session. The Kafka
+  input stores the offset on `ack()`; a crash before the broker sees the
+  commit can replay a record even after the sink received it.
 - **Non-replayable sources** need a durable write-ahead log (WAL) at the input
-  boundary so the message body survives a crash and can be replayed on restart.
+  boundary. It covers what was persisted, not messages still waiting in an
+  in-memory queue or write-ahead log data lost with the disk.
   Enable it per stream with the `durability:` option (see
   [WAL Durability & Performance](./wal.md)).
 
 ## At-least-once contract
 
-ArkFlow provides **at-least-once** delivery. After a crash and recovery,
-in-flight messages MAY be delivered more than once. Outputs MUST tolerate
-duplicates (for example, UPSERT-style SQL/InfluxDB sinks are naturally
-idempotent; HTTP and Kafka outputs should expect possible duplicates).
+Design a recoverable path with a source that can redeliver or with WAL
+persistence, a retry policy, and a sink that tolerates repeats. Use a stable
+event ID for deduplication or an upsert that sets the same values on repeat;
+an increment is not idempotent just because it uses an upsert.
 
-**Exactly-once delivery is available opt-in** for transactional sinks. A Kafka
-output configured with `exactly_once: true` commits each acknowledged batch as a
-single Kafka transaction, so a `read_committed` downstream consumer observes it
-atomically. This eliminates in-transaction partial writes and zombie-producer
-duplicates; residual duplicates at the post-commit boundary still require
-downstream idempotency. See [Exactly-once delivery](./exactly-once.md) for the
-full contract and its honest boundary.
+- **MQTT output:** on Next, QoS 1 waits for PUBACK and QoS 2 for PUBCOMP.
+  QoS 0 has no broker acknowledgement. In `v0.6.0`, enqueueing the MQTT
+  publish could return success before the broker acknowledged it.
+- **AMQP 0-9-1 output (Next):** with `confirm: true`, ArkFlow waits for
+  a publisher confirm and does not treat an unroutable mandatory publish as
+  success. A confirm is not proof that a consumer processed the message.
+- **Kafka output:** `exactly_once: true` gives transactional batch visibility
+  to `read_committed` consumers. It does not by itself make job recovery
+  end-to-end exactly-once. Only the [compatible Kafka input/output pairing](./exactly-once.md)
+  commits the source offsets with the output writes.
 
 ## Cancellation safety
 
@@ -117,6 +151,17 @@ This is invisible to single-writer setups (`parallel_put.workers = 1`, the
 default): there is no contention, the first PUT succeeds, and no retries
 occur. The at-least-once contract is unchanged.
 
+## Choosing a configuration
+
+| Requirement | Configuration |
+| --- | --- |
+| Tolerate duplicates; simplest operation | Replayable source; no WAL; at-least-once sink. |
+| Survive process crash with a non-replayable source | Enable stream `durability` (local WAL). |
+| Survive node loss | Object-store WAL plus a replayable source where possible. |
+| Atomic batch visibility for Kafka `read_committed` consumers | `exactly_once: true` + stable `transactional_id`. |
+| Close the commit/offset gap for Kafka→Kafka | Add the L3 input/output pairing. |
+| Stateful job that must resume where it stopped | Checkpointing with a complete task set. |
+
 ## WAL recovery failure (fail-fast)
 
 If a durability-enabled stream fails to recover its WAL at startup — either
@@ -144,3 +189,11 @@ WAL corruption will not self-heal.
 The previous behavior — log the failure and continue reading new input with
 the unacked entries effectively dropped — was a silent at-least-once
 violation and is no longer the case.
+
+## Related pages
+
+- [WAL durability and performance](./wal.md)
+- [Exactly-once delivery](./exactly-once.md)
+- [Backpressure & ordered delivery](./backpressure.md)
+- [Distributed Jobs](./distributed-jobs.md) — checkpoints across nodes
+- [Recovery runbook](/docs/operate/recovery)

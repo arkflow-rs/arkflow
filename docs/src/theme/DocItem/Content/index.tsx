@@ -18,13 +18,15 @@ import type {WrapperProps} from '@docusaurus/types';
 import type DocItemContentType from '@theme/DocItem/Content';
 import {useDoc} from '@docusaurus/plugin-content-docs/client';
 import PipelineHeader from '@site/src/components/PipelineHeader';
+import AIActionBar from '@site/src/components/docs/AIActionBar';
 
 type Props = WrapperProps<typeof DocItemContentType>;
 
 // Wrapping swizzle of DocItem/Content: pages whose front matter declares
 // `components: [...]` (the CI-enforced component-reference convention)
-// get a pipeline position header above the title. All stock content
-// behavior is delegated to the original component.
+// get a pipeline position header above the title, and every doc page gets
+// the AI action bar beside the h1 (SPEC §2.6). All stock content behavior
+// is delegated to the original component.
 
 export default function ContentWrapper(props: Props): ReactNode {
   const {frontMatter, metadata} = useDoc();
@@ -41,6 +43,7 @@ export default function ContentWrapper(props: Props): ReactNode {
           sourceDirName={metadata.sourceDirName}
         />
       )}
+      <AIActionBar />
       <Content {...props} />
     </>
   );

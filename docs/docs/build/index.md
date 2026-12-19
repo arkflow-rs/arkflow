@@ -44,7 +44,7 @@ single stream, a local job DAG, or a slice of a distributed job.
     </a>
   </div>
   <div class="col col--6 margin-bottom--md">
-    <a class="card padding--md" href="/docs/build/recipes/1-kafka-to-sql">
+    <a class="card padding--md" href="/docs/build/recipes/kafka-to-sql">
       <div class="card__header"><h3>Recipes</h3></div>
       <div class="card__body">Task how-tos and end-to-end cases, each backed by a CI-validated example.</div>
     </a>

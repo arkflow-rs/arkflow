@@ -1,11 +1,33 @@
 //! Node configuration rollouts: staged application, pause/resume/rollback.
 
 use super::error::HubError;
-use super::wire::NodeConnectionState;
-use super::{now_ms, Hub, HUB_SEQUENCE};
+use super::wire::{HubOperationState, NodeConnectionState};
+use super::{now_ms, persist_operation, Hub, HUB_SEQUENCE, MAX_ROLLOUT_TARGETS};
 use crate::storage::{DesiredMutation, RolloutRecord, RolloutTargetRecord, RolloutTargetUpdate};
 use arkflow_core::control::NodeMaintenanceState;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+
+/// The caller holds the node registry read lock through the rollout commit.
+fn rollout_observation(
+    node: Option<&super::NodeRecord>,
+    now: u64,
+    max_report_age: u64,
+) -> Option<Option<&str>> {
+    let node = node?;
+    if !matches!(
+        node.resource.state,
+        NodeConnectionState::Online | NodeConnectionState::Draining
+    ) || node.resource.lease_expires_at_ms <= now
+    {
+        return None;
+    }
+    let (reported_at, version) = node.configuration_observation.as_ref()?;
+    if now.saturating_sub(*reported_at) > max_report_age {
+        return None;
+    }
+    Some(version.as_deref())
+}
 
 impl Hub {
     pub async fn create_rollout(
@@ -23,6 +45,15 @@ impl Hub {
         let mut unique = std::collections::BTreeSet::new();
         if node_ids.iter().any(|id| !unique.insert(id.clone())) {
             return Err(HubError::Invalid("rollout contains duplicate nodes".into()));
+        }
+        // Bounded before any storage access: an oversized list is rejected
+        // with zero DB I/O, naming the requested count and the maximum.
+        if node_ids.len() > MAX_ROLLOUT_TARGETS {
+            return Err(HubError::Invalid(format!(
+                "rollout target count {} exceeds maximum {}",
+                node_ids.len(),
+                MAX_ROLLOUT_TARGETS
+            )));
         }
         let now = now_ms();
         let rollout = RolloutRecord {
@@ -189,6 +220,7 @@ impl Hub {
         actor: Option<String>,
         correlation_id: Option<String>,
     ) -> Result<RolloutRecord, HubError> {
+        let _gate = self.rollout_gate.write().await;
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         let Some(rollout) = storage
             .get_rollout(rollout_id.to_owned())
@@ -248,33 +280,12 @@ impl Hub {
                 })
             }
             "resume" => {
-                if rollout.state != "paused" {
-                    return Err(HubError::Invalid("only a paused rollout can resume".into()));
-                }
-                storage
-                    .update_rollout(rollout_id, "applying", rollout.current_batch, now)
+                if !storage
+                    .resume_rollout(rollout_id, now)
                     .await
-                    .map_err(HubError::from)?;
-                let targets = storage
-                    .list_rollout_targets(rollout_id.to_owned())
-                    .await
-                    .map_err(HubError::from)?;
-                for target in targets
-                    .into_iter()
-                    .filter(|target| target.state == "paused")
+                    .map_err(HubError::from)?
                 {
-                    storage
-                        .update_rollout_target(RolloutTargetUpdate {
-                            rollout_id: rollout_id.to_owned(),
-                            node_id: target.node_id,
-                            state: "pending".into(),
-                            attempt_id: target.attempt_id,
-                            error: target.error,
-                            observed_config_version: target.observed_config_version,
-                            updated_at_ms: now,
-                        })
-                        .await
-                        .map_err(HubError::from)?;
+                    return Err(HubError::Invalid("only a paused rollout can resume".into()));
                 }
                 self.record_rollout_audit(
                     &rollout,
@@ -292,29 +303,64 @@ impl Hub {
                 })
             }
             "cancel" => {
-                storage
-                    .update_rollout(rollout_id, "cancelled", rollout.current_batch, now)
+                let Some(attempt_ids) = storage
+                    .cancel_rollout(rollout_id, now)
                     .await
-                    .map_err(HubError::from)?;
-                let targets = storage
-                    .list_rollout_targets(rollout_id.to_owned())
+                    .map_err(HubError::from)?
+                else {
+                    return Err(HubError::Invalid("rollout is already terminal".into()));
+                };
+                let attempt_ids: BTreeSet<_> = attempt_ids.into_iter().collect();
+                // An Agent may already have received a leased command. This
+                // cannot undo its effects; it stops delivery and re-delivery
+                // of any remaining command for the cancelled intents.
+                {
+                    let mut nodes = self.nodes.write().await;
+                    for node in nodes.values_mut() {
+                        node.commands.retain(|command| {
+                            command
+                                .attempt_id
+                                .as_ref()
+                                .is_none_or(|id| !attempt_ids.contains(id))
+                        });
+                        node.leased_commands.retain(|_, command| {
+                            command
+                                .attempt_id
+                                .as_ref()
+                                .is_none_or(|id| !attempt_ids.contains(id))
+                        });
+                    }
+                }
+                let cancelled: Vec<_> = self
+                    .operations
+                    .write()
                     .await
-                    .map_err(HubError::from)?;
-                for target in targets.into_iter().filter(|target| {
-                    matches!(target.state.as_str(), "pending" | "paused" | "applying")
-                }) {
-                    storage
-                        .update_rollout_target(RolloutTargetUpdate {
-                            rollout_id: rollout_id.to_owned(),
-                            node_id: target.node_id,
-                            state: "cancelled".into(),
-                            attempt_id: target.attempt_id,
-                            error: Some("rollout cancelled by operator".into()),
-                            observed_config_version: target.observed_config_version,
-                            updated_at_ms: now,
-                        })
-                        .await
-                        .map_err(HubError::from)?;
+                    .values_mut()
+                    .filter(|operation| {
+                        !operation.state.is_terminal()
+                            && operation
+                                .attempt_id
+                                .as_ref()
+                                .is_some_and(|id| attempt_ids.contains(id))
+                    })
+                    .map(|operation| {
+                        operation.state = HubOperationState::Cancelled;
+                        operation.finished_at_ms = Some(now);
+                        operation.next_retry_at_ms = None;
+                        operation.error = Some("rollout cancelled by operator".into());
+                        operation.failure_class = Some("rollout_cancelled".into());
+                        operation.intent_state = Some("cancelled".into());
+                        operation.clone()
+                    })
+                    .collect();
+                for operation in cancelled {
+                    if let Err(error) = persist_operation(storage, &operation).await {
+                        tracing::warn!(%error, operation_id = %operation.id, "failed to persist cancelled rollout operation");
+                    }
+                }
+                if let Some(cached) = self.rollouts.write().await.get_mut(rollout_id) {
+                    cached.state = "cancelled".into();
+                    cached.updated_at_ms = now;
                 }
                 self.record_rollout_audit(
                     &rollout,
@@ -425,6 +471,7 @@ impl Hub {
     }
 
     pub async fn reconcile_rollouts(&self) -> Result<usize, HubError> {
+        let _gate = self.rollout_gate.read().await;
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         let active = storage.recover_rollouts().await.map_err(HubError::from)?;
         let mut changes = 0;
@@ -497,10 +544,18 @@ impl Hub {
                                 expected_generation: Some(expected_generation),
                                 actor: rollout.actor.clone(),
                                 correlation_id: rollout.correlation_id.clone(),
-                                idempotency_key: Some(format!(
-                                    "{}:{}",
-                                    rollout.rollout_id, target.node_id
-                                )),
+                                // A resumed failure must produce a fresh intent.
+                                // Keep the prior intent id on the pending target:
+                                // if the process stops after set_desired but before
+                                // updating the target, the same key recovers the
+                                // new attempt instead of creating it twice.
+                                idempotency_key: Some(match target.attempt_id.as_deref() {
+                                    Some(previous) => format!(
+                                        "{}:{}:retry:{previous}",
+                                        rollout.rollout_id, target.node_id
+                                    ),
+                                    None => format!("{}:{}", rollout.rollout_id, target.node_id),
+                                }),
                                 intent_type: Some("apply_configuration".into()),
                                 payload_json: Some(payload_json),
                             })
@@ -590,16 +645,73 @@ impl Hub {
             {
                 let next_batch = rollout.current_batch + 1;
                 let complete = next_batch * rollout.batch_size >= rollout.total_targets;
-                storage
-                    .update_rollout(
-                        &rollout.rollout_id,
-                        if complete { "converged" } else { "applying" },
-                        next_batch,
-                        now_ms(),
-                    )
-                    .await
-                    .map_err(HubError::from)?;
-                changes += 1;
+                if complete {
+                    let nodes = self.nodes.read().await;
+                    let now = now_ms();
+                    let expected = rollout.config_version_id.as_str();
+                    let mut waiting = false;
+                    let mut first_drift_batch = None;
+                    for target in &refreshed {
+                        let batch = target.ordinal / rollout.batch_size;
+                        if target.state == "failed" {
+                            // The former leader may have recorded drift but
+                            // stopped before it saved the rewound batch.
+                            first_drift_batch = Some(
+                                first_drift_batch.map_or(batch, |first: u32| first.min(batch)),
+                            );
+                            continue;
+                        }
+                        if target.state != "succeeded" {
+                            waiting = true;
+                            continue;
+                        }
+                        let observed = rollout_observation(
+                            nodes.get(&target.node_id),
+                            now,
+                            self.config.lease_ttl_ms,
+                        );
+                        match observed {
+                            Some(Some(version)) if version == expected => {}
+                            None => waiting = true,
+                            Some(version) => {
+                                first_drift_batch = Some(
+                                    first_drift_batch.map_or(batch, |first: u32| first.min(batch)),
+                                );
+                                storage.update_rollout_target(RolloutTargetUpdate {
+                                    rollout_id: rollout.rollout_id.clone(),
+                                    node_id: target.node_id.clone(),
+                                    state: "failed".into(),
+                                    attempt_id: target.attempt_id.clone(),
+                                    error: Some("current Agent report does not show the target configuration".into()),
+                                    observed_config_version: version.map(str::to_owned),
+                                    updated_at_ms: now,
+                                }).await.map_err(HubError::from)?;
+                                changes += 1;
+                            }
+                        }
+                    }
+                    if let Some(batch) = first_drift_batch {
+                        storage
+                            .update_rollout(&rollout.rollout_id, "paused", batch, now)
+                            .await
+                            .map_err(HubError::from)?;
+                        changes += 1;
+                    } else if !waiting {
+                        // A node re-registration cannot invalidate observations
+                        // between the above check and this durable transition.
+                        storage
+                            .update_rollout(&rollout.rollout_id, "converged", next_batch, now)
+                            .await
+                            .map_err(HubError::from)?;
+                        changes += 1;
+                    }
+                } else {
+                    storage
+                        .update_rollout(&rollout.rollout_id, "applying", next_batch, now_ms())
+                        .await
+                        .map_err(HubError::from)?;
+                    changes += 1;
+                }
             } else if rollout.state == "pending" {
                 storage
                     .update_rollout(

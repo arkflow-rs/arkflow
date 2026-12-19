@@ -42,10 +42,10 @@ ArkFlow 已收录在 [CNCF Cloud Native 云原生技术全景图](https://landsc
 预构建镜像发布在 GHCR(入口点为 `arkflow --config /app/etc/config.yaml`):
 
 ```bash
-docker run -d --name arkflow \
+docker run --platform linux/amd64 -d --name arkflow \
   -p 8080:8080 \
   -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:0.6.0
+  ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
 控制面(Hub)与控制台镜像同样可用:`ghcr.io/arkflow-rs/arkflow-server`、
@@ -345,6 +345,16 @@ streams:
 ## 用户
 
 - Conalog(国家: 韩国)
+
+正在使用 ArkFlow?请在 [issue #252 "Who's using ArkFlow?"](https://github.com/arkflow-rs/arkflow/issues/252) 下留言,
+使用下面的模板填写。发表该留言即表示同意列入本节。
+
+```text
+Organization/Company(组织/公司):
+Country(国家):
+Usage scenario(使用场景):
+Usage environment(使用环境): 测试/生产
+```
 
 ## ArkFlow 插件
 

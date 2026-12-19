@@ -11,6 +11,15 @@ ArkFlow is observable on three channels: **Prometheus metrics**, a structured
 available on a single node and, with the control plane, aggregated across the
 fleet.
 
+## Reading order for operators
+
+Set up in this order and most incidents diagnose themselves: scrape
+`/metrics` and alert on the [suggested alerts](#suggested-alerts) below
+before anything else; ship JSON logs (`logging.format: json`) to something
+that can grep them; enable the event log query in your runbooks; add OTel
+tracing last, and only if you need cross-node spans. Every channel works
+alone — none is a prerequisite for another.
+
 ## Metrics
 
 Both the engine node and the Hub expose Prometheus text exposition at
@@ -45,6 +54,9 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | Max watermark lag across sources. |
 | `arkflow_job_late_events_total` | counter | `job` | Late events dropped/routed/updated. |
 | `arkflow_job_wal_flush_failures_total` | counter | `job` | Background flush failures of the Job's input WAL (0 without a WAL). |
+| `arkflow_job_restarts_total` | counter | `job` | Restart attempts initiated by `job_failure_policy: restart` for a locally declared Job (0 for healthy jobs). |
+| `arkflow_job_failures_total` | counter | `job` | Startup or runtime failures of a locally declared Job under `job_failure_policy` supervision (0 for healthy jobs). |
+| `arkflow_data_plane_rejected_connections_total` | counter | — (Hub: `node`) | Cumulative shuffle connections rejected by a node's bounded-resource limits (connection cap, queue full, handshake permits). Exported only while the node runs a data plane; a colocated-only node exports no series. |
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | Legacy Stream counters (names unchanged). |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Background flush failures of the Stream's input WAL (0 without durability). |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | Legacy Stream gauges. |
@@ -102,6 +114,7 @@ Hub-side metric families:
 | `arkflow_intents_state{state}` / `arkflow_attempts_state{state}` / `arkflow_rollouts_state{state}` | Intent/attempt/rollout counts by state. |
 | `arkflow_node_compatibility{...}` / `arkflow_node_capability{...}` | Per-node protocol compatibility and declared capabilities (e.g. `network_shuffle`). |
 | `arkflow_node_metric{node_id,metric}` | Last stream/processing metric value reported by each node. |
+| `arkflow_data_plane_rejected_connections_total{node}` | Data-plane connection rejections per reporting node (live lease required; the series drops when the lease expires). |
 | `arkflow_job_*{node,job,chain}` | The data-plane vocabulary above, per reporting node. |
 
 ## Events
@@ -239,8 +252,39 @@ convergence. Alert on its fields rather than scraping raw operations lists.
   crash. Isolated increments during a storage blip are retried automatically;
   a sustained increase (the process also escalates its log to error level
   after 8 consecutive failures) means the store is not making progress.
+- `arkflow_data_plane_rejected_connections_total` increasing: the node's
+  shuffle data plane is refusing connections at a bounded-resource limit —
+  usually a split placement sized past the node's
+  `ARKFLOW_DATA_PLANE_MAX_CONNECTIONS`. The Hub admission gate normally
+  rejects oversized placements before dispatch, so sustained growth here
+  points at runtime pressure (or a stale assignment); re-check the
+  [sizing formula](/docs/build/distributed-jobs#sizing-the-shuffle-data-plane).
+
+## Three observability incidents (and their fixes)
+
+**1. Alert: "throughput dropped to zero" — the pipeline is fine.**
+Counters **reset when the process restarts** (or a Stream re-registers).
+A `rate()` over a window containing a restart reads as a crash-shaped dip.
+Query with `increase()` over stable windows, and treat a reset boundary
+(from the restart event in the log) as the window edge, not an incident.
+
+**2. `/ready` is 503 but `/live` is 200 — is the node broken?**
+They answer different questions: `/live` means "the process runs"; `/ready`
+means "the engine finished starting its Streams and Jobs". A 503 on
+`/ready` with a live process is a startup that has not converged (or
+failed) — read the log tail, not the pod. Alert on `/ready`; use `/live`
+only for restart policy.
+
+**3. Prometheus storage balloons after adding jobs.**
+Cardinality is bounded by design (labels are Job/chain/Stream ids plus
+`node` — never message content), but it still scales with your workload
+count: O(jobs × chains) series per process. Ten thousand one-chain jobs is
+a storage decision, not an engine leak. Aggregate in Prometheus
+(`recording rules`) or place limits at the scraper before blaming the
+engine.
 
 ## Related pages
 
 - [HTTP API reference](../reference/api.md) — every metrics/events route.
 - [Recovery](./recovery.md) — what to do when these signals fire.
+- [Troubleshooting](./troubleshooting.md) — symptom-first diagnosis and log signatures.

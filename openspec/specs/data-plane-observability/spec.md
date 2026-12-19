@@ -153,3 +153,32 @@ The data-plane exposition SHALL expose the cumulative count of WAL background-fl
 - **WHEN** a Hub receives a kernel Job snapshot from an Agent version that does not include the WAL flush-failure field, or a newer Agent reports to an older Hub
 - **THEN** both sides decode the snapshot successfully, treating the absent field as zero, and the remaining series are unaffected
 
+### Requirement: Data-plane rejected connection counter export
+
+当节点启用跨节点 shuffle 数据面时，进程 `/metrics` 端点 SHALL 导出低基数计数器 `arkflow_data_plane_rejected_connections_total`（声明 `# TYPE arkflow_data_plane_rejected_connections_total counter` 与 `# HELP` 元数据，反映 `NetworkManager::rejected_connections()` 累计值）。Agent SHALL 通过节点报告将该累计值上报至 Hub，Hub `/metrics` 端点 SHALL 为每个租约有效且启用数据面的节点导出 `arkflow_data_plane_rejected_connections_total{node="<node_id>"}`，并在节点租约过期或注销后停止导出。该指标 MUST NOT 携带源地址、对端 ID 或错误消息等高基数标签。
+
+#### Scenario: Agent 与 Hub 同步导出连接拒绝计数
+
+- **WHEN** 节点 `node-1` 的数据面因连接上限拒绝了 2 次连接，采集器分别抓取该节点 `/metrics` 与 Hub `/metrics`
+- **THEN** 节点导出 `arkflow_data_plane_rejected_connections_total 2`，Hub 导出 `arkflow_data_plane_rejected_connections_total{node="node-1"} 2`，且均声明为 `counter`
+
+#### Scenario: 节点租约过期后 Hub 停止导出该序列
+
+- **WHEN** `node-1` 租约过期且不再上报
+- **THEN** Hub `/metrics` 不再包含 `arkflow_data_plane_rejected_connections_total{node="node-1"}`
+
+
+### Requirement: Local Job restart and failure counters
+
+Prometheus `/metrics` 端点 SHALL 为单进程 standalone 模式下通过 `jobs:` 运行的每个本地 Job 导出两条低基数计数器：`arkflow_job_restarts_total`（累计发起的重启次数）与 `arkflow_job_failures_total`（累计发生的启动或运行失败次数）。两条指标 MUST 声明 `# TYPE ... counter` 与 `# HELP` 元数据，并 SHALL 仅使用 `job` 标签（值为本地 Job ID），MUST NOT 将错误消息或异常详情放入标签。
+
+#### Scenario: 重启与失败计数随本地 Job 故障增长
+
+- **WHEN** 本地 Job `ingest-a` 在 `restart` 模式下首次失败并执行 2 次重启后再次失败，采集器请求 `/metrics`
+- **THEN** 响应包含 `arkflow_job_restarts_total{job="ingest-a"} 2` 与 `arkflow_job_failures_total{job="ingest-a"} 3`，且两条指标均声明为 `counter`、不含除 `job` 外的额外高基数标签
+
+#### Scenario: 无故障本地 Job 导出零值计数器
+
+- **WHEN** 本地 Job `healthy-job` 正常启动运行且未发生故障，采集器请求 `/metrics`
+- **THEN** 响应包含 `arkflow_job_restarts_total{job="healthy-job"} 0` 与 `arkflow_job_failures_total{job="healthy-job"} 0`
+

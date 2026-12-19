@@ -88,6 +88,7 @@ pub fn kernel_job_families(
     let mut dlq_routed = Vec::new();
     let mut dlq_dropped = Vec::new();
     let mut circuit_breaker_trips = Vec::new();
+    let mut dlq_sink_retries = Vec::new();
     let mut in_flight = Vec::new();
     let mut mean_latency_us = Vec::new();
     for (chain_id, chain) in &snapshot.chains {
@@ -98,6 +99,7 @@ pub fn kernel_job_families(
         dlq_routed.push((with_chain(chain_id), chain.dlq_routed));
         dlq_dropped.push((with_chain(chain_id), chain.dlq_dropped));
         circuit_breaker_trips.push((with_chain(chain_id), chain.circuit_breaker_trips));
+        dlq_sink_retries.push((with_chain(chain_id), chain.dlq_sink_retries));
         in_flight.push((with_chain(chain_id), chain.in_flight));
         mean_latency_us.push((with_chain(chain_id), chain.mean_latency_us));
     }
@@ -142,6 +144,12 @@ pub fn kernel_job_families(
         "Consecutive-error circuit-breaker trips in the chain.",
         MetricType::COUNTER,
         circuit_breaker_trips,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_dlq_sink_retries_total",
+        "Error-sink write retries taken under the DLQ retry budget.",
+        MetricType::COUNTER,
+        dlq_sink_retries,
     ));
     families.extend(family(
         "arkflow_job_chain_in_flight",
@@ -266,6 +274,41 @@ pub fn stream_families(
     families
 }
 
+/// Prometheus families for the standalone local Jobs' lifecycle statuses
+/// (`job_failure_policy` supervision): two low-cardinality counters per
+/// declared Job, labeled only by the Job id. Error text never becomes a
+/// label; isolated failures stay visible through `arkflow_job_failures_total`
+/// and the engine logs.
+pub fn local_job_families(
+    statuses: &BTreeMap<String, arkflow_core::runtime::LocalJobStatus>,
+) -> Vec<MetricFamily> {
+    let series = |value: &dyn Fn(&arkflow_core::runtime::LocalJobStatus) -> u64| {
+        statuses
+            .values()
+            .map(|status| (vec![("job", status.job_id.clone())], value(status)))
+            .collect::<Vec<(Vec<Label>, u64)>>()
+    };
+    let restarts = series(&|status: &arkflow_core::runtime::LocalJobStatus| status.restarts);
+    let failures = series(&|status: &arkflow_core::runtime::LocalJobStatus| status.failures);
+    vec![
+        family(
+            "arkflow_job_restarts_total",
+            "Restart attempts initiated by job_failure_policy: restart.",
+            MetricType::COUNTER,
+            restarts,
+        ),
+        family(
+            "arkflow_job_failures_total",
+            "Startup or runtime failures of the Job under job_failure_policy supervision.",
+            MetricType::COUNTER,
+            failures,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Render the full local data-plane exposition: legacy Stream series plus
 /// every locally running kernel Job. Streams sort by id, jobs by id, and
 /// chain series follow the snapshot's (sorted) chain map order.
@@ -297,9 +340,44 @@ pub fn storage_families() -> Vec<MetricFamily> {
     .collect()
 }
 
+/// Single-node data-plane connection-rejection counter, backed by the
+/// process's `NetworkManager`. Renders only while a data plane runs in this
+/// process (a colocated-only node exports no series); the value starts at 0
+/// so scrapes can alert on the family's presence.
+pub fn data_plane_rejection_family(active: bool, rejected: u64) -> Vec<MetricFamily> {
+    if !active {
+        return Vec::new();
+    }
+    family(
+        "arkflow_data_plane_rejected_connections_total",
+        "Cumulative data-plane shuffle connections rejected by bounded-resource limits.",
+        MetricType::COUNTER,
+        vec![(vec![], rejected)],
+    )
+    .into_iter()
+    .collect()
+}
+
+/// Hub export of the data-plane connection-rejection counter: one
+/// `{node="<id>"}` series per reporting node. Nodes running colocated-only
+/// never report the metric, and an expired lease drops a node's series with
+/// the rest of its report. No labels beyond the closed `node` vocabulary.
+pub fn hub_data_plane_rejection_families(nodes: &[(String, u64)]) -> Vec<MetricFamily> {
+    family(
+        "arkflow_data_plane_rejected_connections_total",
+        "Cumulative data-plane shuffle connections rejected by bounded-resource limits.",
+        MetricType::COUNTER,
+        nodes
+            .iter()
+            .map(|(node_id, value)| (vec![("node", node_id.clone())], *value))
+            .collect(),
+    )
+    .into_iter()
+    .collect()
+}
+
 /// Control-plane rate-limit rejection counters (`control-plane-rate-limiting`
-/// capability): one series per plane and bucket class. Series render only
-/// after their first rejection, so a fresh process (and the observability-only
+/// capability): one series per plane and bucket class. Series render only/// after their first rejection, so a fresh process (and the observability-only
 /// router, where no API is served) exports an empty exposition; labels are a
 /// closed vocabulary and never carry credential-derived values.
 pub fn rate_limit_families() -> Vec<MetricFamily> {
@@ -378,6 +456,7 @@ pub fn encode_families(families: Vec<MetricFamily>) -> String {
 mod tests {
     use super::*;
     use arkflow_core::executor::metrics::ChainMetricsSnapshot;
+    use arkflow_core::runtime::LocalJobStatus;
     use std::collections::BTreeMap;
 
     fn chain(batches_in: u64, errors: u64, in_flight: u64) -> ChainMetricsSnapshot {
@@ -385,6 +464,7 @@ mod tests {
             dlq_routed: 0,
             dlq_dropped: 0,
             circuit_breaker_trips: 0,
+            dlq_sink_retries: 0,
             batches_in,
             batches_out: batches_in,
             rows: batches_in * 3,
@@ -559,6 +639,7 @@ mod tests {
             watermark_lag_ms: 0,
             late_events: 0,
             wal_flush_failures: 3,
+            dlq_sink_retries: 0,
         };
         let text = encode_families(stream_families("orders", &metrics, &[]));
         assert!(text.contains("arkflow_stream_input_messages{stream_id=\"orders\"} 11"));
@@ -591,6 +672,52 @@ mod tests {
     }
 
     #[test]
+    fn data_plane_rejection_counter_renders_only_for_an_active_data_plane() {
+        // Colocated-only process: no family at all.
+        assert!(data_plane_rejection_family(false, 0).is_empty());
+        // Active data plane: the family renders from zero, typed counter.
+        let text = encode_families(data_plane_rejection_family(true, 0));
+        assert!(text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"));
+        assert!(text.contains("# HELP arkflow_data_plane_rejected_connections_total "));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total 0"),
+            "{text}"
+        );
+        let text = encode_families(data_plane_rejection_family(true, 2));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total 2"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn hub_rejection_counter_carries_only_the_node_label() {
+        let text = encode_families(hub_data_plane_rejection_families(&[
+            ("node-a".to_string(), 2),
+            ("node-b".to_string(), 7),
+        ]));
+        assert!(text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"));
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-a\"} 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-b\"} 7"),
+            "{text}"
+        );
+        // One HELP header for the merged family.
+        assert_eq!(
+            text.lines()
+                .filter(|line| line
+                    .starts_with("# HELP arkflow_data_plane_rejected_connections_total "))
+                .count(),
+            1
+        );
+        // No reporting nodes: no family.
+        assert!(hub_data_plane_rejection_families(&[]).is_empty());
+    }
+
+    #[test]
     fn rate_limit_rejections_render_a_closed_low_cardinality_family() {
         // Fresh process: no rejections, no family. (Cannot be asserted here —
         // the counters are process-global statics and other tests in this
@@ -608,6 +735,107 @@ mod tests {
         assert!(
             !text.contains("credential") && !text.contains("cred-"),
             "labels must never carry credential-derived values: {text}"
+        );
+    }
+
+    fn local_status(job_id: &str, restarts: u64, failures: u64) -> LocalJobStatus {
+        LocalJobStatus {
+            job_id: job_id.to_string(),
+            state: arkflow_core::runtime::LocalJobState::Restarting,
+            restarts,
+            failures,
+            last_error: Some("injected".to_string()),
+        }
+    }
+
+    #[test]
+    fn local_job_counters_declare_help_type_and_job_label_only() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert("ingest-a".to_string(), local_status("ingest-a", 2, 3));
+        let text = encode_families(local_job_families(&statuses));
+        assert!(
+            text.contains("# TYPE arkflow_job_restarts_total counter"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# TYPE arkflow_job_failures_total counter"),
+            "{text}"
+        );
+        assert!(
+            text.contains("# HELP arkflow_job_restarts_total "),
+            "{text}"
+        );
+        assert!(
+            text.contains("# HELP arkflow_job_failures_total "),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_restarts_total{job=\"ingest-a\"} 2"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_failures_total{job=\"ingest-a\"} 3"),
+            "{text}"
+        );
+        for line in text.lines().filter(|line| !line.starts_with('#')) {
+            let (_, rest) = line.split_once('{').expect("sample line with labels");
+            for label in rest.trim_end_matches('}').split("\",") {
+                let key = label.split('=').next().unwrap_or("").trim_matches('"');
+                assert!(
+                    matches!(key, "job" | ""),
+                    "local Job counters must be labeled by `job` only: `{line}`"
+                );
+            }
+        }
+        // The error text never leaks into the exposition.
+        assert!(!text.contains("injected"), "{text}");
+    }
+
+    #[test]
+    fn healthy_local_job_exports_zero_value_counters_and_empty_registry_exports_none() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert(
+            "healthy-job".to_string(),
+            LocalJobStatus {
+                job_id: "healthy-job".to_string(),
+                state: arkflow_core::runtime::LocalJobState::Running,
+                restarts: 0,
+                failures: 0,
+                last_error: None,
+            },
+        );
+        let text = encode_families(local_job_families(&statuses));
+        assert!(
+            text.contains("arkflow_job_restarts_total{job=\"healthy-job\"} 0"),
+            "{text}"
+        );
+        assert!(
+            text.contains("arkflow_job_failures_total{job=\"healthy-job\"} 0"),
+            "{text}"
+        );
+        // No declared local Jobs: no families at all.
+        assert!(local_job_families(&BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn multi_job_local_counters_share_one_family_declaration() {
+        let mut statuses = BTreeMap::new();
+        statuses.insert("job-a".to_string(), local_status("job-a", 1, 1));
+        statuses.insert("job-b".to_string(), local_status("job-b", 0, 2));
+        let text = encode_families(local_job_families(&statuses));
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("# HELP arkflow_job_restarts_total "))
+                .count(),
+            1,
+            "one HELP header per family:\n{text}"
+        );
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with("arkflow_job_failures_total{"))
+                .count(),
+            2,
+            "samples from both jobs stay in the same family:\n{text}"
         );
     }
 }

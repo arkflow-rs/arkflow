@@ -1,0 +1,52 @@
+x-fixture: &fixture
+  image: "${ARKFLOW_ACCEPTANCE_IMAGE:?build and name the fixture image first}"
+  pull_policy: never
+  init: true
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: "no"
+  stop_grace_period: 8s
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
+  volumes:
+    - checkpoints:/handoff
+  environment:
+    ACCEPTANCE_CASE: "${ARKFLOW_CASE:?set the fixture case}"
+    ACCEPTANCE_PREFIX: "${ARKFLOW_PREFIX:-172.29.248}"
+  entrypoint: ["python3", "/opt/fixture/fixture.py"]
+services:
+  hub:
+    <<: *fixture
+    command: ["hub"]
+    networks:
+      isolated:
+        ipv4_address: "${ARKFLOW_PREFIX:-172.29.248}.10"
+  node-a:
+    <<: *fixture
+    command: ["node-a"]
+    networks:
+      isolated:
+        ipv4_address: "${ARKFLOW_PREFIX:-172.29.248}.11"
+  node-b:
+    <<: *fixture
+    command: ["node-b"]
+    networks:
+      isolated:
+        ipv4_address: "${ARKFLOW_PREFIX:-172.29.248}.12"
+  node-c:
+    <<: *fixture
+    command: ["node-c"]
+    networks:
+      isolated:
+        ipv4_address: "${ARKFLOW_PREFIX:-172.29.248}.13"
+networks:
+  isolated:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${ARKFLOW_PREFIX:-172.29.248}.0/24"
+volumes:
+  checkpoints:

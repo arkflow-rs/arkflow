@@ -283,7 +283,13 @@ impl Output for Amqp09Output {
                 .basic_publish(
                     self.config.exchange.as_str().into(),
                     routing_key.as_str().into(),
-                    BasicPublishOptions::default(),
+                    BasicPublishOptions {
+                        // RabbitMQ ACKs unroutable messages too. With confirms
+                        // enabled, request a Basic.Return so we can distinguish
+                        // a message accepted by a queue from a silent drop.
+                        mandatory: confirm_enabled,
+                        ..Default::default()
+                    },
                     &payload,
                     props.clone(),
                 )
@@ -298,6 +304,12 @@ impl Output for Amqp09Output {
             if confirm_enabled && confirmation.is_nack() {
                 return Err(Error::Process(format!(
                     "amqp09 output: broker nacked published message (exchange='{}', routing_key='{}')",
+                    self.config.exchange, routing_key
+                )));
+            }
+            if confirm_enabled && confirmation.take_message().is_some() {
+                return Err(Error::Process(format!(
+                    "amqp09 output: broker returned an unroutable message (exchange='{}', routing_key='{}')",
                     self.config.exchange, routing_key
                 )));
             }

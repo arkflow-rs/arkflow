@@ -7,18 +7,25 @@ description: Every `arkflow` command, flag, and exit behavior.
 # CLI reference
 
 The `arkflow` binary is a single executable that runs streams and jobs from a
-YAML configuration and ships discovery commands for the component registry.
+YAML configuration and ships discovery, scaffolding, and trial-run commands
+for the component registry.
 
 ```bash
 arkflow [OPTIONS] [COMMAND]
 ```
 
+Errors go to **stderr** and results go to **stdout**, so `2>err.log` captures
+every failure while pipelines into `head`/`jq` behave like any other Unix CLI
+(piping into `head` exits quietly with 141 instead of panicking). Non-TTY
+output (pipes, redirects) automatically drops ANSI colors.
+
 ## Run the engine
 
 | Option | Description |
 |--------|-------------|
-| `-c, --config <FILE>` | Path to the YAML configuration file. Required unless a discovery subcommand is used. |
+| `-c, --config <FILE>` | Path to the YAML configuration file. `-` reads the profile from stdin (YAML). |
 | `-v, --validate` | Validate the configuration and exit without starting the engine. |
+| `--dry-run` | Compile only: print the compiled DAG summary (nodes, edges, component types) without running anything. |
 | `--version` | Print the version and exit. |
 
 ```bash
@@ -28,13 +35,19 @@ arkflow [OPTIONS] [COMMAND]
 # Deep-validate a config: parsing, stream ids, declared job graphs,
 # duplicate ids, operator references, and configuration rules
 ./target/release/arkflow --config config.yaml --validate
+
+# Compile-only view of the topology
+./target/release/arkflow --config config.yaml --dry-run
 ```
 
 `--validate` goes beyond deserialization: it checks stream id uniqueness,
 validates every declared Job spec (graph structure and operator references),
-and runs the engine's configuration rule checks. Validation failures print
-`Invalid configuration: ...` and exit with a non-zero status, which makes the
-flag suitable for CI pipelines and admission hooks.
+and runs the engine's configuration rule checks. Success prints
+`OK: config is valid` to stdout; failures print rustc-style diagnostics to
+stderr — the offending line with three lines of context, a `^^^` caret under
+the span, and a `did you mean 'kafka'?` suggestion when a component name is a
+near miss of a registered type. This makes the flag suitable for CI pipelines
+and admission hooks.
 
 ## `components list`
 
@@ -91,6 +104,115 @@ Config schema:
 Unknown names fail with the list of valid alternatives, e.g.
 `Unknown input type: kafaka. Available input types: file, generate, http, kafka, ...`.
 
+## `init`
+
+Scaffold a runnable, commented config from a built-in template. Templates are
+kept byte-identical to their governed [examples](https://github.com/arkflow-rs/arkflow/tree/main/examples),
+so what you scaffold is exactly what the documentation describes.
+
+```bash
+arkflow init [TEMPLATE] [--dir DIR]
+```
+
+| Argument | Description |
+|----------|-------------|
+| `[TEMPLATE]` | `quickstart`, `cdc`, `iot-window`, or `dlq`. Omit to print the catalog. |
+| `--dir <DIR>` | Target directory (default: the current directory). Existing files are never overwritten. |
+
+```bash
+$ arkflow init quickstart --dir demo
+Created demo/quickstart.yaml
+Next steps:
+  arkflow --config demo/quickstart.yaml --validate
+  arkflow --config demo/quickstart.yaml
+```
+
+Templates that need external services say so in the next-steps output (for
+example `cdc` requires Kafka + Debezium); `quickstart` and `iot-window` are
+zero-dependency and run immediately.
+
+## `test`
+
+Trial-run one stream in memory — no Kafka, no database, no sockets:
+
+```bash
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|json]
+```
+
+| Option | Description |
+|--------|-------------|
+| `-c, --config <FILE>` | Single-stream config to compile and run (`-` reads stdin). |
+| `--input <FILE>` | JSONL sample that replaces the stream's source. Without it, a local source component (`generate`, `memory`) drives the flow. |
+| `--max-rows <N>` | Cap on captured output rows (default 20). |
+| `--format <FORMAT>` | `text` (default) or `json` for one machine-readable trial report. |
+
+For automation, `--format json` writes one document to stdout, with
+`schema_version: 1`, `max_rows`, and a `streams` array. For each stream,
+`rows_out` counts rows that reached the end of the **trial**; `sampled_rows`
+counts the strings in `outputs`. Only a `stdout` sink captures samples. With 25 output
+rows and `--max-rows 2`, `stdout` reports 25 and 2 with `truncated: true`;
+a `drop` sink instead reports 25 and 0 with `truncated: false`. A successful filter can
+return zero rows. A fatal trial sets `partial: true` and `error`, keeps
+earlier results, and still exits 1. Errors before a report exists (such as
+an invalid config) go to stderr without a JSON document. Always inspect
+`skipped`: the report does not confirm external reads or writes.
+
+The runner compiles the stream through the engine's own compiler, feeds rows
+through the real processors, and reports captured output rows plus any
+dead-lettered rows (the same seven-column DLQ envelope the engine uses).
+Components that need external services are **honestly skipped and named**
+(`test skipped: requires external service (kafka, source)`) — they are never
+fake-executed. A kafka source combined with `--input` runs the pipeline over
+the sample while stating the skip.
+
+```bash
+$ arkflow test -c trial.yaml --input sample.jsonl
+stream trial: 3 row(s) in, 2 out, 0 dead-lettered
+  out: {"value":3}
+  out: {"value":5}
+```
+
+A fatal trial error exits with code `1`. The diagnostic goes to stderr and
+identifies the physical line of a failing JSONL record, counting blank lines.
+The summary and any output captured before the error stay on stdout; they
+are partial results. Filtering a row, dropping it with `on_error: drop`, or
+routing it with `on_error: dlq` does not by itself make a trial fail.
+
+A processor without `on_error` fails on error unless `error_output` is
+configured. The trial reports the rejected row count and marks the error
+route as skipped; it does not emulate the live error sink, which receives
+the failed batch in legacy mode or an envelope in structured-DLQ mode.
+
+Without `--input`, local `generate` and `memory` runs keep each batch
+delivered by the source. For example, `generate` with `count: 5` and
+`batch_size: 2` delivers batches of 2, 2, and 1; a per-batch `COUNT(*)`
+produces 2, 2, and 1. The trial never cuts a source batch in half to satisfy
+its 10,000-row or 10,000-read limit. A batch that would cross the row limit
+is rejected, and captured results from earlier batches remain visible.
+
+With `--input`, the file replaces the source and is processed a row at a
+time. The summary marks production batch boundaries as untested:
+`COUNT(*)` over two sample rows can return 1 and 1 even if a live source
+would deliver both in one batch. Success does not verify skipped stages,
+connector delivery, acknowledgement, or checkpoint behavior.
+
+## `completions`
+
+Print a shell completion script covering subcommands and flags:
+
+```bash
+# zsh: place in your fpath and let compinit pick it up
+arkflow completions zsh > ~/.zfunc/_arkflow
+
+# bash
+arkflow completions bash > /etc/bash_completion.d/arkflow
+
+# fish
+arkflow completions fish > ~/.config/fish/completions/arkflow.fish
+```
+
+Supported shells: `zsh`, `bash`, `fish`.
+
 ## `schema`
 
 Print the JSON Schema (draft 2020-12) for the whole engine configuration.
@@ -105,10 +227,18 @@ arkflow schema > arkflow.schema.json
 
 | Invocation | Behavior |
 |------------|----------|
-| `components ...`, `schema` | Prints results and exits immediately; no config file is read. |
-| `--validate` | Validates the config, logs `The config is validated.`, exits without starting the engine. |
-| `--config <FILE>` (default) | Validates the config, then starts the engine and blocks until shutdown. |
-| Missing `--config` without a subcommand | Error: `missing --config <FILE> (or run a subcommand: components, schema)`. |
+| `components ...`, `schema`, `init ...`, `test ...`, `completions ...` | Prints results and exits immediately; no engine starts. |
+| `--validate` | Validates the config, prints `OK: config is valid` on stdout (failures on stderr with source diagnostics), exits without starting the engine. |
+| `--dry-run` | Validates and compiles, prints the DAG summary, exits without running. |
+| `--config <FILE>` (default) | Validates the config, then starts the engine and blocks until shutdown. Ctrl+C/SIGTERM stops gracefully and prints one summary line of real counters: `summary: processed N messages, dlq M, elapsed Ts`. |
+| Missing `--config` without a subcommand | Error on stderr: `missing --config <FILE> (or run a subcommand: components, schema, init, test, completions)`. |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Success. |
+| `1` | Configuration load/validation failure or a runtime error. |
+| `2` | Usage error (unknown flag/argument, clap parsing). |
+| `141` | Exit by `SIGPIPE` — a downstream pipe (`\| head`, `\| jq -e`) closed early. Quiet by design; not a panic. |
 
 ## `arkflow-server`
 
@@ -206,6 +336,7 @@ Rules:
 | `ARKFLOW_AI_MAX_TOKENS` | `4096` | Optional `max_tokens` cap forwarded to the upstream model. |
 | `ARKFLOW_AI_REQUESTS_PER_MINUTE` | `20` | Per-principal AI Copilot sustained request rate limit. |
 | `ARKFLOW_AI_BURST` | `5` | Per-principal AI Copilot burst capacity. |
+| `ARKFLOW_RATE_LIMIT_ENABLED` / `_PRINCIPAL_RPS` / `_PRINCIPAL_BURST` / `_NODE_RPS` / `_NODE_BURST` | `true` / `100` / `200` / `500` / `1000` | Per-credential rate limiting for the versioned API; full table in [rate limits](../operate/control-plane/rate-limits-and-quotas.md). |
 
 The `RUST_LOG` environment variable, when set to parseable `EnvFilter`
 directives (e.g. `RUST_LOG=info` or `arkflow=debug`), overrides the static

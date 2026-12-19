@@ -3,6 +3,11 @@
 //! This module deliberately has no Axum or HTTP types. `arkflow-server` uses
 //! it to expose resources and operations while the Engine remains embeddable.
 
+mod stream_startup;
+pub use stream_startup::{
+    ManagedStreamStartup, StreamStartupConfiguration, StreamStartupPlan, StreamStartupTarget,
+};
+
 use crate::config::EngineConfig;
 use crate::configuration::{
     parse_and_validate, validate_config, ConfigCandidate, ConfigVersion, ConfigVersionStore,
@@ -399,6 +404,12 @@ impl ControlPlane {
         self.configuration.read().await.clone()
     }
 
+    /// Expose the effective startup configuration to the first Agent report.
+    /// The engine calls this before the managed command session is released.
+    pub(crate) async fn set_startup_configuration(&self, config: EngineConfig) {
+        *self.configuration.write().await = config;
+    }
+
     pub async fn draft(&self) -> Option<ConfigCandidate> {
         self.draft.read().await.clone()
     }
@@ -647,6 +658,7 @@ mod retraction_tests {
         crate::engine::Engine::new(EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: crate::config::JobFailurePolicy::default(),
             logging: crate::config::LoggingConfig::default(),
             node: NodeConfig::default(),
         })

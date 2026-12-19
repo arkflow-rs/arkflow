@@ -23,18 +23,26 @@ use arkflow_core::{
 use async_trait::async_trait;
 #[cfg(feature = "connectors-sql")]
 use ballista::prelude::SessionContextExt;
+#[cfg(not(target_family = "wasm"))]
 use datafusion::datasource::object_store::ObjectStoreUrl;
 use datafusion::execution::options::{ArrowReadOptions, JsonReadOptions};
 use datafusion::execution::SendableRecordBatchStream;
-use datafusion::prelude::{
-    AvroReadOptions, CsvReadOptions, DataFrame, ParquetReadOptions, SQLOptions, SessionContext,
-};
+#[cfg(not(target_family = "wasm"))]
+use datafusion::prelude::{AvroReadOptions, ParquetReadOptions};
+use datafusion::prelude::{CsvReadOptions, DataFrame, SQLOptions, SessionContext};
 use futures_util::TryStreamExt;
 #[cfg(feature = "connectors-hdfs")]
 use hdfs_native_object_store::HdfsObjectStoreBuilder;
+// Cloud object stores (and the whole `object_store` cloud stack) are
+// native-only: the wasm sandbox has no network or S3/GCS/Azure (see the
+// WASM divergence table in Cargo.toml).
+#[cfg(not(target_family = "wasm"))]
 use object_store::aws::AmazonS3Builder;
+#[cfg(not(target_family = "wasm"))]
 use object_store::azure::MicrosoftAzureBuilder;
+#[cfg(not(target_family = "wasm"))]
 use object_store::gcp::GoogleCloudStorageBuilder;
+#[cfg(not(target_family = "wasm"))]
 use object_store::http::HttpBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,6 +51,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+#[cfg(not(target_family = "wasm"))]
 use url::Url;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +199,10 @@ impl FileInput {
             .with_allow_ddl(false);
 
         match self.config.input_type {
+            // Avro/parquet datasources are native-only (their datafusion
+            // features are vendored-C paths — see the WASM divergence table
+            // in Cargo.toml); the sandbox never constructs file inputs.
+            #[cfg(not(target_family = "wasm"))]
             InputType::Avro(ref c) => {
                 let options = AvroReadOptions::default();
                 if let Some(ref query) = self.config.query {
@@ -235,6 +248,7 @@ impl FileInput {
                     ctx.read_csv(&c.path, options).await
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             InputType::Parquet(ref c) => {
                 let options = ParquetReadOptions::default();
                 if let Some(ref query) = self.config.query {
@@ -246,23 +260,42 @@ impl FileInput {
                     ctx.read_parquet(&c.path, options).await
                 }
             }
+            #[cfg(target_family = "wasm")]
+            InputType::Avro(_) | InputType::Parquet(_) => {
+                Err(datafusion::common::DataFusionError::Configuration(
+                    "avro/parquet file inputs require the native build (their datafusion \
+                     datasource features are unavailable in the wasm sandbox)"
+                        .into(),
+                ))
+            }
         }
         .map_err(|e| Error::Process(format!("Read input failed: {}", e)))
     }
 
     /// Create an object store
-    fn object_store(&self, ctx: &SessionContext, object_store: &Store) -> Result<(), Error> {
+    fn object_store(&self, _ctx: &SessionContext, object_store: &Store) -> Result<(), Error> {
         match object_store {
-            Store::S3(config) => self.aws_s3_object_store(ctx, config),
-            Store::Gs(config) => self.google_cloud_storage(ctx, config),
-            Store::Az(config) => self.microsoft_azure_store(ctx, config),
-            Store::Http(config) => self.http_store(ctx, config),
+            #[cfg(not(target_family = "wasm"))]
+            Store::S3(config) => self.aws_s3_object_store(_ctx, config),
+            #[cfg(not(target_family = "wasm"))]
+            Store::Gs(config) => self.google_cloud_storage(_ctx, config),
+            #[cfg(not(target_family = "wasm"))]
+            Store::Az(config) => self.microsoft_azure_store(_ctx, config),
+            #[cfg(not(target_family = "wasm"))]
+            Store::Http(config) => self.http_store(_ctx, config),
+            #[cfg(target_family = "wasm")]
+            _ => Err(Error::Config(
+                "cloud object stores (s3/gs/az/http) are not available in the wasm sandbox; \
+                 run this config on the native engine"
+                    .into(),
+            )),
             #[cfg(feature = "connectors-hdfs")]
-            Store::Hdfs(config) => self.hdfs_store(ctx, config),
+            Store::Hdfs(config) => self.hdfs_store(_ctx, config),
         }
     }
 
     /// Create an AWS S3 object store
+    #[cfg(not(target_family = "wasm"))]
     fn aws_s3_object_store(
         &self,
         ctx: &SessionContext,
@@ -292,6 +325,7 @@ impl FileInput {
         Ok(())
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn google_cloud_storage(
         &self,
         ctx: &SessionContext,
@@ -357,6 +391,7 @@ impl FileInput {
         Ok(())
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn microsoft_azure_store(
         &self,
         ctx: &SessionContext,
@@ -389,6 +424,7 @@ impl FileInput {
         Ok(())
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn http_store(&self, ctx: &SessionContext, config: &HttpConfig) -> Result<(), Error> {
         // `url` is the STORE ORIGIN (scheme + authority). A path prefix
         // belongs to the data path (the file URL), where DataFusion turns it

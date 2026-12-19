@@ -1,0 +1,36 @@
+# Semantic search retrieval: embed incoming queries, then run a
+# pgvector nearest-neighbor SELECT per row and emit the matches.
+# No LLM involved — this is the retrieval-only pattern from
+# docs/docs/build/recipes/14-semantic-search.md.
+logging:
+  level: info
+streams:
+  - id: semantic-search
+    input:
+      type: memory
+      payload: |
+        [
+          {"query": "how does ArkFlow persist data?"},
+          {"query": "stream processing without a cluster"}
+        ]
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "${env:EMBEDDING_API_KEY:-}"
+          field: "query"
+        - type: pgvector_search
+          url: "postgres://postgres:${env:PG_PASSWORD:-}@localhost:5432/vectors"
+          table: documents
+          metric: cosine
+          top_k: 5
+        - type: sql
+          query: "SELECT query, matches FROM flow"
+        - type: arrow_to_json
+
+    output:
+      type: stdout

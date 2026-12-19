@@ -155,6 +155,7 @@ async fn configuration_validation_requires_the_operator_token() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -204,6 +205,7 @@ async fn resource_router_exposes_system_nodes_streams_and_health() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -267,6 +269,7 @@ async fn resource_contract_includes_pagination_and_correlation_id() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -309,7 +312,7 @@ async fn resource_contract_includes_pagination_and_correlation_id() {
         .await
         .unwrap();
     let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(error["code"], "invalid_query");
+    assert_eq!(error["code"], "invalid_request");
     assert_eq!(error["correlation_id"], "invalid-page");
 
     let response = app
@@ -340,6 +343,7 @@ async fn protected_routes_reject_missing_credentials() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -584,6 +588,7 @@ async fn standalone_startup_guard_covers_loopback_external_and_insecure_local() 
     let plain_config = |node: NodeConfig| EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node,
     };
@@ -642,6 +647,7 @@ async fn local_plane_requires_bearer_auth_uniformly_across_read_and_write() {
         let engine = Engine::new(EngineConfig {
             streams: vec![],
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig {
                 control_api: ControlApiConfig {
@@ -739,6 +745,7 @@ async fn observability_router_serves_metrics_ready_and_live_without_the_api_serv
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -823,6 +830,7 @@ async fn local_router_keeps_legacy_health_paths_and_adds_ready_live() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -856,6 +864,7 @@ async fn resource_api_integration_covers_routes_filters_redaction_and_aliases() 
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -1352,6 +1361,7 @@ async fn job_action_route_leaves_an_audit_trail() {
         protocol_version: "v1".into(),
         capabilities: vec!["job_runtime".into(), "state_backend".into()],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -1809,6 +1819,7 @@ async fn configuration_apply_persists_target_and_reconciles_offline_write() {
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1919,6 +1930,122 @@ async fn node_level_rollback_returns_a_single_node_rollout() {
         .unwrap()
         .unwrap();
     assert_eq!(targets[0].node_id, "node-a");
+}
+
+#[tokio::test]
+async fn hub_config_publications_are_node_scoped_metadata_for_rollback() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    store
+        .with_connection(|connection| {
+            connection.execute_batch(r#"
+                INSERT INTO cp_config_versions (config_version_id, content_digest, content_ref, format, created_at_ms)
+                VALUES ('cfg-a', 'digest', 'content-must-not-appear', 'json', 1),
+                       ('cfg-only-b', 'digest', '{}', 'json', 1),
+                       ('cfg-not-observed', 'digest', '{}', 'json', 1),
+                       ('cfg-pending', 'digest', '{}', 'json', 1);
+
+                INSERT INTO cp_rollouts (rollout_id, config_version_id, state, batch_size, current_batch, total_targets, created_at_ms, updated_at_ms)
+                VALUES ('a-old', 'cfg-a', 'converged', 1, 1, 1, 1, 5),
+                       ('a-new', 'cfg-a', 'paused', 1, 1, 2, 2, 10),
+                       ('only-b', 'cfg-only-b', 'converged', 1, 1, 1, 1, 6),
+                       ('unobserved', 'cfg-not-observed', 'applying', 1, 0, 1, 1, 11),
+                       ('pending', 'cfg-pending', 'pending', 1, 0, 1, 1, 20);
+
+                INSERT INTO cp_rollout_targets (rollout_id, node_id, ordinal, state, observed_config_version, updated_at_ms)
+                VALUES ('a-old', 'node-a', 0, 'succeeded', 'cfg-a', 5),
+                       ('a-new', 'node-a', 0, 'succeeded', 'cfg-a', 10),
+                       ('a-new', 'node-b', 1, 'failed', 'cfg-a', 13),
+                       ('only-b', 'node-b', 0, 'succeeded', 'cfg-only-b', 6),
+                       ('unobserved', 'node-a', 0, 'succeeded', 'other', 11),
+                       ('pending', 'node-a', 0, 'applying', 'cfg-pending', 20);
+            "#)
+        })
+        .unwrap();
+    let hub = hub::Hub::with_storage(
+        hub::HubConfig {
+            operator_token: Some("operator-secret".into()),
+            node_token: Some("node-secret".into()),
+            insecure_local: false,
+            lease_ttl_ms: 10_000,
+            poll_interval_ms: 100,
+            session_ttl_ms: default_session_ttl_ms(),
+            approval_required: false,
+            approval_ttl_ms: crate::hub::default_approval_ttl_ms(),
+        },
+        storage::StorageActor::start(store, 8),
+    );
+    let app = hub_router(hub, &ServerConfig::default());
+    for node in ["node-a", "node-b"] {
+        let session = register_hub_node(&app, node).await;
+        let mut report = agent_report_body(&session);
+        report["configuration"] = serde_json::json!({"streams": []});
+        report["config_versions"] =
+            serde_json::json!([{"id": "local-1", "created_at_ms": 7, "format": "json"}]);
+        report_node_raw(&app, report).await;
+    }
+
+    for (node, id, applied) in [("node-a", "cfg-a", 10), ("node-b", "cfg-only-b", 6)] {
+        let (status, history) = get_json(
+            &app,
+            &format!("/api/v1/nodes/{node}/configuration/versions?source=hub"),
+            "operator-secret",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            history,
+            serde_json::json!({"source": "hub", "items": [{"id": id, "applied_at_ms": applied}]})
+        );
+    }
+
+    let (status, legacy) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions",
+        "operator-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(legacy[0]["id"], "local-1");
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "not-authorized",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn hub_config_publications_preserve_node_scope() {
+    let hub = hub::Hub::new(hub::HubConfig {
+        operator_token: Some("scope-viewer|viewer|scope-secret|node=node-a".into()),
+        node_token: Some("node-secret".into()),
+        insecure_local: false,
+        lease_ttl_ms: 10_000,
+        poll_interval_ms: 100,
+        session_ttl_ms: default_session_ttl_ms(),
+        approval_required: false,
+        approval_ttl_ms: crate::hub::default_approval_ttl_ms(),
+    });
+    let app = hub_router(hub, &ServerConfig::default());
+    let session = register_hub_node(&app, "node-a").await;
+    let mut report = agent_report_body(&session);
+    report["configuration"] = serde_json::json!({"streams": []});
+    report_node_raw(&app, report).await;
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "scope-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = get_json(
+        &app,
+        "/api/v1/nodes/node-b/configuration/versions?source=hub",
+        "scope-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -2061,7 +2188,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     });
     let app = hub_router(hub.clone(), &ServerConfig::default());
 
-    let node_a = register_hub_node(&app, "node-a").await;
+    let node_a = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     let node_b = register_hub_node(&app, "node-b").await;
     report_hub_node(&app, &node_a, "orders", "online").await;
     report_hub_node(&app, &node_b, "orders", "online").await;
@@ -2188,7 +2315,7 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
     );
 
     let old_session = node_a.session_token.clone();
-    let node_a_reconnected = register_hub_node(&app, "node-a").await;
+    let node_a_reconnected = register_hub_node_with_boot(&app, "node-a", Some("boot-a1")).await;
     assert_ne!(old_session, node_a_reconnected.session_token);
     let old_session_response = app
         .clone()
@@ -2205,6 +2332,8 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
 
     let streams_after_reconnect = get_hub_streams(&app).await;
     assert_eq!(streams_after_reconnect["total"], 2);
+    assert_eq!(streams_after_reconnect["items"][0]["node_id"], "node-a");
+    assert_eq!(streams_after_reconnect["items"][1]["node_id"], "node-b");
 
     let response = app
         .clone()
@@ -2233,18 +2362,38 @@ async fn hub_end_to_end_two_nodes_aggregate_target_reconnect_and_drain() {
         nodes.iter().find(|node| node.id == "node-b").unwrap().state,
         hub::NodeConnectionState::Online
     );
+
+    // A new process must report its own streams before they are visible again.
+    let restarted = register_hub_node_with_boot(&app, "node-a", Some("boot-a2")).await;
+    let after_restart = get_hub_streams(&app).await;
+    assert_eq!(after_restart["total"], 1);
+    assert_eq!(after_restart["items"][0]["node_id"], "node-b");
+    report_hub_node(&app, &restarted, "orders", "online").await;
+    let after_report = get_hub_streams(&app).await;
+    assert_eq!(after_report["total"], 2);
+    assert_eq!(after_report["items"][0]["node_id"], "node-a");
+    assert_eq!(after_report["items"][1]["node_id"], "node-b");
 }
 
 async fn register_hub_node(app: &Router, node_id: &str) -> hub::RegisterResponse {
+    register_hub_node_with_boot(app, node_id, None).await
+}
+
+async fn register_hub_node_with_boot(
+    app: &Router,
+    node_id: &str,
+    boot_id: Option<&str>,
+) -> hub::RegisterResponse {
+    let mut body = serde_json::json!({"node_id": node_id, "node_token": "node-secret"});
+    if let Some(boot_id) = boot_id {
+        body["boot_id"] = serde_json::json!(boot_id);
+    }
     let response = app
         .clone()
         .oneshot(
             axum::http::Request::post("/api/v1/agent/register")
                 .header("content-type", "application/json")
-                .body(axum::body::Body::from(
-                    serde_json::json!({"node_id": node_id, "node_token": "node-secret"})
-                        .to_string(),
-                ))
+                .body(axum::body::Body::from(body.to_string()))
                 .unwrap(),
         )
         .await
@@ -2802,6 +2951,14 @@ async fn hub_configuration_validate_and_diff_round_trip_through_commands() {
     let versions = versions.as_array().unwrap();
     assert_eq!(versions.len(), 2);
     assert_eq!(versions[0]["id"], "v2");
+    let (status, history) = get_json(
+        &app,
+        "/api/v1/nodes/node-a/configuration/versions?source=hub",
+        "operator-secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history, serde_json::json!({"source": "agent"}));
 }
 
 #[tokio::test]
@@ -3047,6 +3204,7 @@ fn server_config_from_engine_maps_health_settings_and_rejects_bad_addresses() {
     let config = ServerConfig::from_engine(&EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: health,
     });
@@ -3093,6 +3251,7 @@ async fn serve_is_a_no_op_when_disabled_and_serves_until_cancelled() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -3145,6 +3304,7 @@ async fn serve_observability_is_optional_and_never_blocks_the_data_plane() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -3222,6 +3382,7 @@ async fn routers_attach_cors_headers_for_configured_origins() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -3445,6 +3606,7 @@ async fn hub_job_read_routes_report_missing_and_corrupt_records() {
     for path in [
         "/api/v1/jobs/missing-job",
         "/api/v1/jobs/missing-job/plan",
+        "/api/v1/jobs/missing-job/overview",
         "/api/v1/jobs/missing-job/detail",
         "/api/v1/jobs/missing-job/versions",
         "/api/v1/nodes/node-a/streams/not-there",
@@ -3481,6 +3643,11 @@ async fn hub_job_read_routes_report_missing_and_corrupt_records() {
     assert_eq!(body["code"], "invalid_persisted_job");
     let (status, body) = get_json(&app, "/api/v1/jobs/corrupt-job/detail", "operator").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+
+    let (status, body) = get_json(&app, "/api/v1/jobs/corrupt-job/overview", "operator").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["code"], "invalid_persisted_job");
+    assert_eq!(body["message"], "Invalid stored Job plan");
 
     // A spec that parses but cannot compile its plan fails closed as 422.
     let mut unpluckable = job_spec("planless-job", 1);
@@ -5014,6 +5181,58 @@ async fn sse_stream_replays_the_gap_marker_and_delivers_live_events() {
 }
 
 #[tokio::test]
+async fn hub_metrics_exports_per_node_data_plane_rejection_counters() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    let session = register_hub_node(&app, "node-1").await;
+    let mut report = agent_report_body(&session);
+    // A colocated-only node's report carries no rejection key, so the Hub
+    // exports no series for it yet.
+    report["metrics"] = serde_json::json!({"input_batches": 5.0});
+    report_node_raw(&app, report.clone()).await;
+    let text = scrape_hub_metrics(&app).await;
+    assert!(
+        !text.contains("arkflow_data_plane_rejected_connections_total"),
+        "a colocated-only node must not export the family:\n{text}"
+    );
+
+    // The data-plane-enabled node reports its cumulative rejections; the
+    // Hub re-exports them labeled with the closed `node` vocabulary.
+    report["metrics"] = serde_json::json!(
+        {"input_batches": 5.0, "data_plane_rejected_connections": 2.0}
+    );
+    report_node_raw(&app, report).await;
+    let text = scrape_hub_metrics(&app).await;
+    assert!(
+        text.contains("# TYPE arkflow_data_plane_rejected_connections_total counter"),
+        "{text}"
+    );
+    assert!(
+        text.contains("arkflow_data_plane_rejected_connections_total{node=\"node-1\"} 2"),
+        "{text}"
+    );
+}
+
+async fn scrape_hub_metrics(app: &Router) -> String {
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/v1/metrics")
+                .header("authorization", "Bearer operator")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+#[tokio::test]
 async fn hub_metrics_and_operational_status_cover_fleet_and_rollout_state() {
     let store = storage::ControlPlaneStore::in_memory().unwrap();
     let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
@@ -6074,6 +6293,7 @@ async fn local_engine_with_stream() -> (ControlPlane, tokio_util::sync::Cancella
     let engine = Engine::new(EngineConfig {
         streams: vec![stream],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -6220,6 +6440,7 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -6282,7 +6503,9 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Rollback to a known version succeeds; an unknown id is a 422.
+    // Rollback to a known version succeeds; an unknown id is a clean 404
+    // (`configuration_version_not_found`) — never a 422 carrying the
+    // internal error chain.
     let (status, rolled) = request_without_body(
         &app,
         "POST",
@@ -6301,7 +6524,15 @@ async fn local_configuration_routes_apply_diff_and_rollback() {
         Some("local-token"),
     )
     .await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "configuration_version_not_found");
+    assert!(
+        !body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("error:"),
+        "message leaks the internal error chain: {body}"
+    );
 
     // Authorization gates every configuration route.
     let unauthorized = app
@@ -6345,6 +6576,7 @@ async fn serve_answers_and_resolves_after_graceful_shutdown() {
     let engine = Engine::new(EngineConfig {
         streams: vec![],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig::default(),
     });
@@ -7168,6 +7400,7 @@ async fn local_lifecycle_and_configuration_routes_cover_conflict_and_unauthorize
     let engine = Engine::new(EngineConfig {
         streams: vec![generate_local_stream("local-orders")],
         jobs: Vec::new(),
+        job_failure_policy: Default::default(),
         logging: LoggingConfig::default(),
         node: NodeConfig {
             control_api: ControlApiConfig {
@@ -7182,6 +7415,7 @@ async fn local_lifecycle_and_configuration_routes_cover_conflict_and_unauthorize
         .replace_config(&EngineConfig {
             streams: vec![generate_local_stream("local-orders")],
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: LoggingConfig::default(),
             node: NodeConfig::default(),
         })
@@ -8430,4 +8664,295 @@ async fn hub_unbound_oidc_session_cookie_returns_401_immediately_after_binding_o
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cookie_get(&session_2).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn oversized_rollout_target_list_rejects_with_stable_code() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let hub = hub::Hub::with_storage(storage_hub_config(), storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    hub.create_rollout_with_content(
+        "cfg-bounded".into(),
+        "{}".into(),
+        vec!["node-a".into()],
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let rollouts_before = hub.rollouts().await.unwrap().len();
+    let oversized: Vec<String> = (0..=hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/rollouts",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": oversized, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_rollout");
+    assert_eq!(
+        body["message"], "rollout target count 257 exceeds maximum 256",
+        "{body}"
+    );
+    assert_eq!(
+        hub.rollouts().await.unwrap().len(),
+        rollouts_before,
+        "an oversized request must not persist any rollout"
+    );
+    // At the bound the rollout is accepted.
+    let at_bound: Vec<String> = (0..hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/rollouts",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": at_bound, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}
+
+#[tokio::test]
+async fn oversized_approval_target_list_rejects_with_stable_code() {
+    let store = storage::ControlPlaneStore::in_memory().unwrap();
+    let mut config = storage_hub_config();
+    config.approval_required = true;
+    let hub = hub::Hub::with_storage(config, storage::StorageActor::start(store, 8));
+    let app = hub_router(hub.clone(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    hub.create_rollout_with_content(
+        "cfg-bounded".into(),
+        "{}".into(),
+        vec!["node-a".into()],
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let oversized: Vec<String> = (0..=hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config-approvals",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": oversized, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_approval_request");
+    assert_eq!(
+        body["message"], "approval request target count 257 exceeds maximum 256",
+        "{body}"
+    );
+    assert!(
+        hub.config_approvals(None).await.unwrap().is_empty(),
+        "an oversized request must not persist an approval request"
+    );
+    // At the bound the approval request is accepted.
+    let at_bound: Vec<String> = (0..hub::MAX_ROLLOUT_TARGETS)
+        .map(|index| format!("node-{index}"))
+        .collect();
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config-approvals",
+        "operator",
+        serde_json::json!({"config_version": "cfg-bounded", "node_ids": at_bound, "batch_size": 1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["targets"].as_array().map(Vec::len), Some(256));
+}
+
+// ---------------------------------------------------------------------------
+// Error-envelope normalization (openspec polish-api-openapi-schema, D1/D2)
+// ---------------------------------------------------------------------------
+
+fn envelope_local_app(token: Option<&str>) -> Router {
+    let engine = Engine::new(EngineConfig {
+        streams: vec![],
+        jobs: Vec::new(),
+        job_failure_policy: Default::default(),
+        logging: LoggingConfig::default(),
+        node: NodeConfig {
+            control_api: ControlApiConfig {
+                api_token: token.map(str::to_string),
+                ..Default::default()
+            },
+            ..NodeConfig::default()
+        },
+    });
+    router(engine.control_plane(), &ServerConfig::default())
+}
+
+/// D1: an axum extractor rejection (422) is funneled into the standard JSON
+/// envelope — `code=invalid_request`, the serde field positioning preserved
+/// in the message, and the body `correlation_id` equal to the request
+/// header. Never a bare text/plain 422.
+#[tokio::test]
+async fn extractor_rejections_answer_the_standard_json_envelope_422() {
+    let app = envelope_local_app(None);
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::put("/api/v1/configuration/draft")
+                .header("content-type", "application/json")
+                .header("x-correlation-id", "corr-422")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"content": "streams: []"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-correlation-id")
+            .and_then(|value| value.to_str().ok()),
+        Some("corr-422")
+    );
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-422");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing field"),
+        "serde positioning must survive into the message: {body}"
+    );
+}
+
+/// D1 (Hub plane): the same 422 funnel covers hub routes — POST /jobs with
+/// a body missing the required `spec` field.
+#[tokio::test]
+async fn hub_extractor_rejections_answer_the_standard_json_envelope_422() {
+    let app = hub_router(console_hub(), &ServerConfig::default());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/v1/jobs")
+                .header("content-type", "application/json")
+                .header("authorization", "Bearer operator-secret")
+                .header("x-correlation-id", "corr-hub-422")
+                .body(axum::body::Body::from(
+                    serde_json::json!({"node_ids": ["node-a"]}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-hub-422");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("missing field"),
+        "serde positioning must survive into the message: {body}"
+    );
+}
+
+/// D1: a malformed JSON body (400) keeps the standard envelope with the
+/// renamed `invalid_request` code (previously `invalid_query` — the code
+/// also covers body deserialization, so the name must match).
+#[tokio::test]
+async fn malformed_json_body_answers_invalid_request_envelope_400() {
+    let app = envelope_local_app(None);
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/v1/config/apply")
+                .header("content-type", "application/json")
+                .header("x-correlation-id", "corr-400")
+                .body(axum::body::Body::from("{not-json"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let (status, body) = read_json(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+    assert_eq!(body["correlation_id"], "corr-400");
+}
+
+/// D2: an apply failure message carries no internal error-chain prefix
+/// (`Configuration error: ` / `IO error: ` are stripped before output).
+#[tokio::test]
+async fn configuration_apply_failure_messages_carry_no_internal_prefix() {
+    let app = envelope_local_app(None);
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/config/apply",
+        "",
+        serde_json::json!({
+            "format": "json",
+            "content": "{\"streams\":[{\"id\":\"s1\",\"source\":{\"type\":\"no-such-input\"}}]}"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "configuration_apply_failed");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.starts_with("Configuration error:")
+            && !message.starts_with("IO error:")
+            && !message.contains("Configuration error:"),
+        "message leaks the internal error chain: {message}"
+    );
+}
+
+/// D2: the `/config/diff` short alias behaves exactly like
+/// `/configuration/diff` (404 shape for unknown versions here; the full
+/// diff flow is covered by the configuration routes test above).
+#[tokio::test]
+async fn config_diff_short_alias_matches_configuration_diff() {
+    let app = envelope_local_app(None);
+    let (alias_status, alias_body) = get_json(
+        &app,
+        "/api/v1/config/diff?from=missing-from&to=missing-to",
+        "",
+    )
+    .await;
+    let (full_status, full_body) = get_json(
+        &app,
+        "/api/v1/configuration/diff?from=missing-from&to=missing-to",
+        "",
+    )
+    .await;
+    assert_eq!(alias_status, StatusCode::NOT_FOUND);
+    assert_eq!(full_status, StatusCode::NOT_FOUND);
+    // Correlation ids are per-request; code and message must be identical.
+    assert_eq!(
+        alias_body["code"], full_body["code"],
+        "alias must behave identically"
+    );
+    assert_eq!(
+        alias_body["message"], full_body["message"],
+        "alias must behave identically"
+    );
+    assert_eq!(alias_body["code"], "configuration_version_not_found");
+    let message = alias_body["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        message,
+        "Configuration version 'missing-from' does not exist"
+    );
+    assert!(
+        !message.contains("error:") && !message.contains("os error"),
+        "message leaks the internal error chain: {message}"
+    );
 }

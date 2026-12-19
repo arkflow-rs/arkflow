@@ -24,7 +24,11 @@ RUN cargo chef cook --release --recipe-path recipe.json
 
 # 现在才 COPY 真实源码，只触发业务代码编译
 COPY . .
-RUN cargo build --release
+# aarch64 的 fat-LTO 链接峰值超过 ~39Gi（15Gi RAM + 24G swap 仍把 rustc
+# OOM 杀掉，见 #1457），amd64 在 ~25Gi 内可过——arm64 降为 thin LTO，
+# amd64 保持 workspace 的 fat-LTO profile 不变。
+RUN if [ "$(uname -m)" = "aarch64" ]; then export CARGO_PROFILE_RELEASE_LTO=thin; fi \
+ && cargo build --release
 
 # ---- runtime ----
 FROM debian:bookworm-slim AS arkflow
