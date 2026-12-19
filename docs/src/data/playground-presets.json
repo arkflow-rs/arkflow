@@ -116,6 +116,7 @@
   },
   {
     "id": "protobuf-roundtrip",
+    "chunk": "heavy",
     "labelKey": "af.playground.preset.protobuf.label",
     "descKey": "af.playground.preset.protobuf.desc",
     "yaml": "# Protobuf with an INLINE schema (no local files — the browser's only\n# possible schema entry): rows encode to real protobuf wire-format bytes\n# and decode back, proving the binary path end to end.\nstreams:\n  - id: pb\n    input:\n      type: memory\n      messages:\n        - '{\"ts\": 1625000000000, \"sensor\": \"temp_1\", \"value\": 21.5}'\n        - '{\"ts\": 1625000001000, \"sensor\": \"temp_2\", \"value\": 19.8}'\n      codec:\n        type: json\n    pipeline:\n      processors:\n        - type: arrow_to_protobuf\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: protobuf_to_arrow\n          schema_text: 'syntax = \"proto3\"; package demo; message Sensor { int64 ts = 1; string sensor = 2; double value = 3; }'\n          message_type: demo.Sensor\n        - type: arrow_to_json\n    output:\n      type: stdout\n      append_newline: true",
