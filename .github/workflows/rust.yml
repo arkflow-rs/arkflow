@@ -172,6 +172,11 @@ jobs:
     strategy:
       matrix:
         profile: [ debug ]
+    env:
+      # Linking the full test suite can exhaust runner disk. Keep build and
+      # test profiles aligned without line tables in this job only.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
 
     steps:
       - name: Checkout repository
@@ -231,7 +236,13 @@ jobs:
           python3 -m pip install pyarrow || python3 -m pip install --break-system-packages pyarrow
 
       - name: Build (debug)
-        run: cargo build --locked --workspace --all-targets --verbose
+        run: |
+          trap '
+            df -P -B1 . "$RUNNER_TEMP" || true
+            df -Pi . "$RUNNER_TEMP" || true
+            du -s -B1 target/debug/{deps,build,incremental} 2>/dev/null || true
+          ' EXIT
+          cargo build --locked --workspace --all-targets --verbose
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -259,5 +270,15 @@ jobs:
           # daemon is reachable.
           ARKFLOW_REQUIRE_DOCKER: "1"
         run: |
+          report_disk() {
+            echo "::group::Rust disk usage ($1)"
+            df -P -B1 . "$RUNNER_TEMP" || true
+            df -Pi . "$RUNNER_TEMP" || true
+            du -s -B1 target/debug/{deps,build,incremental} 2>/dev/null || true
+            echo "::endgroup::"
+          }
+          trap 'report_disk "after tests"' EXIT
+          report_disk "before nextest"
           cargo nextest run --no-fail-fast --locked --workspace --all-targets -E 'not package(arkflow-plugin)'
+          report_disk "before plugin tests"
           cargo test --locked -p arkflow-plugin

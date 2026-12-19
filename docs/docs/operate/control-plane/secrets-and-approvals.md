@@ -83,6 +83,10 @@ Operational requirements:
 - **Terminal decisions.** Rejected and expired requests are terminal; submit a
   new request to republish.
 
+In Approvals, inspect the version, requester and pinned targets before a different authorized person decides. A pending request has not published anything.
+
+<ControlPlaneScreenshot step="approvals-pending" alt="A pending approval names its requesting principal, configuration version and pinned target node" />
+
 ## Least privilege and audit
 
 - Use `admin` for approval and identity management; day-to-day operators use
