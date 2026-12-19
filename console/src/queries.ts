@@ -166,10 +166,14 @@ export function useJobs() {
         const status = (cause as { status?: number } | null)?.status
         if (!signal.aborted) {
           const discard = [401, 403, 404].includes(status ?? 0)
+          const previous = client.getQueryState<JobsSnapshot>(JOBS_KEY)
+          const retained = discard ? null : previous?.data
           client.setQueryData<JobsSnapshot>(
             JOBS_KEY,
-            (last) => (discard || !last ? null : { ...last, readFailed: true }),
-            { updatedAt: 0 },
+            () => (retained ? { ...retained, readFailed: true } : null),
+            // Recording a failure must not make retained rows look freshly read
+            // or make the shell classify them as having never loaded.
+            { updatedAt: retained ? (previous?.dataUpdatedAt ?? 0) : 0 },
           )
         }
         throw cause

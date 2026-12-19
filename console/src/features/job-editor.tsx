@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   Controls,
@@ -49,6 +49,11 @@ function JobNode({ data }: { data: DagNodeData }) {
 }
 const nodeTypes = { jobNode: JobNode }
 
+const KeyDraftContext = createContext<{
+  read: (path: string, key: string, owner: unknown) => string | undefined
+  write: (path: string, key: string, owner: unknown, draft?: string) => void
+} | null>(null)
+
 function SchemaForm({
   schema,
   value,
@@ -61,7 +66,7 @@ function SchemaForm({
   path?: string
 }) {
   const t = useT()
-  if (!schema) return <KeyValueForm value={value} onChange={onChange} />
+  if (!schema) return <KeyValueForm value={value} onChange={onChange} path={path} />
   if (schema.oneOf || schema.anyOf) {
     const options = schema.oneOf ?? schema.anyOf
     const valueKeys = typeof value === 'object' && value !== null ? Object.keys(value) : []
@@ -89,7 +94,7 @@ function SchemaForm({
           schema={options[selected < 0 ? 0 : selected]}
           value={value}
           onChange={onChange}
-          path={path}
+          path={`${path}/option:${selected < 0 ? 0 : selected}`}
         />
       </>
     )
@@ -105,11 +110,11 @@ function SchemaForm({
               schema={child}
               value={value?.[key] ?? child.default ?? ''}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
-              path={`${path}.${key}`}
+              path={`${path}/${JSON.stringify(key)}`}
             />
           </label>
         ))}
-        {schema.additionalProperties && <KeyValueForm value={value} onChange={onChange} />}
+        {schema.additionalProperties && <KeyValueForm value={value} onChange={onChange} path={path} />}
       </div>
     )
   if (schema.type === 'array') {
@@ -122,7 +127,7 @@ function SchemaForm({
               schema={schema.items}
               value={item}
               onChange={(next) => onChange(items.map((current, index) => (index === i ? next : current)))}
-              path={`${path}[${i}]`}
+              path={`${path}/${i}`}
             />
             <button type="button" onClick={() => onChange(items.filter((_, index) => index !== i))}>
               {t('editor.remove')}
@@ -164,19 +169,20 @@ function SchemaForm({
     />
   )
 }
-function KeyValueForm({ value, onChange }: { value: any; onChange: (value: any) => void }) {
+function KeyValueForm({
+  value,
+  onChange,
+  path = '',
+}: {
+  value: any
+  onChange: (value: any) => void
+  path?: string
+}) {
   const t = useT()
-  // A key the operator is currently retyping. Holding it in local state keeps
-  // the input controlled: rejecting an edit (an empty or duplicate name) would
-  // otherwise reset the field to the old key and swallow the keystroke.
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const drafts = useContext(KeyDraftContext)!
   const entries = Object.entries(value ?? {})
   const commitRename = (draftKey: string, renamed: string) => {
-    setDrafts((current) => {
-      const next = { ...current }
-      delete next[draftKey]
-      return next
-    })
+    drafts.write(path, draftKey, value)
     if (renamed === draftKey || renamed.trim() === '') return
     // Own-property check: an inherited name such as `constructor` is a legal
     // config key and must not be rejected by the prototype chain.
@@ -193,8 +199,8 @@ function KeyValueForm({ value, onChange }: { value: any; onChange: (value: any) 
         <div className="array-row" key={key}>
           <input
             aria-label={t('editor.keyAriaLabel', { key })}
-            value={drafts[key] ?? key}
-            onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))}
+            value={drafts.read(path, key, value) ?? key}
+            onChange={(event) => drafts.write(path, key, value, event.target.value)}
             onBlur={(event) => commitRename(key, event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') commitRename(key, (event.target as HTMLInputElement).value)
@@ -283,6 +289,9 @@ export function JobEditor({
   const [dagNodes, setDagNodes, onNodesChange] = useNodesState<DagNode>(graph.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(graph.edges)
   const [spec, setSpec] = useState(initial)
+  // Keep uncommitted key text above the form subtree, which is removed when
+  // the target is unavailable. The draft stays private to this editor.
+  const [keyDrafts, setKeyDrafts] = useState<Record<string, { owner: unknown; text: string }>>({})
   const [selectedId, setSelectedId] = useState<string>()
   const [components, setComponents] = useState<Component[]>([])
   const [componentLoad, setComponentLoad] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -328,6 +337,7 @@ export function JobEditor({
     setEdges(graph.edges)
     // eslint-disable-next-line react-hooks/set-state-in-effect -- same reset, grouped for one atomic draft swap
     setSpec(initial)
+    setKeyDrafts({})
     setSelectedId(undefined)
     setValidation(undefined)
     setIssues([])
@@ -341,6 +351,29 @@ export function JobEditor({
     }
   }, [proposalSpec, onProposalConsumed])
   const selected = dagNodes.find((node) => node.id === selectedId)
+  const keyDraftId = (path: string, key: string) =>
+    JSON.stringify([selected?.id, selected?.data.component, path, key])
+  const readKeyDraft = (path: string, key: string, owner: unknown) => {
+    const draft = keyDrafts[keyDraftId(path, key)]
+    // Array rows can shift into the same schema path. Only a form editing
+    // the original value object may resume its uncommitted text.
+    return draft && draft.owner === owner ? draft.text : undefined
+  }
+  const writeKeyDraft = (path: string, key: string, owner: unknown, draft?: string) => {
+    const id = keyDraftId(path, key)
+    setKeyDrafts((current) => {
+      const stored = current[id]
+      if (draft === undefined) {
+        if (stored?.owner !== owner) return current
+      } else if (stored?.owner === owner && stored?.text === draft) {
+        return current
+      }
+      const next = { ...current }
+      if (draft === undefined) delete next[id]
+      else next[id] = { owner, text: draft }
+      return next
+    })
+  }
   const updateSpec = (nextNodes = dagNodes, nextEdges = edges, nextBase = spec) => {
     const derived = dagToJobSpec(nextNodes, nextEdges, nextBase)
     setSpec(derived)
@@ -986,18 +1019,20 @@ export function JobEditor({
                   )}
                 </>
               )}
-              {nodeComponent?.schema ? (
-                <SchemaForm
-                  schema={nodeComponent.schema}
-                  value={selected.data.config}
-                  onChange={(config) => updateNode(selected.id, { config })}
-                />
-              ) : (
-                <KeyValueForm
-                  value={selected.data.config}
-                  onChange={(config) => updateNode(selected.id, { config })}
-                />
-              )}
+              <KeyDraftContext.Provider value={{ read: readKeyDraft, write: writeKeyDraft }}>
+                {nodeComponent?.schema ? (
+                  <SchemaForm
+                    schema={nodeComponent.schema}
+                    value={selected.data.config}
+                    onChange={(config) => updateNode(selected.id, { config })}
+                  />
+                ) : (
+                  <KeyValueForm
+                    value={selected.data.config}
+                    onChange={(config) => updateNode(selected.id, { config })}
+                  />
+                )}
+              </KeyDraftContext.Provider>
               <button
                 type="button"
                 onClick={() => {

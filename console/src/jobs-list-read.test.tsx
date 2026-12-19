@@ -34,7 +34,16 @@ function ImportUpgrade() {
           title: 'Upgrade',
           summary: '',
           validated: true,
-          spec: defaultJobSpec(job.job_id),
+          spec: {
+            ...defaultJobSpec(job.job_id),
+            operators: [
+              {
+                id: 'rename-config',
+                kind: 'map',
+                config: { before: 'keep', groups: [{ shared: 'first' }, { shared: 'second' }] },
+              },
+            ],
+          },
         })
       }
     >
@@ -43,7 +52,12 @@ function ImportUpgrade() {
   )
 }
 
-function mount(initialItems: unknown[], initialStatus = 200, retry: number | false = false) {
+function mount(
+  initialItems: unknown[],
+  initialStatus = 200,
+  retry: number | false = false,
+  components: unknown[] = [],
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } })
   let items = initialItems
   let status = initialStatus
@@ -65,7 +79,7 @@ function mount(initialItems: unknown[], initialStatus = 200, retry: number | fal
           checkpoints: [],
           metrics: {},
         })
-      if (path.endsWith('/components')) return Response.json([])
+      if (path.endsWith('/components')) return Response.json(components)
       if (path.endsWith('/jobs/validate'))
         return Response.json({ valid: true, required_capabilities: [], warnings: [], nodes: [] })
       if (path.endsWith('/jobs'))
@@ -117,8 +131,11 @@ it('retains rows after a transient failed GET but only re-enables their controls
   const row = () => within(screen.getByText(job.job_id).closest('.work-row') as HTMLElement)
   await screen.findByText(job.job_id)
   expect(row().getByRole('button', { name: 'Pause' })).toBeEnabled()
+  const lastSuccessfulRead = m.client.getQueryState(['live', 'jobs'])!.dataUpdatedAt
+  expect(lastSuccessfulRead).toBeGreaterThan(0)
   m.reply(503)
   await m.refresh()
+  expect(m.client.getQueryState(['live', 'jobs'])!.dataUpdatedAt).toBe(lastSuccessfulRead)
   expect(await screen.findByText(/Last known rows/)).toBeVisible()
   expect(row().getByRole('button', { name: 'Pause' })).toBeDisabled()
   expect(row().getByRole('button', { name: 'Stop' })).toBeDisabled()
@@ -159,6 +176,7 @@ it('forgets a discarded list snapshot until a new complete read succeeds', async
   await screen.findByText(job.job_id)
   m.reply(404)
   await m.refresh()
+  expect(m.client.getQueryState(['live', 'jobs'])!.dataUpdatedAt).toBe(0)
   await screen.findByText('The job list could not be loaded.')
   m.reply(503)
   await m.refresh()
@@ -288,16 +306,46 @@ it('resumes the unsubmitted draft after its target returns to the list', async (
   fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
   const version = await screen.findByRole('spinbutton', { name: 'Version' })
   fireEvent.change(version, { target: { value: '8' } })
+  fireEvent.click(await screen.findByText('rename-config'))
+  const configKey = screen.getByRole('textbox', { name: 'Key before' })
+  fireEvent.change(configKey, { target: { value: 'rename-draft' } })
   m.reply(200, [])
   await m.refresh()
   expect(await screen.findByText(/Upgrade draft paused/)).toBeVisible()
   expect(screen.queryByRole('spinbutton', { name: 'Version' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Submit upgrade' })).toBeNull()
+  expect(screen.queryByLabelText('Key before')).not.toBeInTheDocument()
   m.reply(200, [job])
   await m.refresh()
   expect(await screen.findByRole('spinbutton', { name: 'Version' })).toHaveValue(8)
+  const resumedKey = screen.getByRole('textbox', { name: 'Key before' })
+  expect(resumedKey).toHaveValue('rename-draft')
+  fireEvent.keyDown(resumedKey, { key: 'Enter' })
+  expect(screen.getByRole('textbox', { name: 'Value rename-draft' })).toHaveValue('keep')
   expect(screen.getByRole('button', { name: 'Validate Plan' })).toBeEnabled()
   expect(m.writes).toEqual([])
+})
+
+it('does not carry an uncommitted key to another item when array rows shift', async () => {
+  mount([job], 200, false, [
+    {
+      name: 'map',
+      kind: 'processor',
+      schema: {
+        type: 'object',
+        properties: { groups: { type: 'array', items: { type: 'object', additionalProperties: true } } },
+      },
+    },
+  ])
+  await screen.findByText(job.job_id)
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  fireEvent.click(await screen.findByText('rename-config'))
+  const key = screen.getAllByRole('textbox', { name: 'Key shared' })[0]
+  const row = key.closest('.array-fields')!.firstElementChild as HTMLElement
+  fireEvent.change(key, { target: { value: 'first-only-draft' } })
+  fireEvent.click(within(row).getAllByRole('button', { name: 'Remove' }).at(-1)!)
+  expect(screen.getByRole('textbox', { name: 'Key shared' })).toHaveValue('shared')
+  expect(screen.getByRole('textbox', { name: 'Value shared' })).toHaveValue('second')
 })
 
 it('retains the last failed-read marker on cancellation and clears it on a fresh success', async () => {
