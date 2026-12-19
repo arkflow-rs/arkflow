@@ -108,7 +108,7 @@ pub(super) fn build(
                 path: field_path(&path, field),
                 message: format!("missing field `{field}`"),
             }));
-            // A flat input cannot contain a nested missing key. Suppress
+            // Scalars and empty arrays cannot contain a nested missing key. Suppress
             // only a verbatim duplicate; never extract a path from the
             // error text. For nested inputs keep the processor error even
             // when a missing child might share a top-level key's name.
@@ -116,7 +116,10 @@ pub(super) fn build(
                 .config
                 .as_ref()
                 .and_then(|v| v.as_object())
-                .is_some_and(|m| m.values().all(|v| !v.is_array() && !v.is_object()))
+                .is_some_and(|m| {
+                    m.values()
+                        .all(|v| !v.is_object() && v.as_array().is_none_or(Vec::is_empty))
+                })
             {
                 let detail = cause.to_string();
                 if issues.iter().any(|issue| issue.message == detail) {

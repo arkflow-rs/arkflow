@@ -76,12 +76,20 @@ fn report_only_the_failing_processor_and_its_demonstrably_missing_keys() {
     assert_eq!(both.errors[1].path, "streams[0].pipeline.processors[1]");
     assert!(both.errors[1].message.contains("invalid type"));
 
-    let flat = candidate(json!([{"type":"sql", "table_name":"events"}]), "generate");
-    assert_eq!(flat.errors.len(), 1, "{:?}", flat.errors);
-    assert_eq!(
-        flat.errors[0].path,
-        "streams[0].pipeline.processors[0].query"
-    );
+    // Neither a scalar nor an empty array can contain a missing child key.
+    for processor in [
+        json!({"type":"sql", "table_name":"events"}),
+        json!({"type":"sql", "temporary_list":[]}),
+    ] {
+        let report = candidate(json!([processor]), "generate");
+        assert!(!report.valid);
+        assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+        assert_eq!(
+            report.errors[0].path,
+            "streams[0].pipeline.processors[0].query"
+        );
+        assert_eq!(report.errors[0].message, "missing field `query`");
+    }
 
     // A nested missing-field error is not a diagnosis of the missing query.
     let nested = candidate(json!([{"type":"sql", "temporary_list":[{}]}]), "generate");
