@@ -103,3 +103,11 @@ POST /api/v1/jobs/{id}/upgrades/{upgrade_id}/actions  {"action": "pause"|"resume
 ## 控制台
 
 Jobs 页对运行中的作业提供**原子升级**入口（DAG 编辑器，无需选择保存点），并在详情面板展示活跃编排的阶段、保存点与动作。确认对话框中会展示上述重放语义说明。
+
+从正在运行的作业打开「原子升级」，先检查新图，再验证并提交。此图展示升级入口，不代表升级已经完成。
+
+<ControlPlaneScreenshot step="upgrade-editor" alt="从运行中作业打开的原子升级编辑器，包含图验证与提交入口" />
+
+在画布上核对输入、连接和输出是否仍然对应预期的作业。
+
+<ControlPlaneScreenshot step="upgrade-graph" alt="作业升级画布中的源、边与输出节点" />

@@ -60,6 +60,10 @@ signing from it. To clear a secret, submit an explicitly empty string.
 The console exposes the same surface on the Settings page: list, add, edit,
 pause/enable, and per-subscription test delivery.
 
+In Settings, add a subscription, then check its ID, destination and event prefixes. The example address is intentionally not routable and no delivery is asserted here.
+
+<ControlPlaneScreenshot step="webhook-form" alt="Webhook subscription form prepared with a non-routable example destination" />
+
 ## Delivery semantics
 
 For each enabled subscription the Hub POSTs every matching event as JSON

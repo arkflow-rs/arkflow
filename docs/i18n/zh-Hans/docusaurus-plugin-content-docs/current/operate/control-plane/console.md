@@ -41,9 +41,35 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 
 当 Hub 声明高可用状态时，控制台会展示机群的高可用姿态：概览卡片显示领导角色（leader 或 standby）、租约纪元与切换次数。当所连 Hub 为备用节点导致所有请求被拒绝（503 `hub_standby`）时，控制台会用明确的备用提示取代通用的过期横幅，并持续轮询——该 Hub 赢得租约后提示会自动消失。诊断数据保持诚实：作业详情只渲染 API 实际度量的指标；任务页签区分观测到的运行时状态与尚未上报的期望放置。作业编辑器将分布式运行时字段——并行度变化时重分布键控状态的 `rescale` 开关，以及参与放置核算的每任务 `resources` 请求（`cpu_millicores`、`memory_bytes`）——作为表单控件提供，清空后按缺省形态序列化。
 
+### 查看作业及其恢复记录
+
+按 ID 打开作业。节点健康与作业状态是两回事：在线节点上也可能有已停止的作业。
+
+<ControlPlaneScreenshot step="jobs-catalog" alt="作业列表列出 sensor-hub-demo 及其当前状态" />
+
+分别看期望状态和观测状态，再通过页签检查计划、任务、恢复与版本。
+
+<ControlPlaneScreenshot step="jobs-detail" alt="sensor-hub-demo 的作业详情显示状态、放置和详情页签" />
+
+进入「恢复」页签核对制品。即使已有制品 ID，也仍需检查节点上报的运行状态。
+
+<ControlPlaneScreenshot step="job-recovery" alt="作业恢复页签展示检查点和保存点信息" />
+
 ## 作业暂停与恢复
 
 作业列表与详情面板对已收敛的运行中作业提供**暂停**入口，对暂停中的作业提供**恢复**入口，并以相位徽标把过渡状态显示出来（`capturing`、`stopping`、`paused`、`resuming`），而不是把它并入「已停止」。暂停或恢复过渡在进行的期间，操作按钮会被禁用；暂停行的任务列表把任务显示为「未观测」，而不是沿用陈旧的 running 状态。这些控件与启动/停止一样需要 `operate` 动作。确认文案会说明暂停会先落恢复工件再停机，以及 resume 会重放工件之后处理的事件；被拒绝的过渡会原样展示服务端的问题码（`pause_in_progress`、`job_already_paused`、`job_paused`、`orchestration_in_progress` 等）。在暂停中的作业上，`start` 与 `restart` 等价于 resume,`stop` 则把它落回 stopped。作业筛选器提供 `paused` 选项。服务端语义与重放边界参见[流式作业 → 暂停与恢复](/zh-Hans/docs/build/jobs#pause-and-resume)。
+
+对已运行且收敛的作业选择「暂停」，先读清恢复和重放说明再确认。
+
+<ControlPlaneScreenshot step="job-pause-confirm" alt="暂停确认框说明恢复制品和重放边界" />
+
+等到作业真的进入已暂停状态。点击按钮或请求被接受，并不代表状态采集与停止已经完成。
+
+<ControlPlaneScreenshot step="job-paused" alt="作业列表显示已暂停的作业和恢复按钮" />
+
+在已暂停的作业行点「恢复」。确认后重新核对观测状态和收敛情况，再继续送入业务数据。
+
+<ControlPlaneScreenshot step="job-resume-confirm" alt="sensor-hub-demo 的恢复确认框说明重放行为" />
 
 ## 节点维护操作
 
@@ -58,6 +84,14 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 
 节点不处于 `active` 状态时，其概览卡片会在节点名旁边以徽标显示当前状态
 (`draining` 或 `maintenance`)。
+
+在目标节点上选择维护，在确认框核对节点 ID 后再更改调度状态。
+
+<ControlPlaneScreenshot step="maintenance-confirm" alt="node-a 的节点维护确认框" />
+
+进入维护状态后，通过同一节点上的「恢复」重新加入调度；维护不等于排空已有任务。
+
+<ControlPlaneScreenshot step="maintenance-state" alt="已进入维护的节点详情提供恢复调度按钮" />
 
 ## 导航与 URL
 
@@ -114,6 +148,28 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 3. 选择**校验**，由目标节点检查当前内容。请修正错误，将脱敏占位符替换为原值或密钥引用。修改后需要重新校验。
 4. 选择**发布**并确认目标节点。该操作将替换节点的完整配置，未包含的流可能停止，原有 Hub 审批策略仍然生效。若不发布，选择**放弃候选配置**即可返回只读快照。
 
+在「配置」中选择要变更的节点。下面所有发布操作都以 node-a 为目标。
+
+<ControlPlaneScreenshot step="config-choose-node" alt="配置页列出在线节点和读取配置入口" />
+
+选择「新建空白 YAML」或导入文件，填写完整的目标配置，而不是只粘贴一行改动。
+
+<ControlPlaneScreenshot step="config-candidate" alt="临时候选配置编辑器内有 YAML 和验证按钮" />
+
+展开差异预览。左侧是当前快照，右侧是候选内容；重点检查有没有漏掉仍需运行的流。
+
+<ControlPlaneScreenshot step="config-preview" alt="差异预览并列显示当前快照和 sensor-readings 候选 YAML" />
+
+验证即将发布的这份内容。验证后再次编辑，就要重新验证。
+
+<ControlPlaneScreenshot step="config-validated" alt="节点验证完成后，候选配置的发布按钮可用" />
+
+确认框会再次标出目标节点。确认只代表变更已提交，不代表节点已经执行。
+
+<ControlPlaneScreenshot step="publish-confirm" alt="发布确认框写明 node-a，并提醒未包含的流可能停止" />
+
+发布后，按[发布与恢复](./reconciliation.md)核对节点版本；不要只看提交提示。
+
 ## AI Copilot
 
 当所连 Hub 在 `/system` 的 `capabilities` 中通告 `"ai_copilot"` 时，控制台顶栏会显示 **AI 助手** 按钮，打开可跨页面保持对话的右侧滑出抽屉（会话历史保存在浏览器 `sessionStorage` 中）。在本地单机模式或未启用 AI 的 Hub 上，抽屉与所有页面内 AI 入口均会自动隐藏。
@@ -154,6 +210,12 @@ description: ArkFlow Web 控制台导览——机群概览、作业 DAG 编辑�
 `localStorage` 或 URL。一次性凭证展示只渲染那一次签发响应中的明文——控制台无法再次
 取回。请将 Hub API 与控制台都放在经过认证、受保护的网络边界之后——不要把携带令牌的
 部署暴露在公共互联网上（见[部署](./deploy.md)）。
+
+## 检查组件配置
+
+编辑候选配置前可先打开「组件」检查条目。这里的例子是组件示例，不是节点当前的配置。
+
+<ControlPlaneScreenshot step="component-detail" alt="组件详情显示选中的注册表条目及其配置字段" />
 
 ## 控制台演练
 

@@ -78,6 +78,10 @@ curl -s http://127.0.0.1:8080/api/v1/nodes | jq
 （仓库中的 `console/`），对接这个 API——参见
 [控制台演练](/zh-Hans/docs/operate/control-plane/console)。
 
+启动 Agent 后，打开「总览」并展开 node-a，核对它上报的状态。节点不是在这个页面点按钮注册的。
+
+<ControlPlaneScreenshot step="fleet-online" alt="总览中展开的 node-a 节点显示在线状态和标签" />
+
 ## 4. 打标签并定向 rollout
 
 给节点打标签，然后创建以 `{"env":"dev"}` 为 selector 的 rollout:
@@ -94,12 +98,20 @@ curl -s -H 'Content-Type: application/json' \
 加入的节点需要新建 rollout——selector 只解析一次。参见
 [节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting)。
 
+打完标签后，将目标方式切换为「标签选择器」。创建前核对实际匹配的节点，不在结果中的节点不会随这次发布更新。
+
+<ControlPlaneScreenshot step="rollout-targets" alt="发布表单使用 staging、edge 标签选择器，并预览匹配节点" />
+
 ## 5. 观察收敛与审计链
 
 - `GET /api/v1/rollouts/{id}` 直到每个解析节点都上报目标。
 - `GET /api/v1/events` 显示 `agent.register`、标签替换与 rollout 记录及
   actor。
 - 控制台（`/docs/operate/control-plane/console`）呈现同样的视图。
+
+在「发布」中打开对应发布记录，把顶部的配置版本和目标行上报的版本逐字核对；不一致就不能算成功。
+
+<ControlPlaneScreenshot step="rollout-ack" alt="发布详情显示已收敛，node-a 成功且列出观测到的配置版本" />
 
 ## 6. 清理
 
