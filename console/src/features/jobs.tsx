@@ -12,7 +12,6 @@ import {
   Job,
   JobCheckpoint,
   JobDetail,
-  type Page,
 } from '../api'
 import { currentLocale, intlLocale, useT } from '../i18n'
 import { useConfirm } from './confirm'
@@ -21,6 +20,7 @@ import { Glyph } from './console-icons'
 import { PaneTitle, SearchBox, useReveal } from './workbench'
 import {
   JOBS_KEY,
+  type JobsSnapshot,
   useJobDetail,
   useJobVersions,
   useJobs,
@@ -151,7 +151,8 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const jobs = useMemo(() => listData?.items ?? [], [listData])
   // failureCount includes the first failed attempt while automatic retry
   // is pending; isError alone only reflects an exhausted retry budget.
-  const listFailed = jobsQuery.isError || jobsQuery.failureCount > 0 || listData === null
+  const listFailed =
+    jobsQuery.isError || jobsQuery.failureCount > 0 || listData === null || listData?.readFailed === true
   const nodes = useNodes().data?.items ?? []
   const [params, setParams] = useSearchParams()
   const selectedJobId = params.get('job_id') || undefined
@@ -186,12 +187,12 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const [filter, setFilter] = useState('')
   const [state, setState] = useState('all')
   const [plan, setPlan] = useState<{ jobId: string; version: number; planJson: string }>()
-  const [editor, setEditor] = useState<{
-    mode: 'create' | 'upgrade' | 'atomic'
-    job?: Job
-    savepoint?: JobCheckpoint
-    proposalSpec?: { id: number; spec: JobSpec }
-  }>()
+  const [editor, setEditor] = useState<
+    ({ mode: 'create'; job?: undefined } | { mode: 'upgrade' | 'atomic'; job: Job }) & {
+      savepoint?: JobCheckpoint
+      proposalSpec?: { id: number; spec: JobSpec }
+    }
+  >()
   const [busy, setBusy] = useState('')
   const pendingJobProposal = copilot.pendingJobProposal
   const isUpgradeProposal = pendingJobProposal?.proposal.mode === 'upgrade'
@@ -203,8 +204,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
     if (!pendingJobProposal || deferUpgrade) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- opening VisualJobEditor from an explicit Copilot JobSpec proposal
     setEditor({
-      mode: isUpgradeProposal ? 'atomic' : 'create',
-      job: proposalTarget,
+      ...(proposalTarget ? { mode: 'atomic' as const, job: proposalTarget } : { mode: 'create' as const }),
       proposalSpec: {
         id: pendingJobProposal.id,
         spec: pendingJobProposal.proposal.spec as unknown as JobSpec,
@@ -243,13 +243,14 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   }
   // A confirmation dialog may outlive the last successful list read.
   // Recheck the query at submission rather than trusting that render's row.
-  const actionFromJob = async (label: string, fn: () => Promise<unknown>, targetId?: string) => {
-    const snapshot = queryClient.getQueryState<Page<Job> | null>(JOBS_KEY)
+  const actionFromJob = async (targetId: string, label: string, fn: () => Promise<unknown>) => {
+    const snapshot = queryClient.getQueryState<JobsSnapshot>(JOBS_KEY)
     if (
       snapshot?.status !== 'success' ||
       snapshot.fetchFailureCount > 0 ||
       !snapshot.data ||
-      (targetId !== undefined && !snapshot.data.items.some((item) => item.job_id === targetId))
+      snapshot.data.readFailed ||
+      !snapshot.data.items.some((item) => item.job_id === targetId)
     ) {
       toast.warning(t('jobs.refreshBeforeAction'))
       return
@@ -266,7 +267,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
+    void actionFromJob(job.job_id, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
       await api.setJobState(job.job_id, stopping ? 'stopped' : 'running')
       toast.success(t('toast.accepted'))
     })
@@ -280,7 +281,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(t('jobs.pausing'), async () => {
+    void actionFromJob(job.job_id, t('jobs.pausing'), async () => {
       await api.pauseJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -294,7 +295,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(t('jobs.resuming'), async () => {
+    void actionFromJob(job.job_id, t('jobs.resuming'), async () => {
       await api.resumeJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -308,7 +309,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(t('jobs.stopping'), async () => {
+    void actionFromJob(job.job_id, t('jobs.stopping'), async () => {
       await api.setJobState(job.job_id, 'stopped')
       toast.success(t('toast.accepted'))
     })
@@ -516,7 +517,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
           onRefresh={invalidateJobs}
-          onAction={actionFromJob}
+          onAction={(label, fn) => actionFromJob(selected.job.job_id, label, fn)}
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
           onViewPlan={(planJson) =>
@@ -532,10 +533,13 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           </button>
         </div>
       )}
-      {editor && (editor.mode === 'create' || jobs.some((item) => item.job_id === editor.job?.job_id)) && (
+      {editor && (
         <VisualJobEditor
           key={`${editor.mode}:${editor.job?.job_id ?? ''}:${editor.savepoint?.checkpoint_id ?? ''}:${editor.proposalSpec?.id ?? ''}`}
           mode={editor.mode}
+          targetUnavailable={
+            editor.mode !== 'create' && !jobs.some((item) => item.job_id === editor.job.job_id)
+          }
           job={editor.job}
           savepoint={editor.savepoint}
           nodes={nodes}
@@ -551,7 +555,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           }}
           onRefresh={invalidateJobs}
           onAction={
-            editor.mode === 'create' ? action : (label, fn) => actionFromJob(label, fn, editor.job?.job_id)
+            editor.mode === 'create' ? action : (label, fn) => actionFromJob(editor.job.job_id, label, fn)
           }
         />
       )}

@@ -55,6 +55,16 @@ function mount(initialItems: unknown[], initialStatus = 200, retry: number | fal
       const path = new URL(url, 'http://localhost').pathname
       if ((init?.method ?? 'GET') !== 'GET') writes.push(path)
       reads.push(path)
+      if (path === `/api/v1/jobs/${job.job_id}/detail`)
+        return Response.json({
+          job,
+          plan: {},
+          tasks: [],
+          nodes: [],
+          operations: [],
+          checkpoints: [],
+          metrics: {},
+        })
       if (path.endsWith('/components')) return Response.json([])
       if (path.endsWith('/jobs/validate'))
         return Response.json({ valid: true, required_capabilities: [], warnings: [], nodes: [] })
@@ -239,9 +249,71 @@ it('requires a successful list read before starting the upgraded job', async () 
   await screen.findByText(/Last known rows/)
   expect(start).toBeDisabled()
   expect(m.writes).toEqual(['/api/v1/jobs/validate', '/api/v1/jobs/meter-stream/upgrades'])
+  m.reply(200, [])
+  await m.refresh()
+  expect(await screen.findByText(/Upgrade draft paused/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Start meter-stream' })).toBeNull()
+  m.reply(200, [job])
+  await m.refresh()
+  const resumedStart = await screen.findByRole('button', { name: 'Start meter-stream' })
+  expect(resumedStart).toBeEnabled()
+  fireEvent.click(resumedStart)
+  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/desired-state'))
+})
+
+it.each(['row', 'detail'])(
+  'binds a %s confirmation to a job still present in the refreshed list',
+  async (source) => {
+    const m = mount([job])
+    const name = await screen.findByText(job.job_id)
+    let controls = name.closest('.work-row') as HTMLElement
+    if (source === 'detail') {
+      fireEvent.click(name)
+      controls = await screen.findByRole('region', { name: 'JOB DETAIL' })
+    }
+    fireEvent.click(within(controls).getByRole('button', { name: 'Pause' }))
+    const dialog = await screen.findByRole('alertdialog')
+    m.reply(200, [{ ...job, job_id: 'replacement-job' }])
+    await m.refresh()
+    await screen.findByText('replacement-job')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }))
+    await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(m.writes).toEqual([])
+  },
+)
+
+it('resumes the unsubmitted draft after its target returns to the list', async () => {
+  const m = mount([job])
+  await screen.findByText(job.job_id)
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  const version = await screen.findByRole('spinbutton', { name: 'Version' })
+  fireEvent.change(version, { target: { value: '8' } })
+  m.reply(200, [])
+  await m.refresh()
+  expect(await screen.findByText(/Upgrade draft paused/)).toBeVisible()
+  expect(screen.queryByRole('spinbutton', { name: 'Version' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Submit upgrade' })).toBeNull()
+  m.reply(200, [job])
+  await m.refresh()
+  expect(await screen.findByRole('spinbutton', { name: 'Version' })).toHaveValue(8)
+  expect(screen.getByRole('button', { name: 'Validate Plan' })).toBeEnabled()
+  expect(m.writes).toEqual([])
+})
+
+it('retains the last failed-read marker on cancellation and clears it on a fresh success', async () => {
+  const m = mount([job], 200, 1)
+  await screen.findByText(job.job_id)
+  m.reply(503)
+  act(() => {
+    void m.client.invalidateQueries({ queryKey: ['live', 'jobs'] })
+  })
+  expect(await screen.findByText(/Last known rows/)).toBeVisible()
+  await act(() => m.client.cancelQueries({ queryKey: ['live', 'jobs'] }))
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Retry job list' })).toBeEnabled())
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled()
   m.reply(200)
   await m.refresh()
-  await vi.waitFor(() => expect(start).toBeEnabled())
-  fireEvent.click(start)
-  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/desired-state'))
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled())
+  expect(screen.queryByText(/Last known rows/)).toBeNull()
+  expect(m.writes).toEqual([])
 })

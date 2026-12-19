@@ -149,9 +149,13 @@ export function useStreams(nodeId?: string) {
 
 export const JOBS_KEY = ['live', 'jobs'] as const
 
+// A failed attempt remains part of the cached snapshot across fetch cancellation.
+// Only a complete successful list read returns a page with no readFailed marker.
+export type JobsSnapshot = (Page<Job> & { readFailed?: true }) | null
+
 export function useJobs() {
   const client = useQueryClient()
-  return useQuery<Page<Job> | null>({
+  return useQuery<JobsSnapshot>({
     queryKey: JOBS_KEY,
     queryFn: async ({ signal }) => {
       try {
@@ -160,8 +164,13 @@ export function useJobs() {
         // A denied/missing list invalidates the old snapshot, not just this
         // attempt. Only another successful GET may populate it again.
         const status = (cause as { status?: number } | null)?.status
-        if (!signal.aborted && [401, 403, 404].includes(status ?? 0) && client.getQueryData(JOBS_KEY)) {
-          client.setQueryData(JOBS_KEY, null, { updatedAt: 0 })
+        if (!signal.aborted) {
+          const discard = [401, 403, 404].includes(status ?? 0)
+          client.setQueryData<JobsSnapshot>(
+            JOBS_KEY,
+            (last) => (discard || !last ? null : { ...last, readFailed: true }),
+            { updatedAt: 0 },
+          )
         }
         throw cause
       }

@@ -237,6 +237,7 @@ type Props = {
   savepoint?: JobCheckpoint
   nodes: ControlNode[]
   busy: boolean
+  targetUnavailable?: boolean
   canMutate?: boolean
   proposalSpec?: { id: number; spec: JobSpec }
   onProposalConsumed?: (id: number) => void
@@ -252,6 +253,7 @@ export function JobEditor({
   savepoint,
   nodes,
   busy,
+  targetUnavailable = false,
   canMutate = true,
   proposalSpec,
   onProposalConsumed,
@@ -513,6 +515,18 @@ export function JobEditor({
     : undefined
   const palette = filterComponents(components, componentKind, componentQuery)
   const pane = useReveal<HTMLElement>(mode)
+  // Keep the local draft and accepted-upgrade state mounted, without rendering
+  // its contents or controls while the target is absent from the list.
+  if (targetUnavailable) {
+    return (
+      <section className="warning" role="status">
+        {t('jobs.upgradeDraftPaused')}{' '}
+        <button type="button" onClick={onClose}>
+          {t('editor.cancel')}
+        </button>
+      </section>
+    )
+  }
   return (
     <section className="panel detail job-editor work-pane" ref={pane} tabIndex={-1}>
       <div className="panel-title">
