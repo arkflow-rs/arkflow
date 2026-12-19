@@ -12234,9 +12234,63 @@ URL: https://arkflow-rs.com/docs/get-started/quickstart
 
 Use a browser with WebAssembly. No account or local installation needed.
 
-<FirstPipeline guide />
+## 1. Filter three readings in 30 seconds {#check-output}
 
-## 1. Check the output {#check-output}
+Which sensors reported a value of at least 10? Open the [SQL filter preset](https://arkflow-rs.com/playground#config=c3RyZWFtczoKICAtIGlkOiBzZWxlY3RlZAogICAgaW5wdXQ6CiAgICAgIHR5cGU6IG1lbW9yeQogICAgICBjb2RlYzoge3R5cGU6IGpzb259CiAgICAgIG1lc3NhZ2VzOgogICAgICAgIC0gJ3sic2Vuc29yIjoibm9ydGgiLCJ2YWx1ZSI6MjEuNX0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJ3ZXN0IiwidmFsdWUiOjkuOH0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJzb3V0aCIsInZhbHVlIjoxNC4yfScKICAgIHBpcGVsaW5lOgogICAgICBwcm9jZXNzb3JzOgogICAgICAgIC0gdHlwZTogc3FsCiAgICAgICAgICBxdWVyeTogU0VMRUNUIHNlbnNvciwgdmFsdWUgQVMgcmVhZGluZyBGUk9NIGZsb3cgV0hFUkUgdmFsdWUgPj0gMTAKICAgIG91dHB1dDoKICAgICAgdHlwZTogc3Rkb3V0CiAgICAgIGNvZGVjOiB7dHlwZToganNvbn0K) in a new tab
+so you can keep this guide handy. Press **Run**. On a phone, tap **Result**.
+
+<QuickstartSql />
+
+```sql
+SELECT sensor, value AS reading FROM flow WHERE value >= 10
+```
+
+**Output** should show two rows: `north` (21.5) and `south` (14.2).
+The query labels the input `value` as `reading`. The `west` reading (9.8)
+is valid but below the threshold, so the **DLQ** is empty.
+
+## 2. Try ten lines of your own JSONL {#local-sql}
+
+Copy the ten lines below. In Playground, expand **Input data** under the
+editor and paste them there, not in the YAML. Leave the SQL unchanged and press
+**Run**. Expect **6 rows**: sensors `s05` through `s10`, with readings 10 through 15.
+
+```text title="readings.jsonl"
+{"sensor":"s01","value":6}
+{"sensor":"s02","value":7}
+{"sensor":"s03","value":8}
+{"sensor":"s04","value":9}
+{"sensor":"s05","value":10}
+{"sensor":"s06","value":11}
+{"sensor":"s07","value":12}
+{"sensor":"s08","value":13}
+{"sensor":"s09","value":14}
+{"sensor":"s10","value":15}
+```
+
+- **No matches:** In the YAML query, change `value >= 10` to `value >= 25`.
+  The run succeeds with **0 rows**. None of the ten readings is that high.
+- **Bad input:** Replace line 7 with `not-json` and run again. This time the
+  input decoder stops the run and reports **line 7**. Blank lines count toward
+  line numbers, not records. Restore `{"sensor":"s07","value":12}` and
+  `value >= 10` to get six rows again.
+
+Now replace the sample with ten anonymized records, one JSON object per line,
+not an array. If your fields differ, update the SQL after `query:` in the YAML.
+For `{"order_id":"A1","amount":26}`, try
+`SELECT order_id, amount FROM flow WHERE amount >= 10`.
+Check the IDs and values against your input, not just the row count.
+
+Clear **Input data** to use the YAML sample again. **Reset** also restores the
+original query. The share link and exported YAML exclude the separate input.
+Keep secrets out of the YAML itself.
+
+## 3. Keep valid rows and inspect a rejected one {#repair}
+
+To continue past a bad reading, try this separate example. It moves JSON
+decoding to a processor and configures an error output.
+
+<FirstPipeline guide />
 
 Open **Playground** above with the original inputs, then press **Run**.
 On a phone, open **Result** to see the tabs.
@@ -12250,8 +12304,6 @@ On a phone, open **Result** to see the tabs.
 Arrow columns. [stdout](/docs/components/outputs/stdout) receives the good
 rows. This example uses `error_output: {type: drop}`: Playground can show
 the failure, but this sink **does not store it** for later recovery.
-
-## 2. Repair the rejected reading {#repair}
 
 In the editor, replace `'not-a-reading'` with the following string, keeping
 the list marker (`-`) and the single quotes:
@@ -12268,34 +12320,23 @@ If you still see a dead letter, confirm the second entry is a quoted string,
 not a YAML object. If the editor shows a different stream, reopen the example
 from this page and check the stream ID is `readings`.
 
-## 3. Filter the repaired readings with SQL {#local-sql}
-
-Open [Playground](/playground), select **SQL filter**, and press **Run**.
-This preset uses the same three valid readings, reads JSON through the input
-codec and shows `value` as `reading`. Expect two rows and no dead letters:
-`west` (9.8) is valid JSON, but it doesn't match `value >= 10`.
-
-To test your own readings, expand **Input data** and paste one JSON message
-per line. This replaces the single input without editing the YAML. Shared
-links include the YAML, not this separate input. Remove any secrets first.
-
 :::note[Playground versus the native engine]
 Expand **Component support** below the runner. **Browser replay** and
 **Batch SQL** execute in the browser; **Structure only** does not run the
-pipeline. The example above selects columns and filters the current in-memory
+pipeline. The SQL in step 1 selects columns and filters the current in-memory
 batch. Bounded aggregation and self-join presets also run in the browser,
 but this is not the full native SQL runtime. The example does not connect
 to external brokers or test native persistence and recovery; use the matching
 native engine for those checks.
 :::
 
-### Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
+## Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
 
 **Optional.** To use the [native build](./1-install.md), save the following
 configuration as `readings-sql.yaml` in the repository root. It adds the same
-filter after `json_to_arrow` and keeps the original `value` column name.
+filter after `json_to_arrow` and names the result `reading`, just like step 1.
 
-```yaml validate=full title=readings-sql.yaml
+```yaml validate=full title="readings-sql.yaml"
 streams:
   - id: readings
     input:
@@ -12308,7 +12349,7 @@ streams:
       processors:
         - type: json_to_arrow
         - type: sql
-          query: "SELECT sensor, value FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value AS reading FROM flow WHERE value >= 10"
     output:
       type: stdout
       codec:
@@ -18457,7 +18498,7 @@ zero-dependency and run immediately.
 Trial-run one stream in memory — no Kafka, no database, no sockets:
 
 ```bash
-arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|json]
 ```
 
 | Option | Description |
@@ -18465,6 +18506,18 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
 | `-c, --config <FILE>` | Single-stream config to compile and run (`-` reads stdin). |
 | `--input <FILE>` | JSONL sample that replaces the stream's source. Without it, a local source component (`generate`, `memory`) drives the flow. |
 | `--max-rows <N>` | Cap on captured output rows (default 20). |
+| `--format <FORMAT>` | `text` (default) or `json` for one machine-readable trial report. |
+
+For automation, `--format json` writes one document to stdout, with
+`schema_version: 1`, `max_rows`, and a `streams` array. For each stream,
+`rows_out` counts rows that reached the end of the **trial**; `sampled_rows`
+counts the strings in `outputs`. Only a `stdout` sink captures samples. With 25 output
+rows and `--max-rows 2`, `stdout` reports 25 and 2 with `truncated: true`;
+a `drop` sink instead reports 25 and 0 with `truncated: false`. A successful filter can
+return zero rows. A fatal trial sets `partial: true` and `error`, keeps
+earlier results, and still exits 1. Errors before a report exists (such as
+an invalid config) go to stderr without a JSON document. Always inspect
+`skipped`: the report does not confirm external reads or writes.
 
 The runner compiles the stream through the engine's own compiler, feeds rows
 through the real processors, and reports captured output rows plus any
