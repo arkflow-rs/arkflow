@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, errorMessage, Rollout, RolloutDetail, SNAPSHOT_INTERVAL_MS } from '../api'
@@ -37,28 +37,36 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
     detailQuery.data && detailQuery.data.rollout.rollout_id === selectedId ? detailQuery.data : undefined
   const pollError = detailQuery.isError ? errorMessage(detailQuery.error) : ''
   const [version, setVersion] = useState('')
-  // C11 (polish-console-fixes): the configuration version is picked from a
-  // dropdown fed by the same /versions source the configuration page uses —
-  // the union of every node's reported versions. Falls back to the free-text
-  // input when no node has reported versions yet.
-  const versionOptions = useQuery({
-    queryKey: ['live', 'rollout-version-options', nodes.map((node) => node.id).join(',')],
-    queryFn: async () => {
-      const perNode = await Promise.all(nodes.map((node) => api.versions(node.id).catch(() => [])))
-      const newest = new Map<string, { id: string; created_at_ms: number }>()
-      for (const list of perNode) {
-        for (const entry of list) {
-          const known = newest.get(entry.id)
-          if (!known || known.created_at_ms < entry.created_at_ms) newest.set(entry.id, entry)
-        }
-      }
-      return [...newest.values()].sort((a, b) => b.created_at_ms - a.created_at_ms)
-    },
-    enabled: nodes.length > 0,
-    staleTime: SNAPSHOT_INTERVAL_MS,
-  })
   const [targets, setTargets] = useState<string[]>([])
   const [targetMode, setTargetMode] = useState<'nodes' | 'labels'>('nodes')
+  const versionListId = useId()
+  const [choosingVersion, setChoosingVersion] = useState(false)
+  // Suggestions are a convenience, not a cluster-wide index. A focused picker
+  // samples at most three target histories per interval regardless of fleet size.
+  const suggestionNodes =
+    targetMode === 'nodes' && targets.length ? targets.slice(0, 3) : nodes.slice(0, 3).map((node) => node.id)
+  // Nodes report local history IDs as well. Only durable Hub publication IDs
+  // are valid rollout suggestions; recent per-node history is not a full catalog.
+  const versionOptions = useQuery({
+    queryKey: ['live', 'rollout-version-options', suggestionNodes],
+    queryFn: async () => {
+      const histories = await Promise.all(
+        suggestionNodes.map((id) => api.configRollbackHistory(id).catch(() => null)),
+      )
+      const newest = new Map<string, number>()
+      for (const history of histories) {
+        if (history?.source !== 'hub') continue
+        for (const { id, applied_at_ms } of history.items) {
+          const known = newest.get(id)
+          if (known === undefined || applied_at_ms > known) newest.set(id, applied_at_ms)
+        }
+      }
+      return [...newest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id)
+    },
+    enabled: canMutate && choosingVersion && suggestionNodes.length > 0,
+    staleTime: SNAPSHOT_INTERVAL_MS,
+    refetchInterval: SNAPSHOT_INTERVAL_MS,
+  })
   const [labelSelector, setLabelSelector] = useState('')
   const selectorPreview = useNodes(
     targetMode === 'labels' && labelSelector.trim() ? labelSelector.trim() : undefined,
@@ -158,27 +166,21 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
           {targetMode === 'nodes' && <small>{t('work.selectTargets', { count: targets.length })}</small>}
         </PaneTitle>
         <div className="release-options">
-          {(versionOptions.data?.length ?? 0) > 0 ? (
-            <select
-              aria-label={t('rollouts.configurationVersion')}
-              value={version}
-              onChange={(event) => setVersion(event.target.value)}
-            >
-              <option value="">{t('rollouts.pickVersion')}</option>
-              {versionOptions.data?.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.id}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              aria-label={t('rollouts.configurationVersion')}
-              placeholder={t('rollouts.configurationVersion')}
-              value={version}
-              onChange={(event) => setVersion(event.target.value)}
-            />
-          )}
+          <input
+            aria-label={t('rollouts.configurationVersion')}
+            placeholder={t('rollouts.configurationVersion')}
+            list={versionListId}
+            disabled={!canMutate}
+            onFocus={() => setChoosingVersion(true)}
+            onBlur={() => setChoosingVersion(false)}
+            value={version}
+            onChange={(event) => setVersion(event.target.value)}
+          />
+          <datalist id={versionListId}>
+            {versionOptions.data?.map((id) => (
+              <option key={id} value={id} />
+            ))}
+          </datalist>
           <select
             aria-label={t('rollouts.batchSizeLabel')}
             value={batch}
