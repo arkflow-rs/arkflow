@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchAiSseFrame, streamAiCopilotChat } from './api'
 import { App } from './app'
+import { getConfigEditorView } from './features/config-editor'
 
 const fetchMock = vi.fn()
 const page = (items: unknown[]) => ({ items, page: 1, page_size: items.length || 50, total: items.length })
@@ -302,9 +303,12 @@ describe('AI Copilot SSE and Console workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply to Configuration' }))
     await waitFor(() => expect(window.location.pathname).toBe('/configuration'))
     await waitFor(() => {
-      const editor = screen.getByLabelText('Configuration editor') as HTMLTextAreaElement
-      expect(editor.value).toBe('streams:\n  - id: demo\n')
-      expect(editor.readOnly).toBe(false)
+      // The editor is CodeMirror 6 (C9): read the doc through its view.
+      const editor = screen.getByLabelText('Configuration editor')
+      const view = getConfigEditorView(editor)
+      expect(view).toBeDefined()
+      expect(view!.state.doc.toString()).toBe('streams:\n  - id: demo\n')
+      expect(editor).toHaveAttribute('aria-readonly', 'false')
     })
     expect(screen.getByTestId('copilot-config-diff')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/configuration/draft'))).toBe(false)

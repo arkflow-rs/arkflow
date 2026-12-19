@@ -5,13 +5,14 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForConfigChange } from '../api'
 import type { ApiError, ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
 import { Glyph } from './console-icons'
-import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
+import { Blank, SkeletonRows, StateBadge, TimeStamp, unifiedDiff } from './shared'
 import { Note, PaneTitle, SearchBox } from './workbench'
 import { useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
 import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
 import { useCopilot } from './copilot'
+import { ConfigEditor, getConfigEditorView } from './config-editor'
 import { HubCandidateActions } from './config-candidate'
 import { candidateRedactionIssue } from './config-redaction'
 
@@ -58,7 +59,8 @@ function ConfigurationPane({
   const reportMutationFailure = useMutationFailure()
   const confirm = useConfirm()
   const copilot = useCopilot()
-  const editor = useRef<HTMLTextAreaElement>(null)
+  const editor = useRef<HTMLDivElement>(null)
+  const focusEditorOnOpen = useRef(false)
   const publishButton = useRef<HTMLButtonElement>(null)
   // Hub deployments manage configuration per node; there is no fleet-wide
   // draft or active config to load until a node is selected. The mode stays
@@ -73,7 +75,11 @@ function ConfigurationPane({
   // a fleet refresh.
   const draftQuery = useQuery({
     queryKey: ['config-draft', nodeId ?? null],
-    queryFn: api.draft,
+    // C3 (polish-console-fixes): a 204 (no draft yet) is a NORMAL empty
+    // state, not an error — React Query rejects `undefined` data, so the
+    // query normalizes it to `null` and the UI renders「尚无草稿」instead of
+    // surfacing an internal error banner on a fresh install.
+    queryFn: async () => (await api.draft()) ?? null,
     staleTime: Infinity,
     enabled: systemKnown && !nodeId && !isHub,
   })
@@ -109,6 +115,12 @@ function ConfigurationPane({
   const [validating, setValidating] = useState(false)
   const [diff, setDiff] = useState<ConfigDiff>()
   const [editable, setEditable] = useState(false)
+  useEffect(() => {
+    if (editable && focusEditorOnOpen.current) {
+      focusEditorOnOpen.current = false
+      getConfigEditorView(editor.current?.querySelector('.config-editor') ?? null)?.focus()
+    }
+  }, [editable])
   const [activeSnapshot, setActiveSnapshot] = useState(false)
   const [awaitingReadback, setAwaitingReadback] = useState(false)
   const [showProposalDiff, setShowProposalDiff] = useState(false)
@@ -281,15 +293,15 @@ function ConfigurationPane({
   }
   const busyLabel = validating ? t('config.busyValidating') : busy
   const isBusy = Boolean(busy || validating)
-  const openCandidate = (yaml: string) => {
+  const openCandidate = (value: string, nextFormat: ConfigCandidate['format'] = 'yaml') => {
     if (!canMutate || !activeSnapshot || isBusy) return
-    setContent(yaml)
-    setFormat('yaml')
+    focusEditorOnOpen.current = true
+    setContent(value)
+    setFormat(nextFormat)
     setEditable(true)
     setActiveSnapshot(false)
     setValidatedCandidate(undefined)
     setIssues([])
-    editor.current?.focus()
   }
   const closeCandidate = () => {
     proposalLoadedForNodeRef.current = null
@@ -321,26 +333,61 @@ function ConfigurationPane({
       queryClient.setQueryData(['config-draft', null], draft)
       setValidatedCandidate(undefined)
     })
+  // Preview the exact validated candidate against the actual active config,
+  // not the draft. Preserve the Hub's explicit node and full replacement warning.
   const confirmPublish = async () => {
-    if (!canMutate || !validated || isBusy) return
+    if (!canMutate || !validated || isBusy || configQuery.data === undefined) return
     const token = validationTokenRef.current
+    const snapshot = configQuery.data
+    let preview: string[]
+    try {
+      const before = JSON.stringify(snapshot, null, 2)
+      const after = format === 'json' ? content : convertConfiguration(content, format, 'json')
+      preview = unifiedDiff(before, after)
+    } catch (cause) {
+      onError(
+        t('common.actionFailed', { object: t('config.title'), action: t('config.diffPreview') }) +
+          ` · ${cause instanceof Error ? cause.message : String(cause)}`,
+      )
+      return
+    }
+
     if (
-      isHub &&
       !(await confirm({
-        title: t('config.confirmPublish', { node: nodeId ?? '' }),
-        body: t('config.publishReplaces'),
+        title: isHub ? t('config.confirmPublish', { node: nodeId ?? '' }) : t('config.publishPreviewTitle'),
+        body: isHub ? t('config.publishReplaces') : undefined,
+        details: (
+          <div className="publish-preview" data-testid="publish-preview">
+            {isHub && <h4>{t('config.publishPreviewTitle')}</h4>}
+            <pre className="unified-diff">
+              {preview.map((line, index) => (
+                <span
+                  key={index}
+                  className={
+                    line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'
+                  }
+                >
+                  {line}
+                  {'\n'}
+                </span>
+              ))}
+            </pre>
+          </div>
+        ),
         confirmLabel: t('config.publish'),
       }))
     )
       return
-    // Never apply after switching targets, losing permission, or refreshing a changed snapshot.
-    if (token !== validationTokenRef.current || !publishButton.current || publishButton.current.disabled)
+    // A node switch, candidate edit, permission revocation, or fresh
+    // snapshot makes this specific preview ineligible to publish.
+    if (
+      token !== validationTokenRef.current ||
+      queryClient.getQueryData(['config', nodeId ?? null]) !== snapshot ||
+      !publishButton.current ||
+      publishButton.current.disabled
+    )
       return
-    publish()
-  }
-  const publish = () =>
-    void run(t('config.busyPublishing'), async () => {
-      const token = validationTokenRef.current
+    await run(t('config.busyPublishing'), async () => {
       const receipt = await api.applyConfig(candidate, nodeId).catch((cause: unknown) => {
         // A policy refusal creates neither a rollout nor an approval request.
         // Keep the server's correlation ID; don't hide unrelated validation or rollback errors.
@@ -359,6 +406,7 @@ function ConfigurationPane({
       if (isHub && token === validationTokenRef.current) closeCandidate()
       if (await reload()) toast.success(t('toast.accepted'))
     })
+  }
   const rollbackSource = publicationsQuery.data
   const agentRollback = !isHub || rollbackSource?.source === 'agent'
   const rollback = async (id: string) => {
@@ -518,6 +566,8 @@ function ConfigurationPane({
     )
   }
   const usesDraft = !isHub && !nodeId
+  const snapshotHasRedaction =
+    activeSnapshot && candidateRedactionIssue(content, format) === 'config.replaceMasked'
   // React Query can resolve before the editor hydration effect runs. Keep
   // the skeleton visible rather than showing an empty YAML as the live config.
   const hydratingHubSnapshot = isHub && configQuery.data !== undefined && !activeSnapshot && !editable
@@ -554,7 +604,7 @@ function ConfigurationPane({
           {activeSnapshot && (
             <small className="read-only">
               <Glyph name="lock" size={13} />
-              {t('config.activeRedacted')}
+              {t('config.activeRedacted')} · {t('config.noDraft')}
             </small>
           )}
         </div>
@@ -596,6 +646,17 @@ function ConfigurationPane({
               onClick={() => openCandidate('')}
             >
               {t('config.newDraft')}
+            </button>
+          )}
+          {activeSnapshot && usesDraft && (
+            <button
+              type="button"
+              disabled={!canMutate || isBusy || snapshotHasRedaction}
+              title={snapshotHasRedaction ? t('config.replaceMasked') : undefined}
+              onClick={() => openCandidate(content, format)}
+              data-testid="create-draft"
+            >
+              {t('config.createFromActive')}
             </button>
           )}
           {isHub && nodeId && activeSnapshot && (
@@ -650,29 +711,27 @@ function ConfigurationPane({
         </div>
       )}
       <div className="config-grid">
-        <div className="config-code">
+        <div className="config-code" ref={editor}>
           <div className="file-caption">
             <span>
               <Glyph name="code" /> {format.toUpperCase()}
             </span>
             <small>{t('work.lines', { count: content.split('\n').length })}</small>
           </div>
-          <textarea
-            ref={editor}
-            placeholder={isHub && editable ? t('config.pasteYaml') : undefined}
-            aria-label={t('config.editorLabel')}
+          <ConfigEditor
             value={content}
+            format={format}
+            placeholder={isHub && editable ? t('config.pasteYaml') : undefined}
             readOnly={!canMutate || !editable || isBusy}
-            onChange={(event) => {
+            onChange={(next) => {
               validationTokenRef.current = {
                 nodeId: nodeId ?? '',
                 generation: validationTokenRef.current.generation + 1,
               }
-              setContent(event.target.value)
+              setContent(next)
               setIssues([])
               setValidatedCandidate(undefined)
             }}
-            spellCheck={false}
           />
           {!activeSnapshot && (
             <div className="config-status" role="status">

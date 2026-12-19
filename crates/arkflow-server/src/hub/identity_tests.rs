@@ -1002,6 +1002,7 @@ async fn audit_write_failures_are_counted_without_affecting_volatile_hubs() {
                 correlation_id: None,
                 outcome: "rejected".into(),
                 failure_code: Some("unauthorized".into()),
+                sample_count: 1,
                 message: None,
                 occurred_at_ms: super::now_ms(),
             },

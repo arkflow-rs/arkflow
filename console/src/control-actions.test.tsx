@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
+import { changeConfigText, configEditor, configEditorText } from './config-editor-test-utils'
 
 const page = (items: unknown[]) => ({ items, page: 1, page_size: 100, total: items.length })
 const ok = (value: unknown, status = 200) => ({ ok: true, status, json: async () => value })
@@ -59,7 +60,7 @@ describe('stream command receipts', () => {
 
   it('tracks the durable Hub operation, not the restart action or an undefined id', async () => {
     let reads = 0
-    const calls = mount('/runtime', hub, (path, init) => {
+    const calls = mount('/runtime', { ...hub, capabilities: [] }, (path, init) => {
       if (path === '/streams') return ok(page([stream]))
       if (init.method === 'POST')
         return ok({ operation_id: 'intent-1', action_id: 'restart-1', intent_state: 'accepted' }, 202)
@@ -142,23 +143,36 @@ describe('configuration mutation receipts', () => {
         return ok({ version, affected_streams: [] }, 202)
       }
     })
-    const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(editor).toHaveAttribute('readonly'))
+    await waitFor(() => expect(configEditor()).toHaveAttribute('aria-readonly', 'true'))
+    expect(button('Create draft from active config')).toBeDisabled()
     expect(button('Publish')).toBeDisabled()
     fireEvent.click(button('New blank draft'))
-    expect(editor).toHaveValue('')
+    expect(configEditorText()).toBe('')
     expect(button('Save draft')).toBeDisabled()
     expect(calls.some((call) => call.startsWith('PUT'))).toBe(false)
-    fireEvent.change(editor, { target: { value: 'streams: []' } })
+    changeConfigText('streams: []')
     fireEvent.click(button('Save draft'))
     await screen.findByText(/Draft is saved/)
     expect(draft).toEqual({ format: 'yaml', content: 'streams: []' })
     expect(button('Publish')).toBeDisabled()
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
-    fireEvent.click(button('Publish'))
+    await confirmAction('Publish')
     expect(await screen.findByText('v1')).toBeInTheDocument()
     expect(calls.some((call) => /\/operations\/|\/nodes\//.test(call))).toBe(false)
+  })
+
+  it('starts from an unmasked active configuration without silently saving it', async () => {
+    const calls = mount('/configuration', local, (path) => {
+      if (path === '/configuration/draft') return { ok: true, status: 204 }
+      if (path === '/configuration') return ok({ streams: [] })
+      if (path === '/configuration/versions') return ok([])
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Create draft from active config' }))
+    expect(configEditor()).toHaveAttribute('aria-readonly', 'false')
+    expect(configEditorText()).toBe(JSON.stringify({ streams: [] }, null, 2))
+    expect(button('Save draft')).toBeEnabled()
+    expect(calls.some((call) => call.startsWith('PUT'))).toBe(false)
   })
 
   it('keeps the empty draft read-only without configure access', async () => {
@@ -172,7 +186,7 @@ describe('configuration mutation receipts', () => {
       },
     )
     expect(await screen.findByRole('button', { name: 'New blank draft' })).toBeDisabled()
-    expect(screen.getByLabelText('Configuration editor')).toHaveAttribute('readonly')
+    expect(configEditor()).toHaveAttribute('aria-readonly', 'true')
     expect(button('Save draft')).toBeDisabled()
     expect(button('Publish')).toBeDisabled()
     expect(calls.every((call) => call.startsWith('GET'))).toBe(true)

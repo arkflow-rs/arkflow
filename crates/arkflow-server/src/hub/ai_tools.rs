@@ -1061,6 +1061,7 @@ async fn exec_list_audit_events(
         resource_id,
         actor: None,
         action,
+        outcome: None,
         from_ms: None,
         to_ms: None,
     };

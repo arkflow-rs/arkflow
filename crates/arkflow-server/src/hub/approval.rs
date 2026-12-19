@@ -356,6 +356,7 @@ impl Hub {
                 correlation_id: Some(request.correlation_id.clone()),
                 outcome: outcome.to_owned(),
                 failure_code: None,
+                sample_count: 1,
                 message: Some(format!(
                     "version={} targets={} batch_size={}{}",
                     request.config_version_id,

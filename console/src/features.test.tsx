@@ -7,6 +7,7 @@ import { Components } from './features/components'
 import { Configuration, convertConfiguration } from './features/configuration'
 import { Overview } from './features/overview'
 import { ConfirmProvider } from './features/confirm'
+import { findConfigText } from './config-editor-test-utils'
 import { Audit } from './features/audit'
 import { Jobs } from './features/jobs'
 import { JobEditor } from './features/job-editor'
@@ -163,11 +164,17 @@ describe('configuration workflow', () => {
     })
     globalThis.fetch = fetchMock as unknown as typeof fetch
     renderWithQueries(<Configuration onError={vi.fn()} />)
-    await screen.findByDisplayValue('{"streams":[]}')
+    await findConfigText('{"streams":[]}')
     fireEvent.click(screen.getByRole('button', { name: 'Validate' }))
     await screen.findByText(/Draft is saved/)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).not.toBeDisabled())
+    // C9 (polish-console-fixes): publish ALWAYS passes through the diff
+    // preview; apply fires only on the preview's confirmation.
     fireEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    const preview = await screen.findByRole('alertdialog')
+    expect(within(preview).getByTestId('publish-preview')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/configuration/apply'))).toBe(false)
+    fireEvent.click(within(preview).getByRole('button', { name: 'Publish' }))
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/operations/op-1'), expect.anything()),
     )

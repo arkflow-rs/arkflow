@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useConfirm } from './confirm'
 import { formatTime } from '../api'
@@ -24,6 +24,38 @@ import type { Command } from './types'
 
 const EMPTY_STREAMS: StreamStatus[] = []
 const OPERATION_STATES = ['queued', 'running', 'succeeded', 'failed', 'cancelled', 'timed_out'] as const
+
+// Node and stream ids may contain delimiters. Use the same tuple key for
+// sampling, rendering and opening the inspector.
+const streamKey = (stream: StreamStatus) => JSON.stringify([stream.node_id, stream.id])
+
+function formatRate(rate: number | undefined, warmingUp: string) {
+  return rate === undefined ? warmingUp : `${rate.toFixed(1)}/s`
+}
+
+function useThroughputRates(streams: StreamStatus[], sampledAt: number, scope?: string) {
+  const previous = useRef<{ at: number; scope?: string; counts: Map<string, number> }>()
+  const [rates, setRates] = useState<Map<string, number>>(new Map())
+  useEffect(() => {
+    // dataUpdatedAt advances on successful reads even if React Query retains
+    // the old items reference. Failed refreshes and unrelated renders don't count.
+    if (!sampledAt) return
+    const prior = previous.current
+    if (prior?.at === sampledAt && prior.scope === scope) return
+    const counts = new Map(streams.map((stream) => [streamKey(stream), stream.metrics.input_messages]))
+    const next = new Map<string, number>()
+    if (prior && prior.scope === scope && sampledAt > prior.at) {
+      const seconds = (sampledAt - prior.at) / 1000
+      for (const [key, count] of counts) {
+        const last = prior.counts.get(key)
+        if (last !== undefined && count >= last) next.set(key, (count - last) / seconds)
+      }
+    }
+    previous.current = { at: sampledAt, scope, counts }
+    setRates(next)
+  }, [streams, sampledAt, scope])
+  return rates
+}
 
 // The fetched fleet can span many server pages. Reuse the filtered result
 // when the shell refreshes or the operator opens a detail pane.
@@ -76,6 +108,12 @@ export function Runtime({
   // against the wrong node.
   const staleScope = streamsQuery.isPlaceholderData || operationsQuery.isPlaceholderData
   const streams = staleScope ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
+  // C7: per-stream throughput over the snapshot interval.
+  const throughput = useThroughputRates(
+    streamsQuery.data?.items ?? EMPTY_STREAMS,
+    streamsQuery.isPlaceholderData ? 0 : streamsQuery.dataUpdatedAt,
+    nodeId,
+  )
   const operations = staleScope ? [] : (operationsQuery.data?.items ?? [])
   const streamTotal = streamsQuery.data?.total
   const operationTotal = operationsQuery.data?.total
@@ -112,10 +150,6 @@ export function Runtime({
     setSearchParams(next, { replace: true })
     setStreamPage(1)
   }
-  // Row identity includes the NODE: two nodes may run a stream with the same
-  // id, and a node-less key selected the first match, mislabeling the detail
-  // and mixing both nodes' events into one history.
-  const streamKey = (stream: StreamStatus) => JSON.stringify([stream.node_id, stream.id])
   const [selected, setSelected] = useState<string>()
   const filtered = useFilteredStreams(streams, filter, state)
   const pageSize = 8
@@ -198,6 +232,9 @@ export function Runtime({
               <span role="columnheader">{t('runtime.metricInput')}</span>
               <span role="columnheader">{t('runtime.metricOutput')}</span>
               <span role="columnheader">{t('runtime.metricErrors')}</span>
+              <span role="columnheader">{t('runtime.throughput')}</span>
+              <span role="columnheader">{t('runtime.lastChange')}</span>
+              <span role="columnheader">{t('metric.restarts')}</span>
               {canOperate && <span role="columnheader">{t('runtime.actions')}</span>}
             </div>
             {visible.map((stream) => (
@@ -213,7 +250,16 @@ export function Runtime({
                     <Glyph name="chevron" size={14} />
                   </button>
                 </div>
-                <div role="cell" className="stream-state">
+                <div
+                  role="cell"
+                  className="stream-state"
+                  // C8 (polish-console-fixes): spell the expected-vs-observed
+                  // semantics out on hover instead of two bare state words.
+                  title={t('runtime.stateHint', {
+                    state: stream.state,
+                    desired: stream.desired_state ?? t('common.unknown'),
+                  })}
+                >
                   <StateBadge state={stream.state} />
                 </div>
                 <div role="cell" className="convergence">
@@ -244,6 +290,22 @@ export function Runtime({
                   <small>{t('runtime.metricErrors')}</small>
                   {number(stream.metrics.processing_errors)}
                 </div>
+                <div role="cell" className="counter" title={t('runtime.throughputHint')}>
+                  <small>{t('runtime.throughput')}</small>
+                  <span>{formatRate(throughput.get(streamKey(stream)), t('runtime.warmingUp'))}</span>
+                </div>
+                <div role="cell" className="counter" title={t('runtime.lastChangeHint')}>
+                  <small>{t('runtime.lastChange')}</small>
+                  <span>
+                    {stream.transition_started_at_ms !== undefined
+                      ? formatTime(stream.transition_started_at_ms)
+                      : t('runtime.noTransitions')}
+                  </span>
+                </div>
+                <div role="cell" className="counter" title={t('runtime.restartsHint')}>
+                  <small>{t('metric.restarts')}</small>
+                  <span>{number(stream.metrics.restarts)}</span>
+                </div>
                 {canOperate && (
                   <div role="cell" className="stream-actions">
                     {(['start', 'stop', 'restart'] as const).map((action) => (
@@ -259,7 +321,14 @@ export function Runtime({
                               action: t(`common.${action}`),
                               id: stream.id,
                             }),
-                            body: stream.node_id ? t('runtime.node') + ': ' + stream.node_id : undefined,
+                            // C10 (polish-console-fixes): stopping a stream
+                            // must spell out the consequence first.
+                            body:
+                              action === 'stop'
+                                ? t('runtime.stopConsequence')
+                                : stream.node_id
+                                  ? t('runtime.node') + ': ' + stream.node_id
+                                  : undefined,
                             confirmLabel: t(`common.${action}`),
                           }).then((accepted) => {
                             if (accepted) void command(stream.id, action, stream.node_id)

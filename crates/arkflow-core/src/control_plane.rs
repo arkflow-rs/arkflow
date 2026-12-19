@@ -143,16 +143,23 @@ impl ControlPlane {
     pub async fn system(&self) -> SystemResource {
         let streams = self.runtime_manager.snapshots().await;
         let operations = self.operations.list().await;
+        // BREAKING (polish-console-fixes, D1): local-plane node state is
+        // normalized onto the Hub's node-state vocabulary — `running` becomes
+        // `online`, `stopped` becomes `offline` — so the local single node
+        // can no longer emit the legacy `running`/`stopped` values. Legacy
+        // consumers hardcoding `running` must migrate; the console accepts
+        // both spellings for one release cycle as the compat window.
+        let state = if self.health.is_running() {
+            "online"
+        } else {
+            "offline"
+        };
         SystemResource {
             id: "arkflow-control-plane".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            state: if self.health.is_running() {
-                "running"
-            } else {
-                "stopped"
-            }
-            .into(),
+            state: state.into(),
             node_count: 1,
+            online_nodes: if self.health.is_running() { 1 } else { 0 },
             stream_count: streams.len(),
             active_operations: operations
                 .iter()
@@ -185,12 +192,14 @@ impl ControlPlane {
 
     pub async fn status(&self) -> EngineStatus {
         let streams = self.runtime_manager.snapshots().await;
+        // Same Hub-vocabulary normalization as `system` (D1, breaking): the
+        // local plane reports `online`/`offline`, never `running`/`stopped`.
         EngineStatus {
             version: env!("CARGO_PKG_VERSION").into(),
             state: if self.health.is_running() {
-                "running"
+                "online"
             } else {
-                "stopped"
+                "offline"
             }
             .into(),
             uptime_seconds: self.started_at.elapsed().as_secs(),

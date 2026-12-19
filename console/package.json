@@ -13,10 +13,16 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\""
   },
   "dependencies": {
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@radix-ui/react-alert-dialog": "^1.1.23",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-query": "^5.104.0",
     "@xyflow/react": "^12.11.2",
+    "codemirror": "^6.0.2",
     "jetbrains-mono": "^1.0.6",
     "react": "18.3.1",
     "react-dom": "18.3.1",

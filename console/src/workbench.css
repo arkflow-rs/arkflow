@@ -269,6 +269,12 @@
 .audit-line[open] summary > .glyph {
   transform: rotate(90deg);
 }
+.audit-line .audit-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
 .audit-line .audit-actor {
   font-size: 12px;
 }
@@ -514,8 +520,9 @@
   .audit-line strong {
     grid-area: action;
   }
-  .audit-line .state-dot {
+  .audit-line .audit-result {
     grid-area: outcome;
+    justify-content: flex-end;
     justify-self: end;
   }
   .audit-line .audit-resource {

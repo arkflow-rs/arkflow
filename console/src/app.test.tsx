@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
+import { configEditorText, changeConfigText, findConfigText } from './config-editor-test-utils'
 
 const fetchMock = vi.fn()
 const page = (items: unknown[]) => ({ items, page: 1, page_size: items.length || 50, total: items.length })
@@ -143,7 +144,9 @@ describe('console application', () => {
     render(<App />)
     fireEvent.click(screen.getByText('Configuration', { selector: 'a' }))
     // The page waits for /system to decide local vs Hub mode before loading.
-    expect(await screen.findByLabelText('Configuration editor')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Configuration editor' })).toBeInTheDocument(),
+    )
     expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled()
     expect(screen.queryByText('api_token')).not.toBeInTheDocument()
   })
@@ -341,7 +344,9 @@ describe('console application', () => {
       }),
     )
     render(<App />)
-    fireEvent.click(screen.getByText('Audit', { selector: 'a' }))
+    // The audit entry renders as a nav skeleton while /system is pending
+    // (C5); wait for the settled navigation before navigating.
+    fireEvent.click(await screen.findByText('Audit', { selector: 'a' }))
     expect(await screen.findByText('node.drain')).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/audit'),
@@ -806,7 +811,9 @@ describe('console application', () => {
     const { THEME_STORAGE_KEY } = await import('./theme')
     render(<App />)
     await screen.findByText('Fleet health')
-    fireEvent.change(screen.getByRole('combobox', { name: 'Theme' }), { target: { value: 'light' } })
+    // C14 (polish-console-fixes): the theme modes moved to a segmented icon
+    // control; each button carries an accessible name per mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }))
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'))
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
     window.localStorage.removeItem(THEME_STORAGE_KEY)
@@ -831,14 +838,14 @@ describe('console application', () => {
     )
     window.history.replaceState(null, '', '/configuration')
     render(<App />)
-    const editor = await screen.findByLabelText('Configuration editor')
-    await waitFor(() => expect(editor).toHaveValue('{\n  "streams": []\n}'))
-    fireEvent.change(editor, { target: { value: 'streams: [] # my draft' } })
+    await findConfigText(JSON.stringify({ streams: [] }, null, 2))
+    fireEvent.click(screen.getByRole('button', { name: 'New blank draft' }))
+    changeConfigText('streams: [] # my draft')
     const configCalls = () =>
       fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/configuration')).length
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(configCalls()).toBe(1)
-    expect(editor).toHaveValue('streams: [] # my draft')
+    expect(configEditorText()).toBe('streams: [] # my draft')
   })
 })

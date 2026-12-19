@@ -106,6 +106,7 @@ pub(super) async fn hub_ai_chat(
                     "unauthorized".into()
                 }),
                 message: None,
+                sample_count: 1,
                 occurred_at_ms: hub::now_ms_for_metrics(),
             },
         )
@@ -175,6 +176,7 @@ pub(super) async fn hub_ai_chat(
                     correlation_id,
                     outcome: summary.outcome.into(),
                     failure_code: summary.failure_code,
+                    sample_count: 1,
                     message: Some(metadata),
                     occurred_at_ms: hub::now_ms_for_metrics(),
                 },

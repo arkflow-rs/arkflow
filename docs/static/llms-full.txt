@@ -14321,11 +14321,19 @@ within a bounded window (30 days, 100k records) and queryable at
 `/api/v1/audit`. Reads require `ReadAudit` (admin and viewer roles; operator
 receives `403`) and an applicable `audit` resource scope. A credential scoped
 to `audit=orders` can query `?resource_id=orders` but cannot list the entire
-collection or another resource. Optional exact-match `actor` and `action`
-filters and inclusive Unix-millisecond `from_ms` / `to_ms` bounds combine with
-`resource_id` in storage before the 1024-record response window and pagination,
-so page totals reflect matching records within that window.
+collection or another resource. Optional exact-match `actor`, `action`, and
+`outcome` filters and inclusive Unix-millisecond `from_ms` / `to_ms` bounds
+combine with `resource_id` in storage before the 1024-record response window
+and pagination, so page totals reflect matching records within that window.
 An inverted time range returns `400 invalid_audit_query`.
+
+Consecutive identical failed writes are sampled into one aggregate audit row:
+a run of failures with the same `action` and `failure_code` updates that row's
+`sample_count` and message annotation (「同类 N 条」) instead of appending one
+row per failure, so a persistently failing re-dispatch loop cannot flood the
+trail. `GET /api/v1/audit/summary` returns the same window grouped by
+`action`, `outcome`, and `failure_code` with real event counts (a sampled row
+contributes its whole `sample_count`).
 
 Job pause and resume are part of the same audit and metrics surface. Both
 mutations are audited as `job.pause` / `job.resume` with the actor, target Job,
@@ -17757,7 +17765,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **89 paths, 103 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
+Generated route inventory: **91 paths, 105 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -17769,6 +17777,7 @@ Generated route inventory: **89 paths, 103 operations** under the versioned pref
 | `/agent/report` | `POST` | hub |
 | `/ai/chat` | `POST` | hub |
 | `/audit` | `GET` | hub |
+| `/audit/summary` | `GET` | hub |
 | `/auth/oidc/callback` | `GET` | hub |
 | `/auth/oidc/login` | `GET` | hub |
 | `/auth/oidc/logout` | `GET` | hub |
@@ -17791,6 +17800,7 @@ Generated route inventory: **89 paths, 103 operations** under the versioned pref
 | `/configuration/rollback/{id}` | `POST` | local |
 | `/configuration/validate` | `POST` | local |
 | `/configuration/versions` | `GET` | local |
+| `/configuration/versions/{id}/content` | `GET` | local |
 | `/credentials/{credential_id}` | `DELETE` | hub |
 | `/credentials/{credential_id}/rotate` | `POST` | hub |
 | `/events` | `GET` | local + hub |

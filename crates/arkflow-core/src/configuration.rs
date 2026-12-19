@@ -547,6 +547,21 @@ pub fn redacted_config(config: &EngineConfig) -> Result<Value, Error> {
     Ok(redact_secrets(&value))
 }
 
+/// Redacted, JSON-normalized content of a stored configuration version
+/// (see `polish-console-fixes` D2): parses the candidate so credential-like
+/// fields (including URLs with embedded passwords) go through the same
+/// `redact_secrets` rules as the active-config view, then re-serializes
+/// pretty-printed JSON. Both sides of a version diff fetch this, so the
+/// console can compute a unified diff over identically normalized text.
+/// A stored version that no longer parses is an error, not a redaction
+/// bypass: raw (unparsed) content is never returned.
+pub fn redacted_candidate(candidate: &ConfigCandidate) -> Result<Value, Error> {
+    let config = candidate
+        .parse()
+        .map_err(|issue| Error::Config(issue.message))?;
+    redacted_config(&config)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

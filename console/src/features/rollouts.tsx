@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, errorMessage, Rollout, RolloutDetail } from '../api'
+import { api, errorMessage, Rollout, RolloutDetail, SNAPSHOT_INTERVAL_MS } from '../api'
 import { useLocale, useT } from '../i18n'
 import { RolloutAuditHistory } from './rollout-audit-history'
 import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
@@ -39,6 +39,34 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   const [version, setVersion] = useState('')
   const [targets, setTargets] = useState<string[]>([])
   const [targetMode, setTargetMode] = useState<'nodes' | 'labels'>('nodes')
+  const versionListId = useId()
+  const [choosingVersion, setChoosingVersion] = useState(false)
+  // Suggestions are a convenience, not a cluster-wide index. A focused picker
+  // samples at most three target histories per interval regardless of fleet size.
+  const suggestionNodes =
+    targetMode === 'nodes' && targets.length ? targets.slice(0, 3) : nodes.slice(0, 3).map((node) => node.id)
+  // Nodes report local history IDs as well. Only durable Hub publication IDs
+  // are valid rollout suggestions; recent per-node history is not a full catalog.
+  const versionOptions = useQuery({
+    queryKey: ['live', 'rollout-version-options', suggestionNodes],
+    queryFn: async () => {
+      const histories = await Promise.all(
+        suggestionNodes.map((id) => api.configRollbackHistory(id).catch(() => null)),
+      )
+      const newest = new Map<string, number>()
+      for (const history of histories) {
+        if (history?.source !== 'hub') continue
+        for (const { id, applied_at_ms } of history.items) {
+          const known = newest.get(id)
+          if (known === undefined || applied_at_ms > known) newest.set(id, applied_at_ms)
+        }
+      }
+      return [...newest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id)
+    },
+    enabled: canMutate && choosingVersion && suggestionNodes.length > 0,
+    staleTime: SNAPSHOT_INTERVAL_MS,
+    refetchInterval: SNAPSHOT_INTERVAL_MS,
+  })
   const [labelSelector, setLabelSelector] = useState('')
   const selectorPreview = useNodes(
     targetMode === 'labels' && labelSelector.trim() ? labelSelector.trim() : undefined,
@@ -141,9 +169,18 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
           <input
             aria-label={t('rollouts.configurationVersion')}
             placeholder={t('rollouts.configurationVersion')}
+            list={versionListId}
+            disabled={!canMutate}
+            onFocus={() => setChoosingVersion(true)}
+            onBlur={() => setChoosingVersion(false)}
             value={version}
             onChange={(event) => setVersion(event.target.value)}
           />
+          <datalist id={versionListId}>
+            {versionOptions.data?.map((id) => (
+              <option key={id} value={id} />
+            ))}
+          </datalist>
           <select
             aria-label={t('rollouts.batchSizeLabel')}
             value={batch}
@@ -303,7 +340,10 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
 // This shows the ordinal batch, never an inferred percentage of healthy nodes.
 function BatchPosition({ item }: { item: Rollout }) {
   const t = useT()
-  const total = item.batch_size > 0 ? Math.ceil(item.total_targets / item.batch_size) : 0
+  // C11 (polish-console-fixes): prefer the server-derived denominator
+  // (total_batches); the ceil fallback keeps older planes rendering.
+  const total =
+    item.total_batches ?? (item.batch_size > 0 ? Math.ceil(item.total_targets / item.batch_size) : 0)
   const current = Math.min(total, Math.max(1, item.current_batch + 1))
   return (
     <span className="batch-position">
@@ -405,7 +445,18 @@ function RolloutDetailPanel({
             </span>
             <small>
               {target.observed_config_version ?? t('rollouts.targetNotObserved')}
-              {target.error ? ` · ${target.error}` : ''}
+              {/* C11 (polish-console-fixes): failed targets fold their full
+                  error behind a details panel with a link into that node's
+                  complete event history. */}
+              {target.error && (
+                <details className="target-error">
+                  <summary>{t('rollouts.targetFailed')}</summary>
+                  <pre>{target.error}</pre>
+                  <a href={`/events?node_id=${encodeURIComponent(target.node_id)}`}>
+                    {t('rollouts.openEvents')}
+                  </a>
+                </details>
+              )}
             </small>
           </div>
         ))}

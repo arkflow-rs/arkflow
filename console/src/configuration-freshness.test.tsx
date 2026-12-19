@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
+import { configEditorText } from './config-editor-test-utils'
 
 const names = ['A', 'B']
 const nodes = names.map((id) => ({
@@ -51,7 +52,6 @@ function hubFixture() {
 }
 
 const selected = () => screen.getByRole('combobox', { name: 'Compute node' })
-const editor = () => screen.getByRole('textbox', { name: 'Configuration editor' })
 
 afterEach(() => {
   cleanup()
@@ -69,7 +69,7 @@ describe('configuration query scope', () => {
     await screen.findByText('A2', { selector: 'strong' })
     // Agent history and active config are separate queries. Seeing a version
     // row does not mean the matching snapshot is already rendered.
-    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 2\n}'))
+    await waitFor(() => expect(configEditorText()).toBe('{\n  "value": 2\n}'))
     current.A = 3
     const ordinary = fetch.getMockImplementation()!
     const delayedSnapshot = deferred<Response>()
@@ -83,7 +83,7 @@ describe('configuration query scope', () => {
     await act(async () => {
       delayedSnapshot.resolve(response({ value: 3 }))
     })
-    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 3\n}'))
+    await waitFor(() => expect(configEditorText()).toBe('{\n  "value": 3\n}'))
     expect(calls('A')).toBeGreaterThan(1)
     expect(calls('A', true)).toBeGreaterThan(1)
     expect(calls('B')).toBe(0)
@@ -92,11 +92,11 @@ describe('configuration query scope', () => {
     current.B = 6
     fireEvent.change(selected(), { target: { value: 'B' } })
     await screen.findByText('B6', { selector: 'strong' })
-    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 6\n}'))
+    await waitFor(() => expect(configEditorText()).toBe('{\n  "value": 6\n}'))
     current.A = 4
     fireEvent.change(selected(), { target: { value: 'A' } })
     await screen.findByText('A4', { selector: 'strong' })
-    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 4\n}'))
+    await waitFor(() => expect(configEditorText()).toBe('{\n  "value": 4\n}'))
   })
 
   it('ignores late A results after A → B → A, and late B errors after leaving B', async () => {

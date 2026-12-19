@@ -336,6 +336,7 @@ impl Hub {
                 outcome: outcome.to_owned(),
                 failure_code: failure_code.map(str::to_owned),
                 message,
+                sample_count: 1,
                 occurred_at_ms: now_ms(),
             },
         )
@@ -970,6 +971,7 @@ impl Hub {
                     correlation_id: None,
                     outcome: "rejected".into(),
                     failure_code: Some("incompatible_protocol".into()),
+                    sample_count: 1,
                     message: Some(message.clone()),
                     occurred_at_ms: now_ms(),
                 },

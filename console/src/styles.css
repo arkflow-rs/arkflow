@@ -2307,18 +2307,16 @@ aside.copilot-drawer {
 .stream-row {
   display: grid;
   align-items: center;
-  column-gap: 18px;
+  column-gap: clamp(8px, 1cqi, 14px);
   padding: 12px var(--stream-pad);
   margin: 0 calc(-1 * var(--stream-pad));
   border-block-start: 1px solid var(--border);
-  grid-template-columns:
-    minmax(0, 1.7fr) minmax(83px, 1fr) minmax(78px, 1fr) repeat(2, minmax(80px, 1fr))
-    minmax(74px, 0.8fr);
+  --stream-columns: minmax(100px, 1.6fr) minmax(78px, 1fr) minmax(76px, 1fr) repeat(3, minmax(48px, 0.65fr))
+    minmax(76px, 1fr) minmax(110px, 1.4fr) minmax(48px, 0.65fr);
+  grid-template-columns: var(--stream-columns);
 }
 .operator-table .stream-row {
-  grid-template-columns:
-    minmax(0, 1.6fr) minmax(86px, 0.9fr) minmax(78px, 0.9fr) repeat(2, minmax(80px, 1fr))
-    minmax(74px, 0.8fr) 104px;
+  grid-template-columns: var(--stream-columns) 104px;
 }
 .stream-row > * {
   min-width: 0;
@@ -2534,17 +2532,9 @@ body:has(.stream-pane[open]) {
 .pane-body .empty {
   padding: 12px 0;
 }
-@container (max-width:870px) {
-  .stream-list .stream-row {
-    column-gap: 11px;
-  }
-  .operator-table .stream-row {
-    grid-template-columns:
-      minmax(0, 1.5fr) 86px minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) minmax(0, 0.7fr)
-      104px;
-  }
-}
-@container (max-width:720px) {
+/* Below the width needed for all nine metrics/identity cells plus actions,
+   use labeled cards instead of wrapping cells under unrelated headers. */
+@container (max-width: 1000px) {
   .stream-table .column-head {
     display: none;
   }
@@ -2571,7 +2561,7 @@ body:has(.stream-pane[open]) {
   }
   .stream-row .convergence {
     grid-column: 1/-1;
-    grid-row: 3;
+    grid-row: 4;
     display: flex;
     align-items: center;
     gap: 7px;
@@ -2585,7 +2575,7 @@ body:has(.stream-pane[open]) {
   }
   .stream-row .stream-actions {
     grid-column: 2/-1;
-    grid-row: 3;
+    grid-row: 4;
     justify-self: end;
     gap: 8px;
   }
@@ -2596,6 +2586,7 @@ body:has(.stream-pane[open]) {
   .stream-row .counter {
     text-align: left;
     font-size: 13px;
+    overflow-wrap: anywhere;
   }
   .stream-row .counter small {
     display: block;
@@ -2609,6 +2600,8 @@ body:has(.stream-pane[open]) {
   .stream-row .output-counter {
     text-align: center;
   }
+}
+@container (max-width: 720px) {
   .stream-controls {
     width: 100%;
   }
@@ -2676,4 +2669,164 @@ body:has(.stream-pane[open]) {
 }
 .token-prompt .toolbar {
   margin-top: 14px;
+}
+
+/* ---------- polish-console-fixes additions (C4/C5/C7/C9/C10/C11/C12/C14) ---------- */
+/* C4: normal polling is neutral, never a warning. */
+.connection.snapshot {
+  color: var(--work-muted, var(--muted));
+  background: var(--surface-2, var(--color-bg));
+}
+/* C5: nav placeholders while /system is pending. */
+.nav-skeleton {
+  display: block;
+  height: 12px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: var(--surface-hover, var(--surface-2));
+  animation: pf-pulse 1.4s ease-in-out infinite;
+}
+@keyframes pf-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* C14: segmented icon control for the theme modes. */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.segmented button {
+  border: none;
+  border-radius: 0;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--work-muted, var(--muted));
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button.active {
+  background: var(--accent-soft, var(--accent));
+  color: var(--accent, var(--text));
+}
+/* C9: publish is the page's only primary button and every publish passes
+   through this diff preview. */
+button.primary,
+.publish-preview .primary {
+  background: var(--accent);
+  color: var(--bg, #fff);
+  border-color: var(--accent);
+}
+.publish-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 14px;
+  margin: 12px 0;
+}
+.publish-preview h4 {
+  margin: 0 0 10px;
+}
+.unified-diff {
+  font-family: var(--mono-font, monospace);
+  font-size: 12px;
+  max-height: 320px;
+  overflow: auto;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  white-space: pre;
+  text-align: left;
+}
+.diff-add {
+  color: var(--ok, #3fb950);
+  background: rgb(63 185 80 / 0.12);
+}
+.diff-del {
+  color: var(--danger, #f85149);
+  background: rgb(248 81 73 / 0.12);
+}
+.diff-ctx {
+  color: var(--work-muted, var(--muted));
+}
+/* C12: outcome chips, sampled-count badge, aggregate summary table. */
+.chip-row {
+  display: inline-flex;
+  gap: 6px;
+}
+.chip {
+  padding: 3px 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--work-muted, var(--muted));
+  font-size: 12px;
+}
+.chip.active {
+  background: var(--accent-soft, var(--accent));
+  color: var(--accent, var(--text));
+  border-color: var(--accent);
+}
+.chip-failed.active {
+  background: rgb(248 81 73 / 0.15);
+  color: var(--danger, #f85149);
+  border-color: var(--danger, #f85149);
+}
+.sample-badge {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: rgb(248 81 73 / 0.15);
+  color: var(--danger, #f85149);
+  font-size: 11px;
+  font-weight: 600;
+}
+.audit-summary {
+  margin-top: 12px;
+}
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.summary-table th,
+.summary-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.summary-outcome.failed {
+  color: var(--danger, #f85149);
+  font-weight: 600;
+}
+/* C11: failed rollout targets fold their full error away. */
+.target-error summary {
+  cursor: pointer;
+  color: var(--danger, #f85149);
+}
+.target-error pre {
+  font-family: var(--mono-font, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 6px 0;
+}
+/* C10: mutation banners carry an explicit retry (the shell already had one;
+   this keeps the banner layout stable). */
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }

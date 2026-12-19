@@ -230,3 +230,44 @@ export function Blank({ icon, text, hint }: { icon: GlyphName; text: string; hin
     </div>
   )
 }
+
+/**
+ * C9/D2 (polish-console-fixes): a minimal line-level unified diff for the
+ * pre-publish preview and version comparisons. Pure LCS over lines; each
+ * entry is prefixed ` `/`-`/`+` like the unified format. Inputs beyond the
+ * cap degrade to a summary entry instead of an O(n·m) blowup.
+ */
+export function unifiedDiff(before: string, after: string, cap = 1500): string[] {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  if (a.length > cap || b.length > cap) {
+    // Kept locale-neutral: sizes are data, not prose.
+    return [`± (${a.length} / ${b.length} lines — too large for a line diff)`]
+  }
+  // LCS table (len(a)+1) × (len(b)+1).
+  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+    }
+  }
+  const lines: string[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      lines.push(` ${a[i]}`)
+      i++
+      j++
+    } else if (table[i + 1][j] >= table[i][j + 1]) {
+      lines.push(`-${a[i]}`)
+      i++
+    } else {
+      lines.push(`+${b[j]}`)
+      j++
+    }
+  }
+  while (i < a.length) lines.push(`-${a[i++]}`)
+  while (j < b.length) lines.push(`+${b[j++]}`)
+  return lines
+}

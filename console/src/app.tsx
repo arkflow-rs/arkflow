@@ -42,7 +42,7 @@ import { Approvals } from './features/approvals'
 import { Users } from './features/users'
 import { RuntimeTokenPrompt } from './features/credential'
 import { useSetLocale, useLocale, useT, type Locale } from './i18n'
-import { useTheme, type ThemeSetting } from './theme'
+import { useTheme } from './theme'
 
 /** True when the failing request was rejected by a standby Hub. */
 function isStandbyError(cause: unknown): boolean {
@@ -335,7 +335,15 @@ function ConsoleShell() {
                 <p className="nav-group-label">{t(`nav.group.${group.key}`)}</p>
                 {group.items.map((key) => {
                   const item = ITEM_BY_KEY.get(key)
-                  if (!item || !visibleNav(key)) return null
+                  if (!item) return null
+                  // C5 (polish-console-fixes): while /system is pending the
+                  // plane kind is unknown — Hub-only entries render as
+                  // skeleton placeholders instead of real links, so the
+                  // settled navigation never flashes (10 items → 6).
+                  if (hubMode === undefined && HUB_ONLY_PAGES.has(key)) {
+                    return <span key={item.key} className="nav-skeleton" aria-hidden="true" />
+                  }
+                  if (!visibleNav(key)) return null
                   return (
                     <NavLink
                       key={item.key}
@@ -354,18 +362,29 @@ function ConsoleShell() {
           </nav>
           <footer className="rail-foot">
             <div className="preferences">
-              <label>
-                <Glyph name="theme" size={15} />
-                <select
-                  aria-label={t('header.theme')}
-                  value={themeSetting}
-                  onChange={(event) => setThemeSetting(event.target.value as ThemeSetting)}
-                >
-                  <option value="dark">{t('theme.dark')}</option>
-                  <option value="light">{t('theme.light')}</option>
-                  <option value="system">{t('theme.system')}</option>
-                </select>
-              </label>
+              {/* C14 (polish-console-fixes): segmented icon control with
+                  per-mode tooltips instead of a plain <select>. */}
+              <div className="segmented" role="group" aria-label={t('header.theme')}>
+                {(
+                  [
+                    { value: 'dark', label: t('theme.dark'), icon: '🌙' },
+                    { value: 'light', label: t('theme.light'), icon: '☀️' },
+                    { value: 'system', label: t('theme.system'), icon: '🖥️' },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={themeSetting === option.value ? 'active' : ''}
+                    title={option.label}
+                    aria-label={option.label}
+                    aria-pressed={themeSetting === option.value}
+                    onClick={() => setThemeSetting(option.value)}
+                  >
+                    {option.icon}
+                  </button>
+                ))}
+              </div>
               <label>
                 <Glyph name="language" size={15} />
                 <select
@@ -447,9 +466,12 @@ function ConsoleShell() {
               </div>
             </div>
             <div className="bar-tools">
+              {/* C4 (polish-console-fixes): the non-SSE fallback is normal
+                  polling — neutral gray, never a warning style. */}
               <span
-                className={`connection ${standby || stale ? 'offline' : live ? 'connected' : 'disconnected'}`}
+                className={`connection ${standby || stale ? 'offline' : live ? 'connected' : 'snapshot'}`}
                 role="status"
+                title={live ? t('header.liveEvents') : t('header.snapshotModeHint')}
               >
                 {connectionLabel()}
               </span>

@@ -9,6 +9,7 @@ import { Approvals } from './features/approvals'
 import { ConfirmProvider } from './features/confirm'
 import { Runtime } from './features/runtime'
 import { Configuration } from './features/configuration'
+import { findConfigText } from './config-editor-test-utils'
 import { ActiveUpgradeCard } from './features/jobs'
 import { OperationRow } from './features/shared'
 
@@ -538,7 +539,7 @@ describe('denied controls stay visible and name the permission', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     renderWithQueries(<Configuration onError={() => {}} canMutate={false} />)
-    await screen.findByDisplayValue('{"streams":[]}')
+    expect(await findConfigText('{"streams":[]}')).toHaveAttribute('aria-readonly', 'true')
     const publish = screen.getByRole('button', { name: 'Publish' })
     expect(publish).toBeDisabled()
     expect(publish).toHaveAttribute('title', 'Requires the configure permission')

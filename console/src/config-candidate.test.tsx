@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Configuration } from './features/configuration'
 import { ConfirmProvider } from './features/confirm'
+import { changeConfigText, configEditor, configEditorText, findConfigText } from './config-editor-test-utils'
 
 const node = '/nodes/edge-a/configuration'
 const yaml = 'streams: []\n'
@@ -68,41 +69,40 @@ afterEach(() => {
 describe('manual Hub configuration without Copilot', () => {
   it('never copies the redacted snapshot into a blank candidate and publishes only confirmed, validated content', async () => {
     const { requests, applied, validate, read } = mount()
-    const editor = await screen.findByDisplayValue(/\*{6}/)
-    expect(editor).toHaveAttribute('readonly')
+    await findConfigText(/\*{6}/)
+    expect(configEditor()).toHaveAttribute('aria-readonly', 'true')
     expect(screen.queryByRole('button', { name: 'Save draft' })).not.toBeInTheDocument()
     fireEvent.click(button('New blank YAML'))
-    expect(editor).toHaveValue('')
+    expect(configEditorText()).toBe('')
     expect(button('Validate')).toBeDisabled()
-    fireEvent.change(editor, { target: { value: 'url: "postgres://user:******@db/orders"' } })
+    changeConfigText('url: "postgres://user:******@db/orders"')
     fireEvent.click(button('Validate'))
     expect(screen.getByText(/Replace redaction markers/)).toBeVisible()
     expect(validate).not.toHaveBeenCalled()
     expect(button('Publish')).toBeDisabled()
 
-    fireEvent.change(editor, { target: { value: yaml } })
+    changeConfigText(yaml)
     fireEvent.click(button('Preview diff against active snapshot'))
     const preview = screen.getByTestId('copilot-config-diff')
     expect(preview).toHaveTextContent('******')
     expect(preview).toHaveTextContent('streams: []')
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
-    fireEvent.change(editor, { target: { value: yaml + '# ****** operator comment' } })
+    changeConfigText(yaml + '# ****** operator comment')
     expect(button('Publish')).toBeDisabled()
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
     fireEvent.click(button('Publish'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('edge-a')
+    expect(within(dialog).getByTestId('publish-preview')).toHaveTextContent('streams')
     fireEvent.click(within(dialog).getByText('Cancel'))
     expect(applied).toHaveLength(0)
     fireEvent.click(button('Publish'))
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Publish'))
     // Even a successful secret-only change can have an identical redacted readback.
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
-    const current = await screen.findByDisplayValue(/\*{6}/)
-    expect(current).toHaveAttribute('readonly')
-    expect(current).toHaveValue(JSON.stringify(snapshot, null, 2))
+    expect(await findConfigText(JSON.stringify(snapshot, null, 2))).toHaveAttribute('aria-readonly', 'true')
     expect(applied).toEqual([{ format: 'yaml', content: yaml + '# ****** operator comment' }])
     expect(requests).toContain('/rollouts/ro')
     expect(requests.some((path) => path.startsWith('/configuration') || path.startsWith('/ai/'))).toBe(false)
@@ -112,10 +112,10 @@ describe('manual Hub configuration without Copilot', () => {
     'never shows the old snapshot after confirmed %s if readback fails; retry only reads',
     async (action) => {
       const { read, requests, onError } = mount()
-      const editor = await screen.findByDisplayValue(/\*{6}/)
+      await findConfigText(/\*{6}/)
       if (action === 'Publish') {
         fireEvent.click(button('New blank YAML'))
-        fireEvent.change(editor, { target: { value: yaml } })
+        changeConfigText(yaml)
         fireEvent.click(button('Validate'))
         await waitFor(() => expect(button('Publish')).toBeEnabled())
       }
@@ -129,7 +129,7 @@ describe('manual Hub configuration without Copilot', () => {
       fireEvent.click(within(await screen.findByRole('alertdialog')).getByText(action))
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
       expect(screen.queryByText(/Active configuration is redacted/)).not.toBeInTheDocument()
-      expect(screen.queryByDisplayValue(/\*{6}/)).not.toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: 'Configuration editor' })).not.toBeInTheDocument()
       await act(async () =>
         finish(
           new Response(
@@ -147,7 +147,7 @@ describe('manual Hub configuration without Copilot', () => {
       expect(onError).not.toHaveBeenCalled()
       read.mockReturnValueOnce(ok({ streams: [], revision: 42 }))
       fireEvent.click(button('Try again'))
-      expect(await screen.findByDisplayValue(/"revision": 42/)).toHaveAttribute('readonly')
+      expect(await findConfigText(/"revision": 42/)).toHaveAttribute('aria-readonly', 'true')
       expect(screen.queryByText(/Change confirmed/)).not.toBeInTheDocument()
       expect(requests.filter((path) => path.endsWith('/apply') || path.includes('/rollback/'))).toEqual([
         node + (action === 'Publish' ? '/apply' : '/rollback/cfg'),
@@ -160,7 +160,7 @@ describe('manual Hub configuration without Copilot', () => {
     const { client, applied } = mount()
     const input = await screen.findByLabelText('Import YAML')
     fireEvent.change(input, { target: { files: [{ size: yaml.length, text: async () => yaml }] } })
-    const editor = await screen.findByDisplayValue('streams: []')
+    await findConfigText(yaml)
     expect(button('Publish')).toBeDisabled()
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
@@ -168,11 +168,11 @@ describe('manual Hub configuration without Copilot', () => {
       client.setQueryData(['config', 'edge-a'], { ...snapshot, revision: 2 })
     })
     await waitFor(() => expect(button('Publish')).toBeDisabled())
-    expect(editor).toHaveValue(yaml)
+    expect(configEditorText()).toBe(yaml)
     fireEvent.click(button('Discard candidate'))
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Discard candidate'))
-    await waitFor(() => expect(editor).toHaveAttribute('readonly'))
-    expect(editor).toHaveValue(JSON.stringify({ ...snapshot, revision: 2 }, null, 2))
+    await waitFor(() => expect(configEditor()).toHaveAttribute('aria-readonly', 'true'))
+    expect(configEditorText()).toBe(JSON.stringify({ ...snapshot, revision: 2 }, null, 2))
     expect(applied).toHaveLength(0)
   })
 
@@ -187,16 +187,16 @@ describe('manual Hub configuration without Copilot', () => {
     select('edge-b')
     await screen.findByText('edge-b')
     await act(async () => finish(yaml))
-    expect(screen.getByLabelText('Configuration editor')).toHaveAttribute('readonly')
+    expect(configEditor()).toHaveAttribute('aria-readonly', 'true')
     expect(button('Publish')).toBeDisabled()
     expect(requests.some((path) => path.endsWith('/validate') || path.endsWith('/apply'))).toBe(false)
   })
 
   it('never treats a failed or malformed validation as valid and respects Hub approval refusal', async () => {
     const { onError, applied, validate, apply } = mount()
-    const editor = await screen.findByDisplayValue(/\*{6}/)
+    await findConfigText(/\*{6}/)
     fireEvent.click(button('New blank YAML'))
-    fireEvent.change(editor, { target: { value: yaml } })
+    changeConfigText(yaml)
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
     validate.mockReturnValueOnce(ok({ valid: true }))
@@ -222,15 +222,15 @@ describe('manual Hub configuration without Copilot', () => {
     await waitFor(() =>
       expect(onError).toHaveBeenCalledWith(expect.stringMatching(/^Approval required \(ref console-/)),
     )
-    expect(editor).toHaveValue(yaml)
+    expect(configEditorText()).toBe(yaml)
     expect(applied).toHaveLength(1)
   })
 
   it('explains that a Hub approval refusal did not submit a request and keeps its reference', async () => {
     const { onError, applied, apply, requests } = mount()
-    const editor = await screen.findByDisplayValue(/\*{6}/)
+    await findConfigText(/\*{6}/)
     fireEvent.click(button('New blank YAML'))
-    fireEvent.change(editor, { target: { value: yaml } })
+    changeConfigText(yaml)
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
     apply.mockReturnValueOnce({
@@ -250,7 +250,7 @@ describe('manual Hub configuration without Copilot', () => {
         expect.stringMatching(/Nothing was published or submitted for review.*\(ref hub-17\)$/),
       ),
     )
-    expect(editor).toHaveValue(yaml)
+    expect(configEditorText()).toBe(yaml)
     expect(applied).toHaveLength(1)
     expect(requests.some((path) => path.includes('config-approvals'))).toBe(false)
   })
@@ -271,7 +271,7 @@ describe('manual Hub configuration without Copilot', () => {
     ]) {
       fireEvent.change(input, { target: { files: [file] } })
       await waitFor(() => expect(button('Import YAML')).toBeEnabled())
-      expect(screen.getByLabelText('Configuration editor')).toHaveAttribute('readonly')
+      expect(configEditor()).toHaveAttribute('aria-readonly', 'true')
     }
     expect(tooLarge).not.toHaveBeenCalled()
     expect(requests.some((path) => path.endsWith('/validate') || path.endsWith('/apply'))).toBe(false)
@@ -279,9 +279,9 @@ describe('manual Hub configuration without Copilot', () => {
 
   it('does not apply if configure permission is lost while the dialog is open', async () => {
     const { select, applied } = mount()
-    const editor = await screen.findByDisplayValue(/\*{6}/)
+    await findConfigText(/\*{6}/)
     fireEvent.click(button('New blank YAML'))
-    fireEvent.change(editor, { target: { value: yaml } })
+    changeConfigText(yaml)
     fireEvent.click(button('Validate'))
     await waitFor(() => expect(button('Publish')).toBeEnabled())
     fireEvent.click(button('Publish'))
@@ -294,14 +294,31 @@ describe('manual Hub configuration without Copilot', () => {
     expect(applied).toHaveLength(0)
   })
 
+  it('does not apply a preview against a snapshot that changed during confirmation', async () => {
+    const { client, applied } = mount()
+    await findConfigText(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    changeConfigText(yaml)
+    fireEvent.click(button('Validate'))
+    await waitFor(() => expect(button('Publish')).toBeEnabled())
+    fireEvent.click(button('Publish'))
+    const dialog = await screen.findByRole('alertdialog')
+    act(() => {
+      client.setQueryData(['config', 'edge-a'], { ...snapshot, revision: 2 })
+    })
+    fireEvent.click(within(dialog).getByText('Publish'))
+    await waitFor(() => expect(button('Publish')).toBeDisabled())
+    expect(applied).toHaveLength(0)
+  })
+
   it('requires configure to open either manual entry point', async () => {
     const { requests } = mount(false)
-    await screen.findByDisplayValue(/\*{6}/)
+    await findConfigText(/\*{6}/)
     for (const name of ['New blank YAML', 'Import YAML', 'Publish']) {
       expect(button(name)).toBeDisabled()
       expect(button(name)).toHaveAttribute('title', 'Requires the configure permission')
     }
-    expect(screen.getByLabelText('Configuration editor')).toHaveAttribute('readonly')
+    expect(configEditor()).toHaveAttribute('aria-readonly', 'true')
     expect(requests.some((path) => path.endsWith('/apply'))).toBe(false)
   })
 })

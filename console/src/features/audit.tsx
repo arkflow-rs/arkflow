@@ -1,8 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { type AuditRecord, errorMessage, formatTime } from '../api'
 import { useAudit } from '../queries'
 import { useT } from '../i18n'
+import { useQuery } from '@tanstack/react-query'
+import { type AuditSummaryRow, api, SNAPSHOT_INTERVAL_MS } from '../api'
 import { Blank, Pagination, SkeletonRows, StateBadge, TimeStamp, pageParam, pageSizeParam } from './shared'
 import { Glyph } from './console-icons'
 import { PaneTitle, RecordFilters } from './workbench'
@@ -15,6 +17,8 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
   const resourceId = searchParams.get('resource_id') ?? undefined
   const actor = searchParams.get('actor') ?? undefined
   const action = searchParams.get('action') ?? undefined
+  // C12 (polish-console-fixes): outcome filter as a chip row.
+  const outcome = searchParams.get('outcome') ?? ''
   const fromMs = Number(searchParams.get('from_ms')) || undefined
   const toMs = Number(searchParams.get('to_ms')) || undefined
   const page = pageParam(searchParams)
@@ -23,10 +27,17 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
     resource_id: resourceId,
     actor,
     action,
+    outcome: outcome || undefined,
     from_ms: fromMs,
     to_ms: toMs,
     page,
     page_size: pageSize,
+  })
+  // C12 query side: the aggregate view rides the same time window.
+  const summaryQuery = useQuery({
+    queryKey: ['audit-summary', fromMs ?? null, toMs ?? null],
+    queryFn: () => api.auditSummary({ from_ms: fromMs, to_ms: toMs }),
+    staleTime: SNAPSHOT_INTERVAL_MS,
   })
   const records = auditQuery.data?.items ?? []
   const total = auditQuery.data?.total
@@ -76,6 +87,29 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
         onChange={setParam}
         onClear={hasFilter ? clear : undefined}
       />
+      {/* C12 (polish-console-fixes): one-click outcome chips. */}
+      <div className="chip-row" role="group" aria-label={t('audit.outcomeFilter')}>
+        {(['', 'failed', 'succeeded', 'rejected'] as const).map((value) => {
+          const label = value
+            ? ({
+                failed: t('audit.outcome.failed'),
+                succeeded: t('audit.outcome.succeeded'),
+                rejected: t('audit.outcome.rejected'),
+              }[value] ?? value)
+            : t('audit.outcome.all')
+          return (
+            <button
+              key={value || 'all'}
+              type="button"
+              className={`chip ${outcome === value ? 'active' : ''} ${value === 'failed' ? 'chip-failed' : ''}`}
+              aria-pressed={outcome === value}
+              onClick={() => setParam('outcome', value)}
+            >
+              {label}
+            </button>
+          )
+        })}
+      </div>
       {(fromMs || toMs) && (
         <p className="active-range">
           {t('work.range')}: {formatTime(fromMs)} – {formatTime(toMs)}
@@ -102,7 +136,54 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
         <Blank icon="audit" text={t('audit.noMatching')} />
       )}
       <Pagination page={displayPage} pages={pages} onChange={(next) => setParam('page', String(next))} />
+      <AuditSummary rows={summaryQuery.data ?? []} />
     </section>
+  )
+}
+
+/// C12: the aggregate「同类失败」view — GROUP BY (action, outcome,
+/// failure_code) counts so a storm of sampled rows reads as one number.
+function AuditSummary({ rows }: { rows: AuditSummaryRow[] }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  // Older planes (and test doubles) may serve a non-array for the summary
+  // route; degrade to "no aggregate" rather than crashing the audit page.
+  const list = Array.isArray(rows) ? rows : []
+  if (list.length === 0) return null
+  const failedTotal = list.filter((row) => row.outcome === 'failed').reduce((sum, row) => sum + row.count, 0)
+  return (
+    <div className="audit-summary" data-testid="audit-summary">
+      <button
+        type="button"
+        className="link-button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t('audit.summaryToggle', { count: failedTotal })}
+      </button>
+      {open && (
+        <table className="summary-table">
+          <thead>
+            <tr>
+              <th>{t('audit.summaryAction')}</th>
+              <th>{t('audit.summaryOutcome')}</th>
+              <th>{t('audit.summaryFailureCode')}</th>
+              <th>{t('audit.summaryCount')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((row, index) => (
+              <tr key={index}>
+                <td>{row.action}</td>
+                <td className={`summary-outcome ${row.outcome}`}>{row.outcome}</td>
+                <td>{row.failure_code ?? '—'}</td>
+                <td>{row.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   )
 }
 
@@ -117,7 +198,17 @@ function AuditRow({ record }: { record: AuditRecord }) {
           <Glyph name="users" size={14} />
           {record.actor ?? t('audit.unknownActor')}
         </span>
-        <StateBadge state={record.outcome} />
+        <span className="audit-result">
+          <StateBadge state={record.outcome} />
+          {(record.sample_count ?? 1) > 1 && (
+            <span
+              className="sample-badge"
+              title={t('audit.sampledCount', { count: record.sample_count ?? 1 })}
+            >
+              {t('audit.sampledCount', { count: record.sample_count ?? 1 })}
+            </span>
+          )}
+        </span>
         <TimeStamp value={record.occurred_at_ms} />
         <Glyph name="chevron" size={15} />
       </summary>

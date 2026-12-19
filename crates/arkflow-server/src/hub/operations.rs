@@ -497,6 +497,7 @@ impl Hub {
                         correlation_id,
                         outcome: "rejected".into(),
                         failure_code: Some("incompatible_capability".into()),
+                        sample_count: 1,
                         message: Some(message.clone()),
                         occurred_at_ms: now,
                     },
@@ -1084,6 +1085,7 @@ impl Hub {
                 correlation_id: updated.correlation_id.clone(),
                 outcome: outcome.to_owned(),
                 failure_code: updated.failure_class.clone(),
+                sample_count: 1,
                 message: Some(message),
                 occurred_at_ms: now_ms(),
             };

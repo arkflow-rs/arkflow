@@ -224,6 +224,7 @@ fn audit_row(event: u64) -> AuditRecord {
         correlation_id: None,
         outcome: "ok".into(),
         failure_code: None,
+        sample_count: 1,
         message: None,
         occurred_at_ms: event,
     }
@@ -530,6 +531,7 @@ async fn audit_and_rollout_records_survive_store_reopen() {
             correlation_id: Some("corr-1".into()),
             outcome: "accepted".into(),
             failure_code: None,
+            sample_count: 1,
             message: None,
             occurred_at_ms: 10,
         })
@@ -770,6 +772,7 @@ async fn audit_retention_reclaims_old_rows_and_keeps_the_filter_addressable() {
         correlation_id: None,
         outcome: "ok".into(),
         failure_code: None,
+        sample_count: 1,
         message: None,
         occurred_at_ms,
     };

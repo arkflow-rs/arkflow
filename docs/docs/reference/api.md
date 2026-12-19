@@ -29,7 +29,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **89 paths, 103 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
+Generated route inventory: **91 paths, 105 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ Generated route inventory: **89 paths, 103 operations** under the versioned pref
 | `/agent/report` | `POST` | hub |
 | `/ai/chat` | `POST` | hub |
 | `/audit` | `GET` | hub |
+| `/audit/summary` | `GET` | hub |
 | `/auth/oidc/callback` | `GET` | hub |
 | `/auth/oidc/login` | `GET` | hub |
 | `/auth/oidc/logout` | `GET` | hub |
@@ -63,6 +64,7 @@ Generated route inventory: **89 paths, 103 operations** under the versioned pref
 | `/configuration/rollback/{id}` | `POST` | local |
 | `/configuration/validate` | `POST` | local |
 | `/configuration/versions` | `GET` | local |
+| `/configuration/versions/{id}/content` | `GET` | local |
 | `/credentials/{credential_id}` | `DELETE` | hub |
 | `/credentials/{credential_id}/rotate` | `POST` | hub |
 | `/events` | `GET` | local + hub |

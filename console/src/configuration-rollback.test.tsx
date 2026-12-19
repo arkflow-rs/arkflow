@@ -60,7 +60,10 @@ describe('configuration rollback identifiers', () => {
     const fetch = mount()
     await screen.findByText('local-42')
     await screen.findByText('release-41')
-    expect(screen.getByRole('textbox', { name: 'Configuration editor' })).toHaveAttribute('readonly')
+    expect(screen.getByRole('textbox', { name: 'Configuration editor' })).toHaveAttribute(
+      'aria-readonly',
+      'true',
+    )
     const rollback = screen.getByRole('button', { name: 'Rollback' })
     expect(rollback.closest('.version')).toHaveTextContent('release-41')
     fireEvent.click(rollback)
