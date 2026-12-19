@@ -20,9 +20,11 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def wait_paths(paths, seconds):
+def wait_paths(paths, seconds, abort=None):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if abort is not None and abort.exists():
+            raise RuntimeError("driver requested failure evidence")
         if all(p.is_file() for p in paths):
             return
         time.sleep(.1)
@@ -33,7 +35,9 @@ def fixture(command, root, *args):
     argv = [sys.executable, str(FIXTURE), command, "--root", str(root)]
     if command != "verify":
         argv += ["--binary", str(BIN)]
-    return subprocess.check_output(argv + list(args), text=True, timeout=200)
+    # Worker waits up to 120s for a command before its 190s execution budget.
+    timeout = 120 + 190 + 30 if command == "worker" else 200
+    return subprocess.check_output(argv + list(args), text=True, timeout=timeout)
 
 
 def export(root):
@@ -46,12 +50,14 @@ def export(root):
         (root / "topology-public.json").write_text(json.dumps({k: value[k] for k in keys}, sort_keys=True))
     accepted = {"hub.log", "finish.json", "verified.json", "docker-runtime-proof.json",
                 "topology-public.json", "node-a.initial", "node-b.initial", "node-c.standby"}
-    with tarfile.open(output, "x:gz") as tf:
+    partial = output.with_suffix(".partial")
+    with tarfile.open(partial, "x:gz") as tf:
         for p in sorted(root.iterdir()):
             if p.is_file() and (p.name in accepted or p.name.startswith(("agent-", "ready-", "launched-", "ended-"))):
                 tf.add(p, arcname="topology.json" if p.name == "topology-public.json" else p.name)
         for p in sorted(root.glob("checkpoints/*/manifest.json")):
             tf.add(p, arcname=p.relative_to(root).as_posix())
+    partial.replace(output)
 
 
 def validate_proof(root, layout, proof):
@@ -87,22 +93,41 @@ def main():
                       "--hub-ip", prefix+".10", "--a-ip", prefix+".11",
                       "--b-ip", prefix+".12", "--c-ip", prefix+".13"), end="", flush=True)
         proof_path = root / "docker-runtime-proof.json"
-        wait_paths([proof_path, *[root / f"ready-{n}.json" for n in NODES]], 60)
+        wait_paths([proof_path, *[root / f"ready-{n}.json" for n in NODES]], 60,
+                   abort=root / "failure-export.request")
         validate_proof(root, json.loads((root/"topology.json").read_text()), json.loads(proof_path.read_text()))
         print(fixture("hub", root), end="", flush=True)
         wait_paths([root / f"ended-{n}.json" for n in NODES], 15)
         output = fixture("verify", root, "--require-container")
         (root / "verified.json").write_text(output)
         print(output, end="", flush=True)
-    finally:
+    except Exception as original:
         if root.is_dir():
-            # Workers that have not received a start must exit if setup failed.
-            f = root / "finish.json"
-            if not f.exists():
-                tmp = root / ".aborted.tmp"
-                tmp.write_text('{"returncode":1}\n')
-                tmp.replace(f)
-            export(root)
+            # Preserve the cause even if collecting partial evidence also fails.
+            try:
+                finish_and_export(root)
+            except (OSError, ValueError, KeyError, tarfile.TarError) as cleanup:
+                print(f"failure evidence incomplete: {cleanup} (original: {original})", file=sys.stderr)
+        raise
+    else:
+        export(root)
+
+
+def finish_and_export(root, seconds=15):
+    finish = root / "finish.json"
+    if not finish.exists():
+        tmp = root / ".aborted.tmp"
+        tmp.write_text('{"returncode":1}\n')
+        tmp.replace(finish)
+    # Include issued starts as well as published launches to cover handoff races.
+    ended = [root / f"ended-{n}.json" for n in NODES
+             if any((root / f"{prefix}-{n}.json").exists() for prefix in ("start", "launched"))]
+    if ended:
+        try:
+            wait_paths(ended, seconds)
+        except TimeoutError as err:
+            print(f"exporting partial worker diagnostics: {err}", file=sys.stderr)
+    export(root)
 
 
 if __name__ == "__main__":

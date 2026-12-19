@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 
 NODES = ("node-a", "node-b", "node-c")
 ROLES = ("hub", *NODES)
@@ -92,17 +93,64 @@ def run_case(args):
         raise
     finally:
         if attempted:
-            try:
-                logs = run(*compose, "logs", "--no-color", check=False)
-                (out / "compose.log").write_text(logs.stdout + logs.stderr)
-                if ids.get("hub"):
-                    cp = run("docker", "cp", f"{ids['hub']}:/handoff/evidence.tar.gz",
-                             str(out / "fixture-evidence.tar.gz"), check=False)
-                    if cp.returncode:
-                        (out / "artifact-copy.log").write_text(cp.stderr)
-            finally:
-                run(*compose, "down", "--volumes", "--timeout", "8", check=False, timeout=45)
+            teardown(run, compose, ids.get("hub"), out, project, args.case)
     require((out / "fixture-evidence.tar.gz").is_file(), "Docker completed without fixture evidence")
+
+
+def teardown(run, compose, hub, out, project, case):
+    # Diagnostics must not prevent other collection or replace the original error.
+    errors = []
+
+    def attempt(*cmd, timeout=30):
+        try:
+            r = run(*cmd, timeout=timeout, check=False)
+            if r.returncode == 0:
+                return r
+            errors.append(f"{cmd[0]}: {r.stderr.strip()}")
+        except (OSError, subprocess.SubprocessError) as err:
+            errors.append(str(err))
+        return None
+
+    collected = False
+    partial = out / ".fixture-evidence.partial"
+    try:
+        logs = attempt(*compose, "logs", "--no-color")
+        if logs is not None:
+            (out / "compose.log").write_text(logs.stdout + logs.stderr)
+        if not hub:
+            found = attempt(*compose, "ps", "-a", "-q", "hub")
+            hub = found.stdout.strip() if found else ""
+        if hub:
+            src = f"{hub}:/handoff/evidence.tar.gz"
+            cp = attempt("docker", "cp", src, str(partial))
+            if cp is None:
+                # Wake a Hub that is still waiting for proof. Its own exporter
+                # applies the allowlist; never fall back to copying the raw volume.
+                attempt("docker", "exec", hub, "touch", f"/handoff/{case}/failure-export.request",
+                        timeout=5)
+                attempt("docker", "wait", hub, timeout=25)
+                cp = attempt("docker", "cp", src, str(partial))
+            if cp is not None and partial.is_file():
+                partial.replace(out / "fixture-evidence.tar.gz")
+                collected = True
+    except OSError as err:
+        errors.append(str(err))
+    finally:
+        if not collected:
+            msg = f"Fixture archive unavailable: keeping volume {project}_checkpoints if created."
+            errors.append(msg)
+            print(msg, file=sys.stderr)
+        # Removing the containers does not remove the named volume without -v.
+        attempt(*compose, "down", *(["--volumes"] if collected else []), "--timeout", "8", timeout=45)
+        if errors:
+            try:
+                (out / "artifact-copy.log").write_text("\n".join(errors) + "\n")
+            except OSError as err:
+                print(f"Could not save collection log: {err}", file=sys.stderr)
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError as err:
+            print(f"Could not discard partial archive: {err}", file=sys.stderr)
 
 
 if __name__ == "__main__":
