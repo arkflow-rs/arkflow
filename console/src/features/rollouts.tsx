@@ -10,6 +10,7 @@ import { Note, PaneTitle, SearchBox, useReveal } from './workbench'
 import { usePrompt } from './confirm'
 import { useNodes, useMutationFailure, useRolloutDetail, useRollouts } from '../queries'
 import { useStatus } from '../queries'
+import { compareRolloutObservations, sameRolloutIdentity } from '../rollout-observation'
 
 type RolloutsProps = { onError: (message: string) => void; canMutate?: boolean }
 
@@ -35,19 +36,15 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   // new selection. Treat a mismatched identity as "still loading".
   const summary = rollouts.find((row) => row.rollout_id === selectedId)
   const observed = detailQuery.data?.rollout
-  // The Hub timestamp is not a durable revision. Tied observations which
-  // disagree on the fields used to present progress cannot authorize actions;
-  // a detail behind the list cannot either. Do not infer which state won.
+  // Use the persisted revision for ordering. If the same revision (or a
+  // legacy Hub's timestamp) carries conflicting progress, show it as unconfirmed.
   const sameRollout =
-    !!summary &&
-    !!observed &&
-    observed.rollout_id === selectedId &&
-    summary.created_at_ms === observed.created_at_ms &&
-    summary.config_version_id === observed.config_version_id
+    !!summary && !!observed && observed.rollout_id === selectedId && sameRolloutIdentity(summary, observed)
+  const ordering = sameRollout ? compareRolloutObservations(observed, summary) : 0
   const detailUnconfirmed =
     sameRollout &&
-    (observed.updated_at_ms < summary.updated_at_ms ||
-      (observed.updated_at_ms === summary.updated_at_ms &&
+    (ordering < 0 ||
+      (ordering === 0 &&
         (observed.state !== summary.state ||
           observed.current_batch !== summary.current_batch ||
           observed.batch_size !== summary.batch_size ||
@@ -62,7 +59,8 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   // Never freshen the rest of the list or mask a failed list refresh.
   const latest = selected?.rollout
   useEffect(() => {
-    if (!latest || !summary || releasesQuery.isError || latest.updated_at_ms <= summary.updated_at_ms) return
+    if (!latest || !summary || releasesQuery.isError || compareRolloutObservations(latest, summary) <= 0)
+      return
     queryClient.setQueryData<Page<Rollout>>(
       ['live', 'rollouts'],
       (page) => {

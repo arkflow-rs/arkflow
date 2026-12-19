@@ -317,6 +317,7 @@ export type Rollout = {
   correlation_id?: string
   created_at_ms: number
   updated_at_ms: number
+  revision?: string
 }
 export type RolloutDetail = { rollout: Rollout; targets: RolloutTarget[] }
 export type ConfigApproval = {

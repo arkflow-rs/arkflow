@@ -471,6 +471,10 @@ pub struct RolloutRecord {
     pub correlation_id: Option<String>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    /// The persisted revision, encoded as decimal to retain precision in JSON.
+    /// Only persisted reads populate it; action responses are acknowledgements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1041,11 +1045,40 @@ pub const SCHEMA_VERSION: u32 = 7;
 // re-dispatched under the same id, but cannot change their resource identity.
 const UPSERT_OPERATION: &str = "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(operation_id) DO UPDATE SET state = excluded.state, updated_at_ms = excluded.updated_at_ms, operation_json = excluded.operation_json WHERE cp_operations.node_id = excluded.node_id AND cp_operations.resource_id = excluded.resource_id AND cp_operations.operation = excluded.operation AND (cp_operations.operation_id NOT LIKE 'hop-%' OR cp_operations.created_at_ms = excluded.created_at_ms)";
 
-const RESUME_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'applying', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state = 'paused'";
+pub type RolloutSnapshot = (RolloutRecord, Vec<RolloutTargetRecord>);
+
+/// A single SQL statement keeps the rollout and all its targets on one snapshot.
+const READ_ROLLOUT_SNAPSHOT: &str = "SELECT r.rollout_id, r.config_version_id, r.state,
+    r.batch_size, r.current_batch, r.total_targets, r.actor, r.correlation_id,
+    r.created_at_ms, r.updated_at_ms, CAST(r.revision AS TEXT),
+    t.node_id, t.ordinal, t.state, t.attempt_id, t.error,
+    t.observed_config_version, t.updated_at_ms
+    FROM cp_rollouts r LEFT JOIN cp_rollout_targets t ON t.rollout_id = r.rollout_id
+    WHERE r.rollout_id = ?1 ORDER BY t.ordinal, t.node_id";
+
+// Take the parent row lock first, matching batched parent/target updates.
+const ADVANCE_ROLLOUT_TARGET_REVISION: &str = "UPDATE cp_rollouts SET revision = revision + 1
+    WHERE rollout_id = ?1 AND EXISTS (
+        SELECT 1 FROM cp_rollout_targets WHERE rollout_id = ?1 AND node_id = ?2
+    )";
+
+fn collect_rollout_snapshot(
+    rows: Vec<(RolloutRecord, Option<RolloutTargetRecord>)>,
+) -> Option<RolloutSnapshot> {
+    let mut rows = rows.into_iter();
+    let (rollout, first) = rows.next()?;
+    let targets = first
+        .into_iter()
+        .chain(rows.filter_map(|(_, target)| target))
+        .collect();
+    Some((rollout, targets))
+}
+
+const RESUME_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'applying', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state = 'paused'";
 const RESUME_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET state = 'pending', error = NULL, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('paused', 'failed')";
 // Retiring a configuration delivery stops future Hub dispatch. It never
 // asserts that an already-delivered Agent change was undone.
-const PAUSE_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'paused', current_batch = ?3, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'applying', 'paused')";
+const PAUSE_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'paused', current_batch = ?3, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'applying', 'paused')";
 const PAUSE_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET
     state = CASE WHEN state = 'failed' THEN 'failed' ELSE 'paused' END,
     error = CASE WHEN state = 'failed' THEN error ELSE 'Rollout paused; further delivery stopped. Check the observed version for previously dispatched work.' END,
@@ -1053,7 +1086,7 @@ const PAUSE_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET
         AND i.node_id = cp_rollout_targets.node_id AND substr(i.idempotency_key, 1, length(?1) + 1) = ?1 || ':'
         ORDER BY i.generation DESC LIMIT 1), attempt_id),
     updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'applying', 'paused', 'failed')";
-const CANCEL_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'cancelled', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state NOT IN ('converged', 'cancelled', 'rolled_back')";
+const CANCEL_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'cancelled', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state NOT IN ('converged', 'cancelled', 'rolled_back')";
 // Both the original apply key ("<rollout>:<node>") and a resumed target's
 // per-failure key start with the same rollout id and separator. Use the key
 // rather than cp_rollout_targets.attempt_id: a process can die after creating
@@ -1612,6 +1645,9 @@ storage_ops! {
     ("get_rollout", GetRollout, get_rollout) plain Option<RolloutRecord> {
         rollout_id: String as s,
     },
+    ("get_rollout_snapshot", GetRolloutSnapshot, get_rollout_snapshot) plain Option<RolloutSnapshot> {
+        rollout_id: String as s,
+    },
     ("list_rollout_targets", ListRolloutTargets, list_rollout_targets) plain Vec<RolloutTargetRecord> {
         rollout_id: String as s,
     },
@@ -2016,6 +2052,10 @@ pub trait StorageBackend: Send + Sync + 'static {
         created_by: Option<&str>,
     ) -> Result<(), StorageError>;
     async fn get_rollout(&self, rollout_id: &str) -> Result<Option<RolloutRecord>, StorageError>;
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError>;
     async fn list_rollout_targets(
         &self,
         rollout_id: &str,
@@ -2980,6 +3020,19 @@ impl StorageBackend for ControlPlaneStore {
         match self {
             Self::Sqlite(backend) => StorageBackend::get_rollout(backend, rollout_id).await,
             Self::Postgres(backend) => StorageBackend::get_rollout(backend, rollout_id).await,
+        }
+    }
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::get_rollout_snapshot(backend, rollout_id).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::get_rollout_snapshot(backend, rollout_id).await
+            }
         }
     }
     async fn list_rollout_targets(

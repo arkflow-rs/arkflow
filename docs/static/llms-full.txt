@@ -13808,6 +13808,14 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**Hub replicas sharing a database.** Before serving rollout reads and writes
+on the new release, drain older Hub replicas and make sure none can still
+write to the shared database. The upgrade preserves existing rollouts and
+initializes their revision to zero. Older Hub writers do not advance that
+revision, so mixed-version Hub writers cannot preserve rollout ordering.
+If you roll back the Hub, reload any open console tabs once traffic has
+switched. The console toolbar's Refresh does not clear cached revisions.
+
 Agents present their session credential only in the `Authorization: Bearer`
 header. The Hub still accepts the legacy query parameter so Agents from older
 releases keep polling after the Hub is upgraded, but an upgraded Agent requires

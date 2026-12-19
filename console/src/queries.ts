@@ -19,11 +19,13 @@ import {
   type OperationListQuery,
   type Page,
   type Rollout,
+  type RolloutDetail,
   type StreamStatus,
   JOB_DETAIL_INTERVAL_MS,
   ROLLOUT_DETAIL_INTERVAL_MS,
   SNAPSHOT_INTERVAL_MS,
 } from './api'
+import { compareRolloutObservations, sameRolloutIdentity } from './rollout-observation'
 
 // The last error raised by any mounted ['live', ...] query, or null while all
 // live resources are healthy. Lets the shell mark the view stale even when the
@@ -215,10 +217,7 @@ export function useRollouts() {
       const page = incoming as Page<Rollout>
       const items = page.items.map((row) => {
         const known = cached.get(row.rollout_id)
-        return known &&
-          known.created_at_ms === row.created_at_ms &&
-          known.config_version_id === row.config_version_id &&
-          known.updated_at_ms > row.updated_at_ms
+        return known && sameRolloutIdentity(known, row) && compareRolloutObservations(known, row) > 0
           ? known
           : row
       })
@@ -249,11 +248,22 @@ export function useConfigApprovals(status?: string) {
 }
 
 export function useRolloutDetail(rolloutId: string | undefined) {
-  return useQuery({
+  return useQuery<RolloutDetail>({
     queryKey: ['live', 'rollout-detail', rolloutId ?? null],
     queryFn: () => api.rollout(rolloutId!),
     enabled: Boolean(rolloutId),
     refetchInterval: ROLLOUT_DETAIL_INTERVAL_MS,
+    structuralSharing: (previous, incoming) => {
+      const known = previous as RolloutDetail | undefined
+      const detail = incoming as RolloutDetail
+      if (
+        known &&
+        sameRolloutIdentity(known.rollout, detail.rollout) &&
+        compareRolloutObservations(known.rollout, detail.rollout) > 0
+      )
+        return known
+      return replaceEqualDeep(previous, incoming)
+    },
     placeholderData: keepPreviousData,
   })
 }

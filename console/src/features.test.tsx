@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router'
@@ -213,66 +213,81 @@ describe('rollout workflow', () => {
     expect(fetchMock.mock.calls.filter(([url]) => pathOf(url).endsWith('/rollouts'))).toHaveLength(1)
   })
 
-  it('keeps a newer detail after closing even if a stale history request completes later', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const key = ['live', 'rollouts']
-    const pending = {
-      rollout_id: 'r-1',
-      config_version_id: 'cfg-1',
-      state: 'pending',
-      batch_size: 1,
-      current_batch: 0,
-      total_targets: 1,
-      created_at_ms: 1,
-      updated_at_ms: 1,
-    }
-    const latest = { ...pending, state: 'converged', updated_at_ms: 3 }
-    client.setQueryData(key, pageOf([pending, { ...pending, rollout_id: 'r-2' }]))
-    let release!: () => void
-    const delayed = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let list = [pending, { ...pending, rollout_id: 'r-3' }]
-    globalThis.fetch = vi.fn(async (url: string) => {
-      if (pathOf(url).endsWith('/rollouts')) {
-        const snapshot = pageOf(list)
-        await delayed
-        return { ok: true, json: async () => snapshot }
+  it.each([
+    ['legacy wall-clock ordering', undefined, undefined, undefined, 3, 4],
+    ['durable revision with the same clock time', '1', '2', '3', 1, 1],
+    [
+      'durable revision after the clock moves backward',
+      '9007199254740992',
+      '9007199254740993',
+      '9007199254740994',
+      1,
+      0,
+    ],
+  ])(
+    'keeps a newer detail after closing even with a stale history response: %s',
+    async (_, beforeRev, latestRev, nextRev, latestMs, nextMs) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const key = ['live', 'rollouts']
+      const pending = {
+        rollout_id: 'r-1',
+        config_version_id: 'cfg-1',
+        state: 'pending',
+        batch_size: 1,
+        current_batch: 0,
+        total_targets: 1,
+        created_at_ms: 1,
+        updated_at_ms: 1,
+        revision: beforeRev,
       }
-      if (url.endsWith('/rollouts/r-1'))
-        return { ok: true, json: async () => ({ rollout: latest, targets: [] }) }
-      return { ok: true, json: async () => pageOf([]) }
-    }) as unknown as typeof fetch
-    render(
-      <QueryClientProvider client={client}>
-        <ConfirmProvider>
-          <Rollouts onError={vi.fn()} />
-        </ConfirmProvider>
-      </QueryClientProvider>,
-    )
-    const row = () => screen.getByRole('button', { name: /r-1/ })
-    expect(client.isFetching({ queryKey: key })).toBe(1)
-    fireEvent.click(row())
-    const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
-    await waitFor(() => expect(within(row()).getByTitle('converged')).toBeInTheDocument())
-    fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
+      const latest = { ...pending, state: 'converged', updated_at_ms: latestMs, revision: latestRev }
+      client.setQueryData(key, pageOf([pending, { ...pending, rollout_id: 'r-2' }]))
+      let release!: () => void
+      const delayed = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let list = [pending, { ...pending, rollout_id: 'r-3' }]
+      globalThis.fetch = vi.fn(async (url: string) => {
+        if (pathOf(url).endsWith('/rollouts')) {
+          const snapshot = pageOf(list)
+          await delayed
+          return { ok: true, json: async () => snapshot }
+        }
+        if (url.endsWith('/rollouts/r-1'))
+          return { ok: true, json: async () => ({ rollout: latest, targets: [] }) }
+        return { ok: true, json: async () => pageOf([]) }
+      }) as unknown as typeof fetch
+      render(
+        <QueryClientProvider client={client}>
+          <ConfirmProvider>
+            <Rollouts onError={vi.fn()} />
+          </ConfirmProvider>
+        </QueryClientProvider>,
+      )
+      const row = () => screen.getByRole('button', { name: /r-1/ })
+      expect(client.isFetching({ queryKey: key })).toBe(1)
+      fireEvent.click(row())
+      const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
+      await waitFor(() => expect(within(row()).getByTitle('converged')).toBeInTheDocument())
+      fireEvent.click(within(detail).getByRole('button', { name: 'Close' }))
 
-    // The late list still determines membership, not the status of r-1.
-    release()
-    await screen.findByRole('button', { name: /r-3/ })
-    expect(screen.queryByRole('button', { name: /r-2/ })).not.toBeInTheDocument()
-    expect(within(row()).getByTitle('converged')).toBeInTheDocument()
+      // The late list still determines membership, not the status of r-1.
+      release()
+      await screen.findByRole('button', { name: /r-3/ })
+      expect(screen.queryByRole('button', { name: /r-2/ })).not.toBeInTheDocument()
+      expect(within(row()).getByTitle('converged')).toBeInTheDocument()
 
-    list = [{ ...latest, state: 'rolled_back', updated_at_ms: 4 }]
-    await client.invalidateQueries({ queryKey: key })
-    await waitFor(() => expect(within(row()).getByTitle('rolled_back')).toBeInTheDocument())
+      list = [{ ...latest, state: 'rolled_back', updated_at_ms: nextMs, revision: nextRev }]
+      await client.invalidateQueries({ queryKey: key })
+      await waitFor(() => expect(within(row()).getByTitle('rolled_back')).toBeInTheDocument())
 
-    // An older timestamp from a different rollout identity must not be masked.
-    list = [{ ...pending, config_version_id: 'cfg-2' }]
-    await client.invalidateQueries({ queryKey: key })
-    await waitFor(() => expect(within(row()).getByText('cfg-2')).toBeInTheDocument())
-    expect(within(row()).getByTitle('pending')).toBeInTheDocument()
-  })
+      // An older timestamp from a different rollout identity must not be masked.
+      list = [{ ...pending, config_version_id: 'cfg-2' }]
+      await client.invalidateQueries({ queryKey: key })
+      await waitFor(() => expect(within(row()).getByText('cfg-2')).toBeInTheDocument())
+      expect(within(row()).getByTitle('pending')).toBeInTheDocument()
+    },
+  )
 
   it('never replaces a newer paused row with a stale successful detail or its actions', () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
@@ -348,6 +363,65 @@ describe('rollout workflow', () => {
     const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
     expect(within(detail).getByTitle('applying')).toBeInTheDocument()
     expect(screen.queryByText(/Cannot confirm the current rollout state/)).not.toBeInTheDocument()
+  })
+
+  it('keeps equal-time reads unconfirmed until a live refresh returns matching history and detail', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
+    const before = {
+      rollout_id: 'r-1',
+      config_version_id: 'cfg-1',
+      state: 'pending',
+      current_batch: 0,
+      batch_size: 1,
+      total_targets: 1,
+      created_at_ms: 1,
+      updated_at_ms: 4,
+    }
+    const after = { ...before, state: 'applying' }
+    client.setQueryData(['live', 'rollouts'], pageOf([before]))
+    client.setQueryData(['live', 'rollout-detail', before.rollout_id], { rollout: after, targets: [] })
+    let history = before
+    let historyReads = 0
+    let detailReads = 0
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.method ?? 'GET').toBe('GET')
+      if (pathOf(url).endsWith('/rollouts')) {
+        historyReads++
+        return { ok: true, json: async () => pageOf([history]) }
+      }
+      if (pathOf(url).endsWith('/rollouts/r-1')) {
+        detailReads++
+        return { ok: true, json: async () => ({ rollout: after, targets: [] }) }
+      }
+      return { ok: true, json: async () => pageOf([]) }
+    })
+    globalThis.fetch = fetch as unknown as typeof globalThis.fetch
+    render(
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <Rollouts onError={vi.fn()} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    )
+    const row = screen.getByRole('button', { name: /r-1/ })
+    fireEvent.click(row)
+    // This is the same cache invalidation used by the toolbar's read-only refresh.
+    const refresh = () =>
+      act(async () => {
+        await client.invalidateQueries({ queryKey: ['live'] })
+      })
+    await refresh()
+    expect([historyReads, detailReads]).toEqual([1, 1])
+    expect(screen.queryByRole('region', { name: 'ROLLOUT DETAIL' })).not.toBeInTheDocument()
+    expect(within(row).getByTitle('pending')).toBeInTheDocument()
+
+    // This time the server returns matching reads, without changing the wall clock.
+    history = after
+    await refresh()
+    const detail = await screen.findByRole('region', { name: 'ROLLOUT DETAIL' })
+    expect(within(row).getByTitle('applying')).toBeInTheDocument()
+    expect(within(detail).getByTitle('applying')).toBeInTheDocument()
+    expect([historyReads, detailReads]).toEqual([2, 2])
   })
 
   it('creates a bounded rollout from selected nodes', async () => {

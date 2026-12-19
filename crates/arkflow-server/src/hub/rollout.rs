@@ -224,18 +224,10 @@ impl Hub {
         rollout_id: &str,
     ) -> Result<Option<(RolloutRecord, Vec<RolloutTargetRecord>)>, HubError> {
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
-        let Some(rollout) = storage
-            .get_rollout(rollout_id.to_owned())
+        storage
+            .get_rollout_snapshot(rollout_id.to_owned())
             .await
-            .map_err(HubError::from)?
-        else {
-            return Ok(None);
-        };
-        let targets = storage
-            .list_rollout_targets(rollout_id.to_owned())
-            .await
-            .map_err(HubError::from)?;
-        Ok(Some((rollout, targets)))
+            .map_err(HubError::from)
     }
 
     pub async fn rollouts(&self) -> Result<Vec<RolloutRecord>, HubError> {
@@ -284,6 +276,7 @@ impl Hub {
                 Ok(RolloutRecord {
                     state: "paused".into(),
                     updated_at_ms: now,
+                    revision: None,
                     ..rollout
                 })
             }
@@ -323,6 +316,7 @@ impl Hub {
                 Ok(RolloutRecord {
                     state: "applying".into(),
                     updated_at_ms: now,
+                    revision: None,
                     ..rollout
                 })
             }
@@ -352,6 +346,7 @@ impl Hub {
                 Ok(RolloutRecord {
                     state: "cancelled".into(),
                     updated_at_ms: now,
+                    revision: None,
                     ..rollout
                 })
             }
