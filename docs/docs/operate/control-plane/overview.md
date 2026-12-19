@@ -164,6 +164,10 @@ stale one. The console presents fleet health and per-node summaries first;
 select a node to scope runtime, configuration, events, and operations views to
 it.
 
+Open Runtime for the same node. Verify the expected stream is present; its row does not by itself prove that the output data is correct.
+
+<ControlPlaneScreenshot step="runtime-streams" alt="Runtime view for node-a showing the sensor-readings stream" />
+
 ## Next steps
 
 - [Deploy](./deploy.md) — run the Hub, compute nodes, and console.

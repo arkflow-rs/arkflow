@@ -19,3 +19,5 @@ glass.
 
 Every console action is a documented HTTP route — see the
 [API reference](../reference/api.md).
+
+**Follow the screenshots:** [find a registered node](../get-started/control-plane-fleet.md), [edit, validate and publish a configuration](./control-plane/console.md#publish-a-node-configuration-without-copilot), [verify the node and roll back](./control-plane/reconciliation.md), or [trace an action](./control-plane/operations.md).

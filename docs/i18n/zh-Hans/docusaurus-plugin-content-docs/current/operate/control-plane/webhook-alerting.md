@@ -54,6 +54,10 @@ curl "$HUB/api/v1/webhooks" -H "Authorization: Bearer $TOKEN"
 Console 的 Settings 页提供同一能力：列表、新增、编辑、暂停/启用、以及
 逐订阅的测试投递。
 
+在「设置」中新增订阅，核对标识、目的地址和事件前缀。图中使用不能投递的示例地址，并非成功送达的回执。
+
+<ControlPlaneScreenshot step="webhook-form" alt="Webhook 订阅表单填入演示标识、不可投递的示例地址及事件前缀" />
+
 ## 投递语义
 
 对每个启用的订阅，Hub 以 JSON POST 每个匹配事件（与 SSE 相同的 wire
