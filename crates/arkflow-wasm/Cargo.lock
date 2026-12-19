@@ -250,7 +250,7 @@ dependencies = [
  "tracing",
  "url",
  "web-time",
- "zstd 0.13.6",
+ "zstd 0.14.5",
 ]
 
 [[package]]

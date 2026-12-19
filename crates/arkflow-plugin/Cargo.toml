@@ -140,7 +140,7 @@ tower-http = { version = "0.7.0", features = ["cors", "trace"] }
 object_store = { version = "0.13", features = ["aws", "azure", "gcp", "http"] }
 bytes = "1"
 # WAL segment compression codecs (zstd-sys is vendored C).
-zstd = "0.13"
+zstd = "0.14"
 lz4_flex = "0.14"
 # The workspace spec pins `features = ["avro"]`; avro's datasource chain
 # (arrow-avro → zstd-sys) is vendored C with no wasm32-unknown-unknown
