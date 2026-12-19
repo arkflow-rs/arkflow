@@ -1,0 +1,3337 @@
+{
+  "version": 3,
+  "components": [
+    {
+      "kind": "input",
+      "name": "amqp09",
+      "description": "Consumes messages from an AMQP 0.9/0.9.1 broker (such as RabbitMQ).",
+      "feature": "connectors-amqp09",
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "RabbitMQ",
+        "消息队列",
+        "AMQP"
+      ],
+      "minimalYaml": "input:\n  type: amqp09\n  url: amqp://guest:guest@localhost:5672/%2f\n  queue: events\n  declare_queue: true",
+      "example": {
+        "url": "amqp://guest:guest@localhost:5672/%2f",
+        "queue": "events",
+        "declare_queue": true
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "AMQP 0.9/0.9.1 broker URL (e.g"
+        },
+        {
+          "name": "queue",
+          "type": "string",
+          "required": true,
+          "desc": "Queue name to consume messages from."
+        },
+        {
+          "name": "exchange",
+          "type": "string",
+          "required": false,
+          "desc": "Optional exchange name to declare and/or bind the queue to."
+        },
+        {
+          "name": "exchange_type",
+          "type": "string",
+          "required": false,
+          "desc": "Exchange type used when declare_exchange is true (defaults to direct)."
+        },
+        {
+          "name": "routing_key",
+          "type": "string",
+          "required": false,
+          "desc": "Routing key used when binding the queue to the exchange (defaults to empty string)."
+        },
+        {
+          "name": "declare_queue",
+          "type": "boolean",
+          "required": false,
+          "desc": "Declare the queue if it does not already exist (defaults to false)."
+        },
+        {
+          "name": "declare_exchange",
+          "type": "boolean",
+          "required": false,
+          "desc": "Declare the exchange if it does not already exist (defaults to false)."
+        },
+        {
+          "name": "durable",
+          "type": "boolean",
+          "required": false,
+          "desc": "Mark declared exchange/queue as durable (defaults to true)."
+        },
+        {
+          "name": "auto_delete",
+          "type": "boolean",
+          "required": false,
+          "desc": "Auto-delete declared exchange/queue when unused (defaults to false)."
+        },
+        {
+          "name": "exclusive",
+          "type": "boolean",
+          "required": false,
+          "desc": "Declare the queue as exclusive to this connection (defaults to false)."
+        },
+        {
+          "name": "consumer_tag",
+          "type": "string",
+          "required": false,
+          "desc": "Consumer tag identifying this consumer (defaults to broker-generated)."
+        },
+        {
+          "name": "auto_ack",
+          "type": "boolean",
+          "required": false,
+          "desc": "Automatically acknowledge deliveries on receipt (defaults to false)."
+        },
+        {
+          "name": "prefetch_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Per-channel QoS limit on unacknowledged in-flight deliveries (defaults to 256; 0 means unlimited; ignored when auto_ack is true)."
+        }
+      ],
+      "href": "/docs/components/inputs/amqp09"
+    },
+    {
+      "kind": "input",
+      "name": "file",
+      "description": "Reads records from local or remote object storage (S3, GCS, Azure, HDFS) in CSV/JSON/Parquet/Avro/Arrow formats.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch"
+      ],
+      "aliases": [
+        "文件",
+        "对象存储",
+        "S3",
+        "Parquet"
+      ],
+      "minimalYaml": "input:\n  type: file\n  input_type:\n    type: parquet\n    path: s3://bucket/data.parquet",
+      "example": {
+        "input_type": {
+          "type": "parquet",
+          "path": "s3://bucket/data.parquet"
+        }
+      },
+      "props": [
+        {
+          "name": "input_type",
+          "type": "object",
+          "required": true,
+          "desc": "Format-specific input settings (type: csv/json/parquet/avro/arrow)."
+        },
+        {
+          "name": "ballista",
+          "type": "object",
+          "required": false,
+          "desc": "Optional Ballista distributed compute configuration."
+        },
+        {
+          "name": "query",
+          "type": "object",
+          "required": false,
+          "desc": "Optional SQL query and table name to filter the read."
+        }
+      ],
+      "href": "/docs/components/inputs/file"
+    },
+    {
+      "kind": "input",
+      "name": "generate",
+      "description": "Generates synthetic text messages on a fixed interval (useful for testing and load simulation).",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "生成",
+        "测试数据",
+        "模拟数据"
+      ],
+      "minimalYaml": "input:\n  type: generate\n  context: hello\n  interval: 1s\n  count: 100\n  batch_size: 10",
+      "example": {
+        "context": "hello",
+        "interval": "1s",
+        "count": 100,
+        "batch_size": 10
+      },
+      "props": [
+        {
+          "name": "context",
+          "type": "string",
+          "required": true,
+          "desc": "Payload string emitted on every read."
+        },
+        {
+          "name": "interval",
+          "type": "string",
+          "required": true,
+          "desc": "Delay between batches (e.g"
+        },
+        {
+          "name": "count",
+          "type": "integer",
+          "required": false,
+          "desc": "Optional total number of messages to emit before signalling EOF."
+        },
+        {
+          "name": "batch_size",
+          "type": "integer",
+          "required": false,
+          "default": 1,
+          "desc": "Number of messages returned per read call."
+        }
+      ],
+      "href": "/docs/components/inputs/generate"
+    },
+    {
+      "kind": "input",
+      "name": "http",
+      "description": "Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "HTTP",
+        "Webhook",
+        "接收器"
+      ],
+      "minimalYaml": "input:\n  type: http\n  address: 0.0.0.0:8080\n  path: \"/ingest\"\n  cors_enabled: true",
+      "example": {
+        "address": "0.0.0.0:8080",
+        "path": "/ingest",
+        "cors_enabled": true
+      },
+      "props": [
+        {
+          "name": "address",
+          "type": "string",
+          "required": true,
+          "desc": "Address to listen on, e.g"
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "required": true,
+          "desc": "URL path that receives messages, e.g"
+        },
+        {
+          "name": "cors_enabled",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "Enable CORS for the server."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "Authentication configuration."
+        }
+      ],
+      "href": "/docs/components/inputs/http"
+    },
+    {
+      "kind": "input",
+      "name": "kafka",
+      "description": "Consumes messages from Apache Kafka topics with a consumer group.",
+      "feature": "connectors-kafka",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls",
+        "wal"
+      ],
+      "scenarios": [
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Kafka",
+        "卡夫卡",
+        "消息队列",
+        "流数据"
+      ],
+      "minimalYaml": "input:\n  type: kafka\n  brokers: [localhost:9092]\n  topics: [events]\n  consumer_group: arkflow\n  start_from_latest: false",
+      "example": {
+        "brokers": [
+          "localhost:9092"
+        ],
+        "topics": [
+          "events"
+        ],
+        "consumer_group": "arkflow",
+        "start_from_latest": false
+      },
+      "props": [
+        {
+          "name": "brokers",
+          "type": "array",
+          "required": true,
+          "desc": "List of Kafka broker addresses."
+        },
+        {
+          "name": "topics",
+          "type": "array",
+          "required": true,
+          "desc": "Topics to subscribe to."
+        },
+        {
+          "name": "consumer_group",
+          "type": "string",
+          "required": true,
+          "desc": "Consumer group ID for offset coordination."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "required": false,
+          "desc": "Optional client identifier."
+        },
+        {
+          "name": "start_from_latest",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "When true, the offset reset goes to the end of the partition: a partition without a usable committed offset (first run, or one out of range) starts at its newest position and skips the records already there"
+        },
+        {
+          "name": "fetch_min_bytes",
+          "type": "integer",
+          "required": false,
+          "desc": "Minimum bytes before the broker responds to a fetch request."
+        },
+        {
+          "name": "fetch_max_bytes",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum bytes for a fetch request."
+        },
+        {
+          "name": "fetch_max_partition_bytes",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum bytes per partition in a fetch request."
+        },
+        {
+          "name": "fetch_wait_max_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum time to wait for fetch data in milliseconds."
+        },
+        {
+          "name": "batch_max_rows",
+          "type": "integer",
+          "required": false,
+          "default": 1024,
+          "desc": "Maximum number of messages aggregated into one read batch (clamped to 1 minimum; 1 restores per-message batches)."
+        },
+        {
+          "name": "batch_max_bytes",
+          "type": "integer",
+          "required": false,
+          "default": 8388608,
+          "desc": "Maximum accumulated payload bytes per read batch; the first message is always included (clamped to 1 minimum)."
+        },
+        {
+          "name": "transactional_offsets",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "L3 exactly-once: let the transactional Kafka output commit this consumer group's offsets inside its transactions (the output sets `offset_commit_group`)"
+        },
+        {
+          "name": "security",
+          "type": "object",
+          "required": false,
+          "desc": "SASL authentication and TLS settings"
+        }
+      ],
+      "href": "/docs/components/inputs/kafka"
+    },
+    {
+      "kind": "input",
+      "name": "memory",
+      "description": "In-memory input queue seeded with an initial list of messages. Primarily for tests and demos.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "内存",
+        "内存队列",
+        "测试"
+      ],
+      "minimalYaml": "input:\n  type: memory\n  messages: [hello, world]",
+      "example": {
+        "messages": [
+          "hello",
+          "world"
+        ]
+      },
+      "props": [
+        {
+          "name": "messages",
+          "type": "array",
+          "required": false,
+          "desc": "Initial messages to enqueue."
+        }
+      ],
+      "href": "/docs/components/inputs/memory"
+    },
+    {
+      "kind": "input",
+      "name": "modbus",
+      "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.",
+      "feature": "connectors-modbus",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "Modbus",
+        "工业",
+        "PLC",
+        "数据采集"
+      ],
+      "minimalYaml": "input:\n  type: modbus\n  addr: 127.0.0.1:502\n  slave_id: 1\n  interval: 1s\n  points:\n    - type: holding_registers\n      name: voltage\n      address: 0\n      quantity: 1",
+      "example": {
+        "addr": "127.0.0.1:502",
+        "slave_id": 1,
+        "interval": "1s",
+        "points": [
+          {
+            "type": "holding_registers",
+            "name": "voltage",
+            "address": 0,
+            "quantity": 1
+          }
+        ]
+      },
+      "props": [
+        {
+          "name": "addr",
+          "type": "string",
+          "required": true,
+          "desc": "Modbus server address (host:port)."
+        },
+        {
+          "name": "slave_id",
+          "type": "integer",
+          "required": true,
+          "desc": "Modbus unit / slave ID."
+        },
+        {
+          "name": "points",
+          "type": "array",
+          "required": true,
+          "desc": "Points to read on every poll."
+        },
+        {
+          "name": "interval",
+          "type": "string",
+          "required": true,
+          "desc": "Poll interval (humantime)."
+        }
+      ],
+      "href": "/docs/components/inputs/modbus"
+    },
+    {
+      "kind": "input",
+      "name": "mqtt",
+      "description": "Subscribes to an MQTT broker and forwards messages from the configured topics.",
+      "feature": "connectors-mqtt",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MQTT",
+        "物联网",
+        "消息队列"
+      ],
+      "minimalYaml": "input:\n  type: mqtt\n  host: localhost\n  port: 1883\n  client_id: arkflow\n  topics: [\"sensors/#\"]",
+      "example": {
+        "host": "localhost",
+        "port": 1883,
+        "client_id": "arkflow",
+        "topics": [
+          "sensors/#"
+        ]
+      },
+      "props": [
+        {
+          "name": "host",
+          "type": "string",
+          "required": true,
+          "desc": "MQTT broker hostname."
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "required": true,
+          "desc": "MQTT broker port."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "required": true,
+          "desc": "Unique client identifier."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "required": false,
+          "desc": "Optional username."
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "required": false,
+          "desc": "Optional password."
+        },
+        {
+          "name": "topics",
+          "type": "array",
+          "required": true,
+          "desc": "Topics to subscribe to (MQTT wildcards supported)."
+        },
+        {
+          "name": "qos",
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "desc": "Quality of Service level."
+        },
+        {
+          "name": "clean_session",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "desc": "Whether to use a clean session."
+        },
+        {
+          "name": "keep_alive",
+          "type": "integer",
+          "required": false,
+          "desc": "Keep-alive interval in seconds."
+        },
+        {
+          "name": "tls",
+          "type": "object",
+          "required": false,
+          "desc": "TLS transport configuration."
+        }
+      ],
+      "href": "/docs/components/inputs/mqtt"
+    },
+    {
+      "kind": "input",
+      "name": "multiple_inputs",
+      "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "多输入",
+        "多路",
+        "合并输入"
+      ],
+      "minimalYaml": "input:\n  type: multiple_inputs\n  inputs:\n    - type: kafka\n      name: events\n      brokers: [localhost:9092]\n      topics: [events]\n      consumer_group: arkflow\n    - type: kafka\n      name: logs\n      brokers: [localhost:9092]\n      topics: [logs]\n      consumer_group: arkflow",
+      "example": {
+        "inputs": [
+          {
+            "type": "kafka",
+            "name": "events",
+            "brokers": [
+              "localhost:9092"
+            ],
+            "topics": [
+              "events"
+            ],
+            "consumer_group": "arkflow",
+            "start_from_latest": false
+          },
+          {
+            "type": "kafka",
+            "name": "logs",
+            "brokers": [
+              "localhost:9092"
+            ],
+            "topics": [
+              "logs"
+            ],
+            "consumer_group": "arkflow",
+            "start_from_latest": false
+          }
+        ]
+      },
+      "props": [
+        {
+          "name": "inputs",
+          "type": "array",
+          "required": true,
+          "desc": "List of input components to combine."
+        }
+      ],
+      "href": "/docs/components/inputs/multiple_inputs"
+    },
+    {
+      "kind": "input",
+      "name": "nats",
+      "description": "Consumes messages from NATS, supporting both regular subjects and JetStream consumers.",
+      "feature": "connectors-nats",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "NATS",
+        "消息队列"
+      ],
+      "minimalYaml": "input:\n  type: nats\n  url: nats://localhost:4222\n  mode:\n    type: regular\n    subject: events",
+      "example": {
+        "url": "nats://localhost:4222",
+        "mode": {
+          "type": "regular",
+          "subject": "events"
+        }
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "NATS server URL (e.g"
+        },
+        {
+          "name": "mode",
+          "type": "object",
+          "required": true,
+          "desc": "Select between plain NATS and JetStream subscriptions."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "NATS authentication configuration."
+        }
+      ],
+      "href": "/docs/components/inputs/nats"
+    },
+    {
+      "kind": "input",
+      "name": "pulsar",
+      "description": "Subscribes to an Apache Pulsar topic with configurable subscription type and authentication.",
+      "feature": "connectors-pulsar",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Pulsar",
+        "消息队列",
+        "流数据"
+      ],
+      "minimalYaml": "input:\n  type: pulsar\n  service_url: pulsar://localhost:6650\n  topic: persistent://public/default/events\n  subscription_name: arkflow",
+      "example": {
+        "service_url": "pulsar://localhost:6650",
+        "topic": "persistent://public/default/events",
+        "subscription_name": "arkflow"
+      },
+      "props": [
+        {
+          "name": "service_url",
+          "type": "string",
+          "required": true,
+          "desc": "Pulsar service URL (e.g"
+        },
+        {
+          "name": "topic",
+          "type": "string",
+          "required": true,
+          "desc": "Topic to subscribe to."
+        },
+        {
+          "name": "subscription_name",
+          "type": "string",
+          "required": true,
+          "desc": "Subscription name."
+        },
+        {
+          "name": "subscription_type",
+          "type": "string",
+          "required": false,
+          "desc": "Subscription type (defaults to exclusive)."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "Pulsar authentication configuration."
+        },
+        {
+          "name": "retry_config",
+          "type": "object",
+          "required": false,
+          "desc": "Retry behaviour for failed messages."
+        },
+        {
+          "name": "tls",
+          "type": "object",
+          "required": false,
+          "desc": "TLS settings."
+        }
+      ],
+      "href": "/docs/components/inputs/pulsar"
+    },
+    {
+      "kind": "input",
+      "name": "redis",
+      "description": "Reads from Redis: blocking list pops or pub/sub subscriptions (channels or patterns).",
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "缓存",
+        "列表"
+      ],
+      "minimalYaml": "input:\n  type: redis\n  mode:\n    type: single\n    url: redis://localhost:6379\n  redis_type:\n    type: list\n    list: [events]",
+      "example": {
+        "mode": {
+          "type": "single",
+          "url": "redis://localhost:6379"
+        },
+        "redis_type": {
+          "type": "list",
+          "list": [
+            "events"
+          ]
+        }
+      },
+      "props": [
+        {
+          "name": "mode",
+          "type": "object",
+          "required": true,
+          "desc": "Connection mode."
+        },
+        {
+          "name": "redis_type",
+          "type": "object",
+          "required": true,
+          "desc": "Data structure to consume from."
+        }
+      ],
+      "href": "/docs/components/inputs/redis"
+    },
+    {
+      "kind": "input",
+      "name": "sql",
+      "description": "Runs a one-shot SELECT against a SQL database (MySQL / PostgreSQL / SQLite / DuckDB) and emits the rows as batches.",
+      "feature": "connectors-sql",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch"
+      ],
+      "aliases": [
+        "SQL",
+        "数据库",
+        "查询"
+      ],
+      "minimalYaml": "input:\n  type: sql\n  select_sql: \"SELECT id, name FROM users\"\n  input_type:\n    type: sqlite\n    name: users\n    path: \"./data.db\"",
+      "example": {
+        "select_sql": "SELECT id, name FROM users",
+        "input_type": {
+          "type": "sqlite",
+          "name": "users",
+          "path": "./data.db"
+        }
+      },
+      "props": [
+        {
+          "name": "select_sql",
+          "type": "string",
+          "required": true,
+          "desc": "SELECT statement executed once at startup."
+        },
+        {
+          "name": "ballista",
+          "type": "object",
+          "required": false,
+          "desc": "Optional Ballista distributed compute configuration."
+        },
+        {
+          "name": "input_type",
+          "type": "object",
+          "required": true,
+          "desc": "Database connection settings."
+        }
+      ],
+      "href": "/docs/components/inputs/sql"
+    },
+    {
+      "kind": "input",
+      "name": "websocket",
+      "description": "Connects to a WebSocket server and forwards each incoming message as a batch.",
+      "feature": "connectors-websocket",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "WebSocket",
+        "长连接",
+        "实时"
+      ],
+      "minimalYaml": "input:\n  type: websocket\n  url: ws://localhost:8080/stream",
+      "example": {
+        "url": "ws://localhost:8080/stream"
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "WebSocket server URL (ws:// or wss://)."
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Headers included in the WebSocket handshake."
+        },
+        {
+          "name": "timeout",
+          "type": "integer",
+          "required": false,
+          "desc": "Connection timeout in seconds."
+        }
+      ],
+      "href": "/docs/components/inputs/websocket"
+    },
+    {
+      "kind": "output",
+      "name": "amqp09",
+      "description": "Publishes messages to an AMQP 0.9/0.9.1 exchange (such as RabbitMQ).",
+      "feature": "connectors-amqp09",
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "RabbitMQ",
+        "消息队列",
+        "AMQP"
+      ],
+      "minimalYaml": "output:\n  type: amqp09\n  url: amqp://guest:guest@localhost:5672/%2f\n  exchange: events\n  routing_key:\n    type: value\n    value: events.created\n  declare_exchange: true\n  confirm: true",
+      "example": {
+        "url": "amqp://guest:guest@localhost:5672/%2f",
+        "exchange": "events",
+        "routing_key": {
+          "type": "value",
+          "value": "events.created"
+        },
+        "declare_exchange": true,
+        "confirm": true
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "AMQP 0.9/0.9.1 broker URL (e.g"
+        },
+        {
+          "name": "exchange",
+          "type": "string",
+          "required": true,
+          "desc": "Exchange name to publish to (empty string targets the AMQP default exchange)."
+        },
+        {
+          "name": "exchange_type",
+          "type": "string",
+          "required": false,
+          "desc": "Exchange type used when declare_exchange is true (defaults to direct)."
+        },
+        {
+          "name": "routing_key",
+          "type": "any",
+          "required": true,
+          "desc": "Routing key for publishing, either a static value or a SQL expression evaluated per row."
+        },
+        {
+          "name": "declare_exchange",
+          "type": "boolean",
+          "required": false,
+          "desc": "Declare the exchange if it does not already exist (defaults to false)."
+        },
+        {
+          "name": "durable",
+          "type": "boolean",
+          "required": false,
+          "desc": "Mark the declared exchange as durable (defaults to true)."
+        },
+        {
+          "name": "auto_delete",
+          "type": "boolean",
+          "required": false,
+          "desc": "Auto-delete the declared exchange when unused (defaults to false)."
+        },
+        {
+          "name": "persistent",
+          "type": "boolean",
+          "required": false,
+          "desc": "Set AMQP delivery_mode to persistent (2) when true or transient (1) when false."
+        },
+        {
+          "name": "confirm",
+          "type": "boolean",
+          "required": false,
+          "desc": "Enable AMQP publisher confirms and fail writes on broker NACK (defaults to false)."
+        },
+        {
+          "name": "priority",
+          "type": "integer",
+          "required": false,
+          "desc": "AMQP message priority (0-255)."
+        },
+        {
+          "name": "expiration",
+          "type": "integer",
+          "required": false,
+          "desc": "Per-message TTL in milliseconds."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "required": false,
+          "desc": "MIME content type header (e.g"
+        },
+        {
+          "name": "content_encoding",
+          "type": "string",
+          "required": false,
+          "desc": "MIME content encoding header (e.g"
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Binary or string record column used as the message payload; when unset, codec encoding applies."
+        }
+      ],
+      "href": "/docs/components/outputs/amqp09"
+    },
+    {
+      "kind": "output",
+      "name": "drop",
+      "description": "Discards all messages. Useful for performance benchmarks and dead-end pipelines.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "丢弃",
+        "黑洞"
+      ],
+      "minimalYaml": "output:\n  type: drop",
+      "example": null,
+      "props": [],
+      "href": "/docs/components/outputs/drop"
+    },
+    {
+      "kind": "output",
+      "name": "http",
+      "description": "Posts each batch to an HTTP endpoint. Supports custom headers, retry, and auth.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "HTTP",
+        "Webhook",
+        "推送"
+      ],
+      "minimalYaml": "output:\n  type: http\n  url: https://example.com/ingest\n  method: POST\n  timeout_ms: 5000\n  retry_count: 3",
+      "example": {
+        "url": "https://example.com/ingest",
+        "method": "POST",
+        "timeout_ms": 5000,
+        "retry_count": 3
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Destination URL."
+        },
+        {
+          "name": "method",
+          "type": "string",
+          "required": false,
+          "default": "POST",
+          "desc": "HTTP method."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": true,
+          "desc": "Request timeout in milliseconds."
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "default": 3,
+          "desc": "Number of retry attempts on failure."
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Custom HTTP headers."
+        },
+        {
+          "name": "body_field",
+          "type": "string",
+          "required": false,
+          "desc": "Record field that holds the request body."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "Authentication configuration."
+        }
+      ],
+      "href": "/docs/components/outputs/http"
+    },
+    {
+      "kind": "output",
+      "name": "iceberg",
+      "description": "Appends rows to an existing Apache Iceberg table through a REST catalog. One write_batch call is one atomic table append; a batch processor in front of this output controls commit cadence and file size.",
+      "feature": "connectors-iceberg",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "stream_ok",
+        "wal"
+      ],
+      "scenarios": [
+        "batch",
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Iceberg",
+        "数据湖",
+        "湖仓"
+      ],
+      "minimalYaml": "output:\n  type: iceberg\n  catalog:\n    uri: http://lakekeeper:8181/catalog\n    warehouse: demo\n  namespace: analytics\n  table: user_events\n  exactly_once: true\n  writer_id: arkflow-iceberg-ingest\n  write:\n    target_file_size_bytes: 33554432\n    compression: zstd\n  s3:\n    endpoint: http://minio:9000\n    region: local-01\n    path_style_access: true",
+      "example": {
+        "catalog": {
+          "uri": "http://lakekeeper:8181/catalog",
+          "warehouse": "demo"
+        },
+        "namespace": "analytics",
+        "table": "user_events",
+        "exactly_once": true,
+        "writer_id": "arkflow-iceberg-ingest",
+        "write": {
+          "target_file_size_bytes": 33554432,
+          "compression": "zstd"
+        },
+        "s3": {
+          "endpoint": "http://minio:9000",
+          "region": "local-01",
+          "path_style_access": true
+        }
+      },
+      "props": [
+        {
+          "name": "catalog",
+          "type": "object",
+          "required": true,
+          "desc": "REST catalog connection."
+        },
+        {
+          "name": "namespace",
+          "type": "string",
+          "required": true,
+          "desc": "Namespace containing the table; split on '.' for multi-level namespaces."
+        },
+        {
+          "name": "table",
+          "type": "string",
+          "required": true,
+          "desc": "Table name"
+        },
+        {
+          "name": "exactly_once",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "Drop replayed rows below the committed Kafka offset watermark"
+        },
+        {
+          "name": "writer_id",
+          "type": "string",
+          "required": false,
+          "desc": "Watermark writer identity; required exactly when exactly_once is true"
+        },
+        {
+          "name": "write",
+          "type": "object",
+          "required": false,
+          "desc": "Write tuning; unset values follow the table's own write.* properties."
+        },
+        {
+          "name": "s3",
+          "type": "object",
+          "required": false,
+          "desc": "S3 storage overrides"
+        }
+      ],
+      "href": "/docs/components/outputs/iceberg"
+    },
+    {
+      "kind": "output",
+      "name": "influxdb",
+      "description": "Writes time-series data to InfluxDB v2.x using the Line Protocol.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "InfluxDB",
+        "时序数据库",
+        "时序",
+        "指标"
+      ],
+      "minimalYaml": "output:\n  type: influxdb\n  url: http://localhost:8086\n  org: arkflow\n  bucket: metrics\n  token: \"${env:INFLUX_TOKEN:-}\"\n  measurement: sensor\n  tags:\n    - field: sensor\n      tag_name: sensor\n  fields:\n    - field: value\n      field_name: value\n      field_type: float\n  timestamp_field: timestamp",
+      "example": {
+        "url": "http://localhost:8086",
+        "org": "arkflow",
+        "bucket": "metrics",
+        "token": "${INFLUX_TOKEN}",
+        "measurement": "sensor",
+        "tags": [
+          {
+            "field": "sensor",
+            "tag_name": "sensor"
+          }
+        ],
+        "fields": [
+          {
+            "field": "value",
+            "field_name": "value",
+            "field_type": "float"
+          }
+        ],
+        "timestamp_field": "timestamp"
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "InfluxDB server URL (e.g"
+        },
+        {
+          "name": "org",
+          "type": "string",
+          "required": true,
+          "desc": "Organization name."
+        },
+        {
+          "name": "bucket",
+          "type": "string",
+          "required": true,
+          "desc": "Destination bucket."
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "required": true,
+          "desc": "Authentication token."
+        },
+        {
+          "name": "measurement",
+          "type": "string",
+          "required": true,
+          "desc": "Measurement name."
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "required": false,
+          "desc": "Tag mappings (label fields)."
+        },
+        {
+          "name": "fields",
+          "type": "array",
+          "required": true,
+          "desc": "Field mappings (value fields)."
+        },
+        {
+          "name": "timestamp_field",
+          "type": "string",
+          "required": false,
+          "desc": "Source field for the point timestamp."
+        },
+        {
+          "name": "batch_size",
+          "type": "integer",
+          "required": false,
+          "desc": "Batch size for write requests."
+        },
+        {
+          "name": "flush_interval",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum seconds to wait before flushing a partial batch."
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Number of HTTP attempts per flush."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds."
+        }
+      ],
+      "href": "/docs/components/outputs/influxdb"
+    },
+    {
+      "kind": "output",
+      "name": "kafka",
+      "description": "Produces messages to Apache Kafka. Supports key-based partitioning and compression.",
+      "feature": "connectors-kafka",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "Kafka",
+        "卡夫卡",
+        "消息队列"
+      ],
+      "minimalYaml": "output:\n  type: kafka\n  brokers: [localhost:9092]\n  topic:\n    type: value\n    value: events",
+      "example": {
+        "brokers": [
+          "localhost:9092"
+        ],
+        "topic": {
+          "type": "value",
+          "value": "events"
+        }
+      },
+      "props": [
+        {
+          "name": "brokers",
+          "type": "array",
+          "required": true,
+          "desc": "List of Kafka broker addresses."
+        },
+        {
+          "name": "topic",
+          "type": "any",
+          "required": true,
+          "desc": "Literal value or a SQL expression evaluated per batch."
+        },
+        {
+          "name": "key",
+          "type": "any",
+          "required": false,
+          "desc": "Literal value or a SQL expression evaluated per batch."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "required": false,
+          "desc": "Optional client identifier."
+        },
+        {
+          "name": "compression",
+          "type": "string",
+          "required": false,
+          "desc": "Compression algorithm."
+        },
+        {
+          "name": "acks",
+          "type": "string",
+          "required": false,
+          "desc": "Acknowledgment level."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Record field used as the message payload."
+        },
+        {
+          "name": "exactly_once",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "Enable exactly-once transactional production (L2)."
+        },
+        {
+          "name": "transactional_id",
+          "type": "string",
+          "required": false,
+          "desc": "Transactional id (required when exactly_once is true); must be stable across restarts for zombie fencing."
+        },
+        {
+          "name": "offset_commit_group",
+          "type": "string",
+          "required": false,
+          "desc": "L3 exactly-once: consumer group of a paired Kafka input (with transactional_offsets: true) whose source offsets commit inside this output's producer transactions"
+        },
+        {
+          "name": "security",
+          "type": "object",
+          "required": false,
+          "desc": "SASL authentication and TLS settings"
+        }
+      ],
+      "href": "/docs/components/outputs/kafka"
+    },
+    {
+      "kind": "output",
+      "name": "milvus",
+      "description": "Upserts batch rows into a Milvus collection over the REST v2 vectordb API: a Float32 list column becomes the vector, other columns pack into a JSON payload field, and a required id column keys the row.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Milvus",
+        "向量数据库",
+        "向量"
+      ],
+      "minimalYaml": "output:\n  type: milvus\n  url: http://localhost:19530\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id",
+      "example": {
+        "url": "http://localhost:19530",
+        "collection": "documents",
+        "vector_field": "embedding",
+        "id_field": "doc_id",
+        "api_key": "${env:MILVUS_CREDENTIALS}"
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Milvus base URL, e.g"
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "required": true,
+          "desc": "Target collection name (schema must already exist)."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the vector field (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "id_field",
+          "type": "string",
+          "required": true,
+          "desc": "Field carrying the row id (integer or string)"
+        },
+        {
+          "name": "payload_field",
+          "type": "string",
+          "required": false,
+          "desc": "JSON field receiving every remaining column as a per-row object"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "Sent as 'Authorization: Bearer' (Milvus convention: <user>:<password>); supports secret references."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retry attempts for connection errors and 5xx responses"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers."
+        }
+      ],
+      "href": "/docs/components/outputs/milvus"
+    },
+    {
+      "kind": "output",
+      "name": "mongodb",
+      "description": "Writes Arrow rows to MongoDB as BSON documents.",
+      "feature": "connectors-mongodb",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MongoDB",
+        "文档数据库",
+        "NoSQL"
+      ],
+      "minimalYaml": "output:\n  type: mongodb\n  uri: mongodb://localhost:27017\n  database: arkflow\n  collection: events",
+      "example": {
+        "uri": "mongodb://localhost:27017",
+        "database": "arkflow",
+        "collection": "events"
+      },
+      "props": [
+        {
+          "name": "uri",
+          "type": "string",
+          "required": true,
+          "desc": "MongoDB connection URI."
+        },
+        {
+          "name": "database",
+          "type": "string",
+          "required": true,
+          "desc": "Target database name."
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "required": true,
+          "desc": "Target collection name."
+        }
+      ],
+      "href": "/docs/components/outputs/mongodb"
+    },
+    {
+      "kind": "output",
+      "name": "mqtt",
+      "description": "Publishes messages to an MQTT broker topic.",
+      "feature": "connectors-mqtt",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "MQTT",
+        "物联网",
+        "发布"
+      ],
+      "minimalYaml": "output:\n  type: mqtt\n  host: localhost\n  port: 1883\n  client_id: arkflow\n  topic:\n    type: value\n    value: sensors/data",
+      "example": {
+        "host": "localhost",
+        "port": 1883,
+        "client_id": "arkflow",
+        "topic": {
+          "type": "value",
+          "value": "sensors/data"
+        }
+      },
+      "props": [
+        {
+          "name": "host",
+          "type": "string",
+          "required": true,
+          "desc": "MQTT broker hostname."
+        },
+        {
+          "name": "port",
+          "type": "integer",
+          "required": true,
+          "desc": "MQTT broker port."
+        },
+        {
+          "name": "client_id",
+          "type": "string",
+          "required": true,
+          "desc": "Client identifier."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "required": false,
+          "desc": "Optional username."
+        },
+        {
+          "name": "password",
+          "type": "string",
+          "required": false,
+          "desc": "Optional password."
+        },
+        {
+          "name": "topic",
+          "type": "any",
+          "required": true,
+          "desc": "Literal value or a SQL expression evaluated per batch."
+        },
+        {
+          "name": "qos",
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "desc": "Quality of Service."
+        },
+        {
+          "name": "clean_session",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "desc": ""
+        },
+        {
+          "name": "keep_alive",
+          "type": "integer",
+          "required": false,
+          "desc": "Keep-alive interval in seconds."
+        },
+        {
+          "name": "retain",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "Whether to retain the message on the broker."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Column whose per-row value becomes the message payload (binary or string column)"
+        },
+        {
+          "name": "tls",
+          "type": "object",
+          "required": false,
+          "desc": "TLS transport configuration."
+        }
+      ],
+      "href": "/docs/components/outputs/mqtt"
+    },
+    {
+      "kind": "output",
+      "name": "nats",
+      "description": "Publishes to NATS, either to a regular subject or a JetStream stream.",
+      "feature": "connectors-nats",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "NATS",
+        "消息队列"
+      ],
+      "minimalYaml": "output:\n  type: nats\n  url: nats://localhost:4222\n  mode:\n    type: regular\n    subject:\n      type: value\n      value: events",
+      "example": {
+        "url": "nats://localhost:4222",
+        "mode": {
+          "type": "regular",
+          "subject": {
+            "type": "value",
+            "value": "events"
+          }
+        }
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "NATS server URL."
+        },
+        {
+          "name": "mode",
+          "type": "object",
+          "required": true,
+          "desc": "Select regular or JetStream publishing."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "NATS authentication configuration."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Record field used as the payload."
+        }
+      ],
+      "href": "/docs/components/outputs/nats"
+    },
+    {
+      "kind": "output",
+      "name": "pgvector",
+      "description": "Upserts batch rows into a PostgreSQL table with the pgvector extension: a Float32 list column becomes the vector, other columns are packed into a jsonb payload, and an optional id column keys ON CONFLICT upserts.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "PGVector",
+        "PostgreSQL",
+        "向量",
+        "向量数据库"
+      ],
+      "minimalYaml": "output:\n  type: pgvector\n  url: postgres://postgres:postgres@localhost:5432/vectors\n  table: documents\n  vector_field: embedding\n  id_field: doc_id",
+      "example": {
+        "url": "postgres://postgres:postgres@localhost:5432/vectors",
+        "table": "documents",
+        "vector_field": "embedding",
+        "id_field": "doc_id"
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Postgres connection string, e.g"
+        },
+        {
+          "name": "table",
+          "type": "string",
+          "required": true,
+          "desc": "Target table (must already exist with a matching vector column)."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the vector column (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "id_field",
+          "type": "string",
+          "required": false,
+          "desc": "Column used as the upsert conflict key (integer or string)"
+        },
+        {
+          "name": "payload_field",
+          "type": "string",
+          "required": false,
+          "desc": "jsonb column receiving every remaining column as a per-row JSON object"
+        },
+        {
+          "name": "max_connections",
+          "type": "integer",
+          "required": false,
+          "desc": "Connection pool size"
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Pool acquire/connect timeout in milliseconds"
+        }
+      ],
+      "href": "/docs/components/outputs/pgvector"
+    },
+    {
+      "kind": "output",
+      "name": "pulsar",
+      "description": "Produces messages to an Apache Pulsar topic.",
+      "feature": "connectors-pulsar",
+      "capabilities": [
+        "job_ok",
+        "mtls",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Pulsar",
+        "消息队列"
+      ],
+      "minimalYaml": "output:\n  type: pulsar\n  service_url: pulsar://localhost:6650\n  topic:\n    type: value\n    value: persistent://public/default/events",
+      "example": {
+        "service_url": "pulsar://localhost:6650",
+        "topic": {
+          "type": "value",
+          "value": "persistent://public/default/events"
+        }
+      },
+      "props": [
+        {
+          "name": "service_url",
+          "type": "string",
+          "required": true,
+          "desc": "Pulsar service URL."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "required": true,
+          "desc": "Destination topic expression: {\"type\":\"value\",\"value\":\"...\"} for a static topic or {\"type\":\"expr\",\"expr\":\"...\"} per message."
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "Pulsar authentication configuration."
+        },
+        {
+          "name": "tls",
+          "type": "object",
+          "required": false,
+          "desc": "TLS settings."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Record field used as the payload."
+        }
+      ],
+      "href": "/docs/components/outputs/pulsar"
+    },
+    {
+      "kind": "output",
+      "name": "qdrant",
+      "description": "Upserts batch rows as Qdrant points over the REST API: a vector column, an optional id column, and all remaining columns as payload.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Qdrant",
+        "向量数据库",
+        "向量"
+      ],
+      "minimalYaml": "output:\n  type: qdrant\n  url: http://localhost:6333\n  collection: documents\n  vector_field: embedding\n  id_field: doc_id",
+      "example": {
+        "url": "http://localhost:6333",
+        "collection": "documents",
+        "vector_field": "embedding",
+        "id_field": "doc_id"
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Qdrant base URL, e.g"
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "required": true,
+          "desc": "Target collection name."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the vector column (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "id_field",
+          "type": "string",
+          "required": false,
+          "desc": "Column used as the point id (unsigned integer or string)"
+        },
+        {
+          "name": "payload_fields",
+          "type": "array",
+          "required": false,
+          "desc": "Columns to include in the point payload"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "API key sent as 'Authorization: Bearer'; supports secret references."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retry attempts for connection errors and 5xx responses"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers."
+        }
+      ],
+      "href": "/docs/components/outputs/qdrant"
+    },
+    {
+      "kind": "output",
+      "name": "redis",
+      "description": "Writes messages to Redis via publish, list rpush, hashes, or plain strings.",
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "缓存",
+        "发布订阅"
+      ],
+      "minimalYaml": "output:\n  type: redis\n  mode:\n    type: single\n    url: redis://localhost:6379\n  redis_type:\n    type: publish\n    channel:\n      type: value\n      value: events",
+      "example": {
+        "mode": {
+          "type": "single",
+          "url": "redis://localhost:6379"
+        },
+        "redis_type": {
+          "type": "publish",
+          "channel": {
+            "type": "value",
+            "value": "events"
+          }
+        }
+      },
+      "props": [
+        {
+          "name": "mode",
+          "type": "object",
+          "required": true,
+          "desc": "Connection mode (single or cluster)."
+        },
+        {
+          "name": "redis_type",
+          "type": "object",
+          "required": true,
+          "desc": "Destination data structure."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Record field used as the payload."
+        }
+      ],
+      "href": "/docs/components/outputs/redis"
+    },
+    {
+      "kind": "output",
+      "name": "sql",
+      "description": "Batch-inserts records into a MySQL or PostgreSQL database, with optional upsert (ON DUPLICATE KEY UPDATE / ON CONFLICT DO UPDATE) for idempotent writes.",
+      "feature": "connectors-sql",
+      "capabilities": [
+        "eos",
+        "job_ok",
+        "stream_ok",
+        "tls"
+      ],
+      "scenarios": [
+        "batch",
+        "cdc",
+        "stream"
+      ],
+      "aliases": [
+        "SQL",
+        "数据库",
+        "Upsert",
+        "数仓"
+      ],
+      "minimalYaml": "output:\n  type: sql\n  output_type:\n    type: postgres\n    uri: postgres://user:pass@localhost/db\n  table_name: events\n  upsert: true\n  upsert_keys: [id]",
+      "example": {
+        "output_type": {
+          "type": "postgres",
+          "uri": "postgres://user:pass@localhost/db"
+        },
+        "table_name": "events",
+        "upsert": true,
+        "upsert_keys": [
+          "id"
+        ]
+      },
+      "props": [
+        {
+          "name": "output_type",
+          "type": "object",
+          "required": true,
+          "desc": "Database connection settings, tagged by `type` (`mysql` or `postgres`), each with `uri` and optional `ssl`."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "required": true,
+          "desc": "Destination table"
+        },
+        {
+          "name": "upsert",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "desc": "Use upsert (MySQL ON DUPLICATE KEY UPDATE / PostgreSQL ON CONFLICT DO UPDATE) instead of a plain insert."
+        },
+        {
+          "name": "upsert_keys",
+          "type": "array",
+          "required": false,
+          "desc": "Columns used as the conflict target for upsert"
+        }
+      ],
+      "href": "/docs/components/outputs/sql"
+    },
+    {
+      "kind": "output",
+      "name": "stdout",
+      "description": "Writes each message to the console. Useful for debugging and demos.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "标准输出",
+        "控制台",
+        "调试"
+      ],
+      "minimalYaml": "output:\n  type: stdout\n  append_newline: true",
+      "example": {
+        "append_newline": true
+      },
+      "props": [
+        {
+          "name": "append_newline",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "desc": "Append a newline after each message."
+        }
+      ],
+      "href": "/docs/components/outputs/stdout"
+    },
+    {
+      "kind": "processor",
+      "name": "arrow_to_json",
+      "description": "Converts an Arrow RecordBatch into JSON byte payloads (one per row).",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Arrow",
+        "JSON",
+        "转换"
+      ],
+      "minimalYaml": "processors:\n  - type: arrow_to_json",
+      "example": null,
+      "props": [
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Binary column carrying one JSON payload per row (defaults to the standard binary value column)."
+        },
+        {
+          "name": "fields_to_include",
+          "type": "array",
+          "required": false,
+          "desc": "Only emit these top-level fields."
+        }
+      ],
+      "href": "/docs/components/processors/arrow_to_json"
+    },
+    {
+      "kind": "processor",
+      "name": "arrow_to_protobuf",
+      "description": "Serializes Arrow RecordBatches into Protobuf wire-format bytes.",
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Arrow",
+        "Protobuf",
+        "转换"
+      ],
+      "minimalYaml": "processors:\n  - type: arrow_to_protobuf\n    proto_inputs: [\"./examples/message.proto\"]\n    message_type: \"message.Message\"\n    fields_to_include:\n      - \"field1\"",
+      "example": null,
+      "props": [
+        {
+          "name": "message_type",
+          "type": "string",
+          "required": true,
+          "desc": "Fully-qualified Protobuf message type name."
+        },
+        {
+          "name": "proto_inputs",
+          "type": "array",
+          "required": true,
+          "desc": "Paths to .proto files."
+        },
+        {
+          "name": "proto_includes",
+          "type": "array",
+          "required": false,
+          "desc": "Include paths for proto resolution."
+        },
+        {
+          "name": "fields_to_include",
+          "type": "array",
+          "required": false,
+          "desc": "Optional allow-list of field names to include when serializing to Protobuf."
+        }
+      ],
+      "href": "/docs/components/processors/arrow_to_protobuf"
+    },
+    {
+      "kind": "processor",
+      "name": "batch",
+      "description": "Batches messages by row count with an idle timeout before forwarding.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok",
+        "wal"
+      ],
+      "scenarios": [
+        "batch",
+        "stream"
+      ],
+      "aliases": [
+        "批量",
+        "攒批",
+        "微批"
+      ],
+      "minimalYaml": "processors:\n  - type: batch\n    count: 100\n    timeout_ms: 5000",
+      "example": {
+        "count": 100,
+        "timeout_ms": 5000
+      },
+      "props": [
+        {
+          "name": "count",
+          "type": "integer",
+          "required": true,
+          "desc": "Number of message rows to accumulate before flushing."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": true,
+          "desc": "Idle timeout that flushes a partial batch (milliseconds)."
+        }
+      ],
+      "href": "/docs/components/processors/batch"
+    },
+    {
+      "kind": "processor",
+      "name": "embedding",
+      "description": "Batch-embeds a text column through an OpenAI-compatible embeddings API and appends the vectors as a FixedSizeList(Float32) column.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Embedding",
+        "向量化",
+        "嵌入",
+        "向量"
+      ],
+      "minimalYaml": "processors:\n  - type: embedding\n    api_base: https://api.openai.com/v1\n    model: text-embedding-3-small\n    field: text\n    batch_size: 32",
+      "example": {
+        "api_base": "https://api.openai.com/v1",
+        "model": "text-embedding-3-small",
+        "api_key": "${env:OPENAI_API_KEY}",
+        "field": "text",
+        "batch_size": 32
+      },
+      "props": [
+        {
+          "name": "api_base",
+          "type": "string",
+          "required": true,
+          "desc": "Base URL of the embeddings API, e.g"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": true,
+          "desc": "Embedding model name, e.g"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "API key sent as 'Authorization: Bearer'; supports secret references"
+        },
+        {
+          "name": "field",
+          "type": "string",
+          "required": true,
+          "desc": "Name of the input UTF-8 column to embed."
+        },
+        {
+          "name": "target_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended vector column"
+        },
+        {
+          "name": "batch_size",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum rows per HTTP request"
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retries for transient failures (429/5xx/transport)"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers, e.g"
+        }
+      ],
+      "href": "/docs/components/processors/embedding"
+    },
+    {
+      "kind": "processor",
+      "name": "json_to_arrow",
+      "description": "Parses JSON byte payloads into an Arrow RecordBatch with inferred schema.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "JSON",
+        "Arrow",
+        "转换"
+      ],
+      "minimalYaml": "processors:\n  - type: json_to_arrow",
+      "example": null,
+      "props": [
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Binary column carrying one JSON payload per row (defaults to the standard binary value column)."
+        },
+        {
+          "name": "fields_to_include",
+          "type": "array",
+          "required": false,
+          "desc": "Only parse these top-level fields into columns."
+        }
+      ],
+      "href": "/docs/components/processors/json_to_arrow"
+    },
+    {
+      "kind": "processor",
+      "name": "llm",
+      "description": "Sends each row of a text column to an OpenAI-compatible chat completions API and appends the completion as a Utf8 column, with bounded ordered concurrency.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "LLM",
+        "大模型",
+        "AI"
+      ],
+      "minimalYaml": "processors:\n  - type: llm\n    api_base: https://api.openai.com/v1\n    model: gpt-4o-mini\n    field: text\n    system_prompt: You classify support tickets with one word.\n    concurrency: 4",
+      "example": {
+        "api_base": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "api_key": "${env:OPENAI_API_KEY}",
+        "field": "text",
+        "system_prompt": "You classify support tickets with one word.",
+        "concurrency": 4
+      },
+      "props": [
+        {
+          "name": "api_base",
+          "type": "string",
+          "required": true,
+          "desc": "Base URL of the API, e.g"
+        },
+        {
+          "name": "model",
+          "type": "string",
+          "required": true,
+          "desc": "Chat model name, e.g"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "API key sent as 'Authorization: Bearer'; supports secret references"
+        },
+        {
+          "name": "field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the input UTF-8 column to send"
+        },
+        {
+          "name": "target_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended completion column"
+        },
+        {
+          "name": "system_prompt",
+          "type": "string",
+          "required": false,
+          "desc": "Optional system message prepended to each request."
+        },
+        {
+          "name": "prompt_template",
+          "type": "string",
+          "required": false,
+          "desc": "Optional user-message template supporting '{{value}}' (resolved to 'field') and '{{column_name}}' placeholders for any column in the batch"
+        },
+        {
+          "name": "temperature",
+          "type": "number",
+          "required": false,
+          "desc": "Sampling temperature; omitted from the request when unset."
+        },
+        {
+          "name": "max_tokens",
+          "type": "integer",
+          "required": false,
+          "desc": "Completion token cap; omitted from the request when unset."
+        },
+        {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum in-flight requests"
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers."
+        },
+        {
+          "name": "stream",
+          "type": "boolean",
+          "required": false,
+          "desc": "Request SSE streaming (`stream: true`) and assemble the deltas into the row's final completion text"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retries for transient failures (429/5xx/transport)"
+        },
+        {
+          "name": "tools",
+          "type": "any",
+          "required": false,
+          "desc": "OpenAI tools definition passed through verbatim to the request body for function calling."
+        },
+        {
+          "name": "tool_calls_column",
+          "type": "string",
+          "required": false,
+          "desc": "When set, appends this column with the response's tool_calls as JSON text (empty string when the response has none)"
+        },
+        {
+          "name": "response_format",
+          "type": "any",
+          "required": false,
+          "desc": "OpenAI response_format specification passed through verbatim to the request body for structured output."
+        }
+      ],
+      "href": "/docs/components/processors/llm"
+    },
+    {
+      "kind": "processor",
+      "name": "lookup",
+      "description": "Resolves each row's lookup key against an external dimension service and appends the configured result columns, with an in-process TTL cache, negative caching, and bounded ordered concurrency.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "维表",
+        "关联",
+        "Lookup",
+        "维度表"
+      ],
+      "minimalYaml": "processors:\n  - type: lookup\n    key_columns: [user_id]\n    columns:\n      - name: user_name\n        path: profile.name\n        type: utf8\n      - name: tier\n        path: profile.tier\n        type: utf8\n    backend:\n      http:\n        url: \"http://dim-service/users/{{key}}\"\n    ttl_ms: 60000",
+      "example": {
+        "key_columns": [
+          "user_id"
+        ],
+        "columns": [
+          {
+            "name": "user_name",
+            "path": "profile.name",
+            "type": "utf8"
+          },
+          {
+            "name": "tier",
+            "path": "profile.tier",
+            "type": "utf8"
+          }
+        ],
+        "backend": {
+          "http": {
+            "url": "http://dim-service/users/{{key}}"
+          }
+        },
+        "ttl_ms": 60000
+      },
+      "props": [
+        {
+          "name": "key_columns",
+          "type": "array",
+          "required": true,
+          "desc": "Input column(s) forming the lookup key (Utf8/Int64/UInt64/Boolean)"
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "required": true,
+          "desc": "Result columns appended to the batch"
+        },
+        {
+          "name": "backend",
+          "type": "object",
+          "required": true,
+          "desc": "Dimension service backend"
+        },
+        {
+          "name": "ttl_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Cache TTL for resolved records in milliseconds"
+        },
+        {
+          "name": "negative_ttl_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Cache TTL for misses (negative caching) in milliseconds"
+        },
+        {
+          "name": "max_entries",
+          "type": "integer",
+          "required": false,
+          "desc": "Cache capacity bound; expired entries are swept first, then the least recently used are evicted"
+        },
+        {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum in-flight backend requests"
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "on_missing",
+          "type": "string",
+          "required": false,
+          "desc": "Unresolved key handling: keep the row with null lookup columns (default) or drop the row."
+        },
+        {
+          "name": "on_backend_error",
+          "type": "string",
+          "required": false,
+          "desc": "Backend failure handling: fail the batch (default) or degrade the affected keys to uncached misses."
+        }
+      ],
+      "href": "/docs/components/processors/lookup"
+    },
+    {
+      "kind": "processor",
+      "name": "milvus_search",
+      "description": "Searches a Milvus collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column. Rows are searched with bounded, order-preserving concurrency.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Milvus",
+        "向量检索",
+        "相似度"
+      ],
+      "minimalYaml": "processors:\n  - type: milvus_search\n    url: http://localhost:19530\n    collection: documents\n    vector_field: embedding\n    id_field: doc_id\n    top_k: 5",
+      "example": {
+        "url": "http://localhost:19530",
+        "collection": "documents",
+        "vector_field": "embedding",
+        "id_field": "doc_id",
+        "top_k": 5
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Milvus base URL, e.g"
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "required": true,
+          "desc": "Collection to search."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the query vector column (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "target_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended matches column (JSON array text)"
+        },
+        {
+          "name": "id_field",
+          "type": "string",
+          "required": false,
+          "desc": "Collection field returned as the match id"
+        },
+        {
+          "name": "payload_field",
+          "type": "string",
+          "required": false,
+          "desc": "Collection field included in each match as a payload object"
+        },
+        {
+          "name": "metric",
+          "type": "string",
+          "required": false,
+          "desc": "Metric type; must match the collection schema"
+        },
+        {
+          "name": "top_k",
+          "type": "integer",
+          "required": false,
+          "desc": "Number of neighbors per row"
+        },
+        {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "default": 4,
+          "desc": "Maximum in-flight search requests"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "API key sent as 'Authorization: Bearer' (Milvus convention: <user>:<password>); supports secret references."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retries for transient failures (429/5xx/transport)"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers."
+        }
+      ],
+      "href": "/docs/components/processors/milvus_search"
+    },
+    {
+      "kind": "processor",
+      "name": "pgvector_search",
+      "description": "Searches a PostgreSQL table with the pgvector extension for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "PGVector",
+        "向量检索",
+        "PostgreSQL"
+      ],
+      "minimalYaml": "processors:\n  - type: pgvector_search\n    url: postgres://postgres:postgres@localhost:5432/vectors\n    table: documents\n    metric: cosine\n    top_k: 5",
+      "example": {
+        "url": "postgres://postgres:postgres@localhost:5432/vectors",
+        "table": "documents",
+        "metric": "cosine",
+        "top_k": 5
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Postgres connection string; supports secret references."
+        },
+        {
+          "name": "table",
+          "type": "string",
+          "required": true,
+          "desc": "Table to search (must already exist with a pgvector column)."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the query vector column (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "target_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended matches column (JSON array text)"
+        },
+        {
+          "name": "id_column",
+          "type": "string",
+          "required": false,
+          "desc": "Table column returned as the match id (as text)"
+        },
+        {
+          "name": "vector_column",
+          "type": "string",
+          "required": false,
+          "desc": "Table column holding the stored vectors"
+        },
+        {
+          "name": "payload_column",
+          "type": "string",
+          "required": false,
+          "desc": "jsonb column included in each match as a payload object"
+        },
+        {
+          "name": "metric",
+          "type": "string",
+          "required": false,
+          "desc": "Distance operator: <=> (cosine, default), <-> (l2), <#> (inner product, negative)."
+        },
+        {
+          "name": "top_k",
+          "type": "integer",
+          "required": false,
+          "desc": "Number of neighbors per row"
+        },
+        {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum in-flight queries"
+        },
+        {
+          "name": "max_connections",
+          "type": "integer",
+          "required": false,
+          "desc": "Connection pool size"
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "Pool acquire timeout in milliseconds"
+        }
+      ],
+      "href": "/docs/components/processors/pgvector_search"
+    },
+    {
+      "kind": "processor",
+      "name": "protobuf_to_arrow",
+      "description": "Decodes Protobuf wire-format bytes into Arrow RecordBatches.",
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Protobuf",
+        "Arrow",
+        "转换"
+      ],
+      "minimalYaml": "processors:\n  - type: protobuf_to_arrow\n    proto_inputs: [\"./examples/message.proto\"]\n    message_type: \"message.Message\"",
+      "example": null,
+      "props": [
+        {
+          "name": "message_type",
+          "type": "string",
+          "required": true,
+          "desc": "Fully-qualified Protobuf message type name."
+        },
+        {
+          "name": "proto_inputs",
+          "type": "array",
+          "required": true,
+          "desc": "Paths to .proto files."
+        },
+        {
+          "name": "proto_includes",
+          "type": "array",
+          "required": false,
+          "desc": "Include paths for proto resolution."
+        },
+        {
+          "name": "value_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the binary column holding the Protobuf wire-format bytes (defaults to '__value')."
+        }
+      ],
+      "href": "/docs/components/processors/protobuf_to_arrow"
+    },
+    {
+      "kind": "processor",
+      "name": "python",
+      "description": "Runs a user-defined Python function (with PyArrow) against each batch.",
+      "feature": "connectors-python",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Python",
+        "UDF",
+        "脚本"
+      ],
+      "minimalYaml": "processors:\n  - type: python\n    script: \"def transform(batch):\\n    return batch\"\n    function: transform",
+      "example": {
+        "script": "def transform(batch):\n    return batch",
+        "function": "transform"
+      },
+      "props": [
+        {
+          "name": "script",
+          "type": "string",
+          "required": false,
+          "desc": "Python source defining the transform function (optional when importing an existing module)."
+        },
+        {
+          "name": "module",
+          "type": "string",
+          "required": false,
+          "default": "__main__",
+          "desc": "Python module providing the function."
+        },
+        {
+          "name": "function",
+          "type": "string",
+          "required": true,
+          "desc": "Name of the function to invoke for each batch."
+        },
+        {
+          "name": "python_path",
+          "type": "array",
+          "required": false,
+          "default": [],
+          "desc": "Extra sys.path entries, earlier entries take precedence."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "default": 60000,
+          "desc": "Upper bound for one UDF call in milliseconds; longer calls fail the batch."
+        }
+      ],
+      "href": "/docs/components/processors/python"
+    },
+    {
+      "kind": "processor",
+      "name": "sql",
+      "description": "Runs a DataFusion SQL query against each batch. Supports window functions and joins against temporary tables.",
+      "feature": "connectors-sql",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "batch",
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "SQL",
+        "聚合",
+        "查询",
+        "窗口聚合"
+      ],
+      "minimalYaml": "processors:\n  - type: sql\n    query: \"SELECT *, __meta_source AS source FROM flow\"",
+      "example": {
+        "query": "SELECT *, __meta_source AS source FROM flow"
+      },
+      "props": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true,
+          "desc": "SQL query to run on every batch."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "required": false,
+          "desc": "Name used for the batch table in the query (default 'flow')."
+        },
+        {
+          "name": "temporary_list",
+          "type": "array",
+          "required": false,
+          "desc": "Temporary tables to register before running the query."
+        }
+      ],
+      "href": "/docs/components/processors/sql"
+    },
+    {
+      "kind": "processor",
+      "name": "vector_search",
+      "description": "Searches a Qdrant collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "向量检索",
+        "相似度搜索",
+        "Qdrant"
+      ],
+      "minimalYaml": "processors:\n  - type: vector_search\n    url: http://localhost:6333\n    collection: documents\n    vector_field: embedding\n    top_k: 5",
+      "example": {
+        "url": "http://localhost:6333",
+        "collection": "documents",
+        "vector_field": "embedding",
+        "top_k": 5
+      },
+      "props": [
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "desc": "Qdrant base URL, e.g"
+        },
+        {
+          "name": "collection",
+          "type": "string",
+          "required": true,
+          "desc": "Collection to search."
+        },
+        {
+          "name": "vector_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the query vector column (FixedSizeList/List of Float32)"
+        },
+        {
+          "name": "target_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended matches column (JSON array text)"
+        },
+        {
+          "name": "top_k",
+          "type": "integer",
+          "required": false,
+          "desc": "Number of neighbors per row"
+        },
+        {
+          "name": "score_threshold",
+          "type": "number",
+          "required": false,
+          "desc": "Minimum similarity score; omitted from the request when unset."
+        },
+        {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "desc": "Maximum in-flight requests"
+        },
+        {
+          "name": "api_key",
+          "type": "string",
+          "required": false,
+          "desc": "API key sent as 'Authorization: Bearer'; supports secret references."
+        },
+        {
+          "name": "timeout_ms",
+          "type": "integer",
+          "required": false,
+          "desc": "HTTP request timeout in milliseconds"
+        },
+        {
+          "name": "retry_count",
+          "type": "integer",
+          "required": false,
+          "desc": "Retries for transient failures (429/5xx/transport)"
+        },
+        {
+          "name": "headers",
+          "type": "object",
+          "required": false,
+          "desc": "Extra HTTP headers."
+        }
+      ],
+      "href": "/docs/components/processors/vector_search"
+    },
+    {
+      "kind": "processor",
+      "name": "vrl",
+      "description": "Runs a Vector Remap Language (VRL) program against each batch for safe transformation and enrichment.",
+      "feature": "processors-vrl",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "VRL",
+        "解析",
+        "转换",
+        "重映射"
+      ],
+      "minimalYaml": "processors:\n  - type: vrl\n    statement: \".message = parse_json!(.message)\\n.timestamp = now()\"",
+      "example": {
+        "statement": ".message = parse_json!(.message)\n.timestamp = now()"
+      },
+      "props": [
+        {
+          "name": "statement",
+          "type": "string",
+          "required": true,
+          "desc": "VRL program source."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "required": false,
+          "desc": "Optional timezone for VRL timestamp operations (e.g"
+        }
+      ],
+      "href": "/docs/components/processors/vrl"
+    },
+    {
+      "kind": "buffer",
+      "name": "memory",
+      "description": "In-memory buffer that releases a batch when it reaches capacity or after a timeout.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "内存",
+        "缓冲"
+      ],
+      "minimalYaml": "buffer:\n  type: memory\n  capacity: 1000\n  timeout: 5s",
+      "example": {
+        "capacity": 1000,
+        "timeout": "5s"
+      },
+      "props": [
+        {
+          "name": "capacity",
+          "type": "integer",
+          "required": true,
+          "desc": "Maximum number of messages to accumulate before releasing."
+        },
+        {
+          "name": "timeout",
+          "type": "string",
+          "required": true,
+          "desc": "Maximum time to wait before releasing a partial batch (humantime)."
+        }
+      ],
+      "href": "/docs/components/buffers/memory"
+    },
+    {
+      "kind": "buffer",
+      "name": "session_window",
+      "description": "Groups messages into sessions based on a maximum gap between messages.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "会话窗口",
+        "窗口"
+      ],
+      "minimalYaml": "buffer:\n  type: session_window\n  gap: 30s\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral",
+      "example": {
+        "gap": "30s"
+      },
+      "props": [
+        {
+          "name": "gap",
+          "type": "string",
+          "required": true,
+          "desc": "Maximum idle time before a session is closed (humantime)."
+        },
+        {
+          "name": "join",
+          "type": "object",
+          "required": false,
+          "desc": "Optional SQL join across input sources."
+        }
+      ],
+      "href": "/docs/components/buffers/session_window"
+    },
+    {
+      "kind": "buffer",
+      "name": "sliding_window",
+      "description": "Overlapping time windows that slide forward by a fixed interval.",
+      "capabilities": [
+        "job_ok"
+      ],
+      "scenarios": [
+        "timeseries"
+      ],
+      "aliases": [
+        "滑动窗口",
+        "窗口"
+      ],
+      "minimalYaml": "buffer:\n  type: sliding_window\n  window_size: 100\n  interval: 5s\n  slide_size: 20\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral",
+      "example": {
+        "window_size": 100,
+        "interval": "5s",
+        "slide_size": 20
+      },
+      "props": [
+        {
+          "name": "window_size",
+          "type": "integer",
+          "required": true,
+          "desc": "Number of messages included in each window."
+        },
+        {
+          "name": "interval",
+          "type": "string",
+          "required": true,
+          "desc": "Time interval between window emissions (humantime)."
+        },
+        {
+          "name": "slide_size",
+          "type": "integer",
+          "required": true,
+          "desc": "Number of messages to advance the window by on each emission."
+        }
+      ],
+      "href": "/docs/components/buffers/sliding_window"
+    },
+    {
+      "kind": "buffer",
+      "name": "tumbling_window",
+      "description": "Fixed-size, non-overlapping time windows.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream",
+        "timeseries"
+      ],
+      "aliases": [
+        "滚动窗口",
+        "窗口",
+        "定时窗口"
+      ],
+      "minimalYaml": "buffer:\n  type: tumbling_window\n  interval: 1m\n\nstate:\n  backend: embedded_kv\n  durability: ephemeral",
+      "example": {
+        "interval": "1m"
+      },
+      "props": [
+        {
+          "name": "interval",
+          "type": "string",
+          "required": true,
+          "desc": "Window duration (humantime)."
+        },
+        {
+          "name": "join",
+          "type": "object",
+          "required": false,
+          "desc": "Optional SQL join across input sources."
+        }
+      ],
+      "href": "/docs/components/buffers/tumbling_window"
+    },
+    {
+      "kind": "codec",
+      "name": "debezium_json",
+      "description": "Decodes Debezium CDC Envelope JSON (before/after/op/source/ts_ms) into a columnar Arrow batch; attach to a Kafka input consuming a Debezium topic. CDC offset is the Kafka input's ack-gated offset.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "cdc"
+      ],
+      "aliases": [
+        "Debezium",
+        "CDC",
+        "变更数据捕获"
+      ],
+      "minimalYaml": "codec:\n  type: debezium_json",
+      "example": null,
+      "props": [],
+      "href": "/docs/components/codecs/debezium_json"
+    },
+    {
+      "kind": "codec",
+      "name": "json",
+      "description": "Encodes/decodes Arrow RecordBatches as JSON byte payloads.",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "JSON",
+        "编解码"
+      ],
+      "minimalYaml": "codec:\n  type: json",
+      "example": null,
+      "props": [],
+      "href": "/docs/components/codecs/json"
+    },
+    {
+      "kind": "codec",
+      "name": "protobuf",
+      "description": "Encodes/decodes Arrow RecordBatches using a Protobuf descriptor.",
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Protobuf",
+        "编解码",
+        "二进制"
+      ],
+      "minimalYaml": "codec:\n  type: protobuf\n  message_type: \"message.Message\"\n  proto_inputs:\n    - \"./examples/message.proto\"",
+      "example": null,
+      "props": [
+        {
+          "name": "message_type",
+          "type": "string",
+          "required": true,
+          "desc": "Fully-qualified Protobuf message type name."
+        },
+        {
+          "name": "proto_inputs",
+          "type": "array",
+          "required": true,
+          "desc": "Paths to .proto files."
+        },
+        {
+          "name": "proto_includes",
+          "type": "array",
+          "required": false,
+          "desc": "Include paths for proto resolution."
+        }
+      ],
+      "href": "/docs/components/codecs/protobuf"
+    },
+    {
+      "kind": "codec",
+      "name": "schema_registry",
+      "description": "Decodes Confluent wire-format Protobuf and Avro messages by resolving the schema id from a Schema Registry, with an optional subject compatibility gate.",
+      "feature": "codecs-protobuf",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Schema Registry",
+        "模式注册",
+        "Protobuf"
+      ],
+      "minimalYaml": "codec:\n  type: schema_registry\n  registry_url: http://localhost:8081\n  message_type: \"com.example.User\"",
+      "example": null,
+      "props": [
+        {
+          "name": "registry_url",
+          "type": "string",
+          "required": true,
+          "desc": "Confluent Schema Registry base URL."
+        },
+        {
+          "name": "message_type",
+          "type": "string",
+          "required": false,
+          "desc": "Fully-qualified Protobuf message type"
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "desc": "Registry subject for the compatibility gate."
+        },
+        {
+          "name": "min_compatibility",
+          "type": "string",
+          "required": false,
+          "desc": "Minimum subject compatibility level enforced on the first decoded message"
+        },
+        {
+          "name": "auth",
+          "type": "object",
+          "required": false,
+          "desc": "Optional registry authentication."
+        }
+      ],
+      "href": "/docs/components/codecs/schema_registry"
+    },
+    {
+      "kind": "temporary",
+      "name": "redis",
+      "description": "Redis-backed temporary lookup store (single node or cluster) read through a codec.",
+      "feature": "connectors-redis",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "stream"
+      ],
+      "aliases": [
+        "Redis",
+        "维表",
+        "临时存储",
+        "缓存"
+      ],
+      "minimalYaml": "temporary:\n  - name: redis_temporary\n    type: redis\n    mode:\n      type: single\n      url: redis://127.0.0.1:6379\n    redis_type:\n      type: string\n    codec:\n      type: json",
+      "example": null,
+      "props": [
+        {
+          "name": "mode",
+          "type": "any",
+          "required": true,
+          "desc": "Redis connection mode."
+        },
+        {
+          "name": "redis_type",
+          "type": "any",
+          "required": true,
+          "desc": "Redis structure holding the values."
+        },
+        {
+          "name": "codec",
+          "type": "object",
+          "required": true,
+          "desc": "Codec used to decode stored values."
+        }
+      ],
+      "href": "/docs/components/temporary/redis"
+    }
+  ]
+}

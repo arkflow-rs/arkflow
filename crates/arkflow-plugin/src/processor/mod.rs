@@ -24,6 +24,10 @@ pub mod embedding;
 pub mod json;
 #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod llm;
+// HTTP lookup enrichment is network-bound and meaningless in the browser
+// sandbox; its reqwest streaming API (`Response::chunk`) also has no wasm
+// surface. Native-only, like the other reqwest modules.
+#[cfg(not(target_family = "wasm"))]
 pub mod lookup;
 #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod milvus_search;
@@ -43,8 +47,9 @@ fn register_components() -> Result<(), Error> {
     // `mut` is exercised only when family features append their init steps;
     // with every family off the vec is complete at construction.
     #[allow(unused_mut)]
-    let mut steps: Vec<fn() -> Result<(), Error>> =
-        vec![batch::init, json::init, lookup::init, sql::init];
+    let mut steps: Vec<fn() -> Result<(), Error>> = vec![batch::init, json::init, sql::init];
+    #[cfg(not(target_family = "wasm"))]
+    steps.push(lookup::init);
     #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(llm::init);
     #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]

@@ -4,6 +4,8 @@ import { useT } from '../i18n'
 import { useMutationFailure, useStatus, useWebhooks } from '../queries'
 import { api, SNAPSHOT_INTERVAL_MS, WebhookSubscription } from '../api'
 import { RuntimeCredentialPanel } from './credential'
+import { Glyph } from './console-icons'
+import { PaneTitle, useReveal } from './workbench'
 
 type FormState = {
   id: string
@@ -23,14 +25,12 @@ export function Settings({
   canManageWebhooks?: boolean
 }) {
   const t = useT()
-  const status = useStatus().data ?? null
+  const statusQuery = useStatus()
+  const status = statusQuery.data ?? null
   return (
-    <>
-      <section className="panel">
-        <div className="panel-title">
-          <h3>{t('settings.title')}</h3>
-          <span>{t('settings.subtitle')}</span>
-        </div>
+    <div className="settings-space">
+      <section className="panel work-pane settings-connection">
+        <PaneTitle title={t('work.backend')} />
         <div className="settings-grid">
           <p>
             <small>{t('settings.apiVersion')}</small>
@@ -38,18 +38,23 @@ export function Settings({
           </p>
           <p>
             <small>{t('settings.backend')}</small>
-            <strong>{status?.version ?? t('common.loading')}</strong>
+            <strong>
+              {status?.version ?? t(statusQuery.isPending ? 'common.loading' : 'shell.unavailable')}
+            </strong>
           </p>
           <p>
             <small>{t('settings.snapshotPolling')}</small>
             <strong>{t('settings.pollingValue', { seconds: SNAPSHOT_INTERVAL_MS / 1000 })}</strong>
           </p>
         </div>
-        <p>{t('settings.credentialsNote')}</p>
+        <details className="work-help">
+          <summary>{t('work.authDetails')}</summary>
+          <p>{t('settings.credentialsNote')}</p>
+        </details>
       </section>
       <RuntimeCredentialPanel />
       {hubMode !== false && <WebhooksPanel canMutate={canManageWebhooks} />}
-    </>
+    </div>
   )
 }
 
@@ -95,17 +100,26 @@ function WebhooksPanel({ canMutate = true }: { canMutate?: boolean }) {
   }
 
   return (
-    <section className="panel">
-      <div className="panel-title">
-        <h3>{t('settings.webhooks.title')}</h3>
-        <span>{t('settings.webhooks.subtitle')}</span>
-      </div>
-      <p>{t('settings.webhooks.deliveryNote')}</p>
-      <table className="table">
+    <section className="panel work-pane settings-delivery">
+      <PaneTitle
+        title={t('settings.webhooks.title')}
+        count={webhooks.data ? t('list.total', { count: subscriptions.length }) : undefined}
+      >
+        <button
+          className="primary-action"
+          type="button"
+          disabled={!canMutateNow}
+          title={!canMutate ? t('perm.requires', { action: 'manage_webhooks' }) : undefined}
+          onClick={() => setForm({ ...EMPTY_FORM })}
+        >
+          <Glyph name="plus" size={16} />
+          {t('settings.webhooks.add')}
+        </button>
+      </PaneTitle>
+      <table className="table adaptive-table webhook-table">
         <thead>
           <tr>
-            <th>{t('settings.webhooks.id')}</th>
-            <th>{t('settings.webhooks.url')}</th>
+            <th>{t('work.subscription')}</th>
             <th>{t('settings.webhooks.eventTypes')}</th>
             <th>{t('settings.webhooks.status')}</th>
             <th>{t('settings.webhooks.actions')}</th>
@@ -114,11 +128,11 @@ function WebhooksPanel({ canMutate = true }: { canMutate?: boolean }) {
         <tbody>
           {webhooks.isLoading ? (
             <tr>
-              <td colSpan={5}>{t('common.loading')}</td>
+              <td colSpan={4}>{t('common.loading')}</td>
             </tr>
           ) : subscriptions.length === 0 ? (
             <tr>
-              <td colSpan={5}>{t('settings.webhooks.empty')}</td>
+              <td colSpan={4}>{t('settings.webhooks.empty')}</td>
             </tr>
           ) : (
             subscriptions.map((subscription) => (
@@ -168,16 +182,10 @@ function WebhooksPanel({ canMutate = true }: { canMutate?: boolean }) {
                   })}
         </p>
       ) : null}
-      <div className="toolbar">
-        <button
-          type="button"
-          disabled={!canMutateNow}
-          title={!canMutate ? t('perm.requires', { action: 'manage_webhooks' }) : undefined}
-          onClick={() => setForm({ ...EMPTY_FORM })}
-        >
-          {t('settings.webhooks.add')}
-        </button>
-      </div>
+      <details className="work-help">
+        <summary>{t('work.deliveryDetails')}</summary>
+        <p>{t('settings.webhooks.deliveryNote')}</p>
+      </details>
       {replace.isError ? (
         <p className="error-text">
           {t('settings.webhooks.replaceError', { message: String(replace.error) })}
@@ -246,12 +254,16 @@ function WebhookRow({
       <td>
         <code>{subscription.id}</code>
         {subscription.has_secret ? <small> · {t('settings.webhooks.signed')}</small> : null}
+        <small className="hook-url">{subscription.url}</small>
       </td>
-      <td className="wrap">{subscription.url}</td>
-      <td>
+      <td className="webhook-types" data-label={t('settings.webhooks.eventTypes')}>
         <code>{subscription.event_types.join(', ')}</code>
       </td>
-      <td>{subscription.enabled ? t('settings.webhooks.enabled') : t('settings.webhooks.paused')}</td>
+      <td className="webhook-status">
+        <span className={`state state-dot ${subscription.enabled ? 'running' : 'paused'}`}>
+          {subscription.enabled ? t('settings.webhooks.enabled') : t('settings.webhooks.paused')}
+        </span>
+      </td>
       <td>
         <div className="toolbar">
           <button type="button" disabled={!canMutate} title={gatedTitle} onClick={onTest}>
@@ -285,9 +297,12 @@ function WebhookForm({
   onSubmit: () => void
 }) {
   const t = useT()
+  const pane = useReveal<HTMLFormElement>('webhook')
   return (
     <form
-      className="stack"
+      className="stack webhook-form"
+      ref={pane}
+      tabIndex={-1}
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit()
@@ -336,6 +351,7 @@ function WebhookForm({
       </label>
       <div className="toolbar">
         <button
+          className="primary-action"
           type="submit"
           disabled={!canMutate}
           title={!canMutate ? t('perm.requires', { action: 'manage_webhooks' }) : undefined}

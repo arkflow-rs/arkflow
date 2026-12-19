@@ -1,6 +1,7 @@
 //! Job lifecycle bookkeeping: observation, recovery, operational status.
 
 use super::error::HubError;
+use super::split_recovery::current_coordinated_split;
 use super::wire::{
     AgentOperation, CommandResult, HubOperation, HubOperationState, JobObservationRequest,
 };
@@ -90,10 +91,7 @@ impl Hub {
             // would let a stale observation roll a concurrent mutation's
             // newer generation back (see update_job_desired_state_as).
             if self.storage.is_some() {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
             }
         }
         Ok(updated)
@@ -119,6 +117,16 @@ impl Hub {
             return Err(HubError::Unauthorized);
         }
         node.bootstrap_unconfirmed = false;
+        // Invalidate while this authenticated boot is still locked.
+        // A delayed observation must never remove a new session's receipt.
+        if matches!(request.state.as_str(), "failed" | "stopped")
+            && node
+                .checkpoint_starts
+                .get(&request.job_id)
+                .is_some_and(|start| start.generation == request.generation)
+        {
+            node.checkpoint_starts.remove(&request.job_id);
+        }
         drop(nodes);
         // An authenticated session is not an assignment: a node may only
         // observe Jobs it was actually DISPATCHED at this generation. Without
@@ -146,6 +154,46 @@ impl Hub {
                 request.state
             )));
         }
+        // Classify only this active durable split generation. For this
+        // path, atomically invalidate a cached success before any storage
+        // await, or defer leases while looking up the missing durable row.
+        let early_fence = request.state == "failed"
+            && self.storage.is_some()
+            && self
+                .jobs
+                .read()
+                .await
+                .get(&request.job_id)
+                .is_some_and(|job| current_coordinated_split(job, request.generation));
+        if early_fence {
+            let invalidated = self
+                .invalidate_succeeded_start_on_runtime_failure(
+                    &request.auth.node_id,
+                    &request.job_id,
+                    request.generation,
+                    true,
+                )
+                .await?;
+            if !invalidated {
+                self.record_uncached_split_runtime_failure(
+                    &request.job_id,
+                    Some(&request.auth.node_id),
+                    request.generation,
+                )
+                .await?;
+            }
+        }
+        // This authoritative read must follow local split fencing: it can
+        // block behind storage while old-generation commands remain pollable.
+        let current = self.job(&request.job_id).await?;
+        if current.as_ref().is_some_and(|job| {
+            request.generation == job.generation && job.desired_state != "running"
+        }) {
+            // A local worker can finish while other workers still run.
+            // During Stop/pause only the complete command cohort owns
+            // the Job-level observation.
+            return Ok(current);
+        }
         let observed = self
             .observe_job(
                 &request.job_id,
@@ -161,25 +209,28 @@ impl Hub {
         // dispatch-skip forever and the dead tasks never restart at this
         // generation. Mirror the boot-change invalidation: settle the start
         // as retriable so the next reconcile re-dispatches with recovery.
-        if request.state == "failed" {
+        if request.state == "failed" && !early_fence {
             self.invalidate_succeeded_start_on_runtime_failure(
                 &request.auth.node_id,
                 &request.job_id,
                 request.generation,
+                false,
             )
-            .await;
+            .await?;
         }
         observed
     }
 
-    /// Settle this node's Succeeded job_start at `generation` as TimedOut
-    /// with the `runtime_failed` class so reconciliation re-dispatches it.
+    /// Atomically replace a cached succeeded start with a recovery marker.
+    /// The scoped durable split path also retries a marker whose write failed;
+    /// other callers retain their existing best-effort persistence behavior.
     async fn invalidate_succeeded_start_on_runtime_failure(
         &self,
         node_id: &str,
         job_id: &str,
         generation: u64,
-    ) {
+        require_durable: bool,
+    ) -> Result<bool, HubError> {
         let now = now_ms();
         let mutated: Vec<HubOperation> = {
             let mut operations = self.operations.write().await;
@@ -190,9 +241,14 @@ impl Hub {
                         && operation.resource_id == job_id
                         && operation.operation == AgentOperation::JobStart
                         && operation.generation == generation
-                        && operation.state == HubOperationState::Succeeded
+                        && (operation.state == HubOperationState::Succeeded
+                            || (require_durable
+                                && operation.failure_class.as_deref() == Some("recovery_required")))
                 })
                 .map(|operation| {
+                    if operation.state != HubOperationState::Succeeded {
+                        return operation.clone();
+                    }
                     operation.state = HubOperationState::TimedOut;
                     // `recovery_required` (not a generic runtime class): the
                     // boot-change invalidation established that this class
@@ -212,6 +268,9 @@ impl Hub {
         if let Some(storage) = self.storage.as_ref() {
             for operation in &mutated {
                 if let Err(error) = persist_operation(storage, operation).await {
+                    if require_durable {
+                        return Err(error.into());
+                    }
                     tracing::warn!(
                         operation_id = %operation.id,
                         %error,
@@ -220,6 +279,7 @@ impl Hub {
                 }
             }
         }
+        Ok(!mutated.is_empty())
     }
 
     /// Restore recently persisted operations into the in-memory map so the
@@ -297,17 +357,39 @@ impl Hub {
                 .await
                 .map_err(HubError::from)?;
             let mut operations = self.operations.write().await;
+            let mut retryable_split_starts = Vec::new();
             for persisted in recovered_operations {
-                let operation = serde_json::from_str::<HubOperation>(&persisted.operation_json)
+                let mut operation = serde_json::from_str::<HubOperation>(&persisted.operation_json)
                     .map_err(|error| {
                         HubError::Invalid(format!(
                             "invalid persisted operation '{}': {error}",
                             persisted.operation_id
                         ))
                     })?;
+                // The old Hub's command queue is gone. Do not let an
+                // incomplete persisted start mask a retry of that same
+                // immutable cohort, especially a Running lease which the
+                // ordinary queued/dispatched expiry scan never settles.
+                if operation.operation == AgentOperation::JobStart
+                    && !operation.job_start_cohort.is_empty()
+                    && !operation.state.is_terminal()
+                    && !operations.contains_key(&operation.id)
+                {
+                    let now = now_ms();
+                    operation.state = HubOperationState::TimedOut;
+                    operation.finished_at_ms = Some(now);
+                    operation.next_retry_at_ms = Some(now);
+                    operation.error = Some("Hub restarted before split start completed".into());
+                    retryable_split_starts.push(operation.clone());
+                }
                 operations.insert(operation.id.clone(), operation);
             }
             drop(operations);
+            for operation in &retryable_split_starts {
+                persist_operation(storage, operation)
+                    .await
+                    .map_err(HubError::from)?;
+            }
             let recovered = storage.recover_rollouts().await.map_err(HubError::from)?;
             let mut rollouts = self.rollouts.write().await;
             for rollout in recovered {
@@ -319,11 +401,9 @@ impl Hub {
             // reconciler fence and the retention pin before the tick runs.
             self.recover_job_upgrade_cache().await?;
             let recovered_jobs = storage.list_jobs().await.map_err(HubError::from)?;
-            let mut jobs = self.jobs.write().await;
             for job in recovered_jobs {
-                jobs.insert(job.job_id.clone(), job);
+                self.cache_job(&job).await;
             }
-            drop(jobs);
             let recovered_edge_secrets = storage
                 .list_job_edge_secrets()
                 .await
@@ -337,7 +417,9 @@ impl Hub {
                     .insert((row.src_node, row.dst_node), row.secret_hex);
             }
         }
-        self.lifecycle.write().await.recovered = true;
+        let mut lifecycle = self.lifecycle.write().await;
+        lifecycle.recovered = true;
+        lifecycle.recovered_at_ms = Some(now_ms());
         Ok(())
     }
 
@@ -451,19 +533,24 @@ impl Hub {
             .map_err(HubError::from)
     }
 
-    /// Aggregate the Job-level observed state across every assignment
-    /// operation of the same (resource, generation, action). Returns:
-    /// * `Some("running" | "stopped")` when every expected assignment
+    /// Aggregate the Job-level observed state across every start assignment
+    /// of the same resource and generation. Returns:
+    /// * `Some("running")` when every expected assignment
     ///   succeeded (the terminal success form for the action);
     /// * `Some("failed")` when the COMPLETE set has been evaluated and an
     ///   assignment reports a non-retryable execution failure;
     /// * `None` while any assignment is still queued/dispatched/running or
     ///   degraded-but-retryable — the current observed snapshot stays.
-    pub(crate) async fn aggregate_job_observed_state(
+    pub(crate) async fn aggregate_job_start_state(
         &self,
         updated: &HubOperation,
         result: &CommandResult,
     ) -> Result<Option<String>, HubError> {
+        if self.job(&updated.resource_id).await?.is_some_and(|job| {
+            job.generation != updated.generation || job.desired_state != "running"
+        }) {
+            return Ok(None);
+        }
         let peers = self
             .operations
             .read()
@@ -515,12 +602,18 @@ impl Hub {
         if observed_nodes != expected_nodes {
             return Ok(None);
         }
-        let terminal_success = updated.operation == AgentOperation::JobStop;
+        // A Running command result renews its lease *before* restore starts.
+        // It cannot release the pinned cut to retention or the scheduler.
+        let wait_for_restore = peers
+            .iter()
+            .any(|peer| peer.state == HubOperationState::Running)
+            && self.job(&updated.resource_id).await?.is_some_and(|job| {
+                serde_json::from_str(&job.spec_json)
+                    .is_ok_and(|spec| super::placement::coordinated_split(&spec))
+            });
         let succeeded = |state: &HubOperationState| {
-            matches!(
-                state,
-                HubOperationState::Succeeded | HubOperationState::Running
-            )
+            *state == HubOperationState::Succeeded
+                || (!wait_for_restore && *state == HubOperationState::Running)
         };
         let permanently_failed = |state: &HubOperationState| {
             matches!(
@@ -531,11 +624,7 @@ impl Hub {
         // Single-assignment operations keep the direct derivation.
         if peers.len() <= 1 {
             return Ok(Some(if succeeded(&result.state) {
-                if terminal_success {
-                    "stopped".to_string()
-                } else {
-                    "running".to_string()
-                }
+                "running".to_string()
             } else if permanently_failed(&result.state) {
                 "failed".to_string()
             } else {
@@ -544,14 +633,7 @@ impl Hub {
             }));
         }
         if peers.iter().all(|peer| succeeded(&peer.state)) {
-            return Ok(Some(
-                if terminal_success {
-                    "stopped"
-                } else {
-                    "running"
-                }
-                .to_string(),
-            ));
+            return Ok(Some("running".to_string()));
         }
         if peers
             .iter()

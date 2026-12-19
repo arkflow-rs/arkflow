@@ -1,35 +1,59 @@
 ---
+title: Install
 sidebar_position: 1
 ---
 
+<TrackMark track="quickstart" />
+
 # Install
 
-## Prerequisites
+ArkFlow runs as a standalone executable. Install it by building from source
+(Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
+pipeline, and covers the deployment shapes production uses.
 
-- **Rust ≥ 1.97** (toolchain, for building from source)
+## Stable or Next?
 
-No protobuf compiler is needed: Protobuf codec `.proto` files are compiled at
-runtime by the bundled pure-Rust `protox` compiler, and the build does not
-shell out to `protoc` (there is no `build.rs`).
+- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.6.0`. This release has a Linux amd64 engine image, but no prebuilt binary archives attached to GitHub Releases.
+- **Next**: build a specific commit from `main` to try unreleased features. Newer features such as coordinated recovery for durable split Jobs are not in `v0.6.0`. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
 
-## Build from source
+## Build the stable CLI from source
+
+Use Rust 1.97 or later. A full Linux build needs a C/C++ toolchain (including
+Clang and CMake), `pkg-config`, `protoc`, and development packages for OpenSSL, SQLite,
+Python, and libcurl. See the [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)
+for the Debian build dependencies used by the published image.
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# Optimized release build
-cargo build --release
-
-# (optional) run the test suite
-cargo test
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
 
-The binary is at `./target/release/arkflow`.
+If you build an unreleased commit instead, check out that exact commit before
+building and record `git rev-parse HEAD` with your deployment.
 
-## Build profiles (feature gating)
+## Verify with the four-stage pipeline
 
-Connector families are gated behind cargo features. A default build enables
+Copy `readings-sql.yaml` from the [terminal quickstart](./2-quickstart.md#run-the-same-filter-from-a-terminal).
+Run these commands from the checkout:
+
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate
+./target/release/arkflow --config readings-sql.yaml
+```
+
+The filter should print the `north` and `south` readings, but not `west`.
+Press Ctrl+C to stop. Validation checks the configuration with the installed
+binary; it does not prove broker access, storage permissions, or delivery to
+a real destination. For containers, see the [Docker guide](../operate/docker.md).
+
+## Production deployment shapes
+
+### Build profiles (feature gating)
+
+These build features are **Next only**; `v0.6.0` does not provide them.
+Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
 
@@ -74,21 +98,22 @@ build without a family, a config referencing its types fails validation and
 names the missing feature, e.g. `Unknown input type: kafka (requires the
 'connectors-kafka' feature)`.
 
-## Run
+### Container images
 
 ```bash
-# Run with a config file
-./target/release/arkflow --config config.yaml
-
-# Validate a config without starting the engine
-./target/release/arkflow --config config.yaml --validate
+docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
 ```
 
-## Component discovery & schema
+Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
+resource limits — is covered in [Docker](../operate/docker.md) and
+[Kubernetes](../operate/kubernetes.md). Release builds use fat LTO, so build
+with headroom (CI reserves extra memory/swap for exactly this reason); debug
+builds are the right tool for iterating on the engine itself.
 
-ArkFlow exposes CLI commands that list every registered component and print its
-configuration schema. These power editor auto-completion and are handy when
-writing a config.
+### Component discovery & schema
+
+Every registered component and its full config schema is queryable offline —
+this powers editor autocompletion and saves a round trip to the docs:
 
 ```bash
 # List every input / output / processor / buffer / codec
@@ -106,4 +131,33 @@ writing a config.
 Point your editor's YAML language server at the generated schema for
 field-level completion and validation.
 
-Continue to [Quickstart](./2-quickstart.md).
+## Three install-time failures (and their fixes)
+
+**1. `linker: No such file or directory` during `cargo build`.**
+A fresh container or minimal image lacks a C toolchain; the build needs a
+linker plus OpenSSL/libcurl headers. Install the system packages your
+distro's Rust guide names (on Debian: `build-essential pkg-config libssl-dev`),
+or skip source builds entirely and pull the published image.
+
+**2. `Unknown input type: kafka (requires the 'connectors-kafka' feature)` at validation.**
+The binary was built with `--no-default-features --features engine-minimal`
+and the config references a gated component. Rebuild with the family added
+(`--features engine-minimal,connectors-kafka`) or use the default build. The
+error names the feature — there is no hidden registry.
+
+**3. `port is already in use` on first run.**
+A previous `arkflow` process (or another service) holds the HTTP health port
+or an input's listen address. `lsof -i :8080` finds the holder; either stop it
+or move the stream's `address`. Because bind failures surface synchronously at
+startup — the process exits instead of running half-alive — this failure shows
+up immediately, not mid-stream.
+
+```diff
+ # config.yaml — the stream's HTTP input collided with another service
+-    input:
+-      type: http
+-      address: "0.0.0.0:8080"
++    input:
++      type: http
++      address: "0.0.0.0:8081"
+```

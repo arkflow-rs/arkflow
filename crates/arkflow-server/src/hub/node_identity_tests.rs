@@ -77,6 +77,7 @@ async fn shared_bootstrap_enrolls_per_node_credential_once_and_locks_out_shared_
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec!["job_runtime".into()],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -94,6 +95,7 @@ async fn shared_bootstrap_enrolls_per_node_credential_once_and_locks_out_shared_
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot-2".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -108,6 +110,7 @@ async fn shared_bootstrap_enrolls_per_node_credential_once_and_locks_out_shared_
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot-2".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -122,6 +125,7 @@ async fn shared_bootstrap_enrolls_per_node_credential_once_and_locks_out_shared_
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -144,6 +148,7 @@ async fn shared_bootstrap_enrolls_per_node_credential_once_and_locks_out_shared_
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot-3".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -164,6 +169,7 @@ async fn bootstrap_disabled_blocks_shared_token_but_allows_preprovisioned_creden
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -181,6 +187,7 @@ async fn bootstrap_disabled_blocks_shared_token_but_allows_preprovisioned_creden
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -203,6 +210,7 @@ async fn rotate_and_revoke_immediately_invalidate_active_agent_session_and_enfor
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -252,6 +260,7 @@ async fn rotate_and_revoke_immediately_invalidate_active_agent_session_and_enfor
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: None,
+            data_plane_max_connections: None,
         })
         .await,
         Err(HubError::Unauthorized)
@@ -264,6 +273,7 @@ async fn rotate_and_revoke_immediately_invalidate_active_agent_session_and_enfor
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec![],
             boot_id: Some("boot-2".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -362,6 +372,7 @@ async fn node_credential_http_routes_enforce_rbac_and_command_result_audits_with
             protocol_version: SUPPORTED_PROTOCOL_VERSION.into(),
             capabilities: vec!["stream_lifecycle".into()],
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -461,6 +472,7 @@ async fn split_job_start_distributes_filtered_cached_edge_secrets_and_evicts_on_
                     "network_shuffle".into(),
                 ],
                 boot_id: Some(format!("boot-{node_id}")),
+                data_plane_max_connections: None,
             })
             .await
             .unwrap();
@@ -597,6 +609,7 @@ async fn split_job_start_distributes_filtered_cached_edge_secrets_and_evicts_on_
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-node-a-rebooted".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -641,6 +654,7 @@ async fn revoking_last_credential_does_not_reopen_shared_bootstrap() {
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-1".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -662,6 +676,7 @@ async fn revoking_last_credential_does_not_reopen_shared_bootstrap() {
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-2".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -676,6 +691,7 @@ async fn revoking_last_credential_does_not_reopen_shared_bootstrap() {
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-2".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -693,6 +709,7 @@ async fn same_boot_unconfirmed_bootstrap_retry_recovers_until_authenticated_call
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-same".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -708,6 +725,7 @@ async fn same_boot_unconfirmed_bootstrap_retry_recovers_until_authenticated_call
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-same".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -738,6 +756,7 @@ async fn same_boot_unconfirmed_bootstrap_retry_recovers_until_authenticated_call
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-same".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -751,6 +770,7 @@ async fn same_boot_unconfirmed_bootstrap_retry_recovers_until_authenticated_call
         capabilities: vec![],
         data_address: None,
         boot_id: Some("boot-same".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();
@@ -767,6 +787,7 @@ async fn full_node_registry_rejects_before_minting_bootstrap_credential() {
             capabilities: vec![],
             data_address: None,
             boot_id: Some(format!("boot-{i}")),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -780,6 +801,7 @@ async fn full_node_registry_rejects_before_minting_bootstrap_credential() {
             capabilities: vec![],
             data_address: None,
             boot_id: Some("boot-overflow".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -811,6 +833,7 @@ async fn edge_secrets_persist_across_hub_restart_and_refresh_upstream_on_downstr
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -826,6 +849,7 @@ async fn edge_secrets_persist_across_hub_restart_and_refresh_upstream_on_downstr
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-b".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -965,6 +989,7 @@ async fn edge_secrets_persist_across_hub_restart_and_refresh_upstream_on_downstr
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-a".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -980,6 +1005,7 @@ async fn edge_secrets_persist_across_hub_restart_and_refresh_upstream_on_downstr
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-b".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1110,6 +1136,7 @@ async fn edge_secrets_persist_across_hub_restart_and_refresh_upstream_on_downstr
                 "network_shuffle".into(),
             ],
             boot_id: Some("boot-c".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1200,6 +1227,7 @@ async fn dispatched_job_start_with_old_payload_does_not_suppress_updated_payload
             ],
             boot_id: Some("boot-a".into()),
             data_address: Some("127.0.0.1:19301".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1215,6 +1243,7 @@ async fn dispatched_job_start_with_old_payload_does_not_suppress_updated_payload
             ],
             boot_id: Some("boot-b".into()),
             data_address: Some("127.0.0.1:19302".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1289,6 +1318,7 @@ async fn dispatched_job_start_with_old_payload_does_not_suppress_updated_payload
             ],
             boot_id: Some("boot-b".into()),
             data_address: Some("127.0.0.1:19399".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1371,6 +1401,7 @@ async fn bootstrap_rotation_blocks_confirmation_and_invalidates_old_session() {
             capabilities: Vec::new(),
             boot_id: Some("boot-1".into()),
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1385,6 +1416,7 @@ async fn bootstrap_rotation_blocks_confirmation_and_invalidates_old_session() {
             capabilities: Vec::new(),
             boot_id: Some("  boot-1 ".into()),
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1411,6 +1443,7 @@ async fn bootstrap_rotation_blocks_confirmation_and_invalidates_old_session() {
             capabilities: Vec::new(),
             boot_id: Some("boot-1".into()),
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -1431,6 +1464,7 @@ async fn bootstrap_rotation_blocks_confirmation_and_invalidates_old_session() {
             capabilities: Vec::new(),
             boot_id: Some("boot-1".into()),
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap_err();
@@ -1464,6 +1498,7 @@ async fn terminal_command_audit_persists_once_on_unsettled_retry_and_dedups_repl
             capabilities: Vec::new(),
             boot_id: Some("boot-audit".into()),
             data_address: None,
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();

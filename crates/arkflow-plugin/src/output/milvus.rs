@@ -43,7 +43,7 @@ pub fn init() -> Result<(), Error> {
     register_output_builder("milvus", Arc::new(MilvusOutputBuilder))?;
     register_output_metadata(ComponentMetadata::with_schema(
         "milvus",
-        "Upserts batch rows into a Milvus collection over the REST v2 vectordb API: a Float32 list column becomes the vector, other columns pack into a JSON payload field, and an optional id column keys the row.",
+        "Upserts batch rows into a Milvus collection over the REST v2 vectordb API: a Float32 list column becomes the vector, other columns pack into a JSON payload field, and a required id column keys the row.",
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
@@ -120,17 +120,34 @@ impl Output for MilvusOutput {
     }
 
     async fn write(&self, msg: MessageBatchRef) -> Result<(), Error> {
-        let rows = msg.num_rows();
-        if rows == 0 {
+        self.write_batch(std::slice::from_ref(&msg)).await
+    }
+
+    /// All messages of one ack range in one merged, fail-fast flush: the
+    /// kernel settles the source acknowledgements only after this returns
+    /// `Ok`. At most 1,000 rows per request; Milvus applies requests
+    /// per-shard, so a failed request can leave partial effects — replaying
+    /// the flush converges through the primary-key upsert.
+    async fn write_batch(&self, msgs: &[MessageBatchRef]) -> Result<(), Error> {
+        if msgs.iter().all(|msg| msg.num_rows() == 0) {
             return Ok(());
         }
-        let vectors =
-            crate::vector_util::extract_vectors("milvus output", &msg, &self.config.vector_field)?;
-        let ids = extract_ids(&msg, &self.config.id_field)?;
-        let payloads = extract_payloads(&msg, &self.config)?;
-
-        let data: Vec<Value> = (0..rows)
-            .map(|row| {
+        // Extract and validate EVERY message before any HTTP request: a data
+        // error in any message must fail the batch with zero requests sent.
+        let mut data: Vec<Value> = Vec::new();
+        for msg in msgs {
+            let rows = msg.num_rows();
+            if rows == 0 {
+                continue;
+            }
+            let vectors = crate::vector_util::extract_vectors(
+                "milvus output",
+                msg,
+                &self.config.vector_field,
+            )?;
+            let ids = extract_ids(msg, &self.config.id_field)?;
+            let payloads = extract_payloads(msg, &self.config)?;
+            for (row, vector) in vectors.iter().enumerate() {
                 let mut object = Map::new();
                 if let Some(Some(id)) = ids.as_ref().map(|ids| ids.get(row)) {
                     object.insert(
@@ -138,19 +155,52 @@ impl Output for MilvusOutput {
                         id.clone(),
                     );
                 }
-                object.insert(self.config.vector_field.clone(), json!(vectors[row]));
+                object.insert(self.config.vector_field.clone(), json!(vector));
                 if let Some(payload) = payloads.as_ref().and_then(|payloads| payloads.get(row)) {
                     object.insert(self.config.payload_field.clone(), payload.clone());
                 }
-                Value::Object(object)
-            })
-            .collect();
+                data.push(Value::Object(object));
+            }
+        }
+
+        // Milvus rejects duplicate primary keys inside ONE upsert request
+        // (and older servers may keep the stale row), so cross-message
+        // duplicates must not survive the merge. Keep only the LAST row per
+        // id — separate per-message requests used to apply both in order,
+        // so later rows already won — preserving the relative order of the
+        // retained rows.
+        let data = dedup_last_row_wins(
+            data,
+            self.config
+                .id_field
+                .as_deref()
+                .expect("builder enforces id_field"),
+        );
 
         // Large batches are split into bounded requests so a single JSON
         // body cannot exceed the REST request size limits; slices preserve
-        // row order.
-        for chunk in data.chunks(MILVUS_ROWS_PER_REQUEST) {
-            self.upsert(chunk).await?;
+        // row order. Any chunk failure aborts immediately — no
+        // continue-on-error — and a failure after chunk 1 reports how much
+        // of the batch is already visible remotely.
+        let total_chunks = data.len().div_ceil(MILVUS_ROWS_PER_REQUEST);
+        for (chunk_idx, chunk) in data.chunks(MILVUS_ROWS_PER_REQUEST).enumerate() {
+            if let Err(error) = self.upsert(chunk).await {
+                return Err(if chunk_idx == 0 {
+                    error
+                } else {
+                    // chunk_idx (0-based) is also the count of committed
+                    // prefix chunks: chunks 1..=chunk_idx are visible.
+                    crate::vector_util::partial_batch_error(
+                        error,
+                        chunk_idx * MILVUS_ROWS_PER_REQUEST,
+                        data.len(),
+                        chunk_idx,
+                        total_chunks,
+                        "rows",
+                        "safe to replay idempotently via the id_field primary-key upsert",
+                    )
+                });
+            }
         }
         Ok(())
     }
@@ -316,6 +366,26 @@ impl MilvusOutput {
             }
         })
     }
+}
+
+/// Keeps only the LAST row per `id_field` value, preserving the relative
+/// order of the retained rows. Milvus rejects duplicate primary keys inside
+/// one upsert request, so rows merged from different messages must collapse
+/// by id before chunking; the upsert-overwrites semantics make the last row
+/// the winner either way.
+fn dedup_last_row_wins(data: Vec<Value>, id_field: &str) -> Vec<Value> {
+    let mut last_index: HashMap<Value, usize> = HashMap::new();
+    for (index, object) in data.iter().enumerate() {
+        if let Some(id) = object.get(id_field) {
+            last_index.insert(id.clone(), index);
+        }
+    }
+    let keep: std::collections::HashSet<usize> = last_index.into_values().collect();
+    data.into_iter()
+        .enumerate()
+        .filter(|(index, object)| object.get(id_field).is_none() || keep.contains(index))
+        .map(|(_, object)| object)
+        .collect()
 }
 
 fn extract_ids(
@@ -801,14 +871,188 @@ mod tests {
         );
     }
 
+    fn row_ids(body: &str) -> Vec<Value> {
+        let parsed: Value = serde_json::from_str(body).unwrap();
+        parsed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["doc_id"].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn write_batch_merges_small_messages_into_one_request() {
+        let mock =
+            MockMilvus::spawn(|_body| (200, r#"{"code":0,"data":{"upsertCount":1}}"#.to_string()));
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        output
+            .write_batch(&[
+                sample_batch_rows_from(0, 100),
+                sample_batch_rows_from(100, 100),
+                sample_batch_rows_from(200, 100),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            mock.requests().len(),
+            1,
+            "300 rows must merge into a single upsert"
+        );
+        let (_, body) = mock.last_request();
+        assert_eq!(row_ids(&body).len(), 300);
+        assert_eq!(row_ids(&body)[0], serde_json::json!(0));
+        assert_eq!(row_ids(&body)[100], serde_json::json!(100));
+        assert_eq!(row_ids(&body)[299], serde_json::json!(299));
+    }
+
+    #[tokio::test]
+    async fn write_batch_dedups_cross_message_primary_keys_keeping_last_row() {
+        // Two messages both carrying doc_id=7: merging must not put the two
+        // rows into one upsert request (Milvus rejects duplicate primary
+        // keys in a single batch); the last row wins, as separate
+        // per-message upserts always did.
+        let mock = MockMilvus::spawn(|_body| (200, r#"{"code":0}"#.to_string()));
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        output
+            .write_batch(&[
+                vector_batch_with_id(
+                    "doc_id",
+                    Arc::new(datafusion::arrow::array::Int64Array::from(vec![7, 7])),
+                    DataType::Int64,
+                ),
+                vector_batch_with_id(
+                    "doc_id",
+                    Arc::new(datafusion::arrow::array::Int64Array::from(vec![7, 7])),
+                    DataType::Int64,
+                ),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(mock.requests().len(), 1);
+        let (_, body) = mock.last_request();
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        let data = parsed["data"].as_array().unwrap();
+        assert_eq!(data.len(), 1, "duplicate ids must collapse to one row");
+        assert_eq!(data[0]["doc_id"], 7);
+        assert_eq!(
+            data[0]["embedding"],
+            serde_json::json!([3.0, 4.0]),
+            "the LAST row's vector must win"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_batch_validation_error_in_second_message_sends_nothing() {
+        let mock = MockMilvus::spawn(|_body| (200, r#"{"code":0}"#.to_string()));
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        let dim = 2i32;
+        let with_null = FixedSizeListArray::from_iter_primitive::<
+            datafusion::arrow::datatypes::Float32Type,
+            _,
+            _,
+        >(vec![Some(vec![Some(1.0), Some(2.0)]), None], dim);
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "embedding",
+            DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), dim),
+            true,
+        )]));
+        let bad = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(schema, vec![Arc::new(with_null)]).unwrap(),
+        ));
+        let err = output
+            .write_batch(&[sample_batch(), bad])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Process(_)), "{err:?}");
+        assert!(err.to_string().contains("null vector at row 1"), "{err}");
+        assert_eq!(
+            mock.requests().len(),
+            0,
+            "a data error in any message must fail before any HTTP request"
+        );
+
+        // A missing id column in any message fails the same way.
+        let mock = MockMilvus::spawn(|_body| (200, r#"{"code":0}"#.to_string()));
+        let output = build_output(base_config(
+            mock.addr(),
+            serde_json::json!({"id_field": "nope"}),
+        ));
+        let err = output
+            .write_batch(&[sample_batch(), sample_batch()])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Process(_)), "{err:?}");
+        assert!(err.to_string().contains("'nope' not found"), "{err}");
+        assert_eq!(mock.requests().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn write_batch_mid_chunk_failure_stops_and_reports_partial_progress() {
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = requests.clone();
+        let mock = MockMilvus::spawn(move |_body| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                (200, r#"{"code":0,"data":{"upsertCount":1000}}"#.to_string())
+            } else {
+                // Milvus reports failures as HTTP 200 with a non-zero code.
+                (200, r#"{"code":100,"message":"failed"}"#.to_string())
+            }
+        });
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        // 2,500 rows -> chunks 1,000/1,000/500; chunk 2 fails, so chunk 3
+        // must never be sent.
+        let error = output
+            .write_batch(&[sample_batch_rows(2500)])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Process(_)), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains("partial batch written"), "{text}");
+        assert!(text.contains("1000 of 2500 rows"), "{text}");
+        assert!(text.contains("chunks 1..=1 of 3"), "{text}");
+        assert!(
+            text.contains("id_field primary-key upsert"),
+            "replay hint must name the id_field contract: {text}"
+        );
+        assert_eq!(
+            requests.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "chunk 3 must not be sent after chunk 2 failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn write_batch_replay_sends_identical_primary_keys() {
+        let mock =
+            MockMilvus::spawn(|_body| (200, r#"{"code":0,"data":{"upsertCount":1}}"#.to_string()));
+        let output = build_output(base_config(mock.addr(), serde_json::json!({})));
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        let first = row_ids(&body);
+        output.write_batch(&[sample_batch()]).await.unwrap();
+        let (_, body) = mock.last_request();
+        assert_eq!(first, row_ids(&body), "replay must carry the same keys");
+        assert_eq!(first, vec![serde_json::json!(10), serde_json::json!(20)]);
+    }
+
     /// Builds a batch with `rows` rows: an id column, a 2-dim vector column,
     /// and a text column packed into the payload.
     fn sample_batch_rows(rows: usize) -> MessageBatchRef {
+        sample_batch_rows_from(0, rows)
+    }
+
+    /// Same as `sample_batch_rows` but ids run from `start`, so merged
+    /// messages can carry distinct primary keys.
+    fn sample_batch_rows_from(start: i64, rows: usize) -> MessageBatchRef {
         use datafusion::arrow::array::{FixedSizeListArray, Float32Array, Int64Array};
         use datafusion::arrow::datatypes::{DataType, Field as F};
-        let ids = Int64Array::from((0..rows as i64).collect::<Vec<_>>());
+        let ids = Int64Array::from((start..start + rows as i64).collect::<Vec<_>>());
         let flat = Float32Array::from(
-            (0..rows as i64)
+            (start..start + rows as i64)
                 .flat_map(|i| vec![i as f32, 1.0])
                 .collect::<Vec<_>>(),
         );

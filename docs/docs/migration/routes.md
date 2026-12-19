@@ -43,6 +43,7 @@ replacement has been published for a release with an explicit release note.
 | `/docs/control-plane/http-api-v1` | `/docs/reference/api` |
 | `/docs/configuration/1-top-level` | `/docs/reference/configuration` |
 | `/docs/configuration/2-ide-schema` | `/docs/reference/ide-schema` |
+| `/docs/sdk/python-sdk` | `/docs/sdk/python/overview` |
 
 Component pages (`/docs/components/...`) and SQL language pages (`/docs/sql/...`)
 kept their URLs and gained proper index pages (`/docs/components`,

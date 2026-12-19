@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router'
 import { type AuditRecord, errorMessage, formatTime } from '../api'
 import { useAudit } from '../queries'
 import { useT } from '../i18n'
-import { PAGE_SIZES, Pagination, SkeletonRows, pageParam, pageSizeParam } from './shared'
+import { Blank, Pagination, SkeletonRows, StateBadge, TimeStamp, pageParam, pageSizeParam } from './shared'
+import { Glyph } from './console-icons'
+import { PaneTitle, RecordFilters } from './workbench'
 
 export function Audit({ onError }: { onError: (message: string) => void }) {
   const t = useT()
@@ -48,56 +50,56 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
     setSearchParams(next, { replace: key !== 'page' })
   }
 
+  const hasFilter = Boolean(resourceId || actor || action || fromMs || toMs)
+  const clear = () => {
+    const next = new URLSearchParams(searchParams)
+    for (const key of ['resource_id', 'actor', 'action', 'from_ms', 'to_ms', 'page']) next.delete(key)
+    setSearchParams(next)
+  }
   return (
-    <section className="panel">
-      <div className="panel-title">
-        <h3>{t('audit.title')}</h3>
-        <div className="actions">
-          <input
-            aria-label={t('list.filterResourceId')}
-            placeholder={t('list.filterResourceId')}
-            value={resourceId ?? ''}
-            onChange={(event) => setParam('resource_id', event.target.value.trim())}
-          />
-          <input
-            aria-label="actor"
-            placeholder="actor"
-            value={actor ?? ''}
-            onChange={(event) => setParam('actor', event.target.value.trim())}
-          />
-          <input
-            aria-label="action"
-            placeholder="action"
-            value={action ?? ''}
-            onChange={(event) => setParam('action', event.target.value.trim())}
-          />
-          <select
-            aria-label={t('list.pageSize')}
-            value={pageSize}
-            onChange={(event) => setParam('page_size', event.target.value)}
-          >
-            {PAGE_SIZES.map((value) => (
-              <option key={value} value={value}>
-                {t('list.pageSize')}: {value}
-              </option>
-            ))}
-          </select>
-          <span>{total !== undefined ? t('list.total', { count: total }) : ''}</span>
-        </div>
-      </div>
-      {/* Page transitions keep the previous payload (keepPreviousData):
-          render skeleton rows instead of flashing the empty state. */}
+    <section className="panel work-pane audit-log">
+      <PaneTitle
+        title={t('audit.title')}
+        count={
+          total !== undefined && !auditQuery.isPlaceholderData ? t('list.total', { count: total }) : undefined
+        }
+      >
+        <small>{t('work.exact')}</small>
+      </PaneTitle>
+      <RecordFilters
+        fields={[
+          { key: 'resource_id', label: t('list.filterResourceId'), value: resourceId },
+          { key: 'actor', label: t('work.actor'), value: actor },
+          { key: 'action', label: t('work.action'), value: action },
+        ]}
+        pageSize={pageSize}
+        onChange={setParam}
+        onClear={hasFilter ? clear : undefined}
+      />
+      {(fromMs || toMs) && (
+        <p className="active-range">
+          {t('work.range')}: {formatTime(fromMs)} – {formatTime(toMs)}
+        </p>
+      )}
       {auditQuery.isPending || auditQuery.isPlaceholderData ? (
         <SkeletonRows rows={5} />
+      ) : auditQuery.isError ? (
+        <Blank icon="offline" text={errorMessage(auditQuery.error)} />
       ) : records.length ? (
-        records.map((record) => <AuditRow key={record.event_id} record={record} />)
+        <>
+          <div className="audit-columns work-columns" aria-hidden="true">
+            <span>{t('work.action')}</span>
+            <span>{t('work.resource')}</span>
+            <span>{t('work.actor')}</span>
+            <span>{t('work.result')}</span>
+            <span>{t('work.time')}</span>
+          </div>
+          {records.map((record) => (
+            <AuditRow key={record.event_id} record={record} />
+          ))}
+        </>
       ) : (
-        <p className="empty">
-          {t('audit.noMatching')}
-          {resourceId && (
-            <button onClick={() => setParam('resource_id', '')}>{t('common.clearFilters')}</button>
-          )}
-        </p>
+        <Blank icon="audit" text={t('audit.noMatching')} />
       )}
       <Pagination page={displayPage} pages={pages} onChange={(next) => setParam('page', String(next))} />
     </section>
@@ -107,20 +109,47 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
 function AuditRow({ record }: { record: AuditRecord }) {
   const t = useT()
   return (
-    <div className="event-row">
-      <strong>{record.action}</strong>
-      <span>
-        {record.outcome}
-        {record.failure_code ? ` · ${record.failure_code}` : ''} · {record.actor ?? t('audit.unknownActor')}
-      </span>
-      <small>
-        {formatTime(record.occurred_at_ms)}
-        {record.resource_type ? ` · ${record.resource_type}` : ''}
-        {record.resource_id ? ` ${record.resource_id}` : ''}
-        {record.node_id ? ` · ${record.node_id}` : ''}
-        {record.correlation_id ? ` · ${record.correlation_id}` : ''}
-      </small>
-      {record.message && <p>{record.message}</p>}
-    </div>
+    <details className="audit-line">
+      <summary className="audit-columns work-row">
+        <strong>{record.action}</strong>
+        <span className="audit-resource">{record.resource_id ?? record.resource_type}</span>
+        <span className="audit-actor">
+          <Glyph name="users" size={14} />
+          {record.actor ?? t('audit.unknownActor')}
+        </span>
+        <StateBadge state={record.outcome} />
+        <TimeStamp value={record.occurred_at_ms} />
+        <Glyph name="chevron" size={15} />
+      </summary>
+      <div className="audit-receipt">
+        <div className="receipt-meta">
+          <span>#{record.event_id}</span>
+          <span>{formatTime(record.occurred_at_ms)}</span>
+          <span>
+            {t('work.type')}: {record.resource_type}
+          </span>
+          {record.node_id && (
+            <span>
+              {t('work.node')}: {record.node_id}
+            </span>
+          )}
+          {record.stream_id && (
+            <span>
+              {t('events.filterStreamId')}: {record.stream_id}
+            </span>
+          )}
+          {record.correlation_id && (
+            <span>
+              {t('events.filterCorrelationId')}: {record.correlation_id}
+            </span>
+          )}
+        </div>
+        {(record.failure_code || record.message) && (
+          <p>
+            {record.failure_code && <code>{record.failure_code}</code>} {record.message}
+          </p>
+        )}
+      </div>
+    </details>
   )
 }

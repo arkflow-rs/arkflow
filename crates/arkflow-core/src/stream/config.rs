@@ -32,6 +32,9 @@ pub struct StreamConfig {
     #[serde(default)]
     pub id: Option<String>,
     pub input: crate::input::InputConfig,
+    /// Omitted `pipeline` compiles as an empty passthrough pipeline, so a
+    /// minimal stream only has to declare its source and output.
+    #[serde(default)]
     pub pipeline: crate::pipeline::PipelineConfig,
     pub output: crate::output::OutputConfig,
     pub error_output: Option<crate::output::OutputConfig>,
@@ -63,10 +66,26 @@ pub struct DlqConfig {
     /// configuration error — omit the field to disable it.
     #[serde(default)]
     pub max_consecutive_errors: Option<usize>,
+    /// The error sink's bounded retry budget: how many attempts a failing
+    /// error-sink write may take. Omitted keeps the default of 30.
+    #[serde(default = "default_sink_retry_max_attempts")]
+    pub sink_retry_max_attempts: usize,
+    /// The backoff ceiling (milliseconds) between error-sink retries.
+    /// Omitted keeps the default cap of 5000 ms.
+    #[serde(default = "default_sink_retry_max_backoff_ms")]
+    pub sink_retry_max_backoff_ms: u64,
 }
 
 fn default_max_payload_bytes() -> u64 {
     65_536
+}
+
+fn default_sink_retry_max_attempts() -> usize {
+    30
+}
+
+fn default_sink_retry_max_backoff_ms() -> u64 {
+    5_000
 }
 
 impl Default for DlqConfig {
@@ -74,6 +93,8 @@ impl Default for DlqConfig {
         Self {
             max_payload_bytes: default_max_payload_bytes(),
             max_consecutive_errors: None,
+            sink_retry_max_attempts: default_sink_retry_max_attempts(),
+            sink_retry_max_backoff_ms: default_sink_retry_max_backoff_ms(),
         }
     }
 }
@@ -90,6 +111,16 @@ impl DlqConfig {
                 "dlq.max_consecutive_errors must be at least 1; omit the field to disable the \
                  breaker"
                     .into(),
+            ));
+        }
+        if self.sink_retry_max_attempts == 0 {
+            return Err(Error::Config(
+                "dlq.sink_retry_max_attempts must be at least 1".into(),
+            ));
+        }
+        if self.sink_retry_max_backoff_ms == 0 {
+            return Err(Error::Config(
+                "dlq.sink_retry_max_backoff_ms must be at least 1".into(),
             ));
         }
         Ok(())
@@ -217,5 +248,26 @@ mod tests {
         let config: DlqConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!(config.max_payload_bytes, 65_536);
         assert_eq!(config.max_consecutive_errors, None);
+    }
+
+    #[test]
+    fn minimal_stream_without_pipeline_compiles_as_empty() {
+        // A minimal legal stream (only source + output) must deserialize and
+        // compile without an explicit `pipeline: {processors: []}`.
+        let yaml = "input:\n  type: generate\n  context: '{}'\n  interval: 1s\n  batch_size: 1\noutput:\n  type: stdout\n";
+        let stream: StreamConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(stream.pipeline.processors.is_empty());
+        crate::executor::stream_compiler::compile_stream(&stream, 0).unwrap();
+    }
+
+    #[test]
+    fn omitted_pipeline_processors_default_to_empty() {
+        let yaml = "thread_num: 2\n";
+        let pipeline: crate::pipeline::PipelineConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(pipeline.thread_num, 2);
+        assert!(pipeline.processors.is_empty());
+        // A fully omitted pipeline keeps the documented thread_num default.
+        let pipeline: crate::pipeline::PipelineConfig = serde_yaml::from_str("{}").unwrap();
+        assert_eq!(pipeline.thread_num, crate::pipeline::default_thread_num());
     }
 }

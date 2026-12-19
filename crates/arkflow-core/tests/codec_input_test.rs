@@ -112,16 +112,3 @@ streams:
     let codec_config = stream_config.input.codec.as_ref().unwrap();
     assert_eq!(codec_config.codec_type, "protobuf");
 }
-
-// Helper extension trait to parse from YAML string
-trait EngineConfigExt {
-    fn from_yaml_str(yaml: &str) -> Result<Self, Box<dyn std::error::Error>>
-    where
-        Self: Sized;
-}
-
-impl EngineConfigExt for EngineConfig {
-    fn from_yaml_str(yaml: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(serde_yaml::from_str(yaml)?)
-    }
-}

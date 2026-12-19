@@ -21,7 +21,7 @@ The AMQP 0.9 output publishes messages to an AMQP 0.9/0.9.1 exchange such as Rab
 | durable | boolean | no | `true` | Mark the declared exchange as durable |
 | auto_delete | boolean | no | `false` | Auto-delete the declared exchange when unused |
 | persistent | boolean | no | — | Sets AMQP `delivery_mode` to persistent (`2`) when `true` or transient (`1`) when `false` |
-| confirm | boolean | no | `false` | Enable AMQP publisher confirms and return an error if the broker NACKs a message |
+| confirm | boolean | no | `false` | Enable publisher confirms and fail if the broker negatively acknowledges a message or returns it as unroutable |
 | priority | integer | no | — | AMQP message priority (`0`–`255`) |
 | expiration | integer | no | — | Per-message TTL in milliseconds |
 | content_type | string | no | — | MIME content type header (e.g. `application/json`) |

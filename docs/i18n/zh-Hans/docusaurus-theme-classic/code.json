@@ -1,0 +1,18 @@
+{
+  "theme.docs.versions.unreleasedVersionLabel": {
+    "message": "这里是面向下一次发布的主线开发版文档（Next）。",
+    "description": "Next-version banner: how the development docs relate to the latest stable release"
+  },
+  "theme.docs.versions.unmaintainedVersionLabel": {
+    "message": "这是 {versionLabel} 的文档，已不再积极维护。",
+    "description": "The label used to tell the user that he's browsing an unmaintained doc version"
+  },
+  "theme.docs.versions.stableSuggestionLabel": {
+    "message": "最新正式发布为 {version}——多数读者请使用 {stableDocs}。",
+    "description": "Banner suggestion: where the officially released docs live"
+  },
+  "theme.docs.versions.stableDocsLinkLabel": {
+    "message": "稳定版文档",
+    "description": "Link label pointing at the stable docs snapshot"
+  }
+}

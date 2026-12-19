@@ -1,10 +1,10 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
-import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, formatTime } from '../api'
-import type { ControlNode } from '../api'
+import { api } from '../api'
+import type { ControlNode, StreamStatus } from '../api'
 import { useT } from '../i18n'
 import {
   useEvents,
@@ -12,12 +12,22 @@ import {
   useMutationFailure,
   useNodes,
   useOperations,
-  useStatus,
   useStreams,
   useSystem,
 } from '../queries'
 import { useConfirm } from './confirm'
-import { Card, EventRow, SkeletonRows, active, number } from './shared'
+import {
+  Blank,
+  EventRow,
+  SkeletonRows,
+  active,
+  number,
+  displayName,
+  StateBadge,
+  TimeStamp,
+  Pagination,
+} from './shared'
+import { Glyph, type GlyphName } from './console-icons'
 
 export function Overview({
   onError,
@@ -34,14 +44,12 @@ export function Overview({
   const [searchParams] = useSearchParams()
   const nodeId = searchParams.get('node_id') ?? undefined
   const systemQuery = useSystem()
-  const statusQuery = useStatus()
   const nodesQuery = useNodes()
   const streamsQuery = useStreams(nodeId)
   const operationsQuery = useOperations({ node_id: nodeId })
   const eventsQuery = useEvents({ node_id: nodeId })
   const metricsQuery = useMetrics(nodeId)
   const system = systemQuery.data ?? null
-  const status = statusQuery.data ?? null
   const nodes = nodesQuery.data?.items ?? []
   const streams = streamsQuery.data?.items ?? []
   const operations = operationsQuery.data?.items ?? []
@@ -71,172 +79,198 @@ export function Overview({
       .catch((cause) => reportMutationFailure(onError, cause))
   }
   const [editingLabels, setEditingLabels] = useState<ControlNode | null>(null)
-  const running = streams.filter((stream) => stream.state === 'running').length
-  const failed = streams.filter((stream) => stream.state === 'failed').length
-  const online = nodes.filter((node) => node.state === 'online').length
-  const stale = nodes.filter((node) => node.state !== 'online').length
-  const activeOperations = operations.filter((operation) => active(operation.state)).length
+  const scoped = nodeId ? nodes.filter((n) => n.id === nodeId) : nodes
+  const running = streams.filter((s) => s.state === 'running').length
+  const failed = streams.filter((s) => s.state === 'failed').length
+  const online = scoped.filter(connected).length
+  const attention = scoped.filter(needsAttention).length
+  const streamPending = streamsQuery.isPending || streamsQuery.isPlaceholderData
+  const nodesPending = nodesQuery.isPending
+  const activeFleet = !nodeId ? system?.active_operations : undefined
+  const activeOperations =
+    activeFleet ?? (operationsQuery.data ? operations.filter((o) => active(o.state)).length : undefined)
+  const streamsUrl = (state?: string) => {
+    const params = new URLSearchParams()
+    if (nodeId) params.set('node_id', nodeId)
+    if (state) params.set('stream_state', state)
+    return '/runtime' + (params.size ? '?' + params.toString() : '')
+  }
+  const metricEntries = Object.entries(metrics).sort(
+    ([a], [b]) => (priority.get(a) ?? 99) - (priority.get(b) ?? 99),
+  )
+  const renderMetric = ([key, value]: [string, number]) => (
+    <div className="metric" key={key}>
+      <span title={key}>{displayName(t, 'metric', key)}</span>
+      <strong>{number(value)}</strong>
+    </div>
+  )
   return (
     <>
-      <section className="cards">
-        <Card
+      <section className="health-summary panel" aria-label={t('nav.overview')}>
+        <HealthStat
+          icon="plane"
           label={t('overview.cardControlPlane')}
+          pending={systemQuery.isPending}
           value={
-            system?.ha?.enabled
-              ? t('overview.haRole', { role: system.ha.role, epoch: system.ha.epoch })
-              : (system?.state ?? t('common.loading'))
+            system?.state && (
+              <span className={`service-state ${system.state}`}>
+                {displayName(t, 'console', system.state)}
+              </span>
+            )
           }
           hint={
-            system?.ha?.enabled
-              ? t('overview.haHint', {
-                  transitions: system.ha.transitions,
-                  version: system.version,
-                })
-              : system?.version
+            system?.ha?.enabled ? (
+              <span
+                title={t('overview.haHint', { transitions: system.ha.transitions, version: system.version })}
+              >
+                {t('overview.haRole', { role: system.ha.role, epoch: system.ha.epoch })}
+              </span>
+            ) : (
+              system?.version
+            )
           }
         />
-        <Card
+        <HealthStat
+          icon="node"
           label={t('overview.cardNodesOnline')}
-          value={`${online}/${nodes.length || system?.node_count || 0}`}
-          hint={stale ? t('overview.nodesNeedAttention', { count: stale }) : t('overview.allNodesHealthy')}
+          pending={nodesPending}
+          value={
+            nodesQuery.data && (
+              <>
+                {online}
+                <small> / {scoped.length}</small>
+              </>
+            )
+          }
+          hint={
+            scoped.length === 0 ? (
+              t('overview.notReporting')
+            ) : attention ? (
+              <span className="stat-warn">{t('overview.nodesNeedAttention', { count: attention })}</span>
+            ) : (
+              t('overview.noIssues')
+            )
+          }
         />
-        <Card
+        <HealthStat
+          icon="runtime"
           label={t('overview.cardStreamsRunning')}
-          value={`${running}/${streams.length || status?.streams_total || 0}`}
-          hint={failed ? t('overview.streamsFailed', { count: failed }) : t('overview.noFailures')}
+          pending={streamPending}
+          value={
+            streamsQuery.data && (
+              <>
+                {running}
+                <small> / {streams.length}</small>
+              </>
+            )
+          }
+          hint={
+            !streams.length ? (
+              t('overview.noStreams')
+            ) : failed ? (
+              <Link className="stat-danger" to={streamsUrl('failed')}>
+                {t('overview.failureCount', { count: failed })} <Glyph name="arrow" size={13} />
+              </Link>
+            ) : (
+              t('overview.noFailures')
+            )
+          }
         />
-        <Card
+        <HealthStat
+          icon="clock"
           label={t('overview.cardActiveOperations')}
-          value={activeOperations || system?.active_operations || 0}
-          hint={t('overview.queuedAndRunning')}
+          pending={
+            activeFleet === undefined && (operationsQuery.isPending || operationsQuery.isPlaceholderData)
+          }
+          value={activeOperations}
+          hint={
+            activeFleet === undefined && (operationsQuery.data?.total ?? 0) > operations.length
+              ? t('overview.recentOps')
+              : t('overview.queuedAndRunning')
+          }
         />
       </section>
-      <section className="overview-grid">
-        <section className="panel">
+      <div className="overview-grid">
+        <FleetPanel
+          key={nodeId}
+          nodes={scoped}
+          pending={nodesPending}
+          missing={!nodesQuery.data}
+          canManageNodes={canManageNodes}
+          nodeActionTitle={nodeActionTitle}
+          edit={setEditingLabels}
+          maintenance={setMaintenance}
+        />
+        <section className="panel overview-panel distribution">
           <div className="panel-title">
-            <h3>{t('overview.fleetHealth')}</h3>
-            <span>{t('common.registered', { count: nodes.length })}</span>
+            <h3>{t('overview.distribution')}</h3>
+            <Link className="more-link" to={streamsUrl()}>
+              {t('overview.seeStreams')}
+              <Glyph name="arrow" size={14} />
+            </Link>
           </div>
-          {nodesQuery.isPending ? (
-            <SkeletonRows rows={3} />
-          ) : nodes.length === 0 ? (
-            <p className="empty">{t('overview.noNodes')}</p>
+          {streamPending ? (
+            <SkeletonRows rows={4} />
+          ) : !streamsQuery.data || !streams.length ? (
+            <Blank
+              icon="runtime"
+              text={!streamsQuery.data ? t('shell.unavailable') : t('overview.noStreams')}
+            />
           ) : (
-            <div className="node-grid">
-              {nodes.map((node) => {
-                const maintenance = node.maintenance_state ?? 'active'
-                return (
-                  <article className="node-card" key={node.id}>
-                    <div className="panel-title">
-                      <strong>{node.id}</strong>
-                      <span className={`state ${node.state}`}>{node.state}</span>
-                      {maintenance !== 'active' && (
-                        <span className={`state ${maintenance}`}>{maintenance}</span>
-                      )}
-                    </div>
-                    <small>
-                      {t('overview.lastSeen', {
-                        time: formatTime(node.last_seen_at_ms),
-                        protocol: node.protocol_version ?? t('common.unknown'),
-                        version: node.version,
-                      })}
-                    </small>
-                    <div className="node-stats">
-                      <span>
-                        <strong>{node.streams_running}</strong> {t('overview.running')}
-                      </span>
-                      <span>
-                        <strong>{node.streams_total}</strong> {t('overview.total')}
-                      </span>
-                      <span>
-                        <strong>{node.streams_failed}</strong> {t('overview.failed')}
-                      </span>
-                    </div>
-                    <small>{(node.capabilities ?? []).join(' · ') || t('overview.noCapabilities')}</small>
-                    {Object.keys(node.labels ?? {}).length > 0 && (
-                      <div className="labels">
-                        {Object.entries(node.labels ?? {}).map(([key, value]) => (
-                          <span className="label-chip" key={key}>{`${key}=${value}`}</span>
-                        ))}
-                      </div>
-                    )}
-                    <div className="actions">
-                      <button
-                        disabled={!canManageNodes}
-                        title={nodeActionTitle}
-                        onClick={() => setEditingLabels(node)}
-                      >
-                        {t('overview.labels')}
-                      </button>
-                      {maintenance === 'active' ? (
-                        <>
-                          <button
-                            disabled={!canManageNodes}
-                            title={nodeActionTitle}
-                            onClick={() => void setMaintenance(node, 'drain')}
-                          >
-                            {t('overview.drain')}
-                          </button>
-                          <button
-                            disabled={!canManageNodes}
-                            title={nodeActionTitle}
-                            onClick={() => void setMaintenance(node, 'maintain')}
-                          >
-                            {t('overview.maintain')}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          disabled={!canManageNodes}
-                          title={nodeActionTitle}
-                          onClick={() => void setMaintenance(node, 'resume')}
-                        >
-                          {t('overview.resume')}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                )
-              })}
-            </div>
+            <StreamRing streams={streams} url={streamsUrl} />
           )}
         </section>
-        <section className="panel">
+        <section className="panel overview-panel recent">
+          <div className="panel-title">
+            <h3>{t('overview.recentActivity')}</h3>
+            <Link
+              className="more-link"
+              to={nodeId ? '/events?node_id=' + encodeURIComponent(nodeId) : '/events'}
+            >
+              {t('overview.seeEvents')}
+              <Glyph name="arrow" size={14} />
+            </Link>
+          </div>
+          {eventsQuery.isPending || eventsQuery.isPlaceholderData ? (
+            <SkeletonRows rows={3} />
+          ) : events.length ? (
+            events
+              .slice(0, 5)
+              .map((event, index) => <EventRow key={`${event.occurred_at_ms}-${index}`} event={event} />)
+          ) : (
+            <Blank
+              icon="events"
+              text={!eventsQuery.data ? t('shell.unavailable') : t('overview.noRecentEvents')}
+            />
+          )}
+        </section>
+        <section className="panel overview-panel counter-summary">
           <div className="panel-title">
             <h3>{t('overview.aggregateMetrics')}</h3>
-            <span>{t('overview.latestReport')}</span>
+            <span>{t('overview.reported')}</span>
           </div>
-          <div className="metric-list">
-            {metricsQuery.isPending ? (
-              <SkeletonRows rows={3} />
-            ) : Object.entries(metrics).length ? (
-              Object.entries(metrics).map(([key, value]) => (
-                <div className="metric" key={key}>
-                  <span>{key.replaceAll('_', ' ')}</span>
-                  <strong>{number(value)}</strong>
-                </div>
-              ))
-            ) : (
-              <p className="empty">{t('overview.noMetrics')}</p>
-            )}
-          </div>
+          {metricsQuery.isPending || metricsQuery.isPlaceholderData ? (
+            <SkeletonRows rows={3} />
+          ) : metricEntries.length ? (
+            <>
+              {metricEntries.slice(0, 4).map(renderMetric)}
+              {metricEntries.length > 4 && (
+                <details>
+                  <summary>{t('overview.allMetrics', { count: metricEntries.length - 4 })}</summary>
+                  {metricEntries.slice(4).map(renderMetric)}
+                </details>
+              )}
+            </>
+          ) : (
+            <Blank
+              icon="metrics"
+              text={
+                metricsQuery.isError && !metricsQuery.data ? t('shell.unavailable') : t('overview.noMetrics')
+              }
+            />
+          )}
         </section>
-      </section>
-      <section className="panel">
-        <div className="panel-title">
-          <h3>{t('overview.recentActivity')}</h3>
-          <span>{t('overview.eventsCount', { count: events.length })}</span>
-        </div>
-        {eventsQuery.isPending ? (
-          <SkeletonRows rows={3} />
-        ) : events.length ? (
-          events
-            .slice(0, 8)
-            .map((event, index) => <EventRow event={event} key={`${event.occurred_at_ms}-${index}`} />)
-        ) : (
-          <p className="empty">{t('overview.noRecentEvents')}</p>
-        )}
-      </section>
+      </div>
       {editingLabels && (
         <LabelsEditor
           node={editingLabels}
@@ -250,6 +284,248 @@ export function Overview({
         />
       )}
     </>
+  )
+}
+
+const priority = new Map(
+  ['input_messages', 'output_messages', 'processing_errors', 'restarts'].map((k, i) => [k, i]),
+)
+const connected = (node: ControlNode) => ['online', 'running'].includes(node.state)
+const needsAttention = (node: ControlNode) => !connected(node) || node.streams_failed > 0
+
+function HealthStat({
+  icon,
+  label,
+  pending,
+  value,
+  hint,
+}: {
+  icon: GlyphName
+  label: string
+  pending: boolean
+  value: ReactNode
+  hint: ReactNode
+}) {
+  const t = useT()
+  return (
+    <div className="health-stat" aria-busy={pending}>
+      <span>
+        <Glyph name={icon} size={16} />
+        {label}
+      </span>
+      {pending ? (
+        <div className="skeleton stat-loading" />
+      ) : (
+        <>
+          <strong>{value ?? '—'}</strong>
+          <div className="stat-caption">{value == null ? t('shell.unavailable') : hint}</div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function FleetPanel({
+  nodes,
+  pending,
+  missing,
+  canManageNodes,
+  nodeActionTitle,
+  edit,
+  maintenance,
+}: {
+  nodes: ControlNode[]
+  pending: boolean
+  missing: boolean
+  canManageNodes: boolean
+  nodeActionTitle?: string
+  edit: (node: ControlNode) => void
+  maintenance: (node: ControlNode, action: 'drain' | 'maintain' | 'resume') => Promise<void>
+}) {
+  const t = useT()
+  const [issues, setIssues] = useState(false)
+  const [page, setPage] = useState(1)
+  const attention = nodes.filter(needsAttention)
+  const sorted = issues ? attention : [...attention, ...nodes.filter((n) => !needsAttention(n))]
+  const pageSize = 6
+  const pages = Math.max(1, Math.ceil(sorted.length / pageSize))
+  const displayPage = Math.min(page, pages)
+  const visible = sorted.slice((displayPage - 1) * pageSize, displayPage * pageSize)
+  return (
+    <section className="panel overview-panel fleet">
+      <div className="panel-title">
+        <h3>{t('overview.fleetHealth')}</h3>
+        {nodes.length > 0 && (
+          <div className="segmented">
+            {([false, true] as const).map((only) => (
+              <button
+                type="button"
+                key={String(only)}
+                aria-pressed={issues === only}
+                onClick={() => {
+                  setIssues(only)
+                  setPage(1)
+                }}
+              >
+                {t(only ? 'overview.filterIssues' : 'overview.allNodes')}{' '}
+                <b>{only ? attention.length : nodes.length}</b>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {pending ? (
+        <SkeletonRows rows={4} />
+      ) : !nodes.length ? (
+        <Blank
+          icon="node"
+          text={missing ? t('shell.unavailable') : t('overview.noNodes')}
+          hint={!missing ? t('overview.fleetEmpty') : undefined}
+        />
+      ) : !visible.length ? (
+        <Blank icon="check" text={t('overview.noNodeIssues')} />
+      ) : (
+        <>
+          <div className="fleet-head fleet-columns" aria-hidden="true">
+            <span>{t('runtime.node')}</span>
+            <span>{t('runtime.status')}</span>
+            <span>{t('overview.nodeStreams')}</span>
+            <span>{t('overview.lastReport')}</span>
+          </div>
+          {visible.map((node) => {
+            const maintained = node.maintenance_state && node.maintenance_state !== 'active'
+            const total = node.streams_total
+            return (
+              <details key={node.id} className="node-record">
+                <summary className="fleet-columns" title={t('overview.nodeInfo', { id: node.id })}>
+                  <strong className="node-name">{node.id}</strong>
+                  <span className="node-state">
+                    <StateBadge state={node.state} />
+                    {maintained && node.maintenance_state && <StateBadge state={node.maintenance_state} />}
+                  </span>
+                  <span
+                    className="workload"
+                    title={t('overview.failureCount', { count: node.streams_failed })}
+                  >
+                    <span className="capacity" aria-hidden="true">
+                      {total > 0 && (
+                        <>
+                          <i style={{ width: (node.streams_running / total) * 100 + '%' }} />
+                          <i
+                            className="failed"
+                            style={{ width: (node.streams_failed / total) * 100 + '%' }}
+                          />
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      {node.streams_running}
+                      <small> / {total}</small>
+                    </span>
+                    {node.streams_failed > 0 && (
+                      <span className="failed-text">
+                        {t('overview.failureCount', { count: node.streams_failed })}
+                      </span>
+                    )}
+                  </span>
+                  <TimeStamp value={node.last_seen_at_ms} />
+                  <Glyph name="chevron" size={15} />
+                </summary>
+                <div className="node-info">
+                  <div>
+                    {t('overview.version')}: {node.version} · {t('overview.protocol')}:{' '}
+                    {node.protocol_version ?? t('common.unknown')} · {t('overview.capabilities')}:{' '}
+                    {(node.capabilities ?? []).join(' · ') || t('overview.noCapabilities')}
+                  </div>
+                  {Object.keys(node.labels ?? {}).length > 0 && (
+                    <div className="labels">
+                      {Object.entries(node.labels ?? {}).map(([k, v]) => (
+                        <span key={k} className="label-chip">
+                          {k}={v}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="actions">
+                    <Link className="more-link" to={'/runtime?node_id=' + encodeURIComponent(node.id)}>
+                      {t('overview.inspect')}
+                      <Glyph name="arrow" size={14} />
+                    </Link>
+                    <button disabled={!canManageNodes} title={nodeActionTitle} onClick={() => edit(node)}>
+                      {t('overview.labels')}
+                    </button>
+                    {(maintained ? (['resume'] as const) : (['drain', 'maintain'] as const)).map((action) => (
+                      <button
+                        key={action}
+                        disabled={!canManageNodes}
+                        title={nodeActionTitle}
+                        onClick={() => void maintenance(node, action)}
+                      >
+                        {t(`overview.${action}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </details>
+            )
+          })}
+          <Pagination page={displayPage} pages={pages} onChange={setPage} />
+        </>
+      )}
+    </section>
+  )
+}
+
+function StreamRing({ streams, url }: { streams: StreamStatus[]; url: (state: string) => string }) {
+  const t = useT()
+  const counts = new Map<string, number>()
+  for (const stream of streams) counts.set(stream.state, (counts.get(stream.state) ?? 0) + 1)
+  const order = ['running', 'starting', 'restarting', 'created', 'stopping', 'stopped', 'failed']
+  const slices = []
+  let start = 0
+  for (const [state, count] of Array.from(counts).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))) {
+    const size = (100 * count) / streams.length
+    const gap = counts.size === 1 ? 0 : Math.min(0.8, size / 4)
+    slices.push({ state, count, start, size, gap })
+    start += size
+  }
+  return (
+    <div className="stream-breakdown">
+      <div className="state-ring">
+        <svg viewBox="0 0 124 124" aria-hidden="true">
+          {slices.map((s) => (
+            <circle
+              key={s.state}
+              className={`segment ${s.state}`}
+              cx="62"
+              cy="62"
+              r="54"
+              pathLength="100"
+              fill="none"
+              strokeWidth="13"
+              stroke="currentColor"
+              strokeDasharray={`${s.size - s.gap} ${100 - s.size + s.gap}`}
+              strokeDashoffset={-s.start}
+              transform="rotate(-90 62 62)"
+            />
+          ))}
+        </svg>
+        <div>
+          <strong>{number(streams.length)}</strong>
+          <small>{t('overview.streamCount')}</small>
+        </div>
+      </div>
+      <div className="stream-legend">
+        {slices.map(({ state, count }) => (
+          <Link key={state} to={url(state)}>
+            <i className={`segment ${state}`} />
+            {displayName(t, 'console', state)}
+            <strong>{number(count)}</strong>
+            <Glyph name="chevron" size={13} />
+          </Link>
+        ))}
+      </div>
+    </div>
   )
 }
 

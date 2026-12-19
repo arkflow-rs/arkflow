@@ -110,6 +110,7 @@ async fn orchestration_hub_with(
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: Some("boot-a".into()),
+        data_plane_max_connections: None,
     })
     .await
     .unwrap();

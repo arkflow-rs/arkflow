@@ -118,6 +118,23 @@ pub(super) async fn hub_metrics(
     body.push_str(&crate::metrics::encode_families(
         crate::metrics::rate_limit_families(),
     ));
+    // Data-plane connection rejections reported by Agents: one labeled
+    // series per live-lease node that runs the shuffle data plane. Nodes
+    // running colocated-only never report the metric, and an expired lease
+    // stops the export with the rest of the node's series.
+    let rejection_nodes: Vec<(String, u64)> = hub
+        .metrics_by_node(query.node_id.as_deref())
+        .await
+        .into_iter()
+        .filter_map(|node| {
+            node.metrics
+                .get("data_plane_rejected_connections")
+                .map(|value| (node.node_id, *value as u64))
+        })
+        .collect();
+    body.push_str(&crate::metrics::encode_families(
+        crate::metrics::hub_data_plane_rejection_families(&rejection_nodes),
+    ));
     // Data-plane series reported by Agents: the kernel Job vocabulary with an
     // extra `node` label. Expired-lease nodes are excluded by the Hub.
     // Encode every Job's families in ONE call so a family shared by several
@@ -525,8 +542,23 @@ pub(super) async fn metrics(State(cp): State<ControlPlane>) -> Response {
     streams.sort_by(|left, right| left.0.cmp(&right.0));
     let jobs = runtime.job_metrics().snapshots();
     let mut body = crate::metrics::data_plane_exposition(&streams, &jobs);
+    let local_job_statuses = runtime.local_job_statuses().snapshot();
+    body.push_str(&crate::metrics::encode_families(
+        crate::metrics::local_job_families(&local_job_statuses),
+    ));
     body.push_str(&crate::metrics::encode_families(
         crate::metrics::rate_limit_families(),
+    ));
+    // The local process's data-plane connection rejections: exported only
+    // while a data-plane listener runs here (colocated-only nodes export
+    // no family). The per-manager counter behind the Hub report stays the
+    // exact per-node source; with the production one-manager-per-process
+    // layout this process-wide value equals it.
+    body.push_str(&crate::metrics::encode_families(
+        crate::metrics::data_plane_rejection_family(
+            arkflow_core::executor::remote::data_plane_active(),
+            arkflow_core::executor::remote::process_rejected_connections(),
+        ),
     ));
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
 }

@@ -2,6 +2,7 @@
 sidebar_position: 20
 title: HTTP API reference
 description: Complete route reference for the node API and the Hub operator/agent API (/api/v1).
+layout: wide
 ---
 
 # HTTP API reference
@@ -25,6 +26,106 @@ The Hub operator API is a **desired-state API**: a successful HTTP mutation
 means an Intent was durably accepted — it does not mean a node has executed
 the command or that a stream has converged. Poll the resource or subscribe to
 events to observe convergence.
+
+<!-- API_ROUTE_INVENTORY:START -->
+
+Generated route inventory: **89 paths, 103 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
+
+| Path | Methods | Plane |
+| --- | --- | --- |
+| `/agent/commands` | `GET` | hub |
+| `/agent/commands/{id}/result` | `POST` | hub |
+| `/agent/heartbeat` | `POST` | hub |
+| `/agent/job-observations` | `POST` | hub |
+| `/agent/register` | `POST` | hub |
+| `/agent/report` | `POST` | hub |
+| `/ai/chat` | `POST` | hub |
+| `/audit` | `GET` | hub |
+| `/auth/oidc/callback` | `GET` | hub |
+| `/auth/oidc/login` | `GET` | hub |
+| `/auth/oidc/logout` | `GET` | hub |
+| `/auth/oidc/status` | `GET` | hub |
+| `/components` | `GET` | local + hub |
+| `/components/{kind}/{name}` | `GET` | local + hub |
+| `/config` | `GET` | local |
+| `/config-approvals` | `GET` `POST` | hub |
+| `/config-approvals/{id}` | `GET` | hub |
+| `/config-approvals/{id}/decide` | `POST` | hub |
+| `/config/apply` | `POST` | local |
+| `/config/diff` | `GET` | local |
+| `/config/rollback/{id}` | `POST` | local |
+| `/config/validate` | `POST` | local |
+| `/config/versions` | `GET` | local |
+| `/configuration` | `GET` | local |
+| `/configuration/apply` | `POST` | local |
+| `/configuration/diff` | `GET` | local |
+| `/configuration/draft` | `GET` `PUT` | local |
+| `/configuration/rollback/{id}` | `POST` | local |
+| `/configuration/validate` | `POST` | local |
+| `/configuration/versions` | `GET` | local |
+| `/credentials/{credential_id}` | `DELETE` | hub |
+| `/credentials/{credential_id}/rotate` | `POST` | hub |
+| `/events` | `GET` | local + hub |
+| `/events/stream` | `GET` | hub |
+| `/jobs` | `GET` `POST` | hub |
+| `/jobs/{id}` | `GET` | hub |
+| `/jobs/{id}/actions/{action}` | `POST` | hub |
+| `/jobs/{id}/checkpoints` | `GET` `POST` | hub |
+| `/jobs/{id}/desired-state` | `PUT` | hub |
+| `/jobs/{id}/detail` | `GET` | hub |
+| `/jobs/{id}/overview` | `GET` | hub |
+| `/jobs/{id}/plan` | `GET` | hub |
+| `/jobs/{id}/savepoints` | `GET` `POST` | hub |
+| `/jobs/{id}/status` | `GET` | hub |
+| `/jobs/{id}/upgrades` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}` | `GET` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/actions` | `POST` | hub |
+| `/jobs/{id}/upgrades/{upgrade_id}/rollback` | `POST` | hub |
+| `/jobs/{id}/versions` | `GET` | hub |
+| `/jobs/validate` | `POST` | hub |
+| `/metrics` | `GET` | local + hub |
+| `/node` | `GET` | local |
+| `/node-credentials/{credential_id}` | `DELETE` | hub |
+| `/node-credentials/{credential_id}/rotate` | `POST` | hub |
+| `/nodes` | `GET` | local + hub |
+| `/nodes/{node_id}/configuration` | `GET` | hub |
+| `/nodes/{node_id}/configuration/apply` | `POST` | hub |
+| `/nodes/{node_id}/configuration/diff` | `GET` | hub |
+| `/nodes/{node_id}/configuration/rollback/{version}` | `POST` | hub |
+| `/nodes/{node_id}/configuration/validate` | `POST` | hub |
+| `/nodes/{node_id}/configuration/versions` | `GET` | hub |
+| `/nodes/{node_id}/credentials` | `GET` `POST` | hub |
+| `/nodes/{node_id}/drain` | `POST` | hub |
+| `/nodes/{node_id}/labels` | `PUT` | hub |
+| `/nodes/{node_id}/maintenance` | `POST` `DELETE` | hub |
+| `/nodes/{node_id}/streams/{id}` | `GET` | hub |
+| `/nodes/{node_id}/streams/{id}/{action}` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/actions/restart` | `POST` | hub |
+| `/nodes/{node_id}/streams/{id}/desired-state` | `PUT` | hub |
+| `/operations` | `GET` | local + hub |
+| `/operations/{id}` | `GET` `DELETE` | local + hub |
+| `/operations/status` | `GET` | hub |
+| `/rollouts` | `GET` `POST` | hub |
+| `/rollouts/{id}` | `GET` | hub |
+| `/rollouts/{id}/actions` | `POST` | hub |
+| `/schema` | `GET` | local + hub |
+| `/status` | `GET` | local + hub |
+| `/streams` | `GET` | local + hub |
+| `/streams/{id}` | `GET` | local |
+| `/streams/{id}/restart` | `POST` | local |
+| `/streams/{id}/start` | `POST` | local |
+| `/streams/{id}/stop` | `POST` | local |
+| `/system` | `GET` | local + hub |
+| `/users` | `GET` `POST` | hub |
+| `/users/{user_id}` | `GET` `PATCH` `DELETE` | hub |
+| `/users/{user_id}/credentials` | `GET` `POST` | hub |
+| `/users/{user_id}/revoke-tokens` | `POST` | hub |
+| `/webhooks` | `GET` `PUT` | hub |
+| `/webhooks/{webhook_id}/test` | `POST` | hub |
+
+<!-- API_ROUTE_INVENTORY:END -->
+
+<ApiWorkbench />
 
 ## Conventions
 
@@ -236,6 +337,7 @@ pagination envelope (`page`/`page_size`/`total`, see [Pagination](#pagination)).
 | `GET` | `/jobs` | List jobs. |
 | `GET` | `/jobs/{id}` (`/jobs/{id}/status`) | Observed job state. |
 | `GET` | `/jobs/{id}/detail` | Assignment and convergence detail. |
+| `GET` | `/jobs/{id}/overview` | Current-generation task readiness and retained recovery history. |
 | `GET` | `/jobs/{id}/versions` | Version history. |
 | `GET` | `/jobs/{id}/plan` | Explain the plan: operator boundaries, partition routes, stateful operators, checkpoint policy. |
 | `PUT` | `/jobs/{id}/desired-state` | Lifecycle mutation: `{"state": "running" \| "stopped" \| "paused"}`. Applies a generation compare-and-swap internally; no `If-Match` / `Idempotency-Key` headers (see [Job pause and resume](#job-pause-and-resume)). |
@@ -254,6 +356,35 @@ Recommended submit flow: `validate` first, submit with
 `running`. Recovery artifacts are bound to the job version and state format
 version; an incompatible artifact is rejected before restore instead of
 corrupting state.
+
+#### Check task readiness {#job-overview}
+
+After a start or restart, read `GET /api/v1/jobs/{id}/overview` with Job read
+permission. Compare `generation` and `version` with the requested execution.
+Use `status` and `reason` rather than treating an accepted command or the
+legacy `observed_state` as proof of readiness.
+
+- `accepted` means the Hub has the intent. `starting` and `recovering` are not
+  confirmations. Check `pending_tasks` for missing owners or reports.
+- `running` requires a successful start and a fresh task report from each
+  assigned Agent for this version and generation. The report must be newer
+  than the start result and within one lease interval. A heartbeat alone does
+  not refresh it. An idle job can be healthy without processing any rows.
+- If `status` is `unknown`, check Agent versions and reports. Older Agents
+  can still submit `job_tasks`, but cannot confirm readiness without
+  `job_task_identities`, `boot_id` and `report_seq`. For `stale`, check the
+  lease and generation; for `degraded`, check missing or conflicting tasks,
+  failed commands and the availability of a compatible completed cut.
+
+`timeline` contains up to 40 retained command snapshots and completed cuts,
+newest first. An empty list is not a claim that no failure ever happened.
+`timeline_truncated` only signals the response limit. A cut with no reliable
+generation has `generation: null`. `latest_checkpoint` is the newest completed
+record for this version, not proof that its files are still readable.
+`recovery_confirmed` requires a previous execution, a new generation of
+starts targeting one retained cut and subsequent task reports. A
+same-generation retry may be idempotent. Neither status proves correct
+output or exactly-once delivery.
 
 #### Job pause and resume {#job-pause-and-resume}
 

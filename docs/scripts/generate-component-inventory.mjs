@@ -12,9 +12,9 @@ const start = '<!-- COMPONENT_INVENTORY_START -->';
 const end = '<!-- COMPONENT_INVENTORY_END -->';
 
 const inventory = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
-if (inventory.version !== 2) {
+if (inventory.version !== 3) {
   throw new Error(
-    `${path.relative(root, inventoryPath)}: expected format version 2, got ${inventory.version}; regenerate it with ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot`,
+    `${path.relative(root, inventoryPath)}: expected format version 3, got ${inventory.version}; regenerate it with ARKFLOW_REGENERATE_DOCS=1 cargo test -p arkflow-plugin --test docs_inventory_snapshot`,
   );
 }
 
@@ -41,11 +41,14 @@ const rows = inventory.components
       .join(', ');
     const documentation = links || '(no page yet)';
     const description = String(component.description || '').replace(/\|/g, '\\|');
-    return `| ${component.kind} | \`${component.name}\` | ${description} | ${documentation} |`;
+    const feature = component.feature
+      ? `\`${String(component.feature).replace(/\|/g, '\\|')}\``
+      : '—';
+    return `| ${component.kind} | \`${component.name}\` | ${feature} | ${description} | ${documentation} |`;
   })
   .join('\n');
 
-const generated = `${start}\n\n| Kind | Component | Description | Documentation |\n| --- | --- | --- | --- |\n${rows}\n\n${end}`;
+const generated = `${start}\n\n| Kind | Component | Cargo feature | Description | Documentation |\n| --- | --- | --- | --- | --- |\n${rows}\n\n${end}`;
 const current = fs.readFileSync(pagePath, 'utf8');
 const eol = current.includes('\r\n') ? '\r\n' : '\n';
 const currentLf = current.replace(/\r\n/g, '\n');

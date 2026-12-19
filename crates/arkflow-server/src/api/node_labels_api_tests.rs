@@ -36,6 +36,7 @@ async fn register_node_with_token(
         protocol_version: "v1".into(),
         capabilities: vec![],
         boot_id: None,
+        data_plane_max_connections: None,
     })
     .await
     .unwrap()

@@ -305,6 +305,7 @@ async fn hub_mtls_agent_required_allows_operators_enforces_agent_cert_and_san_bi
         arkflow_core::config::EngineConfig {
             streams: Vec::new(),
             jobs: Vec::new(),
+            job_failure_policy: Default::default(),
             logging: arkflow_core::config::LoggingConfig::default(),
             node: arkflow_core::config::NodeConfig::default(),
         },

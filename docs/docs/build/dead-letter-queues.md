@@ -3,6 +3,8 @@ title: Dead Letter Queues
 description: The structured DLQ — operator-level on_error policies, the dead-letter envelope, payload truncation, and the consecutive-error circuit breaker.
 ---
 
+<TrackMark track="cdc-warehouse" />
+
 # Dead Letter Queues (DLQ)
 
 A poison message should never take a healthy pipeline down with it — and it
@@ -11,6 +13,29 @@ operator an explicit error policy, routes failed records to the stream's
 `error_output` in **one fixed envelope schema**, bounds what a single failure
 can write, and trips a circuit breaker before a bad stream can empty itself
 into the DLQ unnoticed.
+
+## When you need it (and when you don't)
+
+Any pipeline whose input is not schema-guaranteed needs this page: webhooks
+(anyone can POST anything), JSON from other teams, compacted-topic
+tombstones. The DLQ is what stands between "one malformed record" and "the
+on-call wakes up".
+
+Skip it only when the input cannot fail you — generate into stdout demos —
+or when a *fatal* stream is the desired behavior (compliance pipelines that
+must stop, not divert, on any anomaly). The anti-pattern is `on_error: drop`
+as a quiet default: dropped records are invisible by design, so a producer
+regression can eat data for days before anyone counts the gap:
+
+```yaml validate=fragment wrap=processors
+pipeline:
+  processors:
+    - type: json_to_arrow
+      on_error: drop   # works, but nobody sees the loss — prefer dlq with
+                       # an alert on arkflow_job_chain_dlq_routed_total
+```
+
+<ConceptScope concept="dlq" />
 
 ```yaml validate=fragment wrap=stream
 error_output:
@@ -22,6 +47,8 @@ error_output:
 dlq:
   max_payload_bytes: 65536
   max_consecutive_errors: 100
+  sink_retry_max_attempts: 30
+  sink_retry_max_backoff_ms: 5000
 ```
 
 ## The `on_error` policy
@@ -58,6 +85,26 @@ streams:
     error_output:
       type: stdout
 ```
+
+The minimal contract is two keys: an `on_error: dlq` somewhere, and an
+`error_output` for the envelope to land in. Validation rejects the first
+without the second (`on_error: dlq` without `error_output` is a
+configuration error), so the DLQ can never be configured into a black hole.
+
+## The same record, four stages
+
+One malformed row riding the DLQ path:
+
+| Stage | Position | State of the data |
+| --- | --- | --- |
+| 1. Fail | processor | The batch fails (e.g. SQL: column missing); the good rows are not lost — the kernel bisects the batch, re-invoking on halves until failing rows are isolated |
+| 2. Envelope | dlq stage | Each failing row is wrapped: payload + `__dlq_operator` (`processor:sql`), `__dlq_error_kind` (`transform_error`), message, timestamp |
+| 3. Route | error edge | Envelope rows flow to `error_output` alongside the good rows' main delivery |
+| 4. Settle | fan-out ack | The source cursor and WAL position advance only after **both** the main sink and the DLQ sink confirm — a record is never "delivered to neither" |
+
+Stages 1 and 4 are the two halves most systems miss: bisection means one
+poison row in a 10,000-row batch costs the good 9,999 nothing, and the
+fan-out ack means the DLQ itself can never become the loss point.
 
 ## What gets routed
 
@@ -106,8 +153,12 @@ When one delivery splits into a main part and a DLQ part, both parts share a
 fan-out acknowledgement: **the source cursor and the WAL position advance only
 after both the main sink and the DLQ sink confirm their writes.** A slow DLQ
 sink backpressures the pipeline through the bounded error edge; a failing one
-is retried with capped backoff (30 attempts) before the job fails — and a
-delivery that never reached the DLQ is never acknowledged.
+is retried with capped backoff before the job fails — and a delivery that
+never reached the DLQ is never acknowledged. The retry budget is
+configurable: `dlq.sink_retry_max_attempts` (default 30) bounds the attempts
+and `dlq.sink_retry_max_backoff_ms` (default 5000) caps the exponential
+backoff (100 ms doubling). Every retry taken increments
+`arkflow_job_chain_dlq_sink_retries_total`.
 
 ## Circuit breaker
 
@@ -123,17 +174,51 @@ error-level log names the operator and threshold, and the
 ## Metrics
 
 Each chain exports `arkflow_job_chain_dlq_routed_total`,
-`arkflow_job_chain_dlq_dropped_total` and
-`arkflow_job_chain_circuit_breaker_trips_total`, labeled by Job and chain
-only. See [Observability](./delivery-semantics).
+`arkflow_job_chain_dlq_dropped_total`,
+`arkflow_job_chain_circuit_breaker_trips_total` and
+`arkflow_job_chain_dlq_sink_retries_total`, labeled by Job and chain
+only. See [Observability](/docs/operate/observability).
+
+## Three DLQ incidents (and their fixes)
+
+**1. The DLQ sink is down and now the whole stream stalls.**
+The DLQ is on the ack path by design — a dead-letter record that cannot be
+written is not yet disposed of. A failing DLQ sink is retried with capped
+backoff (default 30 attempts, `dlq.sink_retry_max_attempts`) before the job
+fails. That is the correct behavior (the alternative is silent loss); fix the
+sink, or route the envelope somewhere that stays up.
+
+**2. `circuit_breaker_trips` fired and the stream failed with no obvious
+poison message.**
+The breaker counts **consecutive** disposed records (routed or dropped);
+any successful record resets it, interleaved failures never build a streak.
+A trip means an unbroken run of `max_consecutive_errors` bad records —
+typically a producer regression, not a one-off. The error log names the
+operator; the envelope rows already in the DLQ show what changed.
+
+**3. Envelope payloads are truncated and the team assumes data corruption.**
+`dlq.max_payload_bytes` (default 65536) bounds both `__dlq_payload` and
+`__dlq_error_msg`, with `__dlq_truncated: true` marking the cut — the bound
+exists so an oversized poison pill cannot break the DLQ sink itself. Raise
+it if full payloads matter, and alert on `__dlq_truncated` instead of
+treating truncation as corruption.
 
 ## Validation
 
 `--validate` rejects: `on_error: dlq` without `error_output`, a `dlq` block
 without `error_output`, a policy other than `fail` on `error_output` itself
 or on an output-side codec, `max_payload_bytes: 0`,
-`max_consecutive_errors: 0`, and `error_column` on a processor that does not
-implement the row-error protocol.
+`max_consecutive_errors: 0`, `sink_retry_max_attempts: 0`,
+`sink_retry_max_backoff_ms: 0`, and `error_column` on a processor that does
+not implement the row-error protocol.
+
+## Payload serialization
+
+The envelope payload carries the failed row as one JSON object. Columns whose
+Arrow type arrow-json cannot encode (exotic types such as `Duration` or
+`Interval` on older Arrow versions) degrade to their Arrow display string, and
+a null cell keeps its column name as JSON `null` — a failure in one row's
+serialization never tears down the envelope or the stream.
 
 ## Rollback
 

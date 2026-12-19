@@ -225,14 +225,23 @@ impl Hub {
     /// store. Promotion must not serve state remembered by a previous term:
     /// a demoted ex-leader can hold entries newer than the durable cut.
     pub async fn reload_durable_state_for_promotion(&self) -> Result<(), HubError> {
-        if self.storage.as_ref().is_none() {
-            return Err(HubError::StorageUnavailable);
-        }
+        let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
+        // A standby's process-local counters were seeded when it booted.
+        // Refresh under the new lease before recovery can mint any IDs.
+        let control_floor = storage.id_sequence_floor().await.map_err(HubError::from)?;
+        let intent_floor = storage
+            .intent_counter_floor()
+            .await
+            .map_err(HubError::from)?;
+        super::seed_control_plane_floor(control_floor);
+        crate::storage::seed_intent_counter(intent_floor);
         self.nodes.write().await.clear();
         self.placement_order.write().await.clear();
+        self.overview_dispatches.write().await.clear();
         self.operations.write().await.clear();
         self.rollouts.write().await.clear();
         self.jobs.write().await.clear();
+        self.split_runtime_fences.write().await.clear();
         self.job_actors.write().await.clear();
         self.job_versions.write().await.clear();
         self.job_checkpoints.write().await.clear();
@@ -296,6 +305,9 @@ impl Hub {
                 }
             }
             Leadership::Standby { .. } => {
+                // Drain local rollout work from an earlier tenure before
+                // claiming a new epoch; its snapshots cannot cross terms.
+                let _rollout_gate = self.rollout_gate.write().await;
                 match storage
                     .try_acquire_hub_lease(&holder, self.ha.advertise_url.clone(), ttl, now)
                     .await

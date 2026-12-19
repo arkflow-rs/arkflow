@@ -6,15 +6,15 @@ description: ArkFlow SQL operators.
 
 ## Numerical Operators
 
-- + (plus)
-- - (minus)
-- \* (multiply)
-- / (divide)
-- % (modulo)
+- `+` (plus)
+- `-` (minus)
+- `*` (multiply)
+- `/` (divide)
+- `%` (modulo)
 
  
 
-### `+`
+### `+` {#operator-add}
 
 Addition
 
@@ -29,7 +29,7 @@ Addition
 
  
 
-### `-`
+### `-` {#operator-subtract}
 
 Subtraction
 
@@ -44,7 +44,7 @@ Subtraction
 
  
 
-### `*`
+### `*` {#operator-multiply}
 
 Multiplication
 
@@ -59,7 +59,7 @@ Multiplication
 
  
 
-### `/`
+### `/` {#operator-divide}
 
 Division (integer division truncates toward zero)
 
@@ -74,7 +74,7 @@ Division (integer division truncates toward zero)
 
  
 
-### `%`
+### `%` {#operator-modulo}
 
 Modulo (remainder)
 
@@ -89,23 +89,23 @@ Modulo (remainder)
 
 ## Comparison Operators
 
-- = (equal)
-- != (not equal)
-- < (less than)
+- `=` (equal)
+- `!=` (not equal)
+- `<` (less than)
 - `<=` (less than or equal to)
-- > (greater than)
-- >= (greater than or equal to)
+- `>` (greater than)
+- `>=` (greater than or equal to)
 - `<=>` (three-way comparison, alias for IS NOT DISTINCT FROM)
 - [IS DISTINCT FROM](#is-distinct-from)
 - [IS NOT DISTINCT FROM](#is-not-distinct-from)
-- ~ (regex match)
-- ~\* (regex case-insensitive match)
-- !~ (not regex match)
-- !~\* (not regex case-insensitive match)
+- `~` (regex match)
+- `~*` (regex case-insensitive match)
+- `!~` (not regex match)
+- `!~*` (not regex case-insensitive match)
 
  
 
-### `=`
+### `=` {#operator-equal}
 
 Equal
 
@@ -120,7 +120,7 @@ Equal
 
  
 
-### `!=`
+### `!=` {#operator-not-equal}
 
 Not Equal
 
@@ -135,7 +135,7 @@ Not Equal
 
 
 
-### `<`
+### `<` {#operator-less-than}
 
 Less Than
 
@@ -150,7 +150,7 @@ Less Than
 
 
 
-### `<=`
+### `<=` {#operator-less-than-or-equal}
 
 Less Than or Equal To
 
@@ -165,7 +165,7 @@ Less Than or Equal To
 
 
 
-### `>`
+### `>` {#operator-greater-than}
 
 Greater Than
 
@@ -180,7 +180,7 @@ Greater Than
 
 
 
-### `>=`
+### `>=` {#operator-greater-than-or-equal}
 
 Greater Than or Equal To
 
@@ -195,7 +195,7 @@ Greater Than or Equal To
 
 
 
-### `<=>`
+### `<=>` {#operator-null-safe-equal}
 
 Three-way comparison operator. A NULL-safe operator that returns true if both operands are equal or both are NULL, false otherwise.
 
@@ -263,7 +263,7 @@ The negation of `IS DISTINCT FROM`
 
 
 
-### `~`
+### `~` {#operator-regex-match}
 
 Regex Match
 
@@ -278,7 +278,7 @@ Regex Match
 
 
 
-### `~*`
+### `~*` {#operator-regex-match-insensitive}
 
 Regex Case-Insensitive Match
 
@@ -293,7 +293,7 @@ Regex Case-Insensitive Match
 
 
 
-### `!~`
+### `!~` {#operator-regex-not-match}
 
 Not Regex Match
 
@@ -308,7 +308,7 @@ Not Regex Match
 
 
 
-### `!~*`
+### `!~*` {#operator-regex-not-match-insensitive}
 
 Not Regex Case-Insensitive Match
 
@@ -321,7 +321,7 @@ Not Regex Case-Insensitive Match
 +---------------------------------------------------+
 ```
 
-### `~~`
+### `~~` {#operator-like}
 
 Like Match
 
@@ -334,7 +334,7 @@ SELECT 'datafusion' ~~ 'dat_f%n';
 +---------------------------------------+
 ```
 
-### `~~*`
+### `~~*` {#operator-ilike}
 
 Case-Insensitive Like Match
 
@@ -347,7 +347,7 @@ SELECT 'datafusion' ~~* 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~`
+### `!~~` {#operator-not-like}
 
 Not Like Match
 
@@ -360,7 +360,7 @@ SELECT 'datafusion' !~~ 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~*`
+### `!~~*` {#operator-not-ilike}
 
 Not Case-Insensitive Like Match
 
@@ -406,15 +406,15 @@ Logical Or
 
 ## Bitwise Operators
 
-- & (bitwise and)
-- | (bitwise or)
-- # (bitwise xor)
-- >> (bitwise shift right)
+- `&` (bitwise and)
+- `|` (bitwise or)
+- `#` (bitwise xor)
+- `>>` (bitwise shift right)
 - `<<` (bitwise shift left)
 
 
 
-### `&`
+### `&` {#operator-bitwise-and}
 
 Bitwise And
 
@@ -429,7 +429,7 @@ Bitwise And
 
 
 
-### `|`
+### `|` {#operator-bitwise-or}
 
 Bitwise Or
 
@@ -444,7 +444,7 @@ Bitwise Or
 
 
 
-### `#`
+### `#` {#operator-bitwise-xor}
 
 Bitwise Xor (interchangeable with `^`)
 
@@ -459,7 +459,7 @@ Bitwise Xor (interchangeable with `^`)
 
 
 
-### `>>`
+### `>>` {#operator-shift-right}
 
 Bitwise Shift Right
 
@@ -474,7 +474,7 @@ Bitwise Shift Right
 
 
 
-### `<<`
+### `<<` {#operator-shift-left}
 
 Bitwise Shift Left
 
@@ -489,13 +489,13 @@ Bitwise Shift Left
 
 ## Other Operators
 
-- || (string concatenation)
-- @> (array contains)
+- `||` (string concatenation)
+- `@>` (array contains)
 - `<@` (array is contained by)
 
 
 
-### `||`
+### `||` {#operator-concatenate}
 
 String Concatenation
 
@@ -510,7 +510,7 @@ String Concatenation
 
 
 
-### `@>`
+### `@>` {#operator-contains}
 
 Array Contains
 
@@ -525,7 +525,7 @@ Array Contains
 
 
 
-### `<@`
+### `<@` {#operator-contained-by}
 
 Array Is Contained By
 

@@ -9,9 +9,8 @@
 //! most one rollout ever exists per request.
 
 use super::error::HubError;
-use super::{now_ms, Hub, HUB_SEQUENCE};
+use super::{now_ms, Hub, HUB_SEQUENCE, MAX_ROLLOUT_TARGETS};
 use crate::storage::{AuditRecord, ConfigApprovalRequest, ConfigApprovalStatus};
-use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 /// Terminal requests are pruned after 30 days.
@@ -47,6 +46,16 @@ impl Hub {
                 "approval request contains duplicate nodes".into(),
             ));
         }
+        // Same target-count bound as direct rollout creation, enforced
+        // before any storage access so oversized requests fail with zero
+        // DB I/O.
+        if node_ids.len() > MAX_ROLLOUT_TARGETS {
+            return Err(HubError::Invalid(format!(
+                "approval request target count {} exceeds maximum {}",
+                node_ids.len(),
+                MAX_ROLLOUT_TARGETS
+            )));
+        }
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
         if storage
             .get_config_version_content(config_version_id.clone())
@@ -56,21 +65,10 @@ impl Hub {
         {
             return Err(HubError::Invalid("configuration version not found".into()));
         }
-        // Match direct rollout creation: reject empty/duplicate target lists
-        // but do not require the node to be re-registered in this process.
-        // Label resolution reads durable labels, so a Hub restart legitimately
-        // produces targets that have not re-registered yet.
-        if node_ids.is_empty() {
-            return Err(HubError::Invalid(
-                "approval request requires at least one target node".into(),
-            ));
-        }
-        let unique: std::collections::BTreeSet<&String> = node_ids.iter().collect();
-        if unique.len() != node_ids.len() {
-            return Err(HubError::Invalid(
-                "approval request targets contain duplicate node ids".into(),
-            ));
-        }
+        // Match direct rollout creation: targets are not required to be
+        // re-registered in this process — label resolution reads durable
+        // labels, so a Hub restart legitimately produces targets that have
+        // not re-registered yet.
         let now = now_ms();
         let request = ConfigApprovalRequest {
             request_id: format!("approval-{}", HUB_SEQUENCE.fetch_add(1, Ordering::Relaxed)),
@@ -384,40 +382,23 @@ impl Hub {
         Err("configuration approval is required on this Hub; submit              POST /config-approvals pinning this version and targets, then have              a second principal approve it".to_string())
     }
 
-    /// Whether `config_version_id` was ever applied to `node_ids` by some
-    /// rollout (its targets carry an observed or terminal application of
-    /// that version). Rollback under the approval policy may only target
-    /// such versions: a never-applied version is new content riding the
-    /// rollback path around the gate. Fail-closed when history has been
-    /// pruned beyond the record.
+    /// Rollback under the approval policy requires confirmed application on
+    /// every target. Unverifiable history fails closed.
     pub async fn version_was_applied_to(
         &self,
         config_version_id: &str,
         node_ids: &[String],
     ) -> Result<bool, HubError> {
         let storage = self.storage.as_ref().ok_or(HubError::StorageUnavailable)?;
-        let rollouts = storage.list_rollouts().await.map_err(HubError::from)?;
-        let mut applied: BTreeSet<String> = BTreeSet::new();
-        for rollout in &rollouts {
-            if rollout.config_version_id != config_version_id {
-                continue;
-            }
-            let targets = storage
-                .list_rollout_targets(&rollout.rollout_id)
-                .await
-                .map_err(HubError::from)?;
-            for target in targets {
-                if node_ids.contains(&target.node_id)
-                    && (target.observed_config_version.as_deref() == Some(config_version_id)
-                        || matches!(target.state.as_str(), "applied" | "converged" | "succeeded"))
-                {
-                    applied.insert(target.node_id);
-                }
+        for node_id in node_ids {
+            if storage
+                .matching_config_publications(node_id, Some(config_version_id.to_owned()))
+                .await?
+                .is_empty()
+            {
+                return Ok(false);
             }
         }
-        // Every rollback target must have an application record: a version
-        // applied to only part of the fleet must not reach the remaining
-        // nodes through the rollback path around the approval gate.
-        Ok(node_ids.iter().all(|node_id| applied.contains(node_id)))
+        Ok(!node_ids.is_empty())
     }
 }

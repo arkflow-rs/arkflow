@@ -7,11 +7,15 @@ use super::auth::{
 };
 use super::codec::{DataDecoder, DataEncoder};
 use super::transport::{
-    connect_backoff, extract_peer_node_ids, read_dispatch, read_frame_with_limits,
-    read_receipt_frame, verify_peer_node_san, write_frame_sealed, write_frame_with_limit,
-    write_sealed_or_plain, AcceptedQueue, AcceptedStream, ConnectionFailure, DataPlaneTlsConfig,
-    EdgeTransport, RemoteStream,
+    connect_backoff, read_dispatch, read_frame_with_limits, read_receipt_frame,
+    verify_peer_node_san, write_frame_sealed, write_frame_with_limit, write_sealed_or_plain,
+    AcceptedQueue, AcceptedStream, ConnectionFailure, DataPlaneTlsConfig, EdgeTransport,
+    RemoteStream,
 };
+// TLS-accept-path helper; the TLS data plane is native-only (see
+// docs/research/arkflow-wasm-spike.md).
+#[cfg(not(target_family = "wasm"))]
+use super::transport::extract_peer_node_ids;
 use super::wire::{
     FrameHeader, FrameKind, Quad, ReceiptFrame, ReceiptKind, TieredFrame, WireSignal,
     MAX_FRAME_LEN, MIN_FRAME_LEN,
@@ -29,6 +33,30 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 pub(crate) struct FailureChannel {
     sender: flume::Sender<Error>,
     receiver: flume::Receiver<Error>,
+}
+
+/// Process-wide data-plane liveness backing the local `/metrics` export:
+/// the count of live `NetworkManager`s. Incremented at construction,
+/// decremented at `shutdown()` — a node whose data plane never bound
+/// (colocated-only fallback) exports no rejection series, and one manager
+/// shutting down never hides another's still-active counter. The
+/// per-manager `rejected_connections()` stays the exact source for Hub
+/// reports; this static only lets the local renderer reach the cumulative
+/// value without a handle to the private manager.
+pub(crate) static PROCESS_ACTIVE_MANAGERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static PROCESS_REJECTED_CONNECTIONS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Whether this process currently runs a data-plane `NetworkManager`.
+pub fn data_plane_active() -> bool {
+    PROCESS_ACTIVE_MANAGERS.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// Process-wide cumulative data-plane connection rejections for the local
+/// `/metrics` export.
+pub fn process_rejected_connections() -> u64 {
+    PROCESS_REJECTED_CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Bounded resource and authentication policy for one node's data plane.
@@ -581,6 +609,10 @@ pub struct NetworkManager {
     #[cfg(test)]
     pre_registration_wait_notify: Arc<tokio::sync::Notify>,
     pub(crate) shutdown: tokio_util::sync::CancellationToken,
+    /// Whether this instance currently holds one slot in
+    /// `PROCESS_ACTIVE_MANAGERS`; the swap in `shutdown()` releases it
+    /// exactly once however many times shutdown is called.
+    process_registered: std::sync::atomic::AtomicBool,
 }
 
 /// One session's receipt route: the queue RemoteAcks send into, plus the
@@ -737,6 +769,7 @@ impl NetworkManager {
             (config.max_connections / 2).max(1)
         };
         let pre_registration_permits = Arc::new(tokio::sync::Semaphore::new(pre_registration_cap));
+        PROCESS_ACTIVE_MANAGERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Arc::new(Self {
             inbound: std::sync::RwLock::new(BTreeMap::new()),
             outbound: std::sync::RwLock::new(BTreeMap::new()),
@@ -761,6 +794,7 @@ impl NetworkManager {
             pre_registration_wait_notify: Arc::new(tokio::sync::Notify::new()),
             config,
             shutdown: tokio_util::sync::CancellationToken::new(),
+            process_registered: std::sync::atomic::AtomicBool::new(true),
         }))
     }
 
@@ -840,6 +874,14 @@ impl NetworkManager {
 
     pub fn shutdown(&self) {
         self.shutdown.cancel();
+        // Release this instance's process-liveness slot exactly once,
+        // however many times shutdown is called.
+        if self
+            .process_registered
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            PROCESS_ACTIVE_MANAGERS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Registers the local input channel that remote peer quad writes into
@@ -1104,12 +1146,21 @@ impl NetworkManager {
                 } else {
                     None
                 };
+                #[cfg(not(target_family = "wasm"))]
                 let transport: Arc<dyn EdgeTransport> = Arc::new(super::TcpEdgeTransport {
                     addr,
                     max_attempts: 5,
                     tls: self.config.tls.clone(),
                     peer_node: Some(update.peer_node.clone()),
                 });
+                // wasm builds ship no TCP data plane (see
+                // docs/research/arkflow-wasm-spike.md): live remote wiring is
+                // rejected instead of constructing a transport that cannot
+                // exist there.
+                #[cfg(target_family = "wasm")]
+                let transport: Arc<dyn EdgeTransport> = return Err(Error::Config(
+                    "remote TCP data-plane edges are not available in wasm builds".into(),
+                ));
                 pending_outbound.push((wiring, addr, transport, new_auth));
             } else {
                 let secret_arc: Option<Arc<[u8]>> = match update.edge_secret.as_deref() {
@@ -1233,6 +1284,7 @@ impl NetworkManager {
             .rejected_connections
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
+        PROCESS_REJECTED_CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if count == 1 || count.is_multiple_of(100) {
             tracing::warn!(
                 total_rejections = count,
@@ -1240,6 +1292,14 @@ impl NetworkManager {
                 "data-plane connection rejected by a bounded-resource limit"
             );
         }
+    }
+
+    /// Configured inbound-connection capacity of this node's data plane.
+    /// The Agent reports it to the Hub at registration and re-checks it
+    /// before building a split-placement graph, so an oversized placement
+    /// fails at planning time instead of storming the receiver.
+    pub fn max_connections(&self) -> usize {
+        self.config.max_connections
     }
 
     /// Cumulative bounded-resource rejection count (tests and future
@@ -1325,6 +1385,7 @@ impl NetworkManager {
 
     /// Binds the TCP data-plane listener and feeds accepted connections into
     /// the serve loop. Returns the bound port (for registry advertisement).
+    #[cfg(not(target_family = "wasm"))]
     pub async fn bind_tcp(self: &Arc<Self>, addr: std::net::SocketAddr) -> Result<u16, Error> {
         if self.config.credentials.is_none() {
             // Serving without credentials would skip the session handshake for

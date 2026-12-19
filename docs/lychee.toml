@@ -3,7 +3,7 @@
 
 # Retry transient failures before declaring a link dead.
 retry_wait_time = 5
-retries = 3
+max_retries = 3
 timeout = 20
 
 # Be gentle with external sites.
@@ -18,10 +18,31 @@ accept = [
   "429",  # rate-limited but exists
 ]
 
+# The weekly check's charter is EXTERNAL links only. Internal links
+# (root-relative routes, file-relative .md links, component-catalog
+# route links) are hard-gapped elsewhere: the docusaurus build throws on
+# broken markdown links, and `pnpm docs:check` validates links and
+# anchors per file in both trees. Including only http(s) links here
+# keeps lychee from erroring on internal routes it cannot resolve from
+# the filesystem.
+include = ['^https?://']
+
 exclude = [
+  # Internal site routes and relative doc links are NOT lychee's concern:
+  # root-relative routes (/docs/..., /zh-Hans/docs/...) are URL paths, not
+  # filesystem paths, and both directions of internal linking are already
+  # hard-gated by the docusaurus build (onBrokenMarkdownLinks: throw) and
+  # `pnpm docs:check` (per-file link + anchor validation, zh tree included).
+  '^/',
+  '^\./',
+  '\.(md|mdx)$',
   # Auth-walled / bot-hostile targets that reliably reject checkers.
-  'https://www.jetbrains.com.*',
-  'https://marketplace.visualstudio.com.*',
+  'https://www\.jetbrains\.com.*',
+  # Vector's docs CDN terminates non-browser connections mid-response
+  # (curl fetches it fine; lychee gets cut). Target verified live
+  # manually on 2026-12-13: https://vector.dev/docs/reference/vrl/
+  'https://vector\.dev/docs/reference/vrl.*',
+  'https://marketplace\.visualstudio\.com.*',
   # Example placeholders in documentation, not real targets.
   'https://auth\.example\.com.*',
   'http://example\.com.*',
@@ -34,4 +55,9 @@ exclude_path = [
   # Versioned snapshots are frozen releases; only the maintained tree is checked.
   "docs/versioned_docs",
   "docs/build",
+  # Generated artifact: its table links are docusaurus ROUTE links
+  # (number-prefix-stripped, extension-less) that only resolve on the
+  # built site; ownership and anchors are gated by `pnpm docs:check` and
+  # the generator's --check. Not part of the external-link charter.
+  "docs/docs/reference/component-inventory.md",
 ]

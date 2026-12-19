@@ -1,5 +1,6 @@
 use arkflow_server::bootstrap;
-use arkflow_server::hub::{HubConfig, HubHaConfig};
+use arkflow_server::hub::HubHaConfig;
+use arkflow_server::startup_config::load_config_for_check;
 use arkflow_server::{apply_env_overrides, load_startup_config, ServerConfig};
 use tokio_util::sync::CancellationToken;
 
@@ -15,6 +16,12 @@ Usage:
       Secret references (${env:VAR}, ${file:PATH}, ${secret:NAME}) are
       resolved while loading the file. See the CLI reference for the file
       schema and the precedence rules.
+  arkflow-server check-config --config <FILE>
+      Check effective Hub settings and local TLS files without starting a Hub,
+      opening storage or contacting services. Uses the same environment
+      overrides and secret references as serving. Unknown startup keys are
+      rejected. As when serving, malformed numeric/boolean environment
+      overrides warn and keep the file or default value. Exit 0 or 2.
   arkflow-server migrate --from sqlite:<path> --to postgres:<url>
       One-shot offline store migration (Hub stopped; see the deploy docs).
   arkflow-server backup --from <store> --to <snapshot-file>
@@ -74,6 +81,26 @@ async fn run(args: Vec<String>) -> Result<(), Box<dyn std::error::Error + Send +
     let mut iter = args.into_iter();
     let subcommand = iter.next();
     match subcommand.as_deref() {
+        Some("check-config") => {
+            let (Some(flag), Some(path), None) = (iter.next(), iter.next(), iter.next()) else {
+                eprintln!("usage: arkflow-server check-config --config <FILE>");
+                std::process::exit(2);
+            };
+            if flag != "--config" {
+                eprintln!("usage: arkflow-server check-config --config <FILE>");
+                std::process::exit(2);
+            }
+            let result = load_config_for_check(&path, &|name| std::env::var(name).ok())
+                .and_then(|startup| startup.check_offline());
+            if let Err(error) = result {
+                eprintln!("error: {error}");
+                std::process::exit(2);
+            }
+            println!(
+                "Hub config OK (offline check; storage and network connectivity were not tested)."
+            );
+            return Ok(());
+        }
         Some("migrate" | "backup" | "restore") => {
             let rest: Vec<String> = iter.collect();
             let mut stderr = |message: String| eprintln!("{message}");
@@ -115,6 +142,7 @@ async fn serve_with_config(
         &startup.server.observability.tracing,
     );
 
+    let hub_config = startup.hub_config();
     let mut config: ServerConfig = startup.server;
     let ha: HubHaConfig = startup.ha;
     // The standalone Hub always serves when invoked; the documented
@@ -125,16 +153,6 @@ async fn serve_with_config(
         eprintln!("{message}");
         message
     })?;
-    let hub_config = HubConfig {
-        operator_token: startup.hub.operator_token,
-        node_token: config.node_token.clone(),
-        insecure_local: config.insecure_local,
-        lease_ttl_ms: config.lease_ttl_ms,
-        poll_interval_ms: config.poll_interval_ms,
-        session_ttl_ms: config.session_ttl_ms,
-        approval_required: config.approval_required,
-        approval_ttl_ms: config.approval_ttl_ms,
-    };
     let cancellation = CancellationToken::new();
     let shutdown = cancellation.clone();
     tokio::spawn(async move {

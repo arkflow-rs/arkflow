@@ -23,6 +23,11 @@ pub mod amqp09;
 pub mod codec_helper;
 pub mod file;
 pub mod generate;
+// The http input carries the crate's only axum/tower stack; axum's hyper
+// base has no wasm32-unknown-unknown build (mio), so the module — and its
+// dependency specs in Cargo.toml — are native-only
+// (docs/research/arkflow-wasm-spike.md §3.2).
+#[cfg(not(target_family = "wasm"))]
 pub mod http;
 #[cfg(feature = "connectors-kafka")]
 pub mod kafka;
@@ -49,11 +54,12 @@ fn register_components() -> Result<(), Error> {
     #[allow(unused_mut)]
     let mut steps: Vec<fn() -> Result<(), Error>> = vec![
         generate::init,
-        http::init,
         memory::init,
         multiple_inputs::init,
         file::init,
     ];
+    #[cfg(not(target_family = "wasm"))]
+    steps.push(http::init);
     #[cfg(feature = "connectors-amqp09")]
     steps.push(amqp09::init);
     #[cfg(feature = "connectors-kafka")]

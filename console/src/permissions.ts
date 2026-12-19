@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { useSystem } from './queries'
-import type { OperatorAction, PrincipalEcho } from './api'
+import type { OperatorAction, PrincipalEcho, SystemResource } from './api'
 
 /** The Hub plane advertises `fleet_aggregation`; the local standalone plane
  * does not. Drives mode-aware navigation (Hub-only pages). */
@@ -26,8 +26,7 @@ export function usePermissions(): Permissions {
 /** `true` when connected to a Hub, `false` on a local plane, and
  * `undefined` while the system identity is still loading (the shell then
  * keeps the full navigation rather than flashing pages away). */
-export function useHubMode(): boolean | undefined {
-  const system = useSystem()
-  const capabilities = system.data?.capabilities
-  return capabilities == null ? undefined : capabilities.includes(HUB_CAPABILITY)
+export function hubModeFor(system?: SystemResource): boolean | undefined {
+  if (system?.id === 'arkflow-control-hub') return true
+  return system?.capabilities?.includes(HUB_CAPABILITY)
 }

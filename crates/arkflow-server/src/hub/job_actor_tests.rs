@@ -41,6 +41,7 @@ async fn register_with_token(
             capabilities: capabilities.iter().map(|value| (*value).into()).collect(),
             data_address: None,
             boot_id: Some("actor-test-boot".into()),
+            data_plane_max_connections: None,
         })
         .await
         .unwrap();
@@ -116,7 +117,14 @@ fn job(desired_state: &str) -> JobRecord {
         version: 1,
         spec_json: spec().to_string(),
         desired_state: desired_state.into(),
-        observed_state: "stopped".into(),
+        // An initially stopped Job is validated but has never executed, as
+        // in POST /jobs. It has no unconfirmed stop to fence its first Start.
+        observed_state: if desired_state == "stopped" {
+            "validated"
+        } else {
+            "stopped"
+        }
+        .into(),
         convergence: "pending".into(),
         generation: 1,
         node_ids: vec!["compute-1".into()],
@@ -197,6 +205,36 @@ async fn managed_job_requests_attribute_dispatch_without_credentials() {
     let (status, body) =
         request(&app, "POST", "/api/v1/jobs/orders/actions/stop", &bob, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // Acceptance records the stop intent; the owner must confirm it before Start.
+    let mut commands = hub.commands(auth.clone()).await.unwrap();
+    let stop = commands
+        .iter()
+        .find(|command| {
+            command.operation == AgentOperation::JobStop && command.resource_id == "orders"
+        })
+        .expect("the assigned node received the Job stop");
+    hub.command_result(
+        auth.clone(),
+        CommandResult {
+            command_id: stop.id.clone(),
+            operation_id: stop.operation_id.clone(),
+            state: HubOperationState::Succeeded,
+            progress: 100,
+            error: None,
+            correlation_id: None,
+            generation: stop.generation,
+            observed_generation: Some(stop.generation),
+            action_id: None,
+            failure_class: None,
+            config_version_id: None,
+            rollout_id: None,
+            observed_checkpoint_id: None,
+            checkpoint_manifest_uri: None,
+            result: Some(json!({"stopped_through_generation": stop.generation})),
+        },
+    )
+    .await
+    .unwrap();
     let (status, body) = request(
         &app,
         "PUT",
@@ -250,7 +288,7 @@ async fn managed_job_requests_attribute_dispatch_without_credentials() {
             .as_deref()
             .is_some_and(|actor| actor == "alice" || actor == "bob")
     }));
-    let commands = hub.commands(auth).await.unwrap();
+    commands.extend(hub.commands(auth).await.unwrap());
     let rendered = format!(
         "{} {} {} {}",
         serde_json::to_string(&operations).unwrap(),
@@ -640,7 +678,9 @@ async fn volatile_reconcile_pairs_each_generation_with_its_actor() {
                         history.lock().unwrap().insert(job.generation, actor);
                     }
                     Ok(None) => break,
-                    Err(HubError::GenerationConflict { .. }) => continue,
+                    Err(HubError::GenerationConflict { .. } | HubError::JobStopUnconfirmed) => {
+                        continue
+                    }
                     Err(error) => panic!("{error}"),
                 }
             }

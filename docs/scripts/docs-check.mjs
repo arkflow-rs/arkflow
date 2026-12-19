@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import Ajv2020 from 'ajv/dist/2020.js';
+import {parse as parseYaml} from 'yaml';
 import {parseComponentOwnership, routeFor, walk} from './lib.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -159,13 +161,17 @@ for (const file of markdown) {
 // Component coverage: the committed inventory is a generated export of the
 // Rust registry (see crates/arkflow-plugin/tests/docs_inventory_snapshot.rs);
 // pages declare ownership in front matter and this check validates the two
-// directions against each other.
+// directions against each other. Inventory format v3 adds editorial fields
+// per component (capabilities / scenarios / aliases / minimal_yaml) that are
+// maintained in the committed file — the single source of truth the site
+// generator reads — and validated here for vocabulary, completeness, and
+// minimal-fragment legality (against the generated engine config schema).
 let inventory;
 try {
   inventory = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
-  if (inventory.version !== 2) {
+  if (inventory.version !== 3) {
     errors.push(
-      `reference/component-inventory.json: expected format version 2, got ${inventory.version}`,
+      `reference/component-inventory.json: expected format version 3, got ${inventory.version}`,
     );
   }
 } catch (error) {
@@ -204,12 +210,214 @@ for (const key of inventoryKeys) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Inventory v3 editorial fields: vocabulary, completeness, and minimal-YAML
+// legality. Every component carries capabilities / scenarios / aliases /
+// minimal_yaml (maintained in the committed inventory, preserved by the Rust
+// snapshot regeneration). Fragments are wrapped into a stream skeleton and
+// validated against the generated engine config schema
+// (docs/static/config-schema.json, snapshot-enforced on the Rust side).
+// ---------------------------------------------------------------------------
+
+const CAPABILITY_VOCAB = new Set(['eos', 'wal', 'tls', 'mtls', 'stream_ok', 'job_ok']);
+const SCENARIO_VOCAB = new Set(['stream', 'batch', 'ai', 'cdc', 'timeseries']);
+
+// Cargo features declared on arkflow-plugin — the component-family features
+// a component's `feature` field may reference (same validation as the
+// plugin's own hint-table test).
+const pluginCargoToml = fs.readFileSync(
+  path.join(repoRoot, 'crates', 'arkflow-plugin', 'Cargo.toml'),
+  'utf8',
+);
+const featuresBlock = /^\[features\]\n([\s\S]*?)(?=^\[)/m.exec(pluginCargoToml);
+const pluginFeatures = new Set(
+  featuresBlock
+    ? [...featuresBlock[1].matchAll(/^([a-z0-9_-]+)\s*=/gm)].map((match) => match[1])
+    : [],
+);
+
+let validateFragment = null;
+try {
+  const configSchema = JSON.parse(
+    fs.readFileSync(path.join(root, 'static', 'config-schema.json'), 'utf8'),
+  );
+  // logger:false silences ajv's "unknown format uintNN" notes for the
+  // schema's u64-style integer formats; violations still hard-error above.
+  const ajv = new Ajv2020({strict: false, allErrors: true, logger: false});
+  validateFragment = ajv.compile(configSchema);
+} catch (error) {
+  errors.push(`static/config-schema.json: ${error.message}`);
+}
+
+function wrapFragmentIntoStream(component, fragment) {
+  // A fragment is a slice of one stream entry: an `input:`/`output:`/
+  // `buffer:`/`temporary:` map, a `codec:` map (placed under a minimal kafka
+  // input, the documented carrier), or a `processors:` list (placed under
+  // pipeline.processors). Missing stream halves are filled with the minimal
+  // ungated components (memory input, stdout output).
+  let entry;
+  if (component.kind === 'codec') {
+    entry = {
+      input: {
+        type: 'kafka',
+        brokers: ['localhost:9092'],
+        topics: ['events'],
+        consumer_group: 'arkflow',
+        ...fragment,
+      },
+    };
+  } else {
+    entry = {...fragment};
+    if (entry.processors) {
+      entry.pipeline = {processors: entry.processors};
+      delete entry.processors;
+    }
+  }
+  if (!entry.input) entry.input = {type: 'memory'};
+  if (!entry.output) entry.output = {type: 'stdout'};
+  if (!entry.pipeline) entry.pipeline = {processors: []};
+  return {logging: {level: 'info'}, streams: [entry]};
+}
+
+for (const component of inventory.components ?? []) {
+  const where = `reference/component-inventory.json#${component.kind}/${component.name}`;
+
+  const capabilities = component.capabilities;
+  if (!Array.isArray(capabilities) || capabilities.length === 0) {
+    errors.push(`${where}: missing capabilities array`);
+  } else {
+    for (const capability of capabilities) {
+      if (!CAPABILITY_VOCAB.has(capability)) {
+        errors.push(`${where}: unknown capability "${capability}"`);
+      }
+    }
+  }
+
+  const scenarios = component.scenarios;
+  if (!Array.isArray(scenarios) || scenarios.length === 0) {
+    errors.push(`${where}: missing scenarios array`);
+  } else {
+    for (const scenario of scenarios) {
+      if (!SCENARIO_VOCAB.has(scenario)) {
+        errors.push(`${where}: unknown scenario "${scenario}"`);
+      }
+    }
+  }
+
+  const aliases = component.aliases;
+  if (!Array.isArray(aliases) || aliases.length === 0 || aliases.some((a) => typeof a !== 'string')) {
+    errors.push(`${where}: aliases must be a non-empty array of strings`);
+  }
+
+  if ('feature' in component && !pluginFeatures.has(component.feature)) {
+    errors.push(
+      `${where}: feature "${component.feature}" is not declared in crates/arkflow-plugin/Cargo.toml [features]`,
+    );
+  }
+
+  const yamlText = component.minimal_yaml;
+  if (typeof yamlText !== 'string' || yamlText.length === 0) {
+    errors.push(`${where}: missing minimal_yaml fragment`);
+    continue;
+  }
+  const typeMark = component.kind === 'processor' ? `- type: ${component.name}` : `type: ${component.name}`;
+  if (!yamlText.includes(typeMark)) {
+    errors.push(`${where}: minimal_yaml does not declare type "${component.name}"`);
+  }
+  if (validateFragment) {
+    try {
+      const fragment = parseYaml(yamlText);
+      if (!fragment || typeof fragment !== 'object') throw new Error('fragment is not a mapping or list');
+      if (!validateFragment(wrapFragmentIntoStream(component, fragment))) {
+        for (const issue of validateFragment.errors ?? []) {
+          errors.push(`${where}: minimal_yaml violates the config schema (${issue.instancePath} ${issue.message})`);
+        }
+      }
+    } catch (error) {
+      errors.push(`${where}: minimal_yaml does not parse as YAML (${error.message})`);
+    }
+  }
+}
+
 const inventoryPage = path.join(docsRoot, 'reference', 'component-inventory.md');
 const inventoryText = fs.existsSync(inventoryPage)
   ? fs.readFileSync(inventoryPage, 'utf8')
   : '';
 if (!inventoryText.includes('COMPONENT_INVENTORY_START') || !inventoryText.includes('COMPONENT_INVENTORY_END')) {
   errors.push('docs/reference/component-inventory.md: missing generated section markers');
+}
+
+// ---------------------------------------------------------------------------
+// Version consistency (A1): the release surface is the workspace
+// Cargo.toml; the docs layer must not drift half-way ahead of it. Three
+// cheap invariants:
+//   1. every versioned docs snapshot has a versions.json entry and vice
+//      versa (no half-created snapshot);
+//   2. every release-announcement blog post names a version that has a
+//      versioned snapshot (announcing x.y.z without docs is the drift that
+//      motivated this gate);
+//   3. docusaurus.config.ts exposes Cargo.toml's version through
+//      customFields.latestStableVersion — the Next banner and everything
+//      else that speaks of "the latest stable release" reads it from there.
+// ---------------------------------------------------------------------------
+
+try {
+  const workspaceVersion = /^version = "([^"]+)"/m.exec(
+    fs.readFileSync(path.join(repoRoot, 'Cargo.toml'), 'utf8'),
+  )?.[1];
+  if (!workspaceVersion) throw new Error('missing workspace version');
+
+  const versionsJson = JSON.parse(
+    fs.readFileSync(path.join(root, 'versions.json'), 'utf8'),
+  );
+  const versionedDir = path.join(root, 'versioned_docs');
+  const snapshotDirs = new Set(
+    fs
+      .readdirSync(versionedDir, {withFileTypes: true})
+      .filter((entry) => entry.isDirectory() && entry.name.startsWith('version-'))
+      .map((entry) => entry.name.slice('version-'.length)),
+  );
+  for (const version of versionsJson) {
+    if (!snapshotDirs.has(version)) {
+      errors.push(
+        `versions.json lists "${version}" but docs/versioned_docs/version-${version} is missing`,
+      );
+    }
+  }
+  for (const snapshot of snapshotDirs) {
+    if (!versionsJson.includes(snapshot)) {
+      errors.push(
+        `docs/versioned_docs/version-${snapshot} has no versions.json entry`,
+      );
+    }
+  }
+
+  const announced = new Set();
+  const blogDir = path.join(root, 'blog');
+  for (const file of walkFlat(blogDir)) {
+    if (!file.endsWith('.md') && !file.endsWith('.mdx')) continue;
+    const name = path.basename(file);
+    const match = /v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(name);
+    if (!match || !name.toLowerCase().includes('release')) continue;
+    announced.add(match[1]);
+  }
+  for (const version of announced) {
+    const minor = version.split('.').slice(0, 2).join('.');
+    if (!versionsJson.some((entry) => entry === `${minor}.x`)) {
+      errors.push(
+        `blog announces release ${version} but versions.json has no "${minor}.x" snapshot`,
+      );
+    }
+  }
+
+  const configText = fs.readFileSync(path.join(root, 'docusaurus.config.ts'), 'utf8');
+  if (!configText.includes('latestStableVersion: workspaceVersion')) {
+    errors.push(
+      'docusaurus.config.ts: customFields.latestStableVersion must read the workspace Cargo.toml version (the Next banner depends on it)',
+    );
+  }
+} catch (error) {
+  errors.push(`version consistency: ${error.message}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,6 +456,29 @@ try {
   }
 } catch (error) {
   errors.push(`reference/example-manifest.json: ${error.message}`);
+}
+
+// ---------------------------------------------------------------------------
+// Images: every Markdown image reference must carry non-empty alternative
+// text and resolve to an existing file under docs/static (see
+// docs/DOCUMENTATION.md — console screenshots live in static/img/console).
+// ---------------------------------------------------------------------------
+
+for (const file of markdown) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const match of text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+    const alt = match[1].trim();
+    const src = match[2].replace(/^<|>$/g, '').trim();
+    const where = path.relative(root, file);
+    if (!alt) {
+      errors.push(`${where}: image ${src || '(empty target)'} has empty alternative text`);
+    }
+    if (src.startsWith('http://') || src.startsWith('https://') || src.startsWith('/')) continue;
+    const base = path.resolve(path.dirname(file), src);
+    if (!fs.existsSync(base)) {
+      errors.push(`${where}: image ${src} does not exist (console screenshots live under docs/static/img/console)`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -329,31 +560,23 @@ checkYamlClassifications();
 // ---------------------------------------------------------------------------
 
 const LEGACY_STUB_ROUTES = new Set([
-  // Root-level compatibility stubs.
-  'start-here',
-  'streaming-jobs',
-  'build-pipelines',
-  'operate',
+  // Stable compatibility route for existing links (kept intentionally;
+  // points at the documentation home).
   'intro',
+  // Root-level compatibility stubs and the moved-tree stubs are gone: those
+  // routes are served by @docusaurus/plugin-client-redirects now (see
+  // docusaurus.config.ts), so they no longer exist as pages and stay out of
+  // the search index.
 ]);
 
-const LEGACY_STUB_PREFIXES = [
-  'getting-started/',
-  'tutorials/',
-  'concepts/',
-  'configuration/',
-  'control-plane/',
-  'deploy/',
-  'how-to/',
-  'cases/',
-];
+const LEGACY_STUB_PREFIXES = [];
 
 function sidebarsReachableRoutes() {
   const source = fs.readFileSync(path.join(root, 'sidebars.ts'), 'utf8');
   const routes = new Set();
   // Explicit doc ids: array-element strings plus link {type: 'doc', id: '...'}.
   // Skip strings that are labels, types, or autogenerated dirNames.
-  for (const match of source.matchAll(/(?<!label:\s)(?<!type:\s)(?<!dirName:\s)['"]([a-z0-9_][a-z0-9_/-]*)['"]/g)) {
+  for (const match of source.matchAll(/(?<!label:\s)(?<!type:\s)(?<!dirName:\s)['"]([a-z0-9_][a-z0-9_./-]*)['"]/g)) {
     routes.add(match[1]);
   }
   // Autogenerated categories expand to every page below the directory.
@@ -597,6 +820,169 @@ for (const locale of ['zh-Hans']) {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// zh punctuation (D2). Chinese prose must use full-width , : ; ? ! ( ) —
+// half-width forms touching a han character render as cramped latin
+// punctuation inside CJK text. Scans the localized docs trees (current +
+// version-0.7.x, the release snapshot; older frozen snapshots are exempt),
+// the zh blog tree and the zh translation JSON chrome. Protected regions —
+// code fences, inline code spans, markdown link/image targets, HTML/JSX
+// tags, link definitions — are stripped before the adjacency test, and a
+// paren pair must be width-consistent with han context driving the width.
+// ---------------------------------------------------------------------------
+
+const ZH_PUNCT_TREES = [
+  'i18n/zh-Hans/docusaurus-plugin-content-docs/current',
+  'i18n/zh-Hans/docusaurus-plugin-content-docs/version-0.7.x',
+  'i18n/zh-Hans/docusaurus-plugin-content-blog',
+];
+const ZH_PUNCT_JSONS = [
+  'i18n/zh-Hans/code.json',
+  'i18n/zh-Hans/docusaurus-theme-classic',
+];
+
+const ZH_HAN = /[一-鿿㐀-䶿]/;
+const ZH_HALF_PUNCT = /[,:;?!]/;
+
+// Inline code becomes a transparent sentinel: punctuation hugging a code
+// span must still see the prose beyond it, while the code content itself
+// never counts as prose. Links collapse to their label text for the same
+// reason ([SQL 输出](url)(UPSERT) reads as han-adjacent parens).
+const ZH_CODE_SENTINEL = '';
+
+function zhStripProtected(line) {
+  return line
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // images carry no prose flow
+    .replace(/`[^`]*`/g, ZH_CODE_SENTINEL)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^<>\n]*>/g, '');
+}
+
+function zhVisibleNeighbor(clean, index, step) {
+  let i = index;
+  while (i >= 0 && i < clean.length && clean[i] === ZH_CODE_SENTINEL) {
+    i += step;
+  }
+  return i >= 0 && i < clean.length ? clean[i] : '';
+}
+
+function zhScanLine(line, rel, lineno, errors, where) {
+  if (/^\s{0,3}\[[^\]]+\]:\s*\S/.test(line)) {
+    return; // markdown link definition, not prose
+  }
+  const clean = zhStripProtected(line);
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ZH_HALF_PUNCT.test(ch)) {
+      const prev = zhVisibleNeighbor(clean, i - 1, -1);
+      const next = zhVisibleNeighbor(clean, i + 1, 1);
+      if (ZH_HAN.test(prev) || ZH_HAN.test(next)) {
+        errors.push(
+          `${where}:${lineno}: half-width "${ch}" adjacent to han — use full-width punctuation in zh prose (D2)`,
+        );
+      }
+    }
+  }
+  // Paren pairs must be width-consistent; a pair converts to full-width
+  // when han sits at either edge or just inside it, so a surviving
+  // half-width pair around han (or a mismatched pair) is drift.
+  const chars = [...clean];
+  const stack = [];
+  const pairs = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '(' || chars[i] === '（') {
+      stack.push(i);
+    } else if ((chars[i] === ')' || chars[i] === '）') && stack.length > 0) {
+      pairs.push([stack.pop(), i]);
+    }
+  }
+  for (const [lo, hi] of pairs) {
+    const fullLo = chars[lo] === '（';
+    const fullHi = chars[hi] === '）';
+    if (fullLo !== fullHi) {
+      errors.push(
+        `${where}:${lineno}: paren pair (${chars[lo]}…${chars[hi]}) mixes widths — both halves must match (D2)`,
+      );
+      continue;
+    }
+    if (fullLo) {
+      continue;
+    }
+    const ctx = [
+      zhVisibleNeighbor(clean, lo - 1, -1),
+      zhVisibleNeighbor(clean, hi + 1, 1),
+      lo + 1 < hi ? chars[lo + 1] : '',
+      hi - 1 > lo ? chars[hi - 1] : '',
+    ];
+    if (ctx.some((c) => ZH_HAN.test(c))) {
+      errors.push(
+        `${where}:${lineno}: half-width paren pair around han context — use （） (D2)`,
+      );
+    }
+  }
+}
+
+function checkZhPunctuation() {
+  for (const tree of ZH_PUNCT_TREES) {
+    const treeRoot = path.join(root, tree);
+    if (!fs.existsSync(treeRoot)) continue;
+    for (const file of walkFlat(treeRoot)) {
+      if (!file.endsWith('.md') && !file.endsWith('.mdx')) continue;
+      const where = tree + path.sep + path.relative(treeRoot, file);
+      let inFence = false;
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        if (/^\s*(```|~~~)/.test(lines[i])) {
+          inFence = !inFence;
+          continue;
+        }
+        if (inFence) continue;
+        zhScanLine(lines[i], file, i + 1, errors, where);
+      }
+    }
+  }
+  for (const entry of ZH_PUNCT_JSONS) {
+    const jsonPath = path.join(root, entry);
+    const stats = fs.existsSync(jsonPath) ? fs.statSync(jsonPath) : null;
+    if (stats?.isFile()) {
+      const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      const where = entry;
+      const visit = (value) => {
+        if (typeof value === 'string') {
+          value.split('\n').forEach((line, i) =>
+            zhScanLine(line, jsonPath, i + 1, errors, where),
+          );
+        } else if (Array.isArray(value)) {
+          value.forEach(visit);
+        } else if (value && typeof value === 'object') {
+          Object.values(value).forEach(visit);
+        }
+      };
+      visit(data);
+    } else if (stats?.isDirectory()) {
+      for (const file of walkFlat(jsonPath)) {
+        if (!file.endsWith('.json')) continue;
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const where = entry + path.sep + path.relative(jsonPath, file);
+        const visit = (value) => {
+          if (typeof value === 'string') {
+            value.split('\n').forEach((line, i) =>
+              zhScanLine(line, file, i + 1, errors, where),
+            );
+          } else if (Array.isArray(value)) {
+            value.forEach(visit);
+          } else if (value && typeof value === 'object') {
+            Object.values(value).forEach(visit);
+          }
+        };
+        visit(data);
+      }
+    }
+  }
+}
+
+checkZhPunctuation();
 
 if (errors.length) {
   console.error(`docs check failed (${errors.length} issue${errors.length === 1 ? '' : 's'}):`);
