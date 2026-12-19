@@ -1,5 +1,5 @@
 ---
-title: Webhook Durable(已迁移)
+title: Webhook Durable（已迁移）
 description: 本页已迁移到 build/recipes/case-webhook-durable。
 ---
 # Webhook Durable 已迁移

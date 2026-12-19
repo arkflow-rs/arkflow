@@ -39,11 +39,9 @@ v1.0 之后，以下表面纳入兼容性承诺：
 
 ## 发布产物
 
-每个 tag 版本在 GitHub Releases 发布：
+先查看对应 [GitHub 发布页](https://github.com/arkflow-rs/arkflow/releases)的 **Assets**。源码压缩包不是预编译二进制。若该版本附带符合你的系统和架构的二进制包，解包前用发布的 SHA-256 校验和核对下载结果。
 
-- Linux（amd64、arm64）与 macOS（amd64、arm64）的二进制压缩包，内含
-  `arkflow`、`arkflow-server`、LICENSE 与 README，并附 SHA-256 校验和。
-- 既有的 Docker tag 通道容器镜像，以及仓库中的 Helm chart。
+[`v0.6.0`](https://github.com/arkflow-rs/arkflow/releases/tag/v0.6.0) 没有附加预编译二进制包。可[从发布标签构建](../get-started/1-install.md)，或使用实际发布的 Linux amd64 容器镜像。引擎、服务端和控制台镜像请分别核对所选标签的平台清单；不要把 `main` 的架构支持当成历史发布标签的保证。生产部署建议固定镜像摘要。
 
 ## 升级部署
 

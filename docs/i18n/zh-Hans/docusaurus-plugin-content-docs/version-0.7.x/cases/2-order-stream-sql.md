@@ -1,5 +1,5 @@
 ---
-title: Order Stream Sql(已迁移)
+title: Order Stream Sql（已迁移）
 description: 本页已迁移到 build/recipes/case-order-stream-sql。
 ---
 # Order Stream Sql 已迁移

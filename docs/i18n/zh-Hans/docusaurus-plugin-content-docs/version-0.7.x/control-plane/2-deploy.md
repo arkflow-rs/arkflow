@@ -1,5 +1,5 @@
 ---
-title: Deploy(已迁移)
+title: Deploy（已迁移）
 description: 本页已迁移到 operate/control-plane/deploy。
 ---
 # Deploy 已迁移

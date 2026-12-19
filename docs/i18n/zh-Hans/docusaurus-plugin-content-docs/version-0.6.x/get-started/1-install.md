@@ -20,14 +20,14 @@ export PROTOC=$(which protoc)
 ## 从源码构建
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 
 # 优化的 release 构建
-cargo build --release
+cargo build --locked --release -p arkflow
 
 # (可选)运行测试套件
-cargo test
+cargo test --locked
 ```
 
 二进制位于 `./target/release/arkflow`。

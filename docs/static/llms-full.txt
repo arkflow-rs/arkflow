@@ -914,17 +914,16 @@ URL: https://arkflow-rs.com/docs/build/delivery-semantics
 
 How ArkFlow handles messages across crashes depends on whether an input can
 **re-deliver** a message that has not yet been acknowledged. This page classifies
-every input and explains the at-least-once delivery contract.
+the built-in inputs and explains when at-least-once delivery is possible.
 
 ## The four durability mechanisms
 
-ArkFlow's delivery contract is **at-least-once by default**, with optional
-exactly-once effects for transactional Kafka sinks. Four mechanisms carry that
-contract, and they answer different questions:
+At-least-once delivery requires **a source that can redeliver, or a durable
+WAL entry**. Four mechanisms answer different questions:
 
 | Mechanism | Question it answers |
 | --- | --- |
-| Source acknowledgement | Has the output confirmed this input? Offsets commit only after the output write. |
+| Source acknowledgement | Has this delivery reached the connector or error-policy acknowledgement point? |
 | WAL | If the process dies before acknowledgement, can the input be replayed? |
 | Checkpoint / savepoint | Where do state and source positions restart from? |
 | Exactly-once output | Can a sink commit a whole batch atomically and fence zombies? |
@@ -945,9 +944,12 @@ flowchart LR
 
 ## Background: the ack-after-output rule
 
-For every input, the source is only acknowledged **after** the downstream output
-confirms the write. This means a crash between reading a message and writing it
-out does not silently drop the message — *provided the source can re-deliver it*.
+For a normal successful delivery, the engine settles the source acknowledgement
+after the downstream connector reports success. What success means depends on
+the connector; it need not mean storage is durable or an external business
+operation finished. An error policy can instead route a record to a dead-letter
+queue or intentionally discard it. An HTTP input response acknowledges
+**admission to an in-memory queue**, not WAL persistence or delivery to the sink.
 
 ## Replayable vs non-replayable inputs
 
@@ -960,12 +962,13 @@ is persisted locally first.
 | Input | Replayable? | Source-side ack |
 |-------|-------------|-----------------|
 | **Kafka** | Yes | `store_offset` on ack only; `enable.auto.offset.store=false` |
-| **MQTT** | Yes (QoS ≥ 1) | manual ack (`set_manual_acks(true)`); default QoS 1 |
+| **MQTT** | Conditional: QoS 1 or 2, stable client ID, `clean_session: false`, and the broker retains the session and messages. QoS 0 cannot replay. | manual acknowledgement for QoS 1/2 |
 | **NATS (JetStream)** | Yes | `message.ack()` on ack only |
-| **Pulsar** | Yes | `consumer.ack()` on ack only |
+| **Pulsar** | Yes, with retained messages and a durable subscription | `consumer.ack()` on ack only |
+| **AMQP 0-9-1 (Next)** | Conditional: manual acknowledgement and a queue that retains or requeues unacknowledged deliveries | `auto_ack: false` (default); `auto_ack: true` removes this protection |
 | **Redis (List / Pub/Sub)** | **No** (Lists are consumed destructively; Pub/Sub is fire-and-forget; Streams consumer groups are not implemented) | none |
 | **SQL** | **No** (one-shot `SELECT` — the configured query is executed once and its rows are emitted as batches) | none |
-| **HTTP (server)** | **No** (webhook) | none — fire-and-forget |
+| **HTTP (server)** | **No** (unless the caller retries independently) | HTTP success means acceptance into the input queue |
 | **HTTP (client poll)** | **No** | none |
 | **File** | **No** (read-once stream) | none |
 | **Generate** | **No** | none |
@@ -975,29 +978,33 @@ is persisted locally first.
 
 ## What this means for durability
 
-- **Replayable sources** are crash-safe by design: the source only commits/acks
-  on ack, so on restart it re-delivers any in-flight messages that were never
-  confirmed. No local persistence is needed. The Kafka input, for example, sets
-  `enable.auto.offset.store=false` so the offset advances only inside `ack()`.
+- **Replayable sources** can redeliver if the broker still retains the
+  message and the consumer resumes the same position or session. The Kafka
+  input stores the offset on `ack()`; a crash before the broker sees the
+  commit can replay a record even after the sink received it.
 - **Non-replayable sources** need a durable write-ahead log (WAL) at the input
-  boundary so the message body survives a crash and can be replayed on restart.
+  boundary. It covers what was persisted, not messages still waiting in an
+  in-memory queue or write-ahead log data lost with the disk.
   Enable it per stream with the `durability:` option (see
   [WAL Durability & Performance](./wal.md)).
 
 ## At-least-once contract
 
-ArkFlow provides **at-least-once** delivery. After a crash and recovery,
-in-flight messages MAY be delivered more than once. Outputs MUST tolerate
-duplicates (for example, UPSERT-style SQL/InfluxDB sinks are naturally
-idempotent; HTTP and Kafka outputs should expect possible duplicates).
+Design a recoverable path with a source that can redeliver or with WAL
+persistence, a retry policy, and a sink that tolerates repeats. Use a stable
+event ID for deduplication or an upsert that sets the same values on repeat;
+an increment is not idempotent just because it uses an upsert.
 
-**Exactly-once delivery is available opt-in** for transactional sinks. A Kafka
-output configured with `exactly_once: true` commits each acknowledged batch as a
-single Kafka transaction, so a `read_committed` downstream consumer observes it
-atomically. This eliminates in-transaction partial writes and zombie-producer
-duplicates; residual duplicates at the post-commit boundary still require
-downstream idempotency. See [Exactly-once delivery](./exactly-once.md) for the
-full contract and its honest boundary.
+- **MQTT output:** on Next, QoS 1 waits for PUBACK and QoS 2 for PUBCOMP.
+  QoS 0 has no broker acknowledgement. In `v0.6.0`, enqueueing the MQTT
+  publish could return success before the broker acknowledged it.
+- **AMQP 0-9-1 output (Next):** with `confirm: true`, ArkFlow waits for
+  a publisher confirm and does not treat an unroutable mandatory publish as
+  success. A confirm is not proof that a consumer processed the message.
+- **Kafka output:** `exactly_once: true` gives transactional batch visibility
+  to `read_committed` consumers. It does not by itself make job recovery
+  end-to-end exactly-once. Only the [compatible Kafka input/output pairing](./exactly-once.md)
+  commits the source offsets with the output writes.
 
 ## Cancellation safety
 
@@ -1059,7 +1066,7 @@ occur. The at-least-once contract is unchanged.
 | Tolerate duplicates; simplest operation | Replayable source; no WAL; at-least-once sink. |
 | Survive process crash with a non-replayable source | Enable stream `durability` (local WAL). |
 | Survive node loss | Object-store WAL plus a replayable source where possible. |
-| No duplicate rows for a transactional Kafka downstream | `exactly_once: true` + stable `transactional_id`. |
+| Atomic batch visibility for Kafka `read_committed` consumers | `exactly_once: true` + stable `transactional_id`. |
 | Close the commit/offset gap for Kafka→Kafka | Add the L3 input/output pairing. |
 | Stateful job that must resume where it stopped | Checkpointing with a complete task set. |
 
@@ -1275,10 +1282,28 @@ jobs do not produce recovery artifacts at all — manifest sealing rejects an
 empty state snapshot, and local recovery selection applies only to plans
 with durable state — so they simply compile under the new parallelism.
 
-Declaring `rescale: true` on the JobSpec opts into redistribution instead —
-supported for task-set changes that keep every operator represented in the
-saved state present in the new plan (parallelism changes qualify; removing
-a stateful operator does not, and fails explicitly):
+Use `rescale: true` for a **cold change of parallelism**. Keep the logical
+program (including key fields, input/output configuration and
+`max_parallelism`) unchanged. A placement rebalance only moves tasks between
+nodes; it does not change their number.
+
+**Split jobs (Next).** Before changing width, stop input at a known boundary,
+confirm a completed checkpoint, then stop the old workers. Retain the aggregate
+manifest and **all** referenced state objects in storage accessible to every
+replacement. New workers can start with empty local working roots. Recovery
+checks the original task set, plan fingerprint and previous key-group/node
+owners before installing redistributed state. When a fingerprint is present,
+it must match even at the same width. A new working directory or checkpoint
+storage endpoint is fine; a new state namespace, TTL or key field is not.
+If an older checkpoint lacks the fingerprint,
+restart with the original specification and parallelism on updated workers,
+then write a fresh checkpoint. Never discard the last good cut to force a start.
+
+Only keyed state with partitioned inputs moves. A checkpoint containing source
+offsets or event-time progress bound to tasks cannot be restored at a different
+width. Stay at the original parallelism in that case. The following Kafka
+fragment illustrates configuration syntax only: it does **not** demonstrate
+migration of Kafka offsets or online rescaling.
 
 ```yaml validate=fragment wrap=engine
 jobs:
@@ -1330,12 +1355,7 @@ recognized fails recovery explicitly rather than being assigned by guesswork.
 The same redistribution applies to local Jobs and distributed Hub–Agent
 deployments: in the distributed path every node reads the whole artifact,
 redistributes the entries, and restores only those whose new owner is one of
-its own assignments — each entry lands on exactly one node. Keep
-`max_parallelism` unchanged across the rescale so key-group ownership stays
-stable. Rescaling is a recovery-time operation — it takes effect on the
-restore path (stop → change `parallelism` → start), not on a topology change
-of a running job (use
-[placement rebalance](#resource-aware-placement-and-rebalancing) for that).
+its own assignments — each entry lands on exactly one node.
 
 ## Control plane and compatibility
 
@@ -1359,26 +1379,22 @@ session's observation snapshot. Long checkpoints run in the background while
 heartbeats, reports, and cancellation polls continue; command failures return
 a terminal `Failed` result with correlation metadata.
 
-**Partial node failure is an incremental re-placement.** When one of several
-dispatched nodes of an automatically placed Job goes offline (or the opt-in
-rebalance policy evicts it), the reconciler keeps the remembered dispatch
-order and replaces only the failed slot in place: every surviving node keeps
-its exact task set — no restart, no re-dispatch for survivors — and a
-replacement candidate (shuffle-capable for split placements) inherits exactly
-the failed node's tasks. With no candidate available, a surviving node
-concentrates the failed slot's tasks instead of reshuffling every task across
-the reduced node set. Two guards keep this honest: a successful start only
-satisfies the dispatch skip while its recorded assignment matches the current
-mapping (a drifted claim is superseded and re-dispatched — this also covers a
-Hub restart, which re-dispatches once as an assignment confirmation), and a
-node's **failed observation invalidates its successful start** so a crashed
-kernel — for example after a remote edge exhausted its reconnect budget —
-restarts from a recovery artifact without an operator-driven restart. Under
-`placement: colocated` (the default) a surviving node's kernel is untouched by
-a peer's failure; under `placement: split` a survivor's remote edges to the
-failed node still follow the fail-closed wire protocol (bounded transparent
-reconnect, then failure), after which the guard above restarts it with the
-stable mapping.
+**How partial failure recovers.** With the default colocated placement,
+a peer's failure does not restart the healthy node's kernel. Split Jobs
+outside coordinated recovery still use bounded transparent reconnect;
+if reconnect is exhausted the affected task fails and enters recovery.
+
+**Durable split Jobs (Next only).** A running Job using `placement: split`,
+durable operator state, and checkpoints cannot replace a failed kernel with
+an old-generation start while its peers keep running newer state. After an
+already-started kernel fails or a dispatched cohort needs replacement, the Hub
+attempts a new generation for the whole Job. All tasks restore from the same
+completed, compatible artifact selected by its recovery policy. A partial
+checkpoint does not qualify. Without a valid artifact the Hub does not
+take over with empty state. Watch the Job's `generation`, `checkpoint_id`,
+`last_error`, and Agent reports. Verification used a real Hub and two separate
+Agent processes on one host, not a physical multi-host HA test.
+Non-transactional outputs can repeat writes after the selected cut.
 
 Partition edges select the downstream task by the JobPlan's key-group range
 rather than by modulo over physical source subtasks, so the same key arriving
@@ -1425,8 +1441,9 @@ creating a new Job version.
 **Replay boundary.** Resume bumps the generation and starts the ordinary
 recovery path from the pause artifact. Events processed after the artifact's
 barrier and before teardown completed are replayed from the recovered source
-positions: exactly-once for transactional sinks, at-least-once for
-non-transactional sinks. A Job whose spec declares no checkpoint configuration
+positions. Non-transactional sinks can see repeated writes; see the
+[supported Kafka transactional pairing](./exactly-once.md) for when offsets
+and output writes commit together. A Job whose spec declares no checkpoint configuration
 has no artifact to capture — pause stops it directly and resume is a cold
 start. A capture failure or the capture deadline aborts the pause, restores the
 pre-pause recovery pointer, and leaves the running generation untouched.
@@ -1841,11 +1858,11 @@ URL: https://arkflow-rs.com/docs/build/exactly-once
 
 # Exactly-once delivery
 
-ArkFlow delivers **at-least-once** by default. On recovery, in-flight messages
-are replayed and MAY be redelivered to outputs. For duplicate-intolerant sinks,
-ArkFlow can deliver **exactly-once** (more precisely, *effectively-once*) opt-in,
-via a transactional Kafka output. This page describes what that guarantees,
-how to configure it, and where its boundary lies.
+Replayable sources and durable WAL entries can be replayed after a crash, so
+an output may receive repeats. A Kafka output transaction makes a batch
+visible atomically. Only the supported Kafka source/output pairing commits
+source offsets in the same transaction as the writes. This page explains
+how to configure those guarantees and where duplicates can still occur.
 
 <ConceptScope concept="exactly-once" />
 
@@ -2216,10 +2233,10 @@ window operators. You reach that kernel through three configuration levels:
 | Local job | `jobs:` | Single process | Stateful DAG jobs with explicit time, state, checkpoint, and recovery settings. |
 | Distributed job | Hub API / console | Multiple compute nodes | Horizontal scale, savepoints, centralized operations. |
 
-All three share the same job specification, so a job you debug locally can be
-submitted to the Hub unchanged. Streams compile into the same kernel as jobs —
-see [Distributed jobs](./distributed-jobs.md) for the runtime
-contract.
+Local jobs and the Hub share a JobSpec shape, but component adapters and
+storage paths can differ. See the [single-Agent walkthrough](../get-started/distributed-job.md)
+before submitting this example, and [Distributed jobs](./distributed-jobs.md)
+for the runtime contract.
 
 ## When to write a job (and when not to)
 
@@ -2258,7 +2275,7 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
 ```
 
 ## Minimal runnable: a local job
@@ -2294,6 +2311,8 @@ jobs:
           context: '{ "sensor": "temp_1", "value": 10, "ts": 1757000000000 }'
           interval: 100ms
           batch_size: 10
+        codec:
+          type: json
         time:
           mode: event_time
           timestamp_field: ts
@@ -2307,17 +2326,18 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
-      durability: durable
-      root: ./data/arkflow-state
       ttl_ms: 3600000
       format_version: 1
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
@@ -2325,14 +2345,16 @@ This example is maintained as [`examples/jobs_local.yaml`](https://github.com/ar
 Field-by-field reference: [Top-level configuration → job](../reference/configuration.md#job).
 
 ```bash
-./target/release/arkflow --config jobs.yaml --validate
-./target/release/arkflow --config jobs.yaml
+./target/release/arkflow --config examples/jobs_local.yaml --validate
+./target/release/arkflow --config examples/jobs_local.yaml
 ```
 
-Validation performs the same deep build checks as startup — unknown
-components, unsupported state backends, and illegal graph edges fail before
-anything runs. `./target/release/arkflow schema` emits the JSON Schema for
-the whole configuration, including all `jobs` fields, for editor completion.
+`--validate` catches unknown components, unsupported state backends and
+illegal graph edges, but it does not process records. Run the example and
+look for JSON lines with `sensor`, `value` and `ts`. The source decodes JSON
+to expose `ts`; stdout needs its own JSON encoder. This graph has no window
+operator, so it prints rows, not aggregates. `./target/release/arkflow schema`
+emits the configuration's JSON Schema.
 
 Key points:
 
@@ -2413,8 +2435,8 @@ it.
 **Stage 4 — sink write and barrier.** The sink writes the batch; the
 acknowledgement only settles when the next **checkpoint barrier** has passed
 every operator, so a crash between write and checkpoint replays the delivery
-(at-least-once for non-transactional sinks; exactly-once for transactional
-ones). Checkpoints write state to `object_store_uri` every `interval_ms`.
+and can repeat an external write. Only a [supported Kafka source/output
+pairing](./exactly-once.md) commits the source offset with the output. Checkpoints write state to `object_store_uri` every `interval_ms`.
 
 ## Production configuration
 
@@ -2549,7 +2571,7 @@ The pause sequence and its boundaries:
 | Offline nodes | A stop cannot reach an offline node, so the pause stays `reconciling` (the intent is durable) and dispatch resumes when the node returns. An operator can `stop` the Job to settle it as stopped and clear the pause bookkeeping. |
 | Failure | A failed capture or the five-minute capture deadline (with a bounded number of re-dispatch rounds across Hub restarts) aborts the pause: the Job returns to `desired_state = running`, the pre-pause recovery pointer is restored, and `last_error` records `pause_savepoint_failed` or `pause_savepoint_timeout`. |
 | Resume | `resume` is accepted only in the `paused` phase. It bumps the generation, keeps the recovery pointer on the pause artifact, and runs the ordinary recovery start; the pause phase clears only after the Job converges to observed `running`. |
-| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: exactly-once for transactional sinks, at-least-once for non-transactional sinks. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
+| Replay window | Events processed after the pause artifact's barrier and before teardown completes are replayed on resume: non-transactional sinks may observe duplicates; only a [supported Kafka pairing](./exactly-once.md) commits offsets with the output. A Job without checkpoint configuration has no artifact and resumes with a cold start. |
 | Upgrade | Upgrades are rejected while a pause phase is present (`job_paused`); pause is rejected while an upgrade orchestration is active (`orchestration_in_progress`). See [Atomic job upgrades → Pause: orchestration vs. Job](../operate/control-plane/job-upgrades.md#pause-orchestration-vs-job). |
 
 Pause and resume require a Hub with durable storage: a volatile Hub answers
@@ -11662,11 +11684,14 @@ URL: https://arkflow-rs.com/docs/get-started/distributed-job
 
 # Tutorial: your first distributed job
 
-Debug a stateful, event-time Job locally, then submit the **same spec** to a
-Hub and watch it land on compute nodes. Takes about 20 minutes.
+Check JSON output from a local event-time Job, then use the same sensor data
+to exercise deployment, pause and resume on one Agent. Allow about 20 minutes.
 
-**Prerequisites.** Completed the [fleet tutorial](/docs/get-started/control-plane-fleet)
-(Hub running, one Agent node registered); built `arkflow`.
+**Prerequisites.** Use the loopback development Hub from the
+[fleet tutorial](/docs/get-started/control-plane-fleet) with SQLite storage
+and `node-a` online. Run from the repository root with `arkflow`, Python 3,
+PyYAML, curl and jq available. Use a separate local test environment. On an
+authenticated Hub, add an operator Bearer token to every request.
 
 ## 1. Write the job
 
@@ -11681,10 +11706,12 @@ arkflow --config examples/jobs_local.yaml --validate
 arkflow --config examples/jobs_local.yaml
 ```
 
-**Expected result:** validation passes (the same deep build as startup), and
-the local run prints windowed aggregates with the `__arkflow_window_update`
-re-emissions when late rows arrive (the example uses `late_event_policy:
-update`).
+**Expected result:** records like `{"sensor":"temp_1","value":10,"ts":1757000000000}`
+keep appearing. The source decodes JSON to expose the time column; stdout
+encodes the columns back to JSON. There is no window operator or aggregate.
+Press Ctrl+C after checking the output. Validation alone processes no records.
+The shutdown `processed` counter covers Stream inputs only; verify these Job
+rows directly.
 
 ## 2. Understand the spec you will submit
 
@@ -11698,67 +11725,146 @@ Key fields (full reference:
 | `time` | Event-time mode, timestamp field, watermark, late policy. |
 | `state` / `checkpoint` / `recovery` | Embedded KV state, checkpoint cadence and retention, and the recovery policy. |
 
-Because the same JobSpec shape is what the Hub distributes, nothing changes
-between local and fleet execution except placement.
+**Do not submit the local example unchanged.** The current Agent Job adapter
+does not apply source or sink `codec` settings. Event time can therefore fail
+with a missing `ts` column even after validation. The following example passes
+raw JSON through in **processing time**, retains stdout's `config: {}` and
+uses a separate ID and store. It does not test event-time semantics.
 
 ## 3. Submit to the Hub
 
-The API carries the Job spec as a **JSON object** in the `spec` field of the
-request body (`{"spec": {...}, "desired_state": "..."}`) — convert the YAML
-example once, then validate and create the Job stopped:
+The Agent needs a writable, absolute checkpoint URI. Generate `file:///…`
+on this host, not `file://./data/checkpoints`. Multiple hosts need storage
+accessible to all target nodes.
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-SPEC=$(python3 -c "import json,yaml;print(json.dumps(yaml.safe_load(open('examples/jobs_local.yaml'))['jobs'][0]))")
-curl -s -H 'Content-Type: application/json' \
-  -d "{\"spec\": $SPEC}" \
-  http://127.0.0.1:8080/api/v1/jobs/validate | jq
-curl -s -H 'Content-Type: application/json' \
-  -d "{\"spec\": $SPEC, \"desired_state\": \"stopped\"}" \
-  http://127.0.0.1:8080/api/v1/jobs | jq
+H=http://127.0.0.1:8080/api/v1
+J=$H/jobs/sensor-hub-demo
+BODY=$(python3 - <<'PY'
+import json
+from pathlib import Path
+import yaml
+
+spec = yaml.safe_load(Path("examples/jobs_local.yaml").read_text())["jobs"][0]
+spec["id"] = "sensor-hub-demo"
+spec["sources"][0].pop("codec")
+spec["sources"][0]["time"] = {"mode": "processing_time"}
+spec["sinks"][0].pop("codec")
+store = Path("data/hub-checkpoints").resolve()
+store.mkdir(parents=True, exist_ok=True)
+spec["checkpoint"]["object_store_uri"] = store.as_uri()
+print(json.dumps({"spec": spec, "node_ids": ["node-a"]}))
+PY
+)
+curl -fsS -H 'Content-Type: application/json' -d "$BODY" "$H/jobs/validate" | jq
 ```
 
-The workbench in the console does the same: **Jobs → New**, paste the spec,
-validate, then submit.
+Check that `valid` is `true` and that `nodes` includes a compatible `node-a`.
+An empty node list is not a pass. Use a fresh development Hub to avoid
+replacing a job with the same ID, then create the Job stopped:
 
-**Expected result:** validation reports the compiled plan and node
-capabilities; creation answers with the Job record.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -H 'Content-Type: application/json' \
+  -d "$(printf '%s' "$BODY" | jq -c '.desired_state = "stopped"')" "$H/jobs" | jq
+```
 
 ## 4. Inspect detail, then start
 
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -s http://127.0.0.1:8080/api/v1/jobs/<job-id>/detail | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/start | jq
+curl -fsS "$J/detail" | jq
+curl -fsS -X POST "$J/actions/start" | jq
+status() {
+  curl -fsS "$J" | jq '{generation, desired_state, observed_state, convergence, pause_phase, last_error}'
+}
+status
 ```
 
-**Expected result:** `detail` shows the planned tasks and placement; after
-`start`, the job detail shows tasks observed `running` on the node, and the
-node's stdout prints the aggregates.
+Repeat `status` until `observed_state` is `running` and `convergence` is
+`converged`. Check for a steady stream of `temp_1` rows on the Agent's stdout
+before continuing. HTTP 200 or 202 only means the request was accepted.
 
 ## 5. Checkpoint, pause, resume
 
+Trigger one manual checkpoint and save its ID in `CP`. This keeps the
+result separate from automatic checkpoints.
+
 ```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/checkpoints | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/pause | jq
-curl -s -X POST http://127.0.0.1:8080/api/v1/jobs/<job-id>/actions/resume | jq
+CP=$(curl -fsS -X POST "$J/checkpoints" | jq -er '.checkpoint_id | strings | select(length > 0)')
 ```
 
-Pause captures a recovery artifact before stopping; resume bumps the
-generation and restores from it. Events processed after the artifact replay —
-exactly-once for transactional sinks, at-least-once otherwise.
+If the POST fails or returns no usable ID, stop here. The Hub may have accepted
+the request. Do not submit another checkpoint. Give the operator the Job ID
+and request time, skip pause and resume, and hand off cleanup as described in step 6.
 
-## 6. Kill a node (failure drill)
+With a saved `CP`, use this read-only command to check that exact checkpoint:
 
-Stop the node process mid-run. **Expected behavior:** the job reports
-reconciling; when the node rejoins, it restores from the latest checkpoint and
-continues (incremental re-placement if the node stays gone). Watch
-`GET /api/v1/jobs/<job-id>` and the event stream.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS --max-time 5 "$J/checkpoints" | jq -e --arg id "$CP" '.[] | select(.checkpoint_id == $id) | {checkpoint_id, status}'
+```
 
-## What you learned
+- `completed`: skip the diagnostics and continue to pause.
+- `pending`: repeat **only the GET** every 2 seconds for up to a minute.
+  This is a limit for the demo, not a cancellation. Each POST starts a new attempt.
+- If the status is `failed`, still `pending` after a minute, or the GET fails or returns
+  no matching record, stop polling. Inspect the Agent and this ID's operations:
 
-- The same JobSpec runs locally and fleet-wide.
-- Validate → submit stopped → inspect detail → start is the safe sequence.
-- Pause/resume are recovery-artifact based; node failure converges without
-  operator intervention.
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS "$J/detail" | jq --arg id "$CP" '{
+  agent: [.nodes[] | select(.id == "node-a") | {id, state, last_seen_at_ms}],
+  operations: [.operations[]
+    | select(.checkpoint_id == $id and .node_id == "node-a")
+    | select(.operation == "job_checkpoint" or .operation == "job_checkpoint_commit")
+    | {id, node_id, generation, operation, state, error,
+       active: (.state == "queued" or .state == "dispatched" or
+                .state == "acknowledged" or .state == "running")}]
+}'
+status
+```
+
+**Do not submit another checkpoint.** The Hub marks an expired command
+`timed_out` before it can queue a replacement for the same `CP`. Waiting longer,
+seeing no active operation, or seeing an empty list does not rule out a replacement.
+
+Read all operations for `CP` on `node-a`. Their states describe individual
+commands, not the final outcome of the checkpoint. **Continue to pause only
+when the checkpoint GET shows `completed` for the original `CP`.** Otherwise
+stop the walkthrough. Give the operator the Job ID, `CP`, the node and
+operation IDs (if present), and the relevant Hub and Agent logs. These
+diagnostics are not a manual retry procedure. Skip pause and resume and hand off
+cleanup as described in step 6.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/pause" | jq
+status
+```
+
+Repeat `status` until `pause_phase` is `paused` and `observed_state` is
+`stopped`. Check that sensor output stops. If the Job returns to `running`
+with `pause_savepoint_failed`, the pause failed: check the storage URI and
+the Agent's write permissions before proceeding.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/resume" | jq
+status
+```
+
+Confirm a new generation, convergence to `running` and fresh sensor output.
+Stdout is not transactional; repeated samples cannot prove exactly-once delivery.
+
+## 6. Stop the test job
+
+Leaving the walkthrough does not stop the Job. If you stopped in step 5, the
+operator should confirm the target is the disposable `sensor-hub-demo` on the
+development Hub. When it is safe to stop that Job, use the stop action below
+and verify the result. Do not apply this cleanup to a production Job.
+
+```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
+curl -fsS -X POST "$J/actions/stop" | jq
+status
+```
+
+Wait for `observed_state: stopped` and `convergence: converged`. Verify that
+`temp_1` rows stop. Other streams on this Agent may still print records.
 
 ## Next steps
 
@@ -11773,115 +11879,66 @@ URL: https://arkflow-rs.com/docs/get-started/durable-pipeline
 
 <TrackMark track="quickstart" />
 
-# Tutorial: build a durable pipeline
+# Tutorial: verify a durable pipeline
 
-In the [quickstart](./2-quickstart.md) you built a running
-pipeline. Real pipelines face a harder requirement: a crash between *reading*
-a message and *writing it out* must not lose the message. This tutorial adds
-WAL-backed durability to a pipeline and proves it survives a hard kill.
+The [quickstart](./2-quickstart.md) moves records through memory. This exercise
+tests one precise failure: **the HTTP sink receives the request, but the
+engine dies before it gets a response.** On restart the input is empty, so
+seeing the same unique ID again demonstrates replay, not fresh sample data.
 
-**Time:** about 15 minutes.
-**Prerequisites:** the [quickstart](./2-quickstart.md)
-completed; no other services required (the source is synthetic, the sink is
-stdout).
+## 1. Run the local drill
 
-<ScrollTutorial
-  nodes={[
-    {type: 'SOURCE', name: 'generate', desc: 'synthetic readings'},
-    {type: 'WAL', name: 'durability', desc: 'persist first', accent: true},
-    {type: 'PIPELINE', name: 'processors', desc: 'json_to_arrow → arrow_to_json'},
-    {type: 'SINK', name: 'stdout', desc: 'ack only after write'},
-  ]}
->
+You need the native [ArkFlow CLI](./1-install.md) and Python 3 (standard
+library only). Download and review [`verify_local_wal_replay.py`](https://github.com/arkflow-rs/arkflow/blob/main/examples/verify_local_wal_replay.py),
+then run it against your CLI:
 
-```yaml validate=fragment wrap=engine title=durable.yaml
-logging:
-  level: info
-
-streams:
-  - input:
-      type: generate
-      context: '{ "value": 10, "sensor": "temp_1" }'
-      interval: 1ns
-      batch_size: 1
-      count: 1000
-
-    durability:
-      enabled: true
-      path: "./data/wal"
-      sync: "group_commit"
-
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: json_to_arrow
-        - type: arrow_to_json
-
-    output:
-      type: stdout
+```bash
+python3 verify_local_wal_replay.py ./target/release/arkflow
 ```
 
-<TutorialStep title="What you will build" focusLines={[12, 13, 14, 15, 16]} litNodes={[0, 1, 2, 3]}>
+In a current source checkout, the script is at
+`examples/verify_local_wal_replay.py`. It also works with the `v0.6.0` engine;
+you do not need to rebuild Next. It uses a temporary directory and an
+ephemeral loopback port. It kills **only the demo process it started** and
+does not touch your running engine, live data, or WAL.
 
-Every message is persisted to a local write-ahead log **before** it enters the
-pipeline. The output acknowledges, and only then does the source mark the
-message done. If the process dies in between, the unacknowledged messages are
-replayed from the WAL on restart — that is *at-least-once* delivery.
+Expect two lines. First, the sink sees `before-crash-…` without returning HTTP
+success. Then ArkFlow starts with an empty memory input, sends **the same ID**
+again, and gets HTTP 204. The script also requires
+`WAL recovery: replaying entries` in the restart log and exits nonzero if
+a check fails.
 
-</TutorialStep>
+## 2. Understand the cut
 
-<TutorialStep title="Write the configuration" focusLines={[8, 9, 10, 17, 18, 19, 20]} litNodes={[0, 1]}>
+The stream's relevant configuration is:
 
-Create `durable.yaml` with the config on the panel. The `durability` block is
-the only new part compared to the quickstart: `path` is where the WAL lives,
-and `sync: group_commit` batches disk syncs for throughput (use `per_entry`
-when every message must be on disk immediately).
-
-</TutorialStep>
-
-<TutorialStep title="Validate, then run" focusLines={[22, 23, 24, 25, 26, 27, 28]} litNodes={[2]}>
-
-```bash title="terminal"
-./target/release/arkflow --config durable.yaml --validate
-./target/release/arkflow --config durable.yaml
+```yaml validate=fragment wrap=durability
+durability:
+  enabled: true
+  path: "./wal"
+  sync: "per_entry"
 ```
 
-You should see a steady stream of JSON messages on stdout, and a `./data/wal`
-directory appear. A variant of this configuration ships as
-[`examples/durability_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/durability_example.yaml)
-(with a smaller `count: 10` for CI) and is validated by CI.
+`per_entry` syncs each record to the local WAL before handing it to the
+pipeline. Before the crash, the sink received the request but the engine did
+not get an acknowledgement. ArkFlow therefore replays the unacknowledged
+record on restart. Seeing the same record twice is evidence of replay, not
+exactly-once delivery.
 
-</TutorialStep>
+## 3. Before using this in production
 
-<TutorialStep title="Kill it hard, watch the replay" focusLines={[17, 18, 19, 20]} litNodes={[1, 3]}>
-
-In another terminal:
-
-```bash title="terminal"
-pkill -9 arkflow
-./target/release/arkflow --config durable.yaml
-```
-
-On startup, ArkFlow detects unacknowledged WAL entries and replays them. The
-`count: 1000` messages all reach the output — possibly a few duplicated
-(messages in flight at the moment of the crash may be delivered again, which
-is exactly what at-least-once means).
-
-Checkpoints of what you learned:
-
-- **Where is durability configured?** On the stream, under `durability:`.
-- **When is the input acknowledged?** Only after the output confirms the write.
-- **What happens to in-flight messages at a crash?** They are replayed from
-  the WAL, so downstream may see duplicates.
-
-</TutorialStep>
-
-</ScrollTutorial>
+- Pass a stable event ID and use it to deduplicate or apply an idempotent
+  update at the receiver. An HTTP request or success response alone is not
+  proof of a durable business-side commit.
+- Put the WAL on a persistent volume. This drill tests **process loss with the
+  same disk**, not host or disk loss, power loss, failover, broker redelivery,
+  or checkpoints that save operator state.
+- Choose `per_entry` or `group_commit` based on your latency and throughput
+  needs. Group commit batches syncs rather than syncing each record immediately.
 
 ## Where to go next
 
-- [Delivery semantics](../build/delivery-semantics.md) — at-least-once vs
-  opt-in exactly-once for transactional sinks.
+- [Delivery semantics](../build/delivery-semantics.md) — how replay and sink acknowledgements affect duplicates.
 - [WAL optimization](../build/wal.md) — how `sync` modes trade
   latency for throughput.
 - [Case: durable webhook collection](../build/recipes/10-case-webhook-durable.md) — the same
@@ -11900,87 +11957,49 @@ ArkFlow runs as a standalone executable. Install it by building from source
 (Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
 pipeline, and covers the deployment shapes production uses.
 
-## When to use which path
+## Stable or Next?
 
-**Build from source** when you want the smallest possible image, a custom
-feature set (see [build profiles](#build-profiles-feature-gating) below), or
-you are developing on the engine. Use Rust ≥ 1.97 and the native build
-dependencies for your enabled features. The full Linux build uses a C/C++
-toolchain (including Clang and CMake), `pkg-config`, and development packages
-for OpenSSL, SQLite, Python, and libcurl. See the [Dockerfile](https://github.com/arkflow-rs/arkflow/blob/main/docker/Dockerfile)
-for the exact Debian package list used by the container build.
+- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.6.0`. This release has a Linux amd64 engine image, but no prebuilt binary archives attached to GitHub Releases.
+- **Next**: build a specific commit from `main` to try unreleased features. Newer features such as coordinated recovery for durable split Jobs are not in `v0.6.0`. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
 
-**Use the container image** for Docker or Kubernetes. A released image uses
-the Git tag including its `v`, for example `ghcr.io/arkflow-rs/arkflow:v0.6.0`.
-That image is Linux amd64 only; on ARM64 use Docker emulation or build the
-native image from source.
+## Build the stable CLI from source
 
-Don't overthink a first install: a plain `cargo build --release` gives you the
-full-featured binary. The one habit to avoid is floating `:latest` in
-production — pin a released tag (or digest) so a redeploy never silently picks
-up a different engine.
-
-## Minimal runnable example
+Use Rust 1.97 or later. A full Linux build needs a C/C++ toolchain (including
+Clang and CMake), `pkg-config`, `protoc`, and development packages for OpenSSL, SQLite,
+Python, and libcurl. See the [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)
+for the Debian build dependencies used by the published image.
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-cargo build --release          # the binary lands at ./target/release/arkflow
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
 
-After creating `config.yaml` from the next section, validate it before running:
-
-```bash
-./target/release/arkflow --config config.yaml --validate
-```
-
-Success is silent (exit code 0); a bad config prints the reason and exits 1:
-
-```text
-Invalid configuration: streams[0]: Configuration error: Unknown input type: kafak
-```
-
-Validation compiles the config through the real engine kernel: YAML syntax,
-stream id syntax and uniqueness, unknown component types, missing required
-fields, job graph references, and engine-level settings all fail here — with
-the failing stream named — before any data flows.
+If you build an unreleased commit instead, check out that exact commit before
+building and record `git rev-parse HEAD` with your deployment.
 
 ## Verify with the four-stage pipeline
 
-The [quickstart](./2-quickstart.md) uses saved readings. This check instead generates a fresh batch every second: `generate` → `json_to_arrow` → `sql` → `stdout`. Run it once after installing; if it prints filtered rows, your
-toolchain, binary, and config loader all work.
+Copy `readings-sql.yaml` from the [terminal quickstart](./2-quickstart.md#run-the-same-filter-from-a-terminal).
+Run these commands from the checkout:
 
-```bash title="config.yaml"
-cat > config.yaml <<'EOF'
-logging:
-  level: info
-streams:
-  - input:
-      type: generate
-      context: '{ "timestamp": 1757000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-    pipeline:
-      processors:
-        - type: json_to_arrow
-        - type: sql
-          query: "SELECT * FROM flow WHERE value >= 10"
-    output:
-      type: stdout
-      codec:
-        type: json
-EOF
-./target/release/arkflow --config config.yaml --validate
-./target/release/arkflow --config config.yaml
+```bash
+./target/release/arkflow --config readings-sql.yaml --validate
+./target/release/arkflow --config readings-sql.yaml
 ```
 
-Stop with `Ctrl+C`. To compare filtered rows with failed records, follow the [Quickstart](./2-quickstart.md).
+The filter should print the `north` and `south` readings, but not `west`.
+Press Ctrl+C to stop. Validation checks the configuration with the installed
+binary; it does not prove broker access, storage permissions, or delivery to
+a real destination. For containers, see the [Docker guide](../operate/docker.md).
 
 ## Production deployment shapes
 
 ### Build profiles (feature gating)
 
-Connector families are gated behind cargo features. A default build enables
+These build features are **Next only**; `v0.6.0` does not provide them.
+Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
 
@@ -12229,9 +12248,63 @@ URL: https://arkflow-rs.com/docs/get-started/quickstart
 
 Use a browser with WebAssembly. No account or local installation needed.
 
-<FirstPipeline guide />
+## 1. Filter three readings in 30 seconds {#check-output}
 
-## 1. Check the output {#check-output}
+Which sensors reported a value of at least 10? Open the [SQL filter preset](https://arkflow-rs.com/playground#config=c3RyZWFtczoKICAtIGlkOiBzZWxlY3RlZAogICAgaW5wdXQ6CiAgICAgIHR5cGU6IG1lbW9yeQogICAgICBjb2RlYzoge3R5cGU6IGpzb259CiAgICAgIG1lc3NhZ2VzOgogICAgICAgIC0gJ3sic2Vuc29yIjoibm9ydGgiLCJ2YWx1ZSI6MjEuNX0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJ3ZXN0IiwidmFsdWUiOjkuOH0nCiAgICAgICAgLSAneyJzZW5zb3IiOiJzb3V0aCIsInZhbHVlIjoxNC4yfScKICAgIHBpcGVsaW5lOgogICAgICBwcm9jZXNzb3JzOgogICAgICAgIC0gdHlwZTogc3FsCiAgICAgICAgICBxdWVyeTogU0VMRUNUIHNlbnNvciwgdmFsdWUgQVMgcmVhZGluZyBGUk9NIGZsb3cgV0hFUkUgdmFsdWUgPj0gMTAKICAgIG91dHB1dDoKICAgICAgdHlwZTogc3Rkb3V0CiAgICAgIGNvZGVjOiB7dHlwZToganNvbn0K) in a new tab
+so you can keep this guide handy. Press **Run**. On a phone, tap **Result**.
+
+<QuickstartSql />
+
+```sql
+SELECT sensor, value AS reading FROM flow WHERE value >= 10
+```
+
+**Output** should show two rows: `north` (21.5) and `south` (14.2).
+The query labels the input `value` as `reading`. The `west` reading (9.8)
+is valid but below the threshold, so the **DLQ** is empty.
+
+## 2. Try ten lines of your own JSONL {#local-sql}
+
+Copy the ten lines below. In Playground, expand **Input data** under the
+editor and paste them there, not in the YAML. Leave the SQL unchanged and press
+**Run**. Expect **6 rows**: sensors `s05` through `s10`, with readings 10 through 15.
+
+```text title="readings.jsonl"
+{"sensor":"s01","value":6}
+{"sensor":"s02","value":7}
+{"sensor":"s03","value":8}
+{"sensor":"s04","value":9}
+{"sensor":"s05","value":10}
+{"sensor":"s06","value":11}
+{"sensor":"s07","value":12}
+{"sensor":"s08","value":13}
+{"sensor":"s09","value":14}
+{"sensor":"s10","value":15}
+```
+
+- **No matches:** In the YAML query, change `value >= 10` to `value >= 25`.
+  The run succeeds with **0 rows**. None of the ten readings is that high.
+- **Bad input:** Replace line 7 with `not-json` and run again. This time the
+  input decoder stops the run and reports **line 7**. Blank lines count toward
+  line numbers, not records. Restore `{"sensor":"s07","value":12}` and
+  `value >= 10` to get six rows again.
+
+Now replace the sample with ten anonymized records, one JSON object per line,
+not an array. If your fields differ, update the SQL after `query:` in the YAML.
+For `{"order_id":"A1","amount":26}`, try
+`SELECT order_id, amount FROM flow WHERE amount >= 10`.
+Check the IDs and values against your input, not just the row count.
+
+Clear **Input data** to use the YAML sample again. **Reset** also restores the
+original query. The share link and exported YAML exclude the separate input.
+Keep secrets out of the YAML itself.
+
+## 3. Keep valid rows and inspect a rejected one {#repair}
+
+To continue past a bad reading, try this separate example. It moves JSON
+decoding to a processor and configures an error output.
+
+<FirstPipeline guide />
 
 Open **Playground** above with the original inputs, then press **Run**.
 On a phone, open **Result** to see the tabs.
@@ -12245,8 +12318,6 @@ On a phone, open **Result** to see the tabs.
 Arrow columns. [stdout](/docs/components/outputs/stdout) receives the good
 rows. This example uses `error_output: {type: drop}`: Playground can show
 the failure, but this sink **does not store it** for later recovery.
-
-## 2. Repair the rejected reading {#repair}
 
 In the editor, replace `'not-a-reading'` with the following string, keeping
 the list marker (`-`) and the single quotes:
@@ -12263,24 +12334,23 @@ If you still see a dead letter, confirm the second entry is a quoted string,
 not a YAML object. If the editor shows a different stream, reopen the example
 from this page and check the stream ID is `readings`.
 
-## 3. Filter the repaired readings with SQL {#local-sql}
+:::note[Playground versus the native engine]
+Expand **Component support** below the runner. **Browser replay** and
+**Batch SQL** execute in the browser; **Structure only** does not run the
+pipeline. The SQL in step 1 selects columns and filters the current in-memory
+batch. Bounded aggregation and self-join presets also run in the browser,
+but this is not the full native SQL runtime. The example does not connect
+to external brokers or test native persistence and recovery; use the matching
+native engine for those checks.
+:::
 
-Open [Playground](/playground), select **SQL filter**, and press **Run**.
-This preset uses the same three valid readings, reads JSON through the input
-codec and shows `value` as `reading`. Expect two rows and no dead letters:
-`west` (9.8) is valid JSON, but it doesn't match `value >= 10`.
-
-To test your own readings, expand **Input data** and paste one JSON message
-per line. This replaces the single input without editing the YAML. Shared
-links include the YAML, not this separate input. Remove any secrets first.
-
-### Run the same filter from a terminal
+## Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
 
 **Optional.** To use the [native build](./1-install.md), save the following
 configuration as `readings-sql.yaml` in the repository root. It adds the same
-filter after `json_to_arrow` and keeps the original `value` column name.
+filter after `json_to_arrow` and names the result `reading`, just like step 1.
 
-```yaml validate=full title=readings-sql.yaml
+```yaml validate=full title="readings-sql.yaml"
 streams:
   - id: readings
     input:
@@ -12293,7 +12363,7 @@ streams:
       processors:
         - type: json_to_arrow
         - type: sql
-          query: "SELECT sensor, value FROM flow WHERE value >= 10"
+          query: "SELECT sensor, value AS reading FROM flow WHERE value >= 10"
     output:
       type: stdout
       codec:
@@ -13086,6 +13156,24 @@ tab closes and is not shared across tabs. `VITE_API_TOKEN`, when present, only
 acts as the initial default; clearing the runtime credential falls back to it.
 When OIDC login is enabled the normal redirect-to-login flow takes precedence,
 and the runtime prompt is not used.
+
+## Publish a node configuration without Copilot
+
+1. In **Configuration**, select an online node. With the `configure` permission,
+   choose **New blank YAML** and paste a complete configuration, or **Import YAML**
+   from a local file (up to 1 MiB). The Hub accepts up to 2 MiB for the entire
+   UTF-8 JSON request, including escaped quotes and line breaks. A reverse proxy
+   may set a lower limit. The active snapshot stays read-only: the console never
+   copies its masked values into the candidate.
+2. Preview the candidate beside the active snapshot. The candidate is temporary:
+   leaving the page or switching nodes discards it. Unlike a standalone draft,
+   it is not saved on the Hub.
+3. Click **Validate** to check this exact content on the selected node. Correct
+   reported errors and replace any redaction markers with the original values
+   or secret references. Editing the candidate requires validation again.
+4. Choose **Publish** and confirm the target. This replaces the entire node
+   configuration; omitted streams may stop. The usual Hub approval policy
+   still applies. **Discard candidate** returns to the read-only snapshot without publishing.
 
 ## AI Copilot
 
@@ -13939,11 +14027,12 @@ A checkpoint-mediated cutover is **not** lossless duplication-free for every
 sink: events processed by the old generation *after* the savepoint barrier are
 replayed by the new generation from the savepoint's source positions.
 
-- Transactional sinks: exactly-once (the replayed events are deduplicated by
-  the sink transaction).
-- Non-transactional sinks: at-least-once. The duplication window is bounded by
-  the savepoint-to-cutover interval, which the orchestrator minimizes by
-  committing in the same reconcile tick in which the savepoint completes.
+- Sink transactions alone do not deduplicate a replay. Only the
+  [compatible Kafka pairing](../../build/exactly-once.md) commits source
+  offsets with output writes, subject to its replay boundaries.
+- Non-transactional sinks must tolerate repeats from the savepoint. The
+  orchestrator minimizes the savepoint-to-cutover interval; it does not
+  guarantee once-only external side effects.
 
 ## Orchestration ownership and conflicts
 
@@ -14530,6 +14619,37 @@ On Hub restart, persisted Intents and outbox rows are recovered. Queued work
 may resume. An expired dispatched Attempt remains ambiguous until a fresh
 Agent report establishes whether the target already took effect. This avoids
 duplicating restart or other one-shot actions.
+
+A newly launched managed Agent waits for its Hub before starting Streams. It
+loads the latest durable start/stop targets and the last configuration proven
+applied to that node. It does not apply queued or cancelled rollouts on startup
+or replay one-shot actions. Update the Hub before restarting an Agent using this
+protocol. An already-running Agent does not stop Streams merely because its Hub
+connection drops.
+
+After takeover, a Stop request can be confirmed by all current execution
+nodes while an earlier execution node remains unavailable. The Job remains
+`stopping`. Its Overview shows confirmed stop receipts, nodes still owing a
+receipt, and execution nodes that cannot currently receive a stop command.
+Expiry of a Hub lease is not proof that a remote process exited: a partitioned
+Agent can still be running a kernel. When the earlier Agent is available again,
+the Hub retries the existing stop; there is no need to issue another request.
+If a node remains unavailable, restore its Hub connection so it can acknowledge
+the stop. An Agent still connected during maintenance can receive an explicit
+Stop for a Job it already owns; it remains unavailable for new placements.
+The console disables Start while waiting. Direct Start and Restart requests
+return HTTP 409 with code `job_stop_unconfirmed` and do not change the Job
+generation. A repeated Stop while waiting reuses the same generation and receipts.
+Replacing an existing Job or restoring a version is also rejected until its
+stop is confirmed; these operations cannot erase the pending stop.
+A new Job that has never run and a confirmed stopped Job may start
+normally; this does not change Pause/Resume.
+
+A rollout may advance one batch at a time, but it is only marked converged after
+every target has reported the intended version in its current session. If a
+target has not reported after re-registering, completion waits. If it reports a
+different version, the rollout pauses and resume retries from the affected
+batch. A completed rollout remains a historical record, not a live health check.
 
 When a node's lease expires, the Hub moves its in-flight operations
 (`queued`/`dispatched`/`acknowledged`/`running`) to the terminal
@@ -15281,22 +15401,37 @@ your configuration at that path is all a single-node deployment needs:
 
 ```bash
 docker run --platform linux/amd64 -d --name arkflow \
-  -p 8080:8080 \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
   ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
-- **`-p 8080:8080`** exposes the HTTP health server (`/health`, `/readiness`,
-  `/liveness` — see [Operate overview](../operate/overview.md)) for container
-  health checks.
-- **`-v arkflow-data:/app/data`** persists everything the default relative
-  paths write under the working directory (`/app`): WAL directories, embedded
-  state roots, and `file://` checkpoint stores. Point `durability.path`,
-  `state.root`, and `checkpoint.object_store_uri` at paths under this volume
-  so a recreated container recovers instead of starting cold.
+- **`-v arkflow-data:/app/data`** persists only files under `/app/data`.
+  Put the local WAL, embedded state, and any local checkpoint store under
+  this volume; a mount does not preserve files written elsewhere.
+
+The default health listener binds to `127.0.0.1:8080` **inside the container**;
+a Docker port mapping alone cannot reach it. If the Docker host needs a
+probe, add this block to the mounted private config. Replace the placeholder
+with a strong random token and keep it out of source control:
+
+```yaml validate=fragment wrap=engine
+health_check:
+  enabled: true
+  address: "0.0.0.0:8080"
+  api_token: "<replace-with-a-random-token>"
+```
+
+Publish with `-p 127.0.0.1:8080:8080`, then run
+`curl -fsS http://127.0.0.1:8080/readiness` on the Docker host. Health routes
+share this listener with the control API: keep the token and do not publish
+the port directly to the internet.
 
 ### Distributed jobs
+
+Use compatible engine and Hub/Agent builds. Basic split placement is
+available in `v0.6.0`; coordinated recovery of a durable split Job is Next
+only. Pin images to a recorded digest or source commit.
 
 A node participating in a `split` placement must publish a routable data
 plane: set `health_check.data_port` and `health_check.data_host` (the LAN
@@ -15317,6 +15452,10 @@ docker run --rm --platform linux/amd64 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
+Validation does not prove the running container can bind ports, write to
+mounts, reach a broker, or deliver records. Start it and verify a real input
+and output before deployment.
+
 ## Build your own image
 
 The Dockerfile needs the full toolchain headers (clang, protobuf-compiler,
@@ -15325,7 +15464,7 @@ OpenSSL, libcurl, python3-dev for the Python UDF processor); the
 per-change path:
 
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 docker build -f docker/Dockerfile -t arkflow:local .
 ```
@@ -15346,8 +15485,7 @@ durable paths inside it:
 
 ```diff
  docker run --platform linux/amd64 -d --name arkflow \
-   -p 8080:8080 \
-   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
+    -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
 -  ghcr.io/arkflow-rs/arkflow:v0.6.0
 +  -v arkflow-data:/app/data \
 +  ghcr.io/arkflow-rs/arkflow:v0.6.0
@@ -16498,17 +16636,19 @@ your failure is half the runbook:
 
 | Mechanism | Protects | Trigger |
 |-----------|----------|---------|
-| **WAL replay** | Every message that entered a durability-enabled stream | Automatic on startup |
+| **WAL replay** | Records persisted in a durable WAL | Automatic on startup |
 | **Checkpoint / savepoint restore** | Stateful job state: source positions, watermarks, keyed state, window state | Automatic on restart (checkpoints) or explicit (savepoints) |
 
 ## What happens automatically
 
 ### Stream crash (WAL replay)
 
-When durability is enabled for a stream, every message is persisted and
-`fsync`'d to the write-ahead log **before** it enters the pipeline. The WAL
-cursor advances only through the highest **contiguous** acknowledged sequence,
-and the source commit happens only after the output confirms the write.
+A durability-enabled stream appends records it reads to the WAL before
+passing them to the pipeline. The [WAL sync policy](../build/wal.md)
+determines when writes are durable: `per_entry` synchronizes each append;
+batching modes group writes. The WAL cursor only advances through the
+highest **contiguous** acknowledged sequence. An HTTP input acknowledgement
+at queue admission is earlier than this WAL boundary.
 
 On restart the engine:
 
@@ -16516,9 +16656,10 @@ On restart the engine:
    advances the cursor past that covered prefix.
 2. Replays every WAL entry past the committed cursor before streams resume.
 
-The result is at-least-once delivery: an outage window is neither skipped nor
-silently dropped — it is replayed. Duplicate handling, when you need
-end-to-end exactly-once, is covered in [exactly-once delivery](/docs/build/exactly-once).
+Persisted, unacknowledged records can be replayed and may reach the receiver
+again. Use the [local WAL drill](../get-started/3-durable-pipeline.md) to see
+the boundary, and [exactly-once delivery](../build/exactly-once.md) for the
+scope of transactional Kafka delivery.
 
 Out-of-order and fan-out acknowledgements never skip a gap: if sequence N+1
 acks before N, the durable cursor stays before N until the gap closes.
@@ -16790,8 +16931,7 @@ URL: https://arkflow-rs.com/docs/operate/rollout
 
 # How to: roll out jobs with the control plane
 
-Run the same declarative job you debugged locally on a fleet of compute
-nodes, managed by the control plane Hub.
+Check real output locally before managing a job on compute nodes through the Hub.
 
 **Prerequisites**
 
@@ -16804,7 +16944,7 @@ nodes, managed by the control plane Hub.
     {type: 'OPERATOR', name: 'you', desc: 'submit desired state'},
     {type: 'HUB', name: 'control plane', desc: 'store · lease · reconcile', accent: true},
     {type: 'AGENT', name: 'agent', desc: 'one per compute node'},
-    {type: 'KERNEL', name: 'execution kernel', desc: 'same JobSpec as local'},
+    {type: 'KERNEL', name: 'execution kernel', desc: 'execute assigned tasks'},
   ]}
 >
 
@@ -16849,6 +16989,9 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
@@ -16857,15 +17000,14 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 <TutorialStep title="Debug the job locally" focusLines={[1, 2, 3, 4]} litNodes={[0, 3]}>
 
-Validate and run the job locally — this is the exact `JobSpec` the Hub will
-distribute. A job validated locally runs unchanged on the fleet because both
-paths compile through the same unified kernel.
+Expect a stream of JSON lines with `sensor`, `value` and `ts`. Passing
+validation does not mean an Agent can run this event-time spec unchanged.
 
 ```bash title="terminal"
 ./target/release/arkflow --config examples/jobs_local.yaml --validate
@@ -16884,7 +17026,8 @@ must match the agents' shared `node_token` (see
 
 ```bash title="terminal"
 # terminal 1 — the Hub (secure startup: durable storage + operator/node credentials)
-ARKFLOW_HUB_STORAGE=sqlite:/tmp/arkflow-hub.sqlite \
+ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
+ARKFLOW_HUB_STORAGE=./arkflow-hub.sqlite \
 ARKFLOW_OPERATOR_TOKEN=replace-with-operator-token \
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 
@@ -16909,10 +17052,11 @@ receiving new assignments until its lease is refreshed.
 
 <TutorialStep title="Submit the job and verify" focusLines={[5, 6, 7, 8]} litNodes={[1, 2, 3]}>
 
-Submit the job spec through the control plane HTTP API. Desired state is
-stored by the Hub; agents pick up assignments, run the job through the
-kernel, and report observed state. Watch reconciliation by killing an agent:
-the Hub notices the stale lease and reassigns the job to a healthy node.
+Prepare the processing-time variant in the [single-Agent tutorial](../get-started/distributed-job.md)
+and add your operator Bearer token to its requests. Check that the node is
+online, validate, submit stopped, then start. Compare the Agent's actual output
+with the Hub's observations. Multi-host recovery requires checkpoint storage
+accessible to every target node, not the demo's local directory.
 
 Operator details — deployment, targeting a specific node, and the full
 HTTP API — are in the [control plane overview](./control-plane/overview.md)
@@ -17348,14 +17492,17 @@ and confirm the broker's certificate hostname.
 **Symptoms.** `unknown ssl mode`, `mysql ssl_mode '…' must parse`, or a server
 rejecting the connection with a TLS requirement.
 
-**Diagnosis.** The SSL mode must be one the driver recognizes (`disabled`,
-`preferred`, `required`, `verify_ca`, `verify_identity` — exact set depends on
-the database type). Check `ssl.root_cert`, `client_cert`, and `client_key` if
-mutual TLS is required.
+**Diagnosis.** In the structured MySQL and PostgreSQL SQL output setting
+`output.output_type.ssl.ssl_mode`, ArkFlow accepts `disable`, `prefer`,
+`require`, `verify_ca`, or `verify_full`. Do not copy SQL input or
+driver URI spellings (such as MySQL input's `verify_identity`) into this field.
 
-**Fix.** Use a supported mode and provide the CA when verifying. For a quick
-local check, `preferred` negotiates TLS when available; production should use
-`verify_identity`/`verify_ca`.
+**Fix.** Use `verify_full` when you need certificate and hostname verification
+(MySQL output maps it to the driver's VerifyIdentity). If you set `root_cert`,
+make sure the engine can read that path; for mutual TLS, also provide readable
+`client_cert` and `client_key` files. `prefer` can fall back to plaintext.
+Validate the configuration, then verify the connection against the target
+database.
 
 **Related.** [SQL output](/docs/components/outputs/sql),
 [SQL input](/docs/components/inputs/sql).
@@ -17480,7 +17627,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **88 paths, 102 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
+Generated route inventory: **89 paths, 103 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -17524,6 +17671,7 @@ Generated route inventory: **88 paths, 102 operations** under the versioned pref
 | `/jobs/{id}/checkpoints` | `GET` `POST` | hub |
 | `/jobs/{id}/desired-state` | `PUT` | hub |
 | `/jobs/{id}/detail` | `GET` | hub |
+| `/jobs/{id}/overview` | `GET` | hub |
 | `/jobs/{id}/plan` | `GET` | hub |
 | `/jobs/{id}/savepoints` | `GET` `POST` | hub |
 | `/jobs/{id}/status` | `GET` | hub |
@@ -17787,6 +17935,7 @@ pagination envelope (`page`/`page_size`/`total`, see [Pagination](#pagination)).
 | `GET` | `/jobs` | List jobs. |
 | `GET` | `/jobs/{id}` (`/jobs/{id}/status`) | Observed job state. |
 | `GET` | `/jobs/{id}/detail` | Assignment and convergence detail. |
+| `GET` | `/jobs/{id}/overview` | Current-generation task readiness and retained recovery history. |
 | `GET` | `/jobs/{id}/versions` | Version history. |
 | `GET` | `/jobs/{id}/plan` | Explain the plan: operator boundaries, partition routes, stateful operators, checkpoint policy. |
 | `PUT` | `/jobs/{id}/desired-state` | Lifecycle mutation: `{"state": "running" \| "stopped" \| "paused"}`. Applies a generation compare-and-swap internally; no `If-Match` / `Idempotency-Key` headers (see [Job pause and resume](#job-pause-and-resume)). |
@@ -17805,6 +17954,35 @@ Recommended submit flow: `validate` first, submit with
 `running`. Recovery artifacts are bound to the job version and state format
 version; an incompatible artifact is rejected before restore instead of
 corrupting state.
+
+#### Check task readiness {#job-overview}
+
+After a start or restart, read `GET /api/v1/jobs/{id}/overview` with Job read
+permission. Compare `generation` and `version` with the requested execution.
+Use `status` and `reason` rather than treating an accepted command or the
+legacy `observed_state` as proof of readiness.
+
+- `accepted` means the Hub has the intent. `starting` and `recovering` are not
+  confirmations. Check `pending_tasks` for missing owners or reports.
+- `running` requires a successful start and a fresh task report from each
+  assigned Agent for this version and generation. The report must be newer
+  than the start result and within one lease interval. A heartbeat alone does
+  not refresh it. An idle job can be healthy without processing any rows.
+- If `status` is `unknown`, check Agent versions and reports. Older Agents
+  can still submit `job_tasks`, but cannot confirm readiness without
+  `job_task_identities`, `boot_id` and `report_seq`. For `stale`, check the
+  lease and generation; for `degraded`, check missing or conflicting tasks,
+  failed commands and the availability of a compatible completed cut.
+
+`timeline` contains up to 40 retained command snapshots and completed cuts,
+newest first. An empty list is not a claim that no failure ever happened.
+`timeline_truncated` only signals the response limit. A cut with no reliable
+generation has `generation: null`. `latest_checkpoint` is the newest completed
+record for this version, not proof that its files are still readable.
+`recovery_confirmed` requires a previous execution, a new generation of
+starts targeting one retained cut and subsequent task reports. A
+same-generation retry may be idempotent. Neither status proves correct
+output or exactly-once delivery.
 
 #### Job pause and resume {#job-pause-and-resume}
 
@@ -18334,7 +18512,7 @@ zero-dependency and run immediately.
 Trial-run one stream in memory — no Kafka, no database, no sockets:
 
 ```bash
-arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
+arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N] [--format text|json]
 ```
 
 | Option | Description |
@@ -18342,6 +18520,18 @@ arkflow test -c <CONFIG> [--input <SAMPLE.jsonl>] [--max-rows N]
 | `-c, --config <FILE>` | Single-stream config to compile and run (`-` reads stdin). |
 | `--input <FILE>` | JSONL sample that replaces the stream's source. Without it, a local source component (`generate`, `memory`) drives the flow. |
 | `--max-rows <N>` | Cap on captured output rows (default 20). |
+| `--format <FORMAT>` | `text` (default) or `json` for one machine-readable trial report. |
+
+For automation, `--format json` writes one document to stdout, with
+`schema_version: 1`, `max_rows`, and a `streams` array. For each stream,
+`rows_out` counts rows that reached the end of the **trial**; `sampled_rows`
+counts the strings in `outputs`. Only a `stdout` sink captures samples. With 25 output
+rows and `--max-rows 2`, `stdout` reports 25 and 2 with `truncated: true`;
+a `drop` sink instead reports 25 and 0 with `truncated: false`. A successful filter can
+return zero rows. A fatal trial sets `partial: true` and `error`, keeps
+earlier results, and still exits 1. Errors before a report exists (such as
+an invalid config) go to stderr without a JSON document. Always inspect
+`skipped`: the report does not confirm external reads or writes.
 
 The runner compiles the stream through the engine's own compiler, feeds rows
 through the real processors, and reports captured output rows plus any
@@ -18357,6 +18547,30 @@ stream trial: 3 row(s) in, 2 out, 0 dead-lettered
   out: {"value":3}
   out: {"value":5}
 ```
+
+A fatal trial error exits with code `1`. The diagnostic goes to stderr and
+identifies the physical line of a failing JSONL record, counting blank lines.
+The summary and any output captured before the error stay on stdout; they
+are partial results. Filtering a row, dropping it with `on_error: drop`, or
+routing it with `on_error: dlq` does not by itself make a trial fail.
+
+A processor without `on_error` fails on error unless `error_output` is
+configured. The trial reports the rejected row count and marks the error
+route as skipped; it does not emulate the live error sink, which receives
+the failed batch in legacy mode or an envelope in structured-DLQ mode.
+
+Without `--input`, local `generate` and `memory` runs keep each batch
+delivered by the source. For example, `generate` with `count: 5` and
+`batch_size: 2` delivers batches of 2, 2, and 1; a per-batch `COUNT(*)`
+produces 2, 2, and 1. The trial never cuts a source batch in half to satisfy
+its 10,000-row or 10,000-read limit. A batch that would cross the row limit
+is rejected, and captured results from earlier batches remain visible.
+
+With `--input`, the file replaces the source and is processed a row at a
+time. The summary marks production batch boundaries as untested:
+`COUNT(*)` over two sample rows can return 1 and 1 even if a live source
+would deliver both in one batch. Success does not verify skipped stages,
+connector delivery, acknowledgement, or checkpoint behavior.
 
 ## `completions`
 
@@ -19554,13 +19768,17 @@ must not silently weaken an at-least-once or exactly-once guarantee.
 
 ## Release artifacts
 
-Each tagged release publishes on GitHub Releases:
+Check **Assets** on the matching [GitHub release](https://github.com/arkflow-rs/arkflow/releases).
+A source archive is not a prebuilt executable. If the release attaches a
+binary archive for your OS and architecture, verify it against the published
+SHA-256 checksum before extracting it.
 
-- Binary archives for Linux (amd64, arm64) and macOS (amd64, arm64), each
-  containing `arkflow`, `arkflow-server`, LICENSE, and README, with a SHA-256
-  checksum.
-- Container images via the existing Docker tag channel and Helm charts from
-  the repository.
+[`v0.6.0`](https://github.com/arkflow-rs/arkflow/releases/tag/v0.6.0) has no
+attached prebuilt binary archives. [Build from that tag](../get-started/1-install.md)
+or use the published Linux amd64 images. Check the platform manifest for the
+specific engine, server, or console image tag: platforms supported by
+`main` do not imply the same platforms are available on older release tags.
+For production, pin an image digest.
 
 ## Upgrading a deployment
 
@@ -20728,28 +20946,30 @@ Aggregate functions operate on a set of values to compute a single result.
 
 ## General Functions
 
-- [array_agg](#array_agg)
-- [avg](#avg)
-- [bit_and](#bit_and)
-- [bit_or](#bit_or)
-- [bit_xor](#bit_xor)
-- [bool_and](#bool_and)
-- [bool_or](#bool_or)
-- [count](#count)
-- [first_value](#first_value)
-- [grouping](#grouping)
-- [last_value](#last_value)
-- [max](#max)
-- [mean](#mean)
-- [median](#median)
-- [min](#min)
-- [string_agg](#string_agg)
-- [sum](#sum)
-- [var](#var)
-- [var_pop](#var_pop)
-- [var_population](#var_population)
-- [var_samp](#var_samp)
-- [var_sample](#var_sample)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`array_agg`](#array_agg) | `array_agg(expression [ORDER BY expression])` | Returns an array created from the expression elements. If ordering is required, elements are inserted in the specified order. |
+| [`avg`](#avg) | `avg(expression)` | Returns the average of numeric values in the specified column. |
+| [`bit_and`](#bit_and) | `bit_and(expression)` | Computes the bitwise AND of all non-null input values. |
+| [`bit_or`](#bit_or) | `bit_or(expression)` | Computes the bitwise OR of all non-null input values. |
+| [`bit_xor`](#bit_xor) | `bit_xor(expression)` | Computes the bitwise exclusive OR of all non-null input values. |
+| [`bool_and`](#bool_and) | `bool_and(expression)` | Returns true if all non-null input values are true, otherwise false. |
+| [`bool_or`](#bool_or) | `bool_or(expression)` | Returns true if at least one non-null input value is true, otherwise false. |
+| [`count`](#count) | `count(expression)` | Returns the number of non-null values in the specified column. To include null values in the total count, use `count(*)`. |
+| [`first_value`](#first_value) | `first_value(expression [ORDER BY expression])` | Returns the first element in an aggregation group according to the requested ordering. If no ordering is given, returns an arbitrary element from the group. |
+| [`grouping`](#grouping) | `grouping(expression)` | Returns 1 if the data is aggregated across the specified column, or 0 if it is not aggregated in the result set. |
+| [`last_value`](#last_value) | `last_value(expression [ORDER BY expression])` | Returns the last element in an aggregation group according to the requested ordering. If no ordering is given, returns an arbitrary element from the group. |
+| [`max`](#max) | `max(expression)` | Returns the maximum value in the specified column. |
+| [`mean`](#mean) | `—` | _Alias of [avg](#avg)._ |
+| [`median`](#median) | `median(expression)` | Returns the median value in the specified column. |
+| [`min`](#min) | `min(expression)` | Returns the minimum value in the specified column. |
+| [`string_agg`](#string_agg) | `string_agg(expression, delimiter)` | Concatenates the values of string expressions and places separator values between them. |
+| [`sum`](#sum) | `sum(expression)` | Returns the sum of all values in the specified column. |
+| [`var`](#var) | `var(expression)` | Returns the statistical sample variance of a set of numbers. |
+| [`var_pop`](#var_pop) | `var_pop(expression)` | Returns the statistical population variance of a set of numbers. |
+| [`var_population`](#var_population) | `—` | _Alias of [var_pop](#var_pop)._ |
+| [`var_samp`](#var_samp) | `—` | _Alias of [var](#var)._ |
+| [`var_sample`](#var_sample) | `—` | _Alias of [var](#var)._ |
 
 ### `array_agg`
 
@@ -20872,7 +21092,7 @@ bool_and(expression)
 Returns true if at least one non-null input value is true, otherwise false.
 
 ```sql
-bool_and(expression)
+bool_or(expression)
 ```
 
 #### Arguments
@@ -21161,23 +21381,25 @@ _Alias of [var](#var)._
 
 ## Statistical Functions
 
-- [corr](#corr)
-- [covar](#covar)
-- [covar_pop](#covar_pop)
-- [covar_samp](#covar_samp)
-- [nth_value](#nth_value)
-- [regr_avgx](#regr_avgx)
-- [regr_avgy](#regr_avgy)
-- [regr_count](#regr_count)
-- [regr_intercept](#regr_intercept)
-- [regr_r2](#regr_r2)
-- [regr_slope](#regr_slope)
-- [regr_sxx](#regr_sxx)
-- [regr_sxy](#regr_sxy)
-- [regr_syy](#regr_syy)
-- [stddev](#stddev)
-- [stddev_pop](#stddev_pop)
-- [stddev_samp](#stddev_samp)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`corr`](#corr) | `corr(expression1, expression2)` | Returns the coefficient of correlation between two numeric values. |
+| [`covar`](#covar) | `—` | _Alias of [covar_samp](#covar_samp)._ |
+| [`covar_pop`](#covar_pop) | `covar_samp(expression1, expression2)` | Returns the population covariance of a set of number pairs. |
+| [`covar_samp`](#covar_samp) | `covar_samp(expression1, expression2)` | Returns the sample covariance of a set of number pairs. |
+| [`nth_value`](#nth_value) | `nth_value(expression, n ORDER BY expression)` | Returns the nth value in a group of values. |
+| [`regr_avgx`](#regr_avgx) | `regr_avgx(expression_y, expression_x)` | Computes the average of the independent variable (input) expression_x for the non-null paired data points. |
+| [`regr_avgy`](#regr_avgy) | `regr_avgy(expression_y, expression_x)` | Computes the average of the dependent variable (output) expression_y for the non-null paired data points. |
+| [`regr_count`](#regr_count) | `regr_count(expression_y, expression_x)` | Counts the number of non-null paired data points. |
+| [`regr_intercept`](#regr_intercept) | `regr_intercept(expression_y, expression_x)` | Computes the y-intercept of the linear regression line. For the equation (y = kx + b), this function returns b. |
+| [`regr_r2`](#regr_r2) | `regr_r2(expression_y, expression_x)` | Computes the square of the correlation coefficient between the independent and dependent variables. |
+| [`regr_slope`](#regr_slope) | `regr_slope(expression_y, expression_x)` | Returns the slope of the linear regression line for non-null pairs in aggregate columns. Given input column Y and X: regr_slope(Y, X) returns the slope (k in Y = k\*X + b) using minimal RSS fitting. |
+| [`regr_sxx`](#regr_sxx) | `regr_sxx(expression_y, expression_x)` | Computes the sum of squares of the independent variable. |
+| [`regr_sxy`](#regr_sxy) | `regr_sxy(expression_y, expression_x)` | Computes the sum of products of paired data points. |
+| [`regr_syy`](#regr_syy) | `regr_syy(expression_y, expression_x)` | Computes the sum of squares of the dependent variable. |
+| [`stddev`](#stddev) | `stddev(expression)` | Returns the standard deviation of a set of numbers. |
+| [`stddev_pop`](#stddev_pop) | `stddev_pop(expression)` | Returns the population standard deviation of a set of numbers. |
+| [`stddev_samp`](#stddev_samp) | `—` | _Alias of [stddev](#stddev)._ |
 
 ### `corr`
 
@@ -21461,10 +21683,12 @@ _Alias of [stddev](#stddev)._
 
 ## Approximate Functions
 
-- [approx_distinct](#approx_distinct)
-- [approx_median](#approx_median)
-- [approx_percentile_cont](#approx_percentile_cont)
-- [approx_percentile_cont_with_weight](#approx_percentile_cont_with_weight)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`approx_distinct`](#approx_distinct) | `approx_distinct(expression)` | Returns the approximate number of distinct input values calculated using the HyperLogLog algorithm. |
+| [`approx_median`](#approx_median) | `approx_median(expression)` | Returns the approximate median (50th percentile) of input values. It is an alias of `approx_percentile_cont(x, 0.5)`. |
+| [`approx_percentile_cont`](#approx_percentile_cont) | `approx_percentile_cont(expression, percentile, centroids)` | Returns the approximate percentile of input values using the t-digest algorithm. |
+| [`approx_percentile_cont_with_weight`](#approx_percentile_cont_with_weight) | `approx_percentile_cont_with_weight(expression, weight, percentile)` | Returns the weighted approximate percentile of input values using the t-digest algorithm. |
 
 ### `approx_distinct`
 
@@ -22160,15 +22384,15 @@ URL: https://arkflow-rs.com/docs/sql/operators
 
 ## Numerical Operators
 
-- + (plus)
-- - (minus)
-- \* (multiply)
-- / (divide)
-- % (modulo)
+- `+` (plus)
+- `-` (minus)
+- `*` (multiply)
+- `/` (divide)
+- `%` (modulo)
 
  
 
-### `+`
+### `+` {#operator-add}
 
 Addition
 
@@ -22183,7 +22407,7 @@ Addition
 
  
 
-### `-`
+### `-` {#operator-subtract}
 
 Subtraction
 
@@ -22198,7 +22422,7 @@ Subtraction
 
  
 
-### `*`
+### `*` {#operator-multiply}
 
 Multiplication
 
@@ -22213,7 +22437,7 @@ Multiplication
 
  
 
-### `/`
+### `/` {#operator-divide}
 
 Division (integer division truncates toward zero)
 
@@ -22228,7 +22452,7 @@ Division (integer division truncates toward zero)
 
  
 
-### `%`
+### `%` {#operator-modulo}
 
 Modulo (remainder)
 
@@ -22243,23 +22467,23 @@ Modulo (remainder)
 
 ## Comparison Operators
 
-- = (equal)
-- != (not equal)
-- < (less than)
+- `=` (equal)
+- `!=` (not equal)
+- `<` (less than)
 - `<=` (less than or equal to)
-- > (greater than)
-- >= (greater than or equal to)
+- `>` (greater than)
+- `>=` (greater than or equal to)
 - `<=>` (three-way comparison, alias for IS NOT DISTINCT FROM)
 - [IS DISTINCT FROM](#is-distinct-from)
 - [IS NOT DISTINCT FROM](#is-not-distinct-from)
-- ~ (regex match)
-- ~\* (regex case-insensitive match)
-- !~ (not regex match)
-- !~\* (not regex case-insensitive match)
+- `~` (regex match)
+- `~*` (regex case-insensitive match)
+- `!~` (not regex match)
+- `!~*` (not regex case-insensitive match)
 
  
 
-### `=`
+### `=` {#operator-equal}
 
 Equal
 
@@ -22274,7 +22498,7 @@ Equal
 
  
 
-### `!=`
+### `!=` {#operator-not-equal}
 
 Not Equal
 
@@ -22287,7 +22511,7 @@ Not Equal
 +----------------------+
 ```
 
-### `<`
+### `<` {#operator-less-than}
 
 Less Than
 
@@ -22300,7 +22524,7 @@ Less Than
 +---------------------+
 ```
 
-### `<=`
+### `<=` {#operator-less-than-or-equal}
 
 Less Than or Equal To
 
@@ -22313,7 +22537,7 @@ Less Than or Equal To
 +----------------------+
 ```
 
-### `>`
+### `>` {#operator-greater-than}
 
 Greater Than
 
@@ -22326,7 +22550,7 @@ Greater Than
 +---------------------+
 ```
 
-### `>=`
+### `>=` {#operator-greater-than-or-equal}
 
 Greater Than or Equal To
 
@@ -22339,7 +22563,7 @@ Greater Than or Equal To
 +----------------------+
 ```
 
-### `<=>`
+### `<=>` {#operator-null-safe-equal}
 
 Three-way comparison operator. A NULL-safe operator that returns true if both operands are equal or both are NULL, false otherwise.
 
@@ -22405,7 +22629,7 @@ The negation of `IS DISTINCT FROM`
 +--------------------------------+
 ```
 
-### `~`
+### `~` {#operator-regex-match}
 
 Regex Match
 
@@ -22418,7 +22642,7 @@ Regex Match
 +-------------------------------------------------+
 ```
 
-### `~*`
+### `~*` {#operator-regex-match-insensitive}
 
 Regex Case-Insensitive Match
 
@@ -22431,7 +22655,7 @@ Regex Case-Insensitive Match
 +--------------------------------------------------+
 ```
 
-### `!~`
+### `!~` {#operator-regex-not-match}
 
 Not Regex Match
 
@@ -22444,7 +22668,7 @@ Not Regex Match
 +--------------------------------------------------+
 ```
 
-### `!~*`
+### `!~*` {#operator-regex-not-match-insensitive}
 
 Not Regex Case-Insensitive Match
 
@@ -22457,7 +22681,7 @@ Not Regex Case-Insensitive Match
 +---------------------------------------------------+
 ```
 
-### `~~`
+### `~~` {#operator-like}
 
 Like Match
 
@@ -22470,7 +22694,7 @@ SELECT 'datafusion' ~~ 'dat_f%n';
 +---------------------------------------+
 ```
 
-### `~~*`
+### `~~*` {#operator-ilike}
 
 Case-Insensitive Like Match
 
@@ -22483,7 +22707,7 @@ SELECT 'datafusion' ~~* 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~`
+### `!~~` {#operator-not-like}
 
 Not Like Match
 
@@ -22496,7 +22720,7 @@ SELECT 'datafusion' !~~ 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~*`
+### `!~~*` {#operator-not-ilike}
 
 Not Case-Insensitive Like Match
 
@@ -22542,13 +22766,13 @@ Logical Or
 
 ## Bitwise Operators
 
-- & (bitwise and)
-- | (bitwise or)
-- # (bitwise xor)
-- >> (bitwise shift right)
+- `&` (bitwise and)
+- `|` (bitwise or)
+- `#` (bitwise xor)
+- `>>` (bitwise shift right)
 - `<<` (bitwise shift left)
 
-### `&`
+### `&` {#operator-bitwise-and}
 
 Bitwise And
 
@@ -22561,7 +22785,7 @@ Bitwise And
 +---------------------+
 ```
 
-### `|`
+### `|` {#operator-bitwise-or}
 
 Bitwise Or
 
@@ -22574,7 +22798,7 @@ Bitwise Or
 +---------------------+
 ```
 
-### `#`
+### `#` {#operator-bitwise-xor}
 
 Bitwise Xor (interchangeable with `^`)
 
@@ -22587,7 +22811,7 @@ Bitwise Xor (interchangeable with `^`)
 +---------------------+
 ```
 
-### `>>`
+### `>>` {#operator-shift-right}
 
 Bitwise Shift Right
 
@@ -22600,7 +22824,7 @@ Bitwise Shift Right
 +----------------------+
 ```
 
-### `<<`
+### `<<` {#operator-shift-left}
 
 Bitwise Shift Left
 
@@ -22615,11 +22839,11 @@ Bitwise Shift Left
 
 ## Other Operators
 
-- || (string concatenation)
-- @> (array contains)
+- `||` (string concatenation)
+- `@>` (array contains)
 - `<@` (array is contained by)
 
-### `||`
+### `||` {#operator-concatenate}
 
 String Concatenation
 
@@ -22632,7 +22856,7 @@ String Concatenation
 +----------------------------------------+
 ```
 
-### `@>`
+### `@>` {#operator-contains}
 
 Array Contains
 
@@ -22645,7 +22869,7 @@ Array Contains
 +-------------------------------------------------------------------------+
 ```
 
-### `<@`
+### `<@` {#operator-contained-by}
 
 Array Is Contained By
 
@@ -22728,45 +22952,47 @@ URL: https://arkflow-rs.com/docs/sql/scalar_functions
 
 ## Math Functions
 
-- [abs](#abs)
-- [acos](#acos)
-- [acosh](#acosh)
-- [asin](#asin)
-- [asinh](#asinh)
-- [atan](#atan)
-- [atan2](#atan2)
-- [atanh](#atanh)
-- [cbrt](#cbrt)
-- [ceil](#ceil)
-- [cos](#cos)
-- [cosh](#cosh)
-- [cot](#cot)
-- [degrees](#degrees)
-- [exp](#exp)
-- [factorial](#factorial)
-- [floor](#floor)
-- [gcd](#gcd)
-- [isnan](#isnan)
-- [iszero](#iszero)
-- [lcm](#lcm)
-- [ln](#ln)
-- [log](#log)
-- [log10](#log10)
-- [log2](#log2)
-- [nanvl](#nanvl)
-- [pi](#pi)
-- [pow](#pow)
-- [power](#power)
-- [radians](#radians)
-- [random](#random)
-- [round](#round)
-- [signum](#signum)
-- [sin](#sin)
-- [sinh](#sinh)
-- [sqrt](#sqrt)
-- [tan](#tan)
-- [tanh](#tanh)
-- [trunc](#trunc)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`abs`](#abs) | `abs(numeric_expression)` | Returns the absolute value of a number. |
+| [`acos`](#acos) | `acos(numeric_expression)` | Returns the arc cosine or inverse cosine of a number. |
+| [`acosh`](#acosh) | `acosh(numeric_expression)` | Returns the area hyperbolic cosine or inverse hyperbolic cosine of a number. |
+| [`asin`](#asin) | `asin(numeric_expression)` | Returns the arc sine or inverse sine of a number. |
+| [`asinh`](#asinh) | `asinh(numeric_expression)` | Returns the area hyperbolic sine or inverse hyperbolic sine of a number. |
+| [`atan`](#atan) | `atan(numeric_expression)` | Returns the arc tangent or inverse tangent of a number. |
+| [`atan2`](#atan2) | `atan2(expression_y, expression_x)` | Returns the arc tangent or inverse tangent of `expression_y / expression_x`. |
+| [`atanh`](#atanh) | `atanh(numeric_expression)` | Returns the area hyperbolic tangent or inverse hyperbolic tangent of a number. |
+| [`cbrt`](#cbrt) | `cbrt(numeric_expression)` | Returns the cube root of a number. |
+| [`ceil`](#ceil) | `ceil(numeric_expression)` | Returns the nearest integer greater than or equal to a number. |
+| [`cos`](#cos) | `cos(numeric_expression)` | Returns the cosine of a number. |
+| [`cosh`](#cosh) | `cosh(numeric_expression)` | Returns the hyperbolic cosine of a number. |
+| [`cot`](#cot) | `cot(numeric_expression)` | Returns the cotangent of a number. |
+| [`degrees`](#degrees) | `degrees(numeric_expression)` | Converts radians to degrees. |
+| [`exp`](#exp) | `exp(numeric_expression)` | Returns the base-e exponential of a number. |
+| [`factorial`](#factorial) | `factorial(numeric_expression)` | Factorial. Returns 1 if value is less than 2. |
+| [`floor`](#floor) | `floor(numeric_expression)` | Returns the nearest integer less than or equal to a number. |
+| [`gcd`](#gcd) | `gcd(expression_x, expression_y)` | Returns the greatest common divisor of `expression_x` and `expression_y`. Returns 0 if both inputs are zero. |
+| [`isnan`](#isnan) | `isnan(numeric_expression)` | Returns true if a given number is +NaN or -NaN otherwise returns false. |
+| [`iszero`](#iszero) | `iszero(numeric_expression)` | Returns true if a given number is +0.0 or -0.0 otherwise returns false. |
+| [`lcm`](#lcm) | `lcm(expression_x, expression_y)` | Returns the least common multiple of `expression_x` and `expression_y`. Returns 0 if either input is zero. |
+| [`ln`](#ln) | `ln(numeric_expression)` | Returns the natural logarithm of a number. |
+| [`log`](#log) | `log(base, numeric_expression)` | Returns the base-x logarithm of a number. Can either provide a specified base, or if omitted then takes the base-10 of a number. |
+| [`log10`](#log10) | `log10(numeric_expression)` | Returns the base-10 logarithm of a number. |
+| [`log2`](#log2) | `log2(numeric_expression)` | Returns the base-2 logarithm of a number. |
+| [`nanvl`](#nanvl) | `nanvl(expression_x, expression_y)` | Returns the first argument if it's not _NaN_. |
+| [`pi`](#pi) | `pi()` | Returns an approximate value of π. |
+| [`pow`](#pow) | `—` | _Alias of [power](#power)._ |
+| [`power`](#power) | `power(base, exponent)` | Returns a base expression raised to the power of an exponent. |
+| [`radians`](#radians) | `radians(numeric_expression)` | Converts degrees to radians. |
+| [`random`](#random) | `random()` | Returns a random float value in the range [0, 1). |
+| [`round`](#round) | `round(numeric_expression[, decimal_places])` | Rounds a number to the nearest integer. |
+| [`signum`](#signum) | `signum(numeric_expression)` | Returns the sign of a number. |
+| [`sin`](#sin) | `sin(numeric_expression)` | Returns the sine of a number. |
+| [`sinh`](#sinh) | `sinh(numeric_expression)` | Returns the hyperbolic sine of a number. |
+| [`sqrt`](#sqrt) | `sqrt(numeric_expression)` | Returns the square root of a number. |
+| [`tan`](#tan) | `tan(numeric_expression)` | Returns the tangent of a number. |
+| [`tanh`](#tanh) | `tanh(numeric_expression)` | Returns the hyperbolic tangent of a number. |
+| [`trunc`](#trunc) | `trunc(numeric_expression[, decimal_places])` | Truncates a number to a whole number or truncated to the specified decimal places. |
 
 ### `abs`
 
@@ -23245,13 +23471,15 @@ trunc(numeric_expression[, decimal_places])
 
 ## Conditional Functions
 
-- [coalesce](#coalesce)
-- [greatest](#greatest)
-- [ifnull](#ifnull)
-- [least](#least)
-- [nullif](#nullif)
-- [nvl](#nvl)
-- [nvl2](#nvl2)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`coalesce`](#coalesce) | `coalesce(expression1[, ..., expression_n])` | Returns the first of its arguments that is not _null_. Returns _null_ if all arguments are _null_. This function is often used to substitute a default value for _null_ values. |
+| [`greatest`](#greatest) | `greatest(expression1[, ..., expression_n])` | Returns the greatest value in a list of expressions. Returns _null_ if all expressions are _null_. |
+| [`ifnull`](#ifnull) | `—` | _Alias of [nvl](#nvl)._ |
+| [`least`](#least) | `least(expression1[, ..., expression_n])` | Returns the smallest value in a list of expressions. Returns _null_ if all expressions are _null_. |
+| [`nullif`](#nullif) | `nullif(expression1, expression2)` | Returns _null_ if _expression1_ equals _expression2_; otherwise it returns _expression1_. |
+| [`nvl`](#nvl) | `nvl(expression1, expression2)` | Returns _expression2_ if _expression1_ is NULL otherwise it returns _expression1_. |
+| [`nvl2`](#nvl2) | `nvl2(expression1, expression2, expression3)` | Returns _expression2_ if _expression1_ is not NULL; otherwise it returns _expression3_. |
 
 ### `coalesce`
 
@@ -23424,46 +23652,48 @@ nvl2(expression1, expression2, expression3)
 
 ## String Functions
 
-- [ascii](#ascii)
-- [bit_length](#bit_length)
-- [btrim](#btrim)
-- [char_length](#char_length)
-- [character_length](#character_length)
-- [chr](#chr)
-- [concat](#concat)
-- [concat_ws](#concat_ws)
-- [contains](#contains)
-- [ends_with](#ends_with)
-- [find_in_set](#find_in_set)
-- [initcap](#initcap)
-- [instr](#instr)
-- [left](#left)
-- [length](#length)
-- [levenshtein](#levenshtein)
-- [lower](#lower)
-- [lpad](#lpad)
-- [ltrim](#ltrim)
-- [octet_length](#octet_length)
-- [overlay](#overlay)
-- [position](#position)
-- [repeat](#repeat)
-- [replace](#replace)
-- [reverse](#reverse)
-- [right](#right)
-- [rpad](#rpad)
-- [rtrim](#rtrim)
-- [split_part](#split_part)
-- [starts_with](#starts_with)
-- [strpos](#strpos)
-- [substr](#substr)
-- [substr_index](#substr_index)
-- [substring](#substring)
-- [substring_index](#substring_index)
-- [to_hex](#to_hex)
-- [translate](#translate)
-- [trim](#trim)
-- [upper](#upper)
-- [uuid](#uuid)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`ascii`](#ascii) | `ascii(str)` | Returns the Unicode character code of the first character in a string. |
+| [`bit_length`](#bit_length) | `bit_length(str)` | Returns the bit length of a string. |
+| [`btrim`](#btrim) | `btrim(str[, trim_str])` | Trims the specified trim string from the start and end of a string. If no trim string is provided, all whitespace is removed from the start and end of the input string. |
+| [`char_length`](#char_length) | `—` | _Alias of [character_length](#character_length)._ |
+| [`character_length`](#character_length) | `character_length(str)` | Returns the number of characters in a string. |
+| [`chr`](#chr) | `chr(expression)` | Returns the character with the specified ASCII or Unicode code value. |
+| [`concat`](#concat) | `concat(str[, ..., str_n])` | Concatenates multiple strings together. |
+| [`concat_ws`](#concat_ws) | `concat_ws(separator, str[, ..., str_n])` | Concatenates multiple strings together with a specified separator. |
+| [`contains`](#contains) | `contains(str, search_str)` | Return true if search_str is found within string (case-sensitive). |
+| [`ends_with`](#ends_with) | `ends_with(str, substr)` | Tests if a string ends with a substring. |
+| [`find_in_set`](#find_in_set) | `find_in_set(str, strlist)` | Returns a value in the range of 1 to N if the string str is in the string list strlist consisting of N substrings. |
+| [`initcap`](#initcap) | `initcap(str)` | Capitalizes the first character in each word in the input string. Words are delimited by non-alphanumeric characters. |
+| [`instr`](#instr) | `—` | _Alias of [strpos](#strpos)._ |
+| [`left`](#left) | `left(str, n)` | Returns a specified number of characters from the left side of a string. |
+| [`length`](#length) | `—` | _Alias of [character_length](#character_length)._ |
+| [`levenshtein`](#levenshtein) | `levenshtein(str1, str2)` | Returns the [`Levenshtein distance`](https://en.wikipedia.org/wiki/Levenshtein_distance) between the two given strings. |
+| [`lower`](#lower) | `lower(str)` | Converts a string to lower-case. |
+| [`lpad`](#lpad) | `lpad(str, n[, padding_str])` | Pads the left side of a string with another string to a specified string length. |
+| [`ltrim`](#ltrim) | `ltrim(str[, trim_str])` | Trims the specified trim string from the beginning of a string. If no trim string is provided, all whitespace is removed from the start of the input string. |
+| [`octet_length`](#octet_length) | `octet_length(str)` | Returns the length of a string in bytes. |
+| [`overlay`](#overlay) | `overlay(str PLACING substr FROM pos [FOR count])` | Returns the string which is replaced by another string from the specified position and specified count length. |
+| [`position`](#position) | `—` | _Alias of [strpos](#strpos)._ |
+| [`repeat`](#repeat) | `repeat(str, n)` | Returns a string with an input string repeated a specified number. |
+| [`replace`](#replace) | `replace(str, substr, replacement)` | Replaces all occurrences of a specified substring in a string with a new substring. |
+| [`reverse`](#reverse) | `reverse(str)` | Reverses the character order of a string. |
+| [`right`](#right) | `right(str, n)` | Returns a specified number of characters from the right side of a string. |
+| [`rpad`](#rpad) | `rpad(str, n[, padding_str])` | Pads the right side of a string with another string to a specified string length. |
+| [`rtrim`](#rtrim) | `rtrim(str[, trim_str])` | Trims the specified trim string from the end of a string. If no trim string is provided, all whitespace is removed from the end of the input string. |
+| [`split_part`](#split_part) | `split_part(str, delimiter, pos)` | Splits a string based on a specified delimiter and returns the substring in the specified position. |
+| [`starts_with`](#starts_with) | `starts_with(str, substr)` | Tests if a string starts with a substring. |
+| [`strpos`](#strpos) | `strpos(str, substr)` | Returns the starting position of a specified substring in a string. Positions begin at 1. If the substring does not exist in the string, the function returns 0. |
+| [`substr`](#substr) | `substr(str, start_pos[, length])` | Extracts a substring of a specified number of characters from a specific starting position in a string. |
+| [`substr_index`](#substr_index) | `substr_index(str, delim, count)` | Returns the substring from str before count occurrences of the delimiter delim. |
+| [`substring`](#substring) | `—` | _Alias of [substr](#substr)._ |
+| [`substring_index`](#substring_index) | `—` | _Alias of [substr_index](#substr_index)._ |
+| [`to_hex`](#to_hex) | `to_hex(int)` | Converts an integer to a hexadecimal string. |
+| [`translate`](#translate) | `translate(str, chars, translation)` | Translates characters in a string to specified translation characters. |
+| [`trim`](#trim) | `—` | _Alias of [btrim](#btrim)._ |
+| [`upper`](#upper) | `upper(str)` | Converts a string to upper-case. |
+| [`uuid`](#uuid) | `uuid()` | Returns [`UUID v4`](<https://en.wikipedia.org/wiki/Universally_unique_identifier#Version_4_(random)>) string value which is unique per row. |
 
 ### `ascii`
 
@@ -24447,8 +24677,10 @@ uuid()
 
 ## Binary String Functions
 
-- [decode](#decode)
-- [encode](#encode)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`decode`](#decode) | `decode(expression, format)` | Decode binary data from textual representation in string. |
+| [`encode`](#encode) | `encode(expression, format)` | Encode binary data into a textual representation. |
 
 ### `decode`
 
@@ -24647,28 +24879,30 @@ Reference: [DataFusion scalar functions](https://datafusion.apache.org/user-guid
 
 ## Time and Date Functions
 
-- [current_date](#current_date)
-- [current_time](#current_time)
-- [current_timestamp](#current_timestamp)
-- [date_bin](#date_bin)
-- [date_format](#date_format)
-- [date_part](#date_part)
-- [date_trunc](#date_trunc)
-- [datepart](#datepart)
-- [datetrunc](#datetrunc)
-- [from_unixtime](#from_unixtime)
-- [make_date](#make_date)
-- [now](#now)
-- [to_char](#to_char)
-- [to_date](#to_date)
-- [to_local_time](#to_local_time)
-- [to_timestamp](#to_timestamp)
-- [to_timestamp_micros](#to_timestamp_micros)
-- [to_timestamp_millis](#to_timestamp_millis)
-- [to_timestamp_nanos](#to_timestamp_nanos)
-- [to_timestamp_seconds](#to_timestamp_seconds)
-- [to_unixtime](#to_unixtime)
-- [today](#today)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`current_date`](#current_date) | `current_date()` | Returns the current UTC date. |
+| [`current_time`](#current_time) | `current_time()` | Returns the current UTC time. |
+| [`current_timestamp`](#current_timestamp) | `—` | _Alias of [now](#now)._ |
+| [`date_bin`](#date_bin) | `date_bin(interval, expression, origin-timestamp)` | Calculates time intervals and returns the start of the interval nearest to the specified timestamp. Use `date_bin` to downsample time series data by grouping rows into time-based "bins" or "windows" and applying an aggregate or selector function to each window. |
+| [`date_format`](#date_format) | `—` | _Alias of [to_char](#to_char)._ |
+| [`date_part`](#date_part) | `date_part(part, expression)` | Returns the specified part of the date as an integer. |
+| [`date_trunc`](#date_trunc) | `date_trunc(precision, expression)` | Truncates a timestamp value to a specified precision. |
+| [`datepart`](#datepart) | `—` | _Alias of [date_part](#date_part)._ |
+| [`datetrunc`](#datetrunc) | `—` | _Alias of [date_trunc](#date_trunc)._ |
+| [`from_unixtime`](#from_unixtime) | `from_unixtime(expression[, timezone])` | Converts an integer to RFC3339 timestamp format (`YYYY-MM-DDT00:00:00.000000000Z`). Integers and unsigned integers are interpreted as nanoseconds since the unix epoch (`1970-01-01T00:00:00Z`) return the corresponding timestamp. |
+| [`make_date`](#make_date) | `make_date(year, month, day)` | Make a date from year/month/day component parts. |
+| [`now`](#now) | `now()` | Returns the current UTC timestamp. |
+| [`to_char`](#to_char) | `to_char(expression, format)` | Returns a string representation of a date, time, timestamp or duration based on a [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html). Unlike the PostgreSQL equivalent of this function numerical formatting is not supported. |
+| [`to_date`](#to_date) | `to_date('2017-05-31', '%Y-%m-%d')` | Converts a value to a date (`YYYY-MM-DD`). |
+| [`to_local_time`](#to_local_time) | `to_local_time(expression)` | Converts a timestamp with a timezone to a timestamp without a timezone (with no offset or timezone information). This function handles daylight saving time changes. |
+| [`to_timestamp`](#to_timestamp) | `to_timestamp(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00Z`). Supports strings, integer, unsigned integer, and double types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats] are provided. Integers, unsigned integers, and doubles are interpreted as seconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_micros`](#to_timestamp_micros) | `to_timestamp_micros(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as microseconds since the unix epoch (`1970-01-01T00:00:00Z`) Returns the corresponding timestamp. |
+| [`to_timestamp_millis`](#to_timestamp_millis) | `to_timestamp_millis(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) are provided. Integers and unsigned integers are interpreted as milliseconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_nanos`](#to_timestamp_nanos) | `to_timestamp_nanos(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000000000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as nanoseconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_timestamp_seconds`](#to_timestamp_seconds) | `to_timestamp_seconds(expression[, ..., format_n])` | Converts a value to a timestamp (`YYYY-MM-DDT00:00:00.000Z`). Supports strings, integer, and unsigned integer types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono format](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)s are provided. Integers and unsigned integers are interpreted as seconds since the unix epoch (`1970-01-01T00:00:00Z`). Returns the corresponding timestamp. |
+| [`to_unixtime`](#to_unixtime) | `to_unixtime(expression[, ..., format_n])` | Converts a value to seconds since the unix epoch (`1970-01-01T00:00:00Z`). Supports strings, dates, timestamps and double types as input. Strings are parsed as RFC3339 (e.g. '2023-07-20T05:44:00') if no [Chrono formats](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) are provided. |
+| [`today`](#today) | `—` | _Alias of [current_date](#current_date)._ |
 
 ### `current_date`
 
@@ -25231,98 +25465,100 @@ _Alias of [current_date](#current_date)._
 
 ## Array Functions
 
-- [array_any_value](#array_any_value)
-- [array_append](#array_append)
-- [array_cat](#array_cat)
-- [array_concat](#array_concat)
-- [array_contains](#array_contains)
-- [array_dims](#array_dims)
-- [array_distance](#array_distance)
-- [array_distinct](#array_distinct)
-- [array_element](#array_element)
-- [array_empty](#array_empty)
-- [array_except](#array_except)
-- [array_extract](#array_extract)
-- [array_has](#array_has)
-- [array_has_all](#array_has_all)
-- [array_has_any](#array_has_any)
-- [array_indexof](#array_indexof)
-- [array_intersect](#array_intersect)
-- [array_join](#array_join)
-- [array_length](#array_length)
-- [array_max](#array_max)
-- [array_ndims](#array_ndims)
-- [array_pop_back](#array_pop_back)
-- [array_pop_front](#array_pop_front)
-- [array_position](#array_position)
-- [array_positions](#array_positions)
-- [array_prepend](#array_prepend)
-- [array_push_back](#array_push_back)
-- [array_push_front](#array_push_front)
-- [array_remove](#array_remove)
-- [array_remove_all](#array_remove_all)
-- [array_remove_n](#array_remove_n)
-- [array_repeat](#array_repeat)
-- [array_replace](#array_replace)
-- [array_replace_all](#array_replace_all)
-- [array_replace_n](#array_replace_n)
-- [array_resize](#array_resize)
-- [array_reverse](#array_reverse)
-- [array_slice](#array_slice)
-- [array_sort](#array_sort)
-- [array_to_string](#array_to_string)
-- [array_union](#array_union)
-- [arrays_overlap](#arrays_overlap)
-- [cardinality](#cardinality)
-- [empty](#empty)
-- [flatten](#flatten)
-- [generate_series](#generate_series)
-- [list_any_value](#list_any_value)
-- [list_append](#list_append)
-- [list_cat](#list_cat)
-- [list_concat](#list_concat)
-- [list_contains](#list_contains)
-- [list_dims](#list_dims)
-- [list_distance](#list_distance)
-- [list_distinct](#list_distinct)
-- [list_element](#list_element)
-- [list_empty](#list_empty)
-- [list_except](#list_except)
-- [list_extract](#list_extract)
-- [list_has](#list_has)
-- [list_has_all](#list_has_all)
-- [list_has_any](#list_has_any)
-- [list_indexof](#list_indexof)
-- [list_intersect](#list_intersect)
-- [list_join](#list_join)
-- [list_length](#list_length)
-- [list_max](#list_max)
-- [list_ndims](#list_ndims)
-- [list_pop_back](#list_pop_back)
-- [list_pop_front](#list_pop_front)
-- [list_position](#list_position)
-- [list_positions](#list_positions)
-- [list_prepend](#list_prepend)
-- [list_push_back](#list_push_back)
-- [list_push_front](#list_push_front)
-- [list_remove](#list_remove)
-- [list_remove_all](#list_remove_all)
-- [list_remove_n](#list_remove_n)
-- [list_repeat](#list_repeat)
-- [list_replace](#list_replace)
-- [list_replace_all](#list_replace_all)
-- [list_replace_n](#list_replace_n)
-- [list_resize](#list_resize)
-- [list_reverse](#list_reverse)
-- [list_slice](#list_slice)
-- [list_sort](#list_sort)
-- [list_to_string](#list_to_string)
-- [list_union](#list_union)
-- [make_array](#make_array)
-- [make_list](#make_list)
-- [range](#range)
-- [string_to_array](#string_to_array)
-- [string_to_list](#string_to_list)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`array_any_value`](#array_any_value) | `array_any_value(array)` | Returns the first non-null element in the array. |
+| [`array_append`](#array_append) | `array_append(array, element)` | Appends an element to the end of an array. |
+| [`array_cat`](#array_cat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`array_concat`](#array_concat) | `array_concat(array[, ..., array_n])` | Concatenates arrays. |
+| [`array_contains`](#array_contains) | `—` | _Alias of [array_has](#array_has)._ |
+| [`array_dims`](#array_dims) | `array_dims(array)` | Returns an array of the array's dimensions. |
+| [`array_distance`](#array_distance) | `array_distance(array1, array2)` | Returns the Euclidean distance between two input arrays of equal length. |
+| [`array_distinct`](#array_distinct) | `array_distinct(array)` | Returns distinct values from the array after removing duplicates. |
+| [`array_element`](#array_element) | `array_element(array, index)` | Extracts the element with the index n from the array. |
+| [`array_empty`](#array_empty) | `—` | _Alias of [empty](#empty)._ |
+| [`array_except`](#array_except) | `array_except(array1, array2)` | Returns an array of the elements that appear in the first array but not in the second. |
+| [`array_extract`](#array_extract) | `—` | _Alias of [array_element](#array_element)._ |
+| [`array_has`](#array_has) | `array_has(array, element)` | Returns true if the array contains the element. |
+| [`array_has_all`](#array_has_all) | `array_has_all(array, sub-array)` | Returns true if all elements of sub-array exist in array. |
+| [`array_has_any`](#array_has_any) | `array_has_any(array, sub-array)` | Returns true if any elements exist in both arrays. |
+| [`array_indexof`](#array_indexof) | `—` | _Alias of [array_position](#array_position)._ |
+| [`array_intersect`](#array_intersect) | `array_intersect(array1, array2)` | Returns an array of elements in the intersection of array1 and array2. |
+| [`array_join`](#array_join) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`array_length`](#array_length) | `array_length(array, dimension)` | Returns the length of the array dimension. |
+| [`array_max`](#array_max) | `array_max(array)` | Returns the maximum value in the array. |
+| [`array_ndims`](#array_ndims) | `array_ndims(array, element)` | Returns the number of dimensions of the array. |
+| [`array_pop_back`](#array_pop_back) | `array_pop_back(array)` | Returns the array without the last element. |
+| [`array_pop_front`](#array_pop_front) | `array_pop_front(array)` | Returns the array without the first element. |
+| [`array_position`](#array_position) | `array_position(array, element)` | Returns the position of the first occurrence of the specified element in the array. |
+| [`array_positions`](#array_positions) | `array_positions(array, element)` | Searches for an element in the array, returns all occurrences. |
+| [`array_prepend`](#array_prepend) | `array_prepend(element, array)` | Prepends an element to the beginning of an array. |
+| [`array_push_back`](#array_push_back) | `—` | _Alias of [array_append](#array_append)._ |
+| [`array_push_front`](#array_push_front) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`array_remove`](#array_remove) | `array_remove(array, element)` | Removes the first element from the array equal to the given value. |
+| [`array_remove_all`](#array_remove_all) | `array_remove_all(array, element)` | Removes all elements from the array equal to the given value. |
+| [`array_remove_n`](#array_remove_n) | `array_remove_n(array, element, max))` | Removes the first `max` elements from the array equal to the given value. |
+| [`array_repeat`](#array_repeat) | `array_repeat(element, count)` | Returns an array containing element `count` times. |
+| [`array_replace`](#array_replace) | `array_replace(array, from, to)` | Replaces the first occurrence of the specified element with another specified element. |
+| [`array_replace_all`](#array_replace_all) | `array_replace_all(array, from, to)` | Replaces all occurrences of the specified element with another specified element. |
+| [`array_replace_n`](#array_replace_n) | `array_replace_n(array, from, to, max)` | Replaces the first `max` occurrences of the specified element with another specified element. |
+| [`array_resize`](#array_resize) | `array_resize(array, size, value)` | Resizes the list to contain size elements. Initializes new elements with value or empty if value is not set. |
+| [`array_reverse`](#array_reverse) | `array_reverse(array)` | Returns the array with the order of the elements reversed. |
+| [`array_slice`](#array_slice) | `array_slice(array, begin, end)` | Returns a slice of the array based on 1-indexed start and end positions. |
+| [`array_sort`](#array_sort) | `array_sort(array, desc, nulls_first)` | Sort array. |
+| [`array_to_string`](#array_to_string) | `array_to_string(array, delimiter[, null_string])` | Converts each element to its text representation. |
+| [`array_union`](#array_union) | `array_union(array1, array2)` | Returns an array of elements that are present in both arrays (all elements from both arrays) with out duplicates. |
+| [`arrays_overlap`](#arrays_overlap) | `—` | _Alias of [array_has_any](#array_has_any)._ |
+| [`cardinality`](#cardinality) | `cardinality(array)` | Returns the total number of elements in the array. |
+| [`empty`](#empty) | `empty(array)` | Returns 1 for an empty array or 0 for a non-empty array. |
+| [`flatten`](#flatten) | `flatten(array)` | Converts an array of arrays to a flat array. |
+| [`generate_series`](#generate_series) | `generate_series(start, stop, step)` | Similar to the range function, but it includes the upper bound. |
+| [`list_any_value`](#list_any_value) | `—` | _Alias of [array_any_value](#array_any_value)._ |
+| [`list_append`](#list_append) | `—` | _Alias of [array_append](#array_append)._ |
+| [`list_cat`](#list_cat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`list_concat`](#list_concat) | `—` | _Alias of [array_concat](#array_concat)._ |
+| [`list_contains`](#list_contains) | `—` | _Alias of [array_has](#array_has)._ |
+| [`list_dims`](#list_dims) | `—` | _Alias of [array_dims](#array_dims)._ |
+| [`list_distance`](#list_distance) | `—` | _Alias of [array_distance](#array_distance)._ |
+| [`list_distinct`](#list_distinct) | `—` | _Alias of [array_distinct](#array_distinct)._ |
+| [`list_element`](#list_element) | `—` | _Alias of [array_element](#array_element)._ |
+| [`list_empty`](#list_empty) | `—` | _Alias of [empty](#empty)._ |
+| [`list_except`](#list_except) | `—` | _Alias of [array_except](#array_except)._ |
+| [`list_extract`](#list_extract) | `—` | _Alias of [array_element](#array_element)._ |
+| [`list_has`](#list_has) | `—` | _Alias of [array_has](#array_has)._ |
+| [`list_has_all`](#list_has_all) | `—` | _Alias of [array_has_all](#array_has_all)._ |
+| [`list_has_any`](#list_has_any) | `—` | _Alias of [array_has_any](#array_has_any)._ |
+| [`list_indexof`](#list_indexof) | `—` | _Alias of [array_position](#array_position)._ |
+| [`list_intersect`](#list_intersect) | `—` | _Alias of [array_intersect](#array_intersect)._ |
+| [`list_join`](#list_join) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`list_length`](#list_length) | `—` | _Alias of [array_length](#array_length)._ |
+| [`list_max`](#list_max) | `—` | _Alias of [array_max](#array_max)._ |
+| [`list_ndims`](#list_ndims) | `—` | _Alias of [array_ndims](#array_ndims)._ |
+| [`list_pop_back`](#list_pop_back) | `—` | _Alias of [array_pop_back](#array_pop_back)._ |
+| [`list_pop_front`](#list_pop_front) | `—` | _Alias of [array_pop_front](#array_pop_front)._ |
+| [`list_position`](#list_position) | `—` | _Alias of [array_position](#array_position)._ |
+| [`list_positions`](#list_positions) | `—` | _Alias of [array_positions](#array_positions)._ |
+| [`list_prepend`](#list_prepend) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`list_push_back`](#list_push_back) | `—` | _Alias of [array_append](#array_append)._ |
+| [`list_push_front`](#list_push_front) | `—` | _Alias of [array_prepend](#array_prepend)._ |
+| [`list_remove`](#list_remove) | `—` | _Alias of [array_remove](#array_remove)._ |
+| [`list_remove_all`](#list_remove_all) | `—` | _Alias of [array_remove_all](#array_remove_all)._ |
+| [`list_remove_n`](#list_remove_n) | `—` | _Alias of [array_remove_n](#array_remove_n)._ |
+| [`list_repeat`](#list_repeat) | `—` | _Alias of [array_repeat](#array_repeat)._ |
+| [`list_replace`](#list_replace) | `—` | _Alias of [array_replace](#array_replace)._ |
+| [`list_replace_all`](#list_replace_all) | `—` | _Alias of [array_replace_all](#array_replace_all)._ |
+| [`list_replace_n`](#list_replace_n) | `—` | _Alias of [array_replace_n](#array_replace_n)._ |
+| [`list_resize`](#list_resize) | `—` | _Alias of [array_resize](#array_resize)._ |
+| [`list_reverse`](#list_reverse) | `—` | _Alias of [array_reverse](#array_reverse)._ |
+| [`list_slice`](#list_slice) | `—` | _Alias of [array_slice](#array_slice)._ |
+| [`list_sort`](#list_sort) | `—` | _Alias of [array_sort](#array_sort)._ |
+| [`list_to_string`](#list_to_string) | `—` | _Alias of [array_to_string](#array_to_string)._ |
+| [`list_union`](#list_union) | `—` | _Alias of [array_union](#array_union)._ |
+| [`make_array`](#make_array) | `make_array(expression1[, ..., expression_n])` | Returns an array using the specified input expressions. |
+| [`make_list`](#make_list) | `—` | _Alias of [make_array](#make_array)._ |
+| [`range`](#range) | `range(start, stop, step)` | Returns an Arrow array between start and stop with step. The range start..end contains all values with start `<=` x `<` end. It is empty if start `>=` end. Step cannot be 0. |
+| [`string_to_array`](#string_to_array) | `string_to_array(str, delimiter[, null_str])` | Splits a string into an array of substrings based on a delimiter. Any substrings matching the optional `null_str` argument are replaced with NULL. |
+| [`string_to_list`](#string_to_list) | `—` | _Alias of [string_to_array](#string_to_array)._ |
 
 ### `array_any_value`
 
@@ -26706,9 +26942,11 @@ _Alias of [string_to_array](#string_to_array)._
 
 ## Struct Functions
 
-- [named_struct](#named_struct)
-- [row](#row)
-- [struct](#struct)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`named_struct`](#named_struct) | `named_struct(expression1_name, expression1_input[, ..., expression_n_name, expression_n_input])` | Returns an Arrow struct using the specified name and input expressions pairs. |
+| [`row`](#row) | `—` | _Alias of [struct](#struct)._ |
+| [`struct`](#struct) | `struct(expression1[, ..., expression_n])` | Returns an Arrow struct using the specified input expressions optionally named. |
 
 ### `named_struct`
 
@@ -26802,11 +27040,13 @@ select struct(a as field_a, b) from t;
 
 ## Map Functions
 
-- [element_at](#element_at)
-- [map](#map)
-- [map_extract](#map_extract)
-- [map_keys](#map_keys)
-- [map_values](#map_values)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`element_at`](#element_at) | `—` | _Alias of [map_extract](#map_extract)._ |
+| [`map`](#map) | `map(key, value)` | Returns an Arrow map with the specified key-value pairs. |
+| [`map_extract`](#map_extract) | `map_extract(map, key)` | Returns a list containing the value for the given key or an empty list if the key is not present in the map. |
+| [`map_keys`](#map_keys) | `map_keys(map)` | Returns a list of all keys in the map. |
+| [`map_values`](#map_values) | `map_values(map)` | Returns a list of all values in the map. |
 
 ### `element_at`
 
@@ -26944,12 +27184,14 @@ SELECT map_values(map([100, 5], [42, 43]));
 
 ## Hashing Functions
 
-- [digest](#digest)
-- [md5](#md5)
-- [sha224](#sha224)
-- [sha256](#sha256)
-- [sha384](#sha384)
-- [sha512](#sha512)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`digest`](#digest) | `digest(expression, algorithm)` | Computes the binary hash of an expression using the specified algorithm. |
+| [`md5`](#md5) | `md5(expression)` | Computes an MD5 128-bit checksum for a string expression. |
+| [`sha224`](#sha224) | `sha224(expression)` | Computes the SHA-224 hash of a binary string. |
+| [`sha256`](#sha256) | `sha256(expression)` | Computes the SHA-256 hash of a binary string. |
+| [`sha384`](#sha384) | `sha384(expression)` | Computes the SHA-384 hash of a binary string. |
+| [`sha512`](#sha512) | `sha512(expression)` | Computes the SHA-512 hash of a binary string. |
 
 ### `digest`
 
@@ -27134,9 +27376,11 @@ union_extract(union, field_name)
 
 ## Other Functions
 
-- [arrow_cast](#arrow_cast)
-- [arrow_typeof](#arrow_typeof)
-- [get_field](#get_field)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`arrow_cast`](#arrow_cast) | `arrow_cast(expression, datatype)` | Casts a value to a specific Arrow data type. |
+| [`arrow_typeof`](#arrow_typeof) | `arrow_typeof(expression)` | Returns the name of the underlying [Arrow data type](https://docs.rs/arrow/latest/arrow/datatypes/enum.DataType.html) of the expression. |
+| [`get_field`](#get_field) | `get_field(expression1, expression2)` | Returns a field within a map or a struct with the given key. |
 
 ### `arrow_cast`
 
@@ -27234,18 +27478,20 @@ get_field(expression1, expression2)
 
 ## JSON Functions
 
-- [json_contains](#json_contains)
-- [json_get](#json_get)
-- [json_get_str](#json_get_str)
-- [json_get_int](#json_get_int)
-- [json_get_float](#json_get_float)
-- [json_get_bool](#json_get_bool)
-- [json_get_json](#json_get_json)
-- [json_get_array](#json_get_array)
-- [json_object_keys](#json_object_keys)
-- [json_as_text](#json_as_text)
-- [json_length](#json_length)
-- [json_union_to_text](#json_union_to_text)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`json_contains`](#json_contains) | `json_contains(json, key)` | Returns true if a JSON string has a specific key. This function is used for the `?` operator. |
+| [`json_get`](#json_get) | `json_get(json, key)` | Get a value from a JSON string by its "path". This function is used for the `->` operator. |
+| [`json_get_str`](#json_get_str) | `json_get_str(json, key)` | Get a string value from a JSON string by its "path". |
+| [`json_get_int`](#json_get_int) | `json_get_int(json, key)` | Get an integer value from a JSON string by its "path". |
+| [`json_get_float`](#json_get_float) | `json_get_float(json, key)` | Get a float value from a JSON string by its "path". |
+| [`json_get_bool`](#json_get_bool) | `json_get_bool(json, key)` | Get a boolean value from a JSON string by its "path". |
+| [`json_get_json`](#json_get_json) | `json_get_json(json, key)` | Get a nested raw JSON string from a JSON string by its "path". |
+| [`json_get_array`](#json_get_array) | `json_get_array(json, key)` | Get a value from a JSON string as an Arrow list, navigating by path keys. |
+| [`json_object_keys`](#json_object_keys) | `json_object_keys(json)` | Get the keys of a JSON object as a list. Alias: `json_keys`. |
+| [`json_as_text`](#json_as_text) | `json_as_text(json, key)` | Get any value from a JSON string by its "path", represented as a string. This function is used for the `->>` operator. |
+| [`json_length`](#json_length) | `json_length(json, key)` | Get the length of a JSON string or array. |
+| [`json_union_to_text`](#json_union_to_text) | `json_union_to_text(value)` | Render a JSON-union typed value back to its JSON text form. Accepts exactly |
 
 ### `json_contains`
 
@@ -27901,8 +28147,10 @@ URL: https://arkflow-rs.com/docs/sql/special_functions
 
 ## Expansion Functions
 
-- [unnest](#unnest)
-- [unnest(struct)](#unnest-struct)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`unnest`](#unnest) | `—` | Expands an array or map into rows. |
+| [`unnest(struct)`](#unnest-struct) | `—` | Expand a struct fields into individual columns. |
 
 ### `unnest`
 
@@ -28554,12 +28802,14 @@ All [aggregate functions](./5-aggregate_functions.md) can be used as window func
 
 ## Ranking Functions
 
-- [cume_dist](#cume_dist)
-- [dense_rank](#dense_rank)
-- [ntile](#ntile)
-- [percent_rank](#percent_rank)
-- [rank](#rank)
-- [row_number](#row_number)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`cume_dist`](#cume_dist) | `cume_dist()` | Relative rank of the current row: (number of rows preceding or peer with current row) / (total rows). |
+| [`dense_rank`](#dense_rank) | `dense_rank()` | Returns the rank of the current row without gaps. This function ranks rows in a dense manner, meaning consecutive ranks are assigned even for identical values. |
+| [`ntile`](#ntile) | `ntile(expression)` | Integer ranging from 1 to the argument value, dividing the partition as equally as possible |
+| [`percent_rank`](#percent_rank) | `percent_rank()` | Returns the percentage rank of the current row within its partition. The value ranges from 0 to 1 and is computed as `(rank - 1) / (total_rows - 1)`. |
+| [`rank`](#rank) | `rank()` | Returns the rank of the current row within its partition, allowing gaps between ranks. This function provides a ranking similar to `row_number`, but skips ranks for identical values. |
+| [`row_number`](#row_number) | `row_number()` | Number of the current row within its partition, counting from 1. |
 
 ### `cume_dist`
 
@@ -28615,11 +28865,13 @@ row_number()
 
 ## Analytical Functions
 
-- [first_value](#first_value)
-- [lag](#lag)
-- [last_value](#last_value)
-- [lead](#lead)
-- [nth_value](#nth_value)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`first_value`](#first_value) | `first_value(expression)` | Returns value evaluated at the row that is the first row of the window frame. |
+| [`lag`](#lag) | `lag(expression, offset, default)` | Returns value evaluated at the row that is offset rows before the current row within the partition; if there is no such row, instead return default (which must be of the same type as value). |
+| [`last_value`](#last_value) | `last_value(expression)` | Returns value evaluated at the row that is the last row of the window frame. |
+| [`lead`](#lead) | `lead(expression, offset, default)` | Returns value evaluated at the row that is offset rows after the current row within the partition; if there is no such row, instead return default (which must be of the same type as value). |
+| [`nth_value`](#nth_value) | `nth_value(expression, n)` | Returns value evaluated at the row that is the nth row of the window frame (counting from 1); null if no such row. |
 
 ### `first_value`
 

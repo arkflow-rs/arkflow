@@ -19,8 +19,18 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import Link from '@docusaurus/Link';
 import {translate} from '@docusaurus/Translate';
 import {useLocation} from '@docusaurus/router';
+import {Activity, Database, Layers, Network, Rocket, Workflow, type LucideIcon} from 'lucide-react';
 
 import {TRACKS, trackProgressKey, type Track} from '@site/src/data/tracks';
+
+const trackIcons: Record<string, LucideIcon> = {
+  quickstart: Rocket,
+  'kafka-to-iceberg': Layers,
+  'iot-windowing': Activity,
+  'cdc-warehouse': Database,
+  'ai-rag': Network,
+  'unattended-ops': Workflow,
+};
 
 // Visits are not task completions: resume at the first unvisited document.
 function readProgress(track: Track): Set<string> {
@@ -49,6 +59,7 @@ function TrackCard({track}: {track: Track}): ReactNode {
     return () => window.removeEventListener('storage', onStorage);
   }, [track]);
 
+  const Icon = trackIcons[track.id] ?? Workflow;
   const total = track.pages.length;
   const done = visited.size;
   const started = done > 0;
@@ -68,6 +79,7 @@ function TrackCard({track}: {track: Track}): ReactNode {
 
   return (
     <Link className="af-track" to={(next ?? track.pages[0]).path} data-testid={`af-track-${track.id}`}>
+      <Icon className="af-track__icon" aria-hidden="true" size={20} />
       <h3 className="af-track__title">{title}</h3>
       <span className="af-track__cta">{cta}</span>
       <p className="af-track__desc">{description}</p>

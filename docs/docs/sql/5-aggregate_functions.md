@@ -1,5 +1,6 @@
 ---
 description: ArkFlow documentation page.
+toc_max_heading_level: 2
 ---
 
 # Aggregate Functions
@@ -8,28 +9,31 @@ Aggregate functions operate on a set of values to compute a single result.
 
 ## General Functions
 
-- [array_agg](#array_agg)
-- [avg](#avg)
-- [bit_and](#bit_and)
-- [bit_or](#bit_or)
-- [bit_xor](#bit_xor)
-- [bool_and](#bool_and)
-- [bool_or](#bool_or)
-- [count](#count)
-- [first_value](#first_value)
-- [grouping](#grouping)
-- [last_value](#last_value)
-- [max](#max)
-- [mean](#mean)
-- [median](#median)
-- [min](#min)
-- [string_agg](#string_agg)
-- [sum](#sum)
-- [var](#var)
-- [var_pop](#var_pop)
-- [var_population](#var_population)
-- [var_samp](#var_samp)
-- [var_sample](#var_sample)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`array_agg`](#array_agg) | `array_agg(expression [ORDER BY expression])` | Returns an array created from the expression elements. If ordering is required, elements are inserted in the specified order. |
+| [`avg`](#avg) | `avg(expression)` | Returns the average of numeric values in the specified column. |
+| [`bit_and`](#bit_and) | `bit_and(expression)` | Computes the bitwise AND of all non-null input values. |
+| [`bit_or`](#bit_or) | `bit_or(expression)` | Computes the bitwise OR of all non-null input values. |
+| [`bit_xor`](#bit_xor) | `bit_xor(expression)` | Computes the bitwise exclusive OR of all non-null input values. |
+| [`bool_and`](#bool_and) | `bool_and(expression)` | Returns true if all non-null input values are true, otherwise false. |
+| [`bool_or`](#bool_or) | `bool_or(expression)` | Returns true if at least one non-null input value is true, otherwise false. |
+| [`count`](#count) | `count(expression)` | Returns the number of non-null values in the specified column. To include null values in the total count, use `count(*)`. |
+| [`first_value`](#first_value) | `first_value(expression [ORDER BY expression])` | Returns the first element in an aggregation group according to the requested ordering. If no ordering is given, returns an arbitrary element from the group. |
+| [`grouping`](#grouping) | `grouping(expression)` | Returns 1 if the data is aggregated across the specified column, or 0 if it is not aggregated in the result set. |
+| [`last_value`](#last_value) | `last_value(expression [ORDER BY expression])` | Returns the last element in an aggregation group according to the requested ordering. If no ordering is given, returns an arbitrary element from the group. |
+| [`max`](#max) | `max(expression)` | Returns the maximum value in the specified column. |
+| [`mean`](#mean) | `—` | _Alias of [avg](#avg)._ |
+| [`median`](#median) | `median(expression)` | Returns the median value in the specified column. |
+| [`min`](#min) | `min(expression)` | Returns the minimum value in the specified column. |
+| [`string_agg`](#string_agg) | `string_agg(expression, delimiter)` | Concatenates the values of string expressions and places separator values between them. |
+| [`sum`](#sum) | `sum(expression)` | Returns the sum of all values in the specified column. |
+| [`var`](#var) | `var(expression)` | Returns the statistical sample variance of a set of numbers. |
+| [`var_pop`](#var_pop) | `var_pop(expression)` | Returns the statistical population variance of a set of numbers. |
+| [`var_population`](#var_population) | `—` | _Alias of [var_pop](#var_pop)._ |
+| [`var_samp`](#var_samp) | `—` | _Alias of [var](#var)._ |
+| [`var_sample`](#var_sample) | `—` | _Alias of [var](#var)._ |
+
 
 ### `array_agg`
 
@@ -152,7 +156,7 @@ bool_and(expression)
 Returns true if at least one non-null input value is true, otherwise false.
 
 ```sql
-bool_and(expression)
+bool_or(expression)
 ```
 
 #### Arguments
@@ -441,23 +445,26 @@ _Alias of [var](#var)._
 
 ## Statistical Functions
 
-- [corr](#corr)
-- [covar](#covar)
-- [covar_pop](#covar_pop)
-- [covar_samp](#covar_samp)
-- [nth_value](#nth_value)
-- [regr_avgx](#regr_avgx)
-- [regr_avgy](#regr_avgy)
-- [regr_count](#regr_count)
-- [regr_intercept](#regr_intercept)
-- [regr_r2](#regr_r2)
-- [regr_slope](#regr_slope)
-- [regr_sxx](#regr_sxx)
-- [regr_sxy](#regr_sxy)
-- [regr_syy](#regr_syy)
-- [stddev](#stddev)
-- [stddev_pop](#stddev_pop)
-- [stddev_samp](#stddev_samp)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`corr`](#corr) | `corr(expression1, expression2)` | Returns the coefficient of correlation between two numeric values. |
+| [`covar`](#covar) | `—` | _Alias of [covar_samp](#covar_samp)._ |
+| [`covar_pop`](#covar_pop) | `covar_samp(expression1, expression2)` | Returns the population covariance of a set of number pairs. |
+| [`covar_samp`](#covar_samp) | `covar_samp(expression1, expression2)` | Returns the sample covariance of a set of number pairs. |
+| [`nth_value`](#nth_value) | `nth_value(expression, n ORDER BY expression)` | Returns the nth value in a group of values. |
+| [`regr_avgx`](#regr_avgx) | `regr_avgx(expression_y, expression_x)` | Computes the average of the independent variable (input) expression_x for the non-null paired data points. |
+| [`regr_avgy`](#regr_avgy) | `regr_avgy(expression_y, expression_x)` | Computes the average of the dependent variable (output) expression_y for the non-null paired data points. |
+| [`regr_count`](#regr_count) | `regr_count(expression_y, expression_x)` | Counts the number of non-null paired data points. |
+| [`regr_intercept`](#regr_intercept) | `regr_intercept(expression_y, expression_x)` | Computes the y-intercept of the linear regression line. For the equation (y = kx + b), this function returns b. |
+| [`regr_r2`](#regr_r2) | `regr_r2(expression_y, expression_x)` | Computes the square of the correlation coefficient between the independent and dependent variables. |
+| [`regr_slope`](#regr_slope) | `regr_slope(expression_y, expression_x)` | Returns the slope of the linear regression line for non-null pairs in aggregate columns. Given input column Y and X: regr_slope(Y, X) returns the slope (k in Y = k\*X + b) using minimal RSS fitting. |
+| [`regr_sxx`](#regr_sxx) | `regr_sxx(expression_y, expression_x)` | Computes the sum of squares of the independent variable. |
+| [`regr_sxy`](#regr_sxy) | `regr_sxy(expression_y, expression_x)` | Computes the sum of products of paired data points. |
+| [`regr_syy`](#regr_syy) | `regr_syy(expression_y, expression_x)` | Computes the sum of squares of the dependent variable. |
+| [`stddev`](#stddev) | `stddev(expression)` | Returns the standard deviation of a set of numbers. |
+| [`stddev_pop`](#stddev_pop) | `stddev_pop(expression)` | Returns the population standard deviation of a set of numbers. |
+| [`stddev_samp`](#stddev_samp) | `—` | _Alias of [stddev](#stddev)._ |
+
 
 ### `corr`
 
@@ -741,10 +748,13 @@ _Alias of [stddev](#stddev)._
 
 ## Approximate Functions
 
-- [approx_distinct](#approx_distinct)
-- [approx_median](#approx_median)
-- [approx_percentile_cont](#approx_percentile_cont)
-- [approx_percentile_cont_with_weight](#approx_percentile_cont_with_weight)
+| Function | Signature | Description |
+| --- | --- | --- |
+| [`approx_distinct`](#approx_distinct) | `approx_distinct(expression)` | Returns the approximate number of distinct input values calculated using the HyperLogLog algorithm. |
+| [`approx_median`](#approx_median) | `approx_median(expression)` | Returns the approximate median (50th percentile) of input values. It is an alias of `approx_percentile_cont(x, 0.5)`. |
+| [`approx_percentile_cont`](#approx_percentile_cont) | `approx_percentile_cont(expression, percentile, centroids)` | Returns the approximate percentile of input values using the t-digest algorithm. |
+| [`approx_percentile_cont_with_weight`](#approx_percentile_cont_with_weight) | `approx_percentile_cont_with_weight(expression, weight, percentile)` | Returns the weighted approximate percentile of input values using the t-digest algorithm. |
+
 
 ### `approx_distinct`
 

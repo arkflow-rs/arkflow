@@ -19,6 +19,7 @@ import {Highlight, themes} from 'prism-react-renderer';
 import clsx from 'clsx';
 import {translate} from '@docusaurus/Translate';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
+import {attachOverflowFade} from '@site/src/components/overflowFade';
 import {TopologyCard} from './Topology';
 import type {TopologyNode} from './Topology';
 import {playgroundUrl} from '../playground/configHash';
@@ -84,6 +85,16 @@ function CodeCard({
   action?: ReactNode;
 }): ReactNode {
   const {colorMode} = useColorMode();
+  // D7: long lines scroll instead of silently clipping; the card shows an
+  // edge fade only while content actually overflows.
+  const preRef = useRef<HTMLPreElement | null>(null);
+  useEffect(() => {
+    const el = preRef.current;
+    if (!el) {
+      return undefined;
+    }
+    return attachOverflowFade(el);
+  }, [code]);
   return (
     <div className={clsx('af-tutorial__code', compact && 'af-tutorial__code--mini')}>
       <div className="af-tutorial__codehead">
@@ -92,7 +103,7 @@ function CodeCard({
       </div>
       <Highlight theme={colorMode === 'dark' ? themes.dracula : themes.github} code={code} language={language}>
         {({tokens, getLineProps, getTokenProps}) => (
-          <pre className="af-tutorial__pre">
+          <pre className="af-tutorial__pre" ref={preRef}>
             <code>
               {tokens.map((line, i) => {
                 const lineNo = i + 1;

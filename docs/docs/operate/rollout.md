@@ -7,8 +7,7 @@ description: Roll a streaming job out to a fleet through the control plane Hub.
 
 # How to: roll out jobs with the control plane
 
-Run the same declarative job you debugged locally on a fleet of compute
-nodes, managed by the control plane Hub.
+Check real output locally before managing a job on compute nodes through the Hub.
 
 **Prerequisites**
 
@@ -21,7 +20,7 @@ nodes, managed by the control plane Hub.
     {type: 'OPERATOR', name: 'you', desc: 'submit desired state'},
     {type: 'HUB', name: 'control plane', desc: 'store · lease · reconcile', accent: true},
     {type: 'AGENT', name: 'agent', desc: 'one per compute node'},
-    {type: 'KERNEL', name: 'execution kernel', desc: 'same JobSpec as local'},
+    {type: 'KERNEL', name: 'execution kernel', desc: 'execute assigned tasks'},
   ]}
 >
 
@@ -66,6 +65,9 @@ jobs:
     sinks:
       - operator_id: sink
         output_type: stdout
+        config: {}
+        codec:
+          type: json
 
     state:
       backend: embedded_kv
@@ -74,15 +76,14 @@ jobs:
     checkpoint:
       interval_ms: 30000
       retention: 3
-      object_store_uri: "file://./data/checkpoints"
+      object_store_uri: "./data/checkpoints"
     recovery: latest_checkpoint
 ```
 
 <TutorialStep title="Debug the job locally" focusLines={[1, 2, 3, 4]} litNodes={[0, 3]}>
 
-Validate and run the job locally — this is the exact `JobSpec` the Hub will
-distribute. A job validated locally runs unchanged on the fleet because both
-paths compile through the same unified kernel.
+Expect a stream of JSON lines with `sensor`, `value` and `ts`. Passing
+validation does not mean an Agent can run this event-time spec unchanged.
 
 ```bash title="terminal"
 ./target/release/arkflow --config examples/jobs_local.yaml --validate
@@ -101,7 +102,8 @@ must match the agents' shared `node_token` (see
 
 ```bash title="terminal"
 # terminal 1 — the Hub (secure startup: durable storage + operator/node credentials)
-ARKFLOW_HUB_STORAGE=sqlite:/tmp/arkflow-hub.sqlite \
+ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
+ARKFLOW_HUB_STORAGE=./arkflow-hub.sqlite \
 ARKFLOW_OPERATOR_TOKEN=replace-with-operator-token \
 ARKFLOW_NODE_TOKEN=replace-with-node-token ./target/release/arkflow-server
 
@@ -126,10 +128,11 @@ receiving new assignments until its lease is refreshed.
 
 <TutorialStep title="Submit the job and verify" focusLines={[5, 6, 7, 8]} litNodes={[1, 2, 3]}>
 
-Submit the job spec through the control plane HTTP API. Desired state is
-stored by the Hub; agents pick up assignments, run the job through the
-kernel, and report observed state. Watch reconciliation by killing an agent:
-the Hub notices the stale lease and reassigns the job to a healthy node.
+Prepare the processing-time variant in the [single-Agent tutorial](../get-started/distributed-job.md)
+and add your operator Bearer token to its requests. Check that the node is
+online, validate, submit stopped, then start. Compare the Agent's actual output
+with the Hub's observations. Multi-host recovery requires checkpoint storage
+accessible to every target node, not the demo's local directory.
 
 Operator details — deployment, targeting a specific node, and the full
 HTTP API — are in the [control plane overview](./control-plane/overview.md)

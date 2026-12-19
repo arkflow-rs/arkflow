@@ -676,6 +676,7 @@ async fn insert_exited_task(
             watermark_partitions: BTreeMap::new(),
             state,
             checkpoint_store_uri: None,
+            split_snapshot_layout: None,
             kernel: None,
             handle,
         },
@@ -1734,6 +1735,7 @@ async fn dropping_a_task_with_a_dedicated_runtime_never_panics() {
                 arkflow_core::state::InMemoryStateBackend::new(1).expect("in-memory test backend"),
             ),
             checkpoint_store_uri: None,
+            split_snapshot_layout: None,
             kernel: None,
             handle: tokio::spawn(async { Ok(()) }),
         },
@@ -2472,6 +2474,7 @@ fn dropping_a_task_outside_any_runtime_takes_the_bare_thread_path() {
                         .expect("in-memory test backend"),
                 ),
                 checkpoint_store_uri: None,
+                split_snapshot_layout: None,
                 kernel: None,
                 handle: tokio::spawn(async { Ok(()) }),
             }
@@ -2505,6 +2508,7 @@ async fn metrics_count_ephemeral_and_recovery_required_jobs() {
                 watermark_partitions: BTreeMap::new(),
                 state,
                 checkpoint_store_uri: None,
+                split_snapshot_layout: None,
                 kernel: None,
                 handle: tokio::spawn(std::future::pending::<Result<(), arkflow_core::Error>>()),
             },
@@ -2601,12 +2605,13 @@ async fn durable_restart_without_recovery_fails_closed_on_the_start_marker() {
     let _ = arkflow_plugin::initialize();
     let state_root = tempfile::tempdir().unwrap();
     let checkpoint_root = tempfile::tempdir().unwrap();
+    // The raw generator emits only the binary __value__ column.
     let spec: arkflow_core::job::JobSpec = serde_json::from_value(serde_json::json!({
             "id": "orders-marker",
             "version": 1,
             "operators": [
                 {"id": "source", "kind": "source"},
-                {"id": "agg", "kind": "map", "stateful": true, "key_field": "key", "config": {"type": "batch", "count": 1, "timeout_ms": 10}},
+                {"id": "agg", "kind": "map", "stateful": true, "key_field": "__value__", "config": {"type": "batch", "count": 1, "timeout_ms": 10}},
                 {"id": "sink", "kind": "sink"}
             ],
             "edges": [
@@ -2752,12 +2757,13 @@ async fn spawn_failure_releases_the_placeholder_and_the_start_marker() {
 async fn ephemeral_state_jobs_run_against_a_bounded_temp_root() {
     let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
     let _ = arkflow_plugin::initialize();
+    // The raw generator emits only the binary __value__ column.
     let spec: arkflow_core::job::JobSpec = serde_json::from_value(serde_json::json!({
             "id": "orders-ephemeral",
             "version": 1,
             "operators": [
                 {"id": "source", "kind": "source"},
-                {"id": "agg", "kind": "map", "stateful": true, "key_field": "key", "config": {"type": "batch", "count": 1, "timeout_ms": 10}},
+                {"id": "agg", "kind": "map", "stateful": true, "key_field": "__value__", "config": {"type": "batch", "count": 1, "timeout_ms": 10}},
                 {"id": "sink", "kind": "sink"}
             ],
             "edges": [
@@ -2893,6 +2899,151 @@ async fn stop_all_cancels_every_registered_task() {
     runtime.stop_all().await;
     assert!(runtime.tasks.lock().await.is_empty());
     let _ = runtime.take_finished().await;
+}
+
+mod lifecycle_tests;
+
+fn install_test_plan(id: &str, store: &std::path::Path, stateful: bool) -> JobPlan {
+    let _ = arkflow_plugin::initialize();
+    let mut spec = source_sink_spec_value(
+        id,
+        "generate",
+        serde_json::json!({"context": "x", "interval": "10ms", "batch_size": 1}),
+        processing_time(),
+        Some(format!("file://{}", store.display())),
+    );
+    spec["state"]["root"] = serde_json::json!(store.join("state"));
+    if stateful {
+        // The raw generator emits only the binary __value__ column.
+        spec["operators"].as_array_mut().unwrap().insert(
+            1,
+            serde_json::json!({
+                "id": "agg", "kind": "map", "stateful": true, "key_field": "__value__",
+                "config": {"type": "batch", "count": 1, "timeout_ms": 10}
+            }),
+        );
+        spec["edges"] = serde_json::json!([
+            {"id":"e1", "from":"source", "to":"agg", "partitioned":true},
+            {"id":"e2", "from":"agg", "to":"sink"}
+        ]);
+    }
+    JobPlan::compile(serde_json::from_value(spec).unwrap()).unwrap()
+}
+
+/// Stop immediately after a real kernel starts, with only its reservation
+/// visible to the session's independent completion poll.
+async fn start_at_install(
+    id: &'static str,
+    store: &std::path::Path,
+    stateful: bool,
+) -> (
+    JobRuntime,
+    tokio::task::JoinHandle<Result<(), String>>,
+    Option<std::path::PathBuf>,
+) {
+    let plan = install_test_plan(id, store, stateful);
+    let marker = durable_recovery_marker(&plan, "node-a", 1);
+    let assignments = plan
+        .assignments_for_nodes(&["node-a".to_owned()], 1)
+        .unwrap();
+    let gate = Arc::new(tokio::sync::Barrier::new(2));
+    let runtime = JobRuntime {
+        install_gate: Some(gate.clone()),
+        ..JobRuntime::default()
+    };
+    let agent = runtime.clone();
+    let start = tokio::spawn(async move {
+        agent
+            .start(
+                plan,
+                assignments,
+                1,
+                None,
+                false,
+                "node-a",
+                &SplitPlacementPayload::default(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), gate.wait())
+        .await
+        .expect("kernel reached installation");
+    (runtime, start, marker)
+}
+
+#[tokio::test]
+async fn kernel_install_survives_a_completion_poll_and_can_checkpoint() {
+    let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let id = "poll-during-start";
+    let (runtime, start, _) = start_at_install(id, dir.path(), false).await;
+    // A virtual poll tick on this current-thread runtime lets every runnable
+    // task (including the placeholder) settle without a wall-clock race.
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    tokio::time::resume();
+    let finished = runtime.take_finished().await;
+    assert!(
+        finished.is_empty(),
+        "reaped a live reservation: {finished:?}"
+    );
+    assert!(runtime.tasks.lock().await[id].kernel.is_none());
+    runtime.install_gate.as_ref().unwrap().wait().await;
+    start.await.unwrap().expect("installed the real kernel");
+    assert!(runtime.tasks.lock().await[id].kernel.is_some());
+    assert!(runtime.take_finished().await.is_empty());
+    runtime
+        .checkpoint(id, "cp-after-install", 1, false, "node-a")
+        .await
+        .expect("real kernel can still checkpoint");
+    runtime.stop(id, 1).await.unwrap();
+    assert!(runtime.tasks.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn lost_kernel_install_reservation_cancels_and_rejects_start() {
+    let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let id = "lost-install";
+    let (runtime, start, marker) = start_at_install(id, dir.path(), true).await;
+    let reservation = runtime.tasks.lock().await.remove(id).unwrap();
+    runtime.install_gate.as_ref().unwrap().wait().await;
+    let error = start
+        .await
+        .unwrap()
+        .expect_err("a lost reservation cannot be reported as running");
+    assert!(error.contains("reservation"), "{error}");
+    assert!(reservation.cancellation.is_cancelled());
+    assert!(
+        marker.unwrap().is_file(),
+        "a live kernel may have mutated state"
+    );
+    assert!(runtime.take_finished().await.is_empty());
+    assert!(runtime.tasks.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn aborted_kernel_install_cancels_the_spawned_kernel() {
+    let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let id = "abort-install";
+    let (runtime, start, _) = start_at_install(id, dir.path(), false).await;
+    let token = runtime.tasks.lock().await[id].cancellation.clone();
+    start.abort();
+    assert!(start.await.unwrap_err().is_cancelled());
+    assert!(token.is_cancelled());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !runtime.tasks.lock().await.is_empty() {
+            let finished = runtime.take_finished().await;
+            assert!(
+                finished.is_empty(),
+                "unpublished start reported as stopped: {finished:?}"
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cancelled placeholder was cleaned up");
 }
 
 /// Checkpoint + aggregate round trip through a real object store,
@@ -3319,6 +3470,8 @@ async fn recovery_start_releases_inputs_when_reconnect_fails() {
 async fn event_time_recovery_reinstalls_watermark_gates() {
     let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
     let _ = arkflow_plugin::initialize();
+    let input_type = "restored-watermark-fixture";
+    lifecycle_tests::register_watermark_fixture(input_type).await;
     let checkpoint_root = tempfile::tempdir().unwrap();
     let store_uri = format!("file://{}", checkpoint_root.path().display());
     let event_time = || {
@@ -3343,14 +3496,12 @@ async fn event_time_recovery_reinstalls_watermark_gates() {
         "sources": [
             {
                 "operator_id": "source",
-                "input_type": "generate",
-                "config": {"context": "x", "interval": "10ms", "count": 2, "batch_size": 1},
+                "input_type": input_type,
                 "time": event_time()
             },
             {
                 "operator_id": "extra",
-                "input_type": "generate",
-                "config": {"context": "y", "interval": "10ms", "count": 2, "batch_size": 1},
+                "input_type": input_type,
                 "time": event_time()
             }
         ],
@@ -3416,6 +3567,10 @@ async fn event_time_recovery_reinstalls_watermark_gates() {
         .await
         .expect("the event-time recovery start succeeds");
     assert!(runtime.tasks.lock().await.contains_key("orders-eventtime"));
+    runtime
+        .checkpoint("orders-eventtime", "after-restore", 1, false, "node-a")
+        .await
+        .expect("the restored graph must checkpoint after accepting typed events");
     runtime.stop("orders-eventtime", 1).await.unwrap();
     let _ = runtime.take_finished().await;
 }
@@ -5710,6 +5865,7 @@ fn stub_session() -> crate::hub::RegisterResponse {
         poll_interval_ms: 0,
         protocol_version: "v1".into(),
         node_credential: None,
+        stream_startup: None,
     }
 }
 
@@ -5976,6 +6132,8 @@ async fn run_session_replays_cached_commands_and_deduplicates() {
 async fn event_time_sources_sharing_a_window_share_one_tracker() {
     let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
     let _ = arkflow_plugin::initialize();
+    let input_type = "shared-watermark-fixture";
+    lifecycle_tests::register_watermark_fixture(input_type).await;
     let checkpoint_root = tempfile::tempdir().unwrap();
     let store_uri = format!("file://{}", checkpoint_root.path().display());
     let event_time = || {
@@ -6007,14 +6165,12 @@ async fn event_time_sources_sharing_a_window_share_one_tracker() {
         "sources": [
             {
                 "operator_id": "left",
-                "input_type": "generate",
-                "config": {"context": "x", "interval": "10ms", "count": 4, "batch_size": 1},
+                "input_type": input_type,
                 "time": event_time()
             },
             {
                 "operator_id": "right",
-                "input_type": "generate",
-                "config": {"context": "y", "interval": "10ms", "count": 4, "batch_size": 1},
+                "input_type": input_type,
                 "time": event_time()
             }
         ],
@@ -6080,6 +6236,10 @@ async fn event_time_sources_sharing_a_window_share_one_tracker() {
         .await
         .expect("the shared-tracker event-time recovery start succeeds");
     assert!(runtime.tasks.lock().await.contains_key("orders-shared-evt"));
+    runtime
+        .checkpoint("orders-shared-evt", "after-restore", 1, false, "node-a")
+        .await
+        .expect("the restored graph must checkpoint after accepting typed events");
     runtime.stop("orders-shared-evt", 1).await.unwrap();
     let _ = runtime.take_finished().await;
 }
@@ -6117,6 +6277,7 @@ async fn take_finished_reports_a_panicked_kernel_join() {
             watermark_partitions: BTreeMap::new(),
             state,
             checkpoint_store_uri: None,
+            split_snapshot_layout: None,
             kernel: None,
             handle,
         },
@@ -7102,4 +7263,59 @@ async fn data_plane_rejections_surface_in_runtime_metrics() {
         .metrics()
         .await
         .contains_key("data_plane_rejected_connections"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn terminal_stop_requires_kernel_retirement_and_rejects_late_starts() {
+    let _serial = ONE_KERNEL_AT_A_TIME.lock().await;
+    let id = "terminal-stop-fence";
+    let (plan, assignments) = replacement_test_plan(id).await;
+    let runtime = JobRuntime::default();
+    let split = SplitPlacementPayload::default();
+    runtime
+        .start(plan.clone(), assignments, 1, None, false, "node-a", &split)
+        .await
+        .unwrap();
+    let (allow_completion, held_completion) = tokio::sync::oneshot::channel();
+    {
+        let mut tasks = runtime.tasks.lock().await;
+        let task = tasks.get_mut(id).unwrap();
+        let original = std::mem::replace(&mut task.handle, tokio::spawn(async { Ok(()) }));
+        task.handle = tokio::spawn(async move {
+            let _ = held_completion.await;
+            original.await.unwrap()
+        });
+    }
+
+    let error = runtime
+        .stop_terminal_with_timeout(id, 2, Duration::from_millis(5))
+        .await
+        .expect_err("stop must not succeed until Agent proves kernel termination");
+    assert!(error.contains("shutting down"));
+    assert_eq!(runtime.generation(id).await, None);
+    let nodes = ["node-a".to_owned()];
+    let old = plan.assignments_for_nodes(&nodes, 1).unwrap();
+    let error = runtime
+        .start(plan.clone(), old.clone(), 1, None, false, "node-a", &split)
+        .await
+        .expect_err("a delayed start cannot run after Stop");
+    assert!(error.contains("stopped"));
+    let new = plan.assignments_for_nodes(&nodes, 3).unwrap();
+    let error = runtime
+        .start(plan.clone(), new.clone(), 3, None, false, "node-a", &split)
+        .await
+        .expect_err("replacement must wait for proven teardown");
+    assert!(error.contains("shutting down"));
+    allow_completion.send(()).unwrap();
+    runtime.stop_terminal(id, 2).await.unwrap();
+    assert!(runtime
+        .start(plan.clone(), old, 1, None, false, "node-a", &split)
+        .await
+        .is_err());
+    runtime
+        .start(plan, new, 3, None, false, "node-a", &split)
+        .await
+        .unwrap();
+    assert_eq!(runtime.generation(id).await, Some(3));
+    runtime.stop_terminal(id, 4).await.unwrap();
 }

@@ -1,9 +1,9 @@
 {
-  "openapi": "3.0.3",
+  "openapi": "3.1.0",
   "info": {
     "title": "ArkFlow control-plane API",
     "version": "v1",
-    "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1)."
+    "description": "Real request/response schemas and examples for the versioned control-plane API, derived from the Rust handler types and reconciled against the live axum routers by crates/arkflow-server (see openspec ci-hygiene-gates). Served under the configured api_prefix (default /api/v1). Schemas use JSON Schema (OpenAPI 3.1); nullable fields are typed [T, null]."
   },
   "servers": [
     {
@@ -2771,8 +2771,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -3643,8 +3645,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -4128,8 +4132,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -4326,34 +4332,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/ControlEvent"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ControlEvent"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubEvent"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -4679,7 +4719,7 @@
         ]
       },
       "post": {
-        "summary": "Submit a new Job (optionally pinned to nodes).",
+        "summary": "Submit or replace a Job (optionally pinned to nodes).",
         "requestBody": {
           "required": true,
           "content": {
@@ -4789,7 +4829,7 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "The spec is invalid.",
             "content": {
               "application/json": {
@@ -4828,7 +4868,52 @@
                 },
                 "example": {
                   "code": "invalid_job_spec",
-                  "message": "Job id must be unique",
+                  "message": "Invalid Job specification",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The existing Job still has an unconfirmed Stop; the submission does not replace it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -5239,16 +5324,43 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
           }
         },
         "responses": {
+          "200": {
+            "description": "Desired state stored for start, restart, or stop.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                },
+                "example": {
+                  "job_id": "sensor-window-job",
+                  "version": 2,
+                  "spec_json": "{\"id\":\"sensor-window-job\",\"version\":2,\"operators\":[...]}",
+                  "desired_state": "running",
+                  "observed_state": "running",
+                  "convergence": "in_sync",
+                  "generation": 4,
+                  "node_ids": [
+                    "node-a"
+                  ],
+                  "checkpoint_id": "checkpoint-3-1734100000000",
+                  "last_error": null,
+                  "updated_at_ms": 1734100001000
+                }
+              }
+            }
+          },
           "202": {
-            "description": "Action accepted; the Job record reflects the requested transition.",
+            "description": "Pause or resume accepted; reconciliation continues.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5318,7 +5430,7 @@
             }
           },
           "409": {
-            "description": "Action conflicts with the current state.",
+            "description": "Action conflicts with the current state; Start and Restart require confirmation of the previous Stop.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5355,8 +5467,8 @@
                   }
                 },
                 "example": {
-                  "code": "job_paused",
-                  "message": "Resume or stop the paused Job before upgrading it",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -5573,8 +5685,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -5707,7 +5821,7 @@
     },
     "/jobs/{id}/desired-state": {
       "put": {
-        "summary": "Set a Job's desired state (running or stopped).",
+        "summary": "Set a Job's desired state (running, stopped, or paused).",
         "parameters": [
           {
             "name": "id",
@@ -5733,7 +5847,7 @@
           }
         },
         "responses": {
-          "202": {
+          "200": {
             "description": "Desired state stored; reconciliation converges the Job.",
             "content": {
               "application/json": {
@@ -5754,6 +5868,51 @@
                   "checkpoint_id": "checkpoint-3-1734100000000",
                   "last_error": null,
                   "updated_at_ms": 1734100001000
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid desired state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "invalid_job_state",
+                  "message": "state must be stopped, running, or paused",
+                  "correlation_id": "req-7"
                 }
               }
             }
@@ -5803,8 +5962,8 @@
               }
             }
           },
-          "422": {
-            "description": "Invalid desired state.",
+          "409": {
+            "description": "A prior Stop requires confirmation before Start, or the current state conflicts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5841,8 +6000,8 @@
                   }
                 },
                 "example": {
-                  "code": "invalid_desired_state",
-                  "message": "state must be running or stopped",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -5983,6 +6142,188 @@
                   "checkpoints": [],
                   "active_upgrade": null,
                   "metrics": {}
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown Job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "job_not_found",
+                  "message": "Unknown Job sensor-window-job",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Standard error envelope (auth failure, validation, conflict, or server fault).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable error code (snake_case)."
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Human-readable cause; internal error-chain prefixes are stripped before output."
+                    },
+                    "field": {
+                      "type": "string",
+                      "description": "Offending field name, when the error is field-scoped."
+                    },
+                    "stream_id": {
+                      "type": "string"
+                    },
+                    "correlation_id": {
+                      "type": "string",
+                      "description": "Echoed from the x-correlation-id request header (or generated)."
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured extras (e.g. generation conflicts)."
+                    }
+                  }
+                },
+                "example": {
+                  "code": "unauthorized",
+                  "message": "A valid operator token is required",
+                  "correlation_id": "req-7"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "operator"
+        ],
+        "x-planes": [
+          "hub"
+        ]
+      }
+    },
+    "/jobs/{id}/overview": {
+      "get": {
+        "summary": "Check current-generation task readiness and retained Job recovery history.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "sensor-window-job"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read-only runtime overview. A successful start alone does not establish readiness.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOverview"
+                },
+                "example": {
+                  "job_id": "sensor-window-job",
+                  "version": 1,
+                  "generation": 2,
+                  "desired_state": "running",
+                  "as_of_ms": 1734100000000,
+                  "status": "recovering",
+                  "reason": "restoring_checkpoint",
+                  "expected_tasks": 2,
+                  "observed_tasks": 1,
+                  "confirmed_tasks": [
+                    {
+                      "task_id": "source-0",
+                      "node_id": "node-a"
+                    }
+                  ],
+                  "pending_tasks": [
+                    {
+                      "task_id": "sink-0",
+                      "node_id": "node-b"
+                    }
+                  ],
+                  "latest_checkpoint": {
+                    "checkpoint_id": "cut-1",
+                    "kind": "checkpoint",
+                    "completed_at_ms": 1734099900000
+                  },
+                  "timeline_truncated": false,
+                  "timeline": [
+                    {
+                      "id": "hop-22",
+                      "at_ms": 1734099998000,
+                      "generation": 2,
+                      "kind": "job_start",
+                      "node_id": "node-b",
+                      "checkpoint_id": "cut-1",
+                      "state": "acknowledged"
+                    },
+                    {
+                      "id": "hop-20",
+                      "at_ms": 1734099997000,
+                      "generation": 2,
+                      "kind": "job_start",
+                      "node_id": "node-a",
+                      "checkpoint_id": "cut-1",
+                      "state": "succeeded"
+                    },
+                    {
+                      "id": "checkpoint:1:cut-1",
+                      "at_ms": 1734099900000,
+                      "generation": null,
+                      "kind": "checkpoint_completed",
+                      "node_id": null,
+                      "checkpoint_id": "cut-1",
+                      "state": "completed"
+                    }
+                  ]
                 }
               }
             }
@@ -6378,8 +6719,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -7311,8 +7654,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -7345,7 +7690,7 @@
             }
           },
           "409": {
-            "description": "No restorable version or incompatible state format.",
+            "description": "The previous Stop is unconfirmed, no version can be restored, or the state format is incompatible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7382,8 +7727,8 @@
                   }
                 },
                 "example": {
-                  "code": "no_previous_job_version",
-                  "message": "Job sensor-window-job has no restorable version 1 below the current version 2",
+                  "code": "job_stop_unconfirmed",
+                  "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.",
                   "correlation_id": "req-7"
                 }
               }
@@ -7834,8 +8179,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -7973,8 +8320,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -8132,38 +8481,72 @@
         ],
         "responses": {
           "200": {
-            "description": "Page of node snapshots.",
+            "description": "Page of node snapshots (local: NodeResource; Hub: HubNode).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/HubNode"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/NodeResource"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubNode"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -8828,8 +9211,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -9188,18 +9573,76 @@
               "type": "string"
             },
             "example": "node-a"
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hub"
+              ]
+            },
+            "description": "Omit for Agent versions used by diff. Request hub for confirmed releases that can be offered as rollback targets."
           }
         ],
         "responses": {
           "200": {
-            "description": "Version metadata from the node's report.",
+            "description": "Agent version metadata by default, or Hub release metadata when source=hub. A volatile Hub identifies Agent-local rollback support explicitly.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ConfigVersion"
-                  }
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ConfigVersion"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "items"
+                      ],
+                      "properties": {
+                        "source": {
+                          "const": "hub"
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "applied_at_ms"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "applied_at_ms": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "source"
+                      ],
+                      "properties": {
+                        "source": {
+                          "const": "agent"
+                        }
+                      }
+                    }
+                  ]
                 },
                 "example": [
                   {
@@ -9571,8 +10014,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -9827,8 +10272,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -9934,8 +10381,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -10613,8 +11062,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -10926,34 +11377,68 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "items",
-                    "page",
-                    "page_size",
-                    "total"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/OperationRecord"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/OperationRecord"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
                       }
                     },
-                    "page": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "page_size": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 100
-                    },
-                    "total": {
-                      "type": "integer",
-                      "minimum": 0
+                    {
+                      "type": "object",
+                      "required": [
+                        "items",
+                        "page",
+                        "page_size",
+                        "total"
+                      ],
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HubOperation"
+                          }
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "page_size": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 "example": {
                   "items": [
@@ -11155,11 +11640,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Operation record.",
+            "description": "Operation record (local `OperationRecord` or Hub `HubOperation`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationRecord"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OperationRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubOperation"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "op-1734100000000",
@@ -11292,11 +11784,18 @@
         ],
         "responses": {
           "200": {
-            "description": "The cancelled operation record.",
+            "description": "The cancelled operation record (local `OperationRecord` or Hub `HubOperation`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationRecord"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OperationRecord"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubOperation"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "op-1734100000000",
@@ -11907,7 +12406,7 @@
     },
     "/rollouts/{id}/actions": {
       "post": {
-        "summary": "Act on a rollout (pause, resume, cancel, abort).",
+        "summary": "Act on a rollout (pause, resume, cancel, rollback).",
         "parameters": [
           {
             "name": "id",
@@ -12560,8 +13059,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -12755,8 +13256,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -12950,8 +13453,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -13136,7 +13641,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HubSystemResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SystemResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HubSystemResponse"
+                    }
+                  ]
                 },
                 "example": {
                   "id": "arkflow-control-hub",
@@ -14333,8 +14845,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -14707,8 +15221,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "nullable": true
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "example": null
             }
@@ -15332,7 +15848,8 @@
             "type": "string"
           },
           "data_plane_max_connections": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           },
           "labels": {
             "type": "object",
@@ -15370,23 +15887,36 @@
             ]
           },
           "desired_state": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "enum": [
               "running",
-              "stopped"
+              "stopped",
+              null
             ]
           },
           "desired_generation": {
             "type": "integer"
           },
           "desired_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "convergence": {
             "type": "string",
@@ -15400,28 +15930,49 @@
             ]
           },
           "intent_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_completed_action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "retry_count": {
             "type": "integer"
           },
           "next_retry_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "transition_started_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "active_operation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "node_id": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Present on Hub-plane listings; injected per node report."
           },
           "started_at_ms": {
@@ -15661,16 +16212,25 @@
             "type": "string"
           },
           "checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "generation": {
             "type": "integer"
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "state": {
             "type": "string",
@@ -15696,49 +16256,92 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           },
           "dispatched_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "acknowledged_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "finished_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failure_class": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "intent_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "convergence_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "retry_count": {
             "type": "integer"
           },
           "next_retry_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "superseded_by_intent_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "superseded_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "observed_state": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "result": {
             "type": "object",
@@ -15772,7 +16375,10 @@
             "type": "string"
           },
           "message": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "operation_id": {
             "type": "string"
@@ -15818,7 +16424,10 @@
             "type": "string"
           },
           "message": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "operation_id": {
             "type": "string"
@@ -15845,7 +16454,10 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "action": {
             "type": "string"
@@ -15854,25 +16466,43 @@
             "type": "string"
           },
           "resource_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "node_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "stream_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "outcome": {
             "type": "string"
           },
           "failure_code": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "message": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "occurred_at_ms": {
             "type": "integer"
@@ -16152,10 +16782,16 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16188,13 +16824,22 @@
             "type": "string"
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at_ms": {
             "type": "integer"
@@ -16245,13 +16890,22 @@
             ]
           },
           "approver_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "decided_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
             "type": "string"
@@ -16266,7 +16920,10 @@
             "type": "integer"
           },
           "failure_note": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -16317,10 +16974,16 @@
             }
           },
           "checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at_ms": {
             "type": "integer"
@@ -16384,7 +17047,10 @@
             "type": "string"
           },
           "manifest_uri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "format_version": {
             "type": "integer"
@@ -16428,7 +17094,10 @@
             "type": "string"
           },
           "savepoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "target_spec_json": {
             "type": "string",
@@ -16444,16 +17113,28 @@
             "type": "integer"
           },
           "actor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "paused_from": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16527,6 +17208,271 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          }
+        }
+      },
+      "JobOverviewTask": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "node_id"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expected owner. Null if placement is not established."
+          }
+        }
+      },
+      "JobStopNodeGroup": {
+        "type": "object",
+        "required": [
+          "node_ids",
+          "total"
+        ],
+        "properties": {
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "JobOverview": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "version",
+          "generation",
+          "desired_state",
+          "as_of_ms",
+          "status",
+          "reason",
+          "expected_tasks",
+          "observed_tasks",
+          "confirmed_tasks",
+          "pending_tasks",
+          "latest_checkpoint",
+          "timeline",
+          "timeline_truncated"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "desired_state": {
+            "type": "string"
+          },
+          "as_of_ms": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "starting",
+              "recovering",
+              "running",
+              "unknown",
+              "stale",
+              "degraded",
+              "failed",
+              "stopping",
+              "stopped",
+              "pausing",
+              "paused"
+            ],
+            "description": "Running requires fresh, uniquely owned, versioned task reports after successful current starts; zero traffic is valid. A heartbeat alone cannot renew this evidence."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Stable explanation code, not a raw Agent error. recovery_confirmed means task coverage after starts targeting the same cut, not output reconciliation or delivery guarantees.",
+            "enum": [
+              "awaiting_dispatch",
+              "start_in_progress",
+              "awaiting_task_reports",
+              "recovery_required",
+              "restoring_checkpoint",
+              "tasks_confirmed",
+              "recovery_confirmed",
+              "no_task_evidence",
+              "unversioned_report",
+              "placement_unknown",
+              "state_unknown",
+              "report_expired",
+              "generation_mismatch",
+              "incomplete_coverage",
+              "conflicting_ownership",
+              "node_unavailable",
+              "command_failed",
+              "recovery_blocked",
+              "job_failed",
+              "stop_in_progress",
+              "stop_waiting_for_node",
+              "stop_confirmed",
+              "pause_in_progress",
+              "pause_confirmed"
+            ]
+          },
+          "expected_tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "observed_tasks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmed_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOverviewTask"
+            }
+          },
+          "pending_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOverviewTask"
+            }
+          },
+          "stop_confirmation": {
+            "type": "object",
+            "description": "Optional stop receipts and unconfirmed execution nodes from reconciliation. Lease expiry is not a stop receipt.",
+            "required": [
+              "confirmed",
+              "awaiting_ack",
+              "awaiting_node"
+            ],
+            "properties": {
+              "confirmed": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              },
+              "awaiting_ack": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              },
+              "awaiting_node": {
+                "$ref": "#/components/schemas/JobStopNodeGroup"
+              }
+            }
+          },
+          "latest_checkpoint": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Latest completed compatible record of this Job version. Not a guarantee that its backing files remain accessible.",
+            "required": [
+              "checkpoint_id",
+              "kind",
+              "completed_at_ms"
+            ],
+            "properties": {
+              "checkpoint_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "checkpoint",
+                  "savepoint"
+                ]
+              },
+              "completed_at_ms": {
+                "type": "integer"
+              }
+            }
+          },
+          "timeline_truncated": {
+            "type": "boolean",
+            "description": "Additional retained items were omitted by the response limit. History can also age out at the source."
+          },
+          "timeline": {
+            "type": "array",
+            "maxItems": 40,
+            "description": "Newest first. Retained command snapshots, recovery fences and completed cuts, not a complete transition log. An empty list means no such records remain.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "at_ms",
+                "generation",
+                "kind",
+                "node_id",
+                "checkpoint_id",
+                "state"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "at_ms": {
+                  "type": "integer"
+                },
+                "generation": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Null when a completed cut has no unambiguous retained generation."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "job_start",
+                    "job_restart",
+                    "job_stop",
+                    "recovery_required",
+                    "checkpoint_completed",
+                    "savepoint_completed"
+                  ]
+                },
+                "node_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "checkpoint_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "dispatched",
+                    "acknowledged",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "timed_out",
+                    "node_unavailable",
+                    "cancelled",
+                    "superseded",
+                    "completed"
+                  ]
+                }
+              }
             }
           }
         }
@@ -16668,6 +17614,9 @@
             "type": "array",
             "items": {
               "type": "object",
+              "required": [
+                "resource_type"
+              ],
               "properties": {
                 "resource_type": {
                   "type": "string"
@@ -16688,7 +17637,10 @@
             "type": "boolean"
           },
           "oidc_subject": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "tokens_valid_after_ms": {
             "type": "integer"
@@ -16719,13 +17671,23 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           },
           "last_used_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "revoked_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       },
@@ -16767,13 +17729,23 @@
             "type": "integer"
           },
           "expires_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           },
           "last_used_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "revoked_at_ms": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         }
       },
@@ -16820,7 +17792,10 @@
             "type": "boolean"
           },
           "created_by": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at_ms": {
             "type": "integer"
@@ -16881,10 +17856,16 @@
             "type": "string"
           },
           "config_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "intent_state": {
             "type": "string"
@@ -16928,22 +17909,40 @@
             "type": "integer"
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "attempt_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "payload": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": true
           },
           "required_capabilities": {
@@ -16978,13 +17977,20 @@
             }
           },
           "boot_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "data_address": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "data_plane_max_connections": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -17019,6 +18025,24 @@
           "node_credential": {
             "type": "string",
             "description": "Minted once during initial bootstrap enrollment on a durable Hub."
+          },
+          "stream_startup": {
+            "type": "object",
+            "description": "Durable startup baseline, present only for a cold Agent advertising managed_stream_startup. Response must not be cached.",
+            "properties": {
+              "configuration": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "targets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              }
+            }
           }
         }
       },
@@ -17040,10 +18064,16 @@
             "type": "string"
           },
           "protocol_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "software_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "capabilities": {
             "type": "array",
@@ -17052,7 +18082,10 @@
             }
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -17082,7 +18115,10 @@
             "type": "string"
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -17145,11 +18181,17 @@
             "description": "Per-Job kernel metric snapshots."
           },
           "configuration": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": true
           },
           "configuration_version": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_versions": {
             "type": "array",
@@ -17166,14 +18208,41 @@
               }
             }
           },
+          "job_task_identities": {
+            "description": "Optional job id to live execution identity for the exact reported task set. Only sequenced reports from the active boot can confirm readiness.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "version",
+                "generation"
+              ],
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "generation": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
           "boot_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "report_seq": {
             "type": "integer"
           },
           "connected_hub": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -17213,34 +18282,61 @@
             "maximum": 100
           },
           "error": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "correlation_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "generation": {
             "type": "integer"
           },
           "observed_generation": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "action_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "failure_class": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "config_version_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "rollout_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_checkpoint_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "checkpoint_manifest_uri": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "result": {
             "type": "object",
@@ -17274,28 +18370,52 @@
             }
           },
           "context": {
-            "type": "object",
+            "type": [
+              "object",
+              "null"
+            ],
             "properties": {
               "page": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "node_id": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "job_id": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "stream_id": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "draft_format": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "draft_content": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "error_summary": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           }
@@ -17374,6 +18494,454 @@
         "properties": {
           "revoked_sessions": {
             "type": "integer"
+          }
+        }
+      },
+      "CreateJobRequest": {
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The JobSpec document."
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "desired_state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ],
+            "default": "stopped"
+          }
+        }
+      },
+      "ValidateJobRequest": {
+        "type": "object",
+        "required": [
+          "spec"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "The JobSpec document."
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "JobUpgradeRequest": {
+        "type": "object",
+        "required": [
+          "spec",
+          "expected_generation"
+        ],
+        "properties": {
+          "spec": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expected_generation": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optimistic-concurrency fence read from the Job."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "stopped",
+              "atomic",
+              null
+            ]
+          },
+          "savepoint_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required for the stopped mode; the atomic mode takes its own savepoint."
+          },
+          "verify_timeout_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "0 selects the default verification timeout."
+          }
+        }
+      },
+      "JobUpgradeActionRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume",
+              "cancel",
+              "rollback"
+            ]
+          }
+        }
+      },
+      "JobDesiredStateRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped",
+              "paused"
+            ]
+          }
+        }
+      },
+      "DesiredStateRequest": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped"
+            ]
+          },
+          "config_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "action_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RestartActionRequest": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateRolloutRequest": {
+        "type": "object",
+        "required": [
+          "config_version"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "batch_size": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 1
+          },
+          "target_selector": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Label selector resolved once at request time; mutually exclusive with node_ids."
+          }
+        }
+      },
+      "SubmitApprovalRequest": {
+        "type": "object",
+        "required": [
+          "config_version"
+        ],
+        "properties": {
+          "config_version": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "batch_size": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 1
+          },
+          "target_selector": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ApprovalDecisionRequest": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "RolloutActionRequest": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "pause, resume, cancel, or rollback (rollback requires config_version)."
+          },
+          "config_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CreateUserRequest": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "resource_type"
+              ],
+              "properties": {
+                "resource_type": {
+                  "type": "string"
+                },
+                "resource_id": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "oidc_subject": {
+            "type": "string"
+          }
+        }
+      },
+      "UpdateUserRequest": {
+        "type": "object",
+        "description": "At least one field must be provided; an empty oidc_subject clears the binding.",
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "required": [
+                "resource_type"
+              ],
+              "properties": {
+                "resource_type": {
+                  "type": "string"
+                },
+                "resource_id": {
+                  "type": "string"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "disabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "oidc_subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CreateCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "CreateNodeCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      },
+      "ReplaceLabelsRequest": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The submitted map becomes the node's complete label set."
+          }
+        }
+      },
+      "ReplaceWebhooksRequest": {
+        "type": "object",
+        "properties": {
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "event_types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "secret": {
+                  "type": "string",
+                  "description": "Write-only: responses never echo it."
+                }
+              }
+            }
           }
         }
       },

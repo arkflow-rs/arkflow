@@ -5,7 +5,7 @@ description: 用分区 row_number() 保留每组前 N 行。
 
 # 每组 Top-N
 
-**模式。** 在批次内保留每个 key 的最大(或最小)N 行——「某个用户金额最高的
+**模式。** 在批次内保留每个 key 的最大（或最小）N 行——「某个用户金额最高的
 两笔订单」「每个区域最慢的三个端点」。
 
 ## 查询
@@ -20,12 +20,12 @@ FROM (
 WHERE rn <= 2
 ```
 
-把 `DESC` 换成 `ASC` 得到 bottom-N;当并列值应共享名次时,把 `row_number()`
-换成 `rank()` / `dense_rank()`(N 作用于名次值,每组可能返回多于 N 行)。
+把 `DESC` 换成 `ASC` 得到 bottom-N；当并列值应共享名次时，把 `row_number()`
+换成 `rank()` / `dense_rank()`（N 作用于名次值，每组可能返回多于 N 行）。
 
 ## 输入与输出
 
-输入(五行):
+输入（五行）:
 
 | user | amount |
 | --- | --- |
@@ -35,7 +35,7 @@ WHERE rn <= 2
 | b | 30 |
 | b | 3 |
 
-输出(每组前 2):
+输出（每组前 2）:
 
 | user | amount |
 | --- | --- |
@@ -50,11 +50,11 @@ WHERE rn <= 2
 
 ## 边界
 
-- **批次内有效**——与所有 `sql` processor 查询一样。要跨批次持续 top-N,请用
-  Job 先做窗口聚合(参见
-  [窗口聚合配方](/zh-Hans/docs/build/recipes/windowed-aggregation)),再在
+- **批次内有效**——与所有 `sql` processor 查询一样。要跨批次持续 top-N，请用
+  Job 先做窗口聚合（参见
+  [窗口聚合配方](/zh-Hans/docs/build/recipes/windowed-aggregation))，再在
   窗口输出上应用本模式。
-- 并列处理与输出顺序由 `OVER` 内的 `ORDER BY` 决定;为确定性结果请加
+- 并列处理与输出顺序由 `OVER` 内的 `ORDER BY` 决定；为确定性结果请加
   tiebreaker 列。
 
 ## 相关页面

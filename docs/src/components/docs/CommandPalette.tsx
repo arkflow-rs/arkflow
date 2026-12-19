@@ -24,13 +24,17 @@ import {SPACES} from './spaces';
 // static/search-index.json.gz (generate-search-index.mjs, gz ≤ 200 KB
 // hard gate), decompressed in the browser on first open and filtered in
 // memory — hits are well under the 50ms budget for a few hundred pages.
-// Stub/redirect pages are not in the index by construction (the generator
-// only walks real markdown).
+// Entries carry a locale tag (`l`, N2) and localIndex() below collapses the
+// two locale shards into exactly one destination per document, localized
+// first — the EN site never offers a zh destination when an EN page exists
+// and vice versa. Stub/redirect pages are not in the index by construction
+// (the generator only walks real markdown).
 
 interface IndexEntry {
   t: string;
   u: string;
   s: string;
+  l?: 'en' | 'zh';
   d: string;
   h?: string[];
   a?: string[];
@@ -543,8 +547,14 @@ const MemoRow = memo(function Row({
       {entry.d && <span className="af-palette__row-desc">— {entry.d}</span>}
       {matchedAlias && (
         <span className="af-palette__alias">
-          {translate({id: 'af.palette.aliasPrefix', message: 'Alias', description: 'Alias pill prefix in palette results'})}
-          : {matchedAlias}
+          {translate(
+            {
+              id: 'af.palette.aliasPrefix',
+              message: 'alias: {alias}',
+              description: 'Alias pill in palette results ({alias} is the matched synonym)',
+            },
+            {alias: matchedAlias},
+          )}
         </span>
       )}
     </div>

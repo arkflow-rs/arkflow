@@ -1,5 +1,5 @@
 ---
-title: Telemetry Windows(已迁移)
+title: Telemetry Windows（已迁移）
 description: 本页已迁移到 build/recipes/case-telemetry-windows。
 ---
 # Telemetry Windows 已迁移

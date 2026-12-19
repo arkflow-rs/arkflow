@@ -88,7 +88,12 @@ The Runtime page SHALL support filtering and pagination over Streams, topology/r
 
 The Configuration page SHALL load redacted active configuration, support YAML/JSON editing, schema-aware validation with path locations, draft/publish separation, version listing, diff metadata, and rollback confirmation. A dirty or invalid draft MUST NOT be publishable; publish SHALL be enabled only after a successful validation of the current content and SHALL track the returned operation to terminal state.
 
-In Hub mode the page's node-scoped actions — version comparison and rollback — SHALL be addressed to the selected node through Hub-proxied endpoints, and any node-scoped validation or publish request SHALL be addressed to the selected node; the page MUST NOT issue configuration requests to endpoints that exist only in local mode. The configuration draft workflow (editing with validation-gated publishing) remains available in local mode only — in Hub mode the page presents the node's redacted active snapshot read-only — and the page SHALL make the draft workflow's unavailability explicit in Hub mode rather than surfacing it as a load error.
+In Hub mode the page's node-scoped actions — version comparison and rollback — SHALL be addressed to the selected node through Hub-proxied endpoints, and any node-scoped validation or publish request SHALL be addressed to the selected node; the page MUST NOT issue configuration requests to endpoints that exist only in local mode. Persisted drafts remain a local-only workflow. In Hub mode the node's redacted active snapshot SHALL remain read-only. A user with `configure` SHALL be able to create an ephemeral candidate from blank text or an explicitly supplied YAML file without Copilot. The editor MUST NOT prefill it from the redacted snapshot or publish masked credentials. Publication SHALL require successful validation of the current candidate for the selected node and explicit confirmation, and SHALL respect existing approval policy.
+
+#### Scenario: Author a Hub candidate without Copilot
+
+- **WHEN** an authorized operator opens a blank candidate or imports YAML for a selected node
+- **THEN** only the supplied content is editable, no global draft is read or saved, preview compares against the redacted snapshot, and switching nodes clears the candidate and validation
 
 #### Scenario: Validate an invalid draft
 

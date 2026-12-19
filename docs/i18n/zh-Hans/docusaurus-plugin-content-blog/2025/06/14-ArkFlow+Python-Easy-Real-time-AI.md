@@ -1,4 +1,5 @@
 ---
+description: 了解 Rust 与 Python 如何通过 PyArrow 交换数据，以及在哪个处理环节接入模型推理。
 slug: arkflow-python-easy-real-time-ai
 tags: [python, ai]
 ---

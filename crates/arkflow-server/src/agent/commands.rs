@@ -2,7 +2,7 @@
 //! handlers. The string command protocol is unchanged.
 use super::checkpoint::parse_recovery_payload;
 use super::config::NodeAgentConfig;
-use super::kernel::{JobRuntime, SplitPlacementPayload};
+use super::kernel::{JobRuntime, SplitPlacementPayload, JOB_GENERATION_STOPPED};
 use super::now_ms;
 use crate::hub::{AgentAuth, AgentCommand, AgentOperation, CommandResult, HubOperationState};
 use arkflow_core::control::OperationState;
@@ -252,8 +252,18 @@ pub(super) async fn execute_command(
         if let Ok(Some(manifest_uri)) = &operation {
             result.checkpoint_manifest_uri = Some(manifest_uri.clone());
         }
+        if operation.is_ok() && is_terminal_job_stop(command) {
+            result.result = Some(serde_json::json!({
+                "stopped_through_generation": command.generation
+            }));
+        }
         let outcome = operation.map(|_| ());
-        result.state = if outcome.is_ok() {
+        let fenced = outcome
+            .as_ref()
+            .is_err_and(|error| error == JOB_GENERATION_STOPPED);
+        result.state = if fenced {
+            HubOperationState::Superseded
+        } else if outcome.is_ok() {
             HubOperationState::Succeeded
         } else {
             HubOperationState::Failed
@@ -261,21 +271,46 @@ pub(super) async fn execute_command(
         result.progress = 100;
         result.error = outcome.err();
         result.observed_generation = Some(command.generation);
-        result.failure_class = result.error.as_ref().map(|_| "permanent_execution".into());
+        result.failure_class = result.error.as_ref().map(|_| {
+            if fenced {
+                "stale_generation"
+            } else {
+                "permanent_execution"
+            }
+            .into()
+        });
         return deliver_result(client, config, auth, result).await;
     }
-    let latest_generation = cp
-        .runtime_manager()
-        .snapshots()
-        .await
-        .into_iter()
-        .find(|stream| stream.id == command.resource_id)
-        .map(|stream| stream.desired_generation);
+    let stream = if let Some(entry) = cp.runtime_manager().get(&command.resource_id).await {
+        Some(entry.lock().await.snapshot())
+    } else {
+        None
+    };
+    let latest_generation = stream.as_ref().map(|stream| stream.desired_generation);
     if command_is_stale(command.generation, latest_generation) {
         result.state = HubOperationState::Superseded;
         result.error = Some("Command generation is older than the local desired generation".into());
         result.observed_generation = latest_generation;
         result.failure_class = Some("stale_generation".into());
+        return deliver_result(client, config, auth, result).await;
+    }
+    use arkflow_core::control::StreamState;
+    // A durable start/stop can already be satisfied by the startup plan.
+    // A queued repeat must not start a second task or fail an otherwise
+    // healthy rollout. One-shot restarts never take this path.
+    if command.generation > 0
+        && stream.as_ref().is_some_and(|stream| {
+            stream.observed_generation == Some(command.generation)
+                && matches!(
+                    (&command.operation, stream.state),
+                    (AgentOperation::Start, StreamState::Running)
+                        | (AgentOperation::Stop, StreamState::Stopped)
+                )
+        })
+    {
+        result.state = HubOperationState::Succeeded;
+        result.progress = 100;
+        result.observed_generation = Some(command.generation);
         return deliver_result(client, config, auth, result).await;
     }
     // Configuration/lifecycle execution can outlive the lease; report
@@ -648,10 +683,29 @@ pub(super) async fn watch_lifecycle_operation(
             now_ms(),
         ) {
             LifecycleWait::Terminal(state) => {
+                use arkflow_core::control::DesiredState;
                 if let Some(action_id) = command.action_id.clone() {
                     cp.runtime_manager()
                         .set_last_completed_action(&command.resource_id, action_id)
                         .await;
+                }
+                if state == OperationState::Succeeded {
+                    let manager = cp.runtime_manager();
+                    let desired = match command.operation {
+                        AgentOperation::Start => Some(DesiredState::Running),
+                        AgentOperation::Stop => Some(DesiredState::Stopped),
+                        _ => None,
+                    };
+                    if let Some(desired) = desired.filter(|_| command.generation > 0) {
+                        manager
+                            .observe_stream_target(
+                                &command.resource_id,
+                                desired,
+                                command.generation,
+                                command.config_version_id.clone(),
+                            )
+                            .await;
+                    }
                 }
                 let state = match state {
                     OperationState::Succeeded => HubOperationState::Succeeded,
@@ -739,6 +793,16 @@ pub(super) async fn watch_lifecycle_operation(
     }
 }
 
+fn is_terminal_job_stop(command: &AgentCommand) -> bool {
+    command.operation == AgentOperation::JobStop
+        && command
+            .payload
+            .as_ref()
+            .and_then(|payload| payload.get("terminal_stop"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
 /// Execute a Job command without allowing an execution failure to escape the
 /// command-result path. In particular, checkpoint and aggregation failures
 /// must become terminal `Failed` results so the Hub can settle the command and
@@ -774,9 +838,15 @@ pub(super) async fn execute_job_operation(
             Ok(None)
         }
         AgentOperation::JobStop => {
-            job_runtime
-                .stop(&command.resource_id, command.generation)
-                .await?;
+            if is_terminal_job_stop(command) {
+                job_runtime
+                    .stop_terminal(&command.resource_id, command.generation)
+                    .await?;
+            } else {
+                job_runtime
+                    .stop(&command.resource_id, command.generation)
+                    .await?;
+            }
             Ok(None)
         }
         AgentOperation::JobCheckpoint | AgentOperation::JobSavepoint => {

@@ -317,6 +317,28 @@ impl CommitFrontier {
         frontier.next_offset = position.offset;
     }
 
+    /// Can a single, ordered delivery join the current frontier in a broker
+    /// transaction? This is a read-only check, *not* an acknowledgement.
+    /// As in acknowledge(), a sparse log may skip undelivered offsets, but
+    /// never another in-flight delivery, failed commit or an earlier anchor.
+    pub fn is_next_delivery(&self, first: &SourcePosition, last: u64) -> bool {
+        let partitions = self.partitions.lock().unwrap();
+        let key = PartitionKey::from_position(first);
+        let Some(frontier) = partitions.get(&key) else {
+            return false;
+        };
+        frontier.active
+            && frontier.track_deliveries
+            && frontier.next_offset <= first.offset
+            && first.offset <= last
+            && frontier
+                .delivered
+                .range(..=last)
+                .copied()
+                .eq([first.offset])
+            && !self.failures.lock().unwrap().contains_key(&key)
+    }
+
     /// The contiguous acknowledged frontier, one position per partition.
     pub fn contiguous_positions(&self) -> Vec<SourcePosition> {
         let partitions = self.partitions.lock().unwrap();
@@ -606,6 +628,10 @@ impl TrackingAck {
 
 #[async_trait]
 impl Ack for TrackingAck {
+    fn direct_context(&self) -> Option<&(dyn std::any::Any + Send + Sync)> {
+        self.inner.direct_context()
+    }
+
     async fn ack(&self) -> Result<(), Error> {
         let _slot = self.settlement_slot().await;
         if self.completed.load(Ordering::Acquire) {
@@ -711,6 +737,29 @@ mod tests {
             partition,
             offset: next_offset,
         }
+    }
+
+    #[test]
+    fn direct_delivery_must_be_next_and_never_mutates_the_frontier() {
+        let f = CommitFrontier::new();
+        let position = |offset| SourcePosition {
+            topic: Some("orders".to_string()),
+            partition: 0,
+            offset,
+        };
+        assert!(!f.is_next_delivery(&position(5), 6));
+        f.anchor_delivery(&position(5));
+        f.anchor_delivery(&position(9));
+        assert!(f.is_next_delivery(&position(5), 6));
+        assert!(!f.is_next_delivery(&position(5), 9)); // overlaps a sibling
+        assert!(!f.is_next_delivery(&position(9), 9)); // earlier delivery outstanding
+        assert_eq!(f.next_offset_of(Some("orders"), 0), Some(5));
+        f.record_failure(Some("orders"), 0, 6, "earlier commit failed");
+        assert!(!f.is_next_delivery(&position(5), 6));
+        f.clear_failure_if(Some("orders"), 0, 6);
+        f.acknowledge(&position(6));
+        assert!(f.is_next_delivery(&position(9), 10)); // sparse log
+        assert!(!f.is_next_delivery(&position(5), 5)); // stale
     }
 
     #[test]

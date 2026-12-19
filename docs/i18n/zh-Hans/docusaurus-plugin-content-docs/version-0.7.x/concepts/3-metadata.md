@@ -1,5 +1,5 @@
 ---
-title: Metadata(已迁移)
+title: Metadata（已迁移）
 description: 本页已迁移到 build/metadata。
 ---
 # Metadata 已迁移
