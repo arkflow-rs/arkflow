@@ -54,12 +54,15 @@ jobs:
           ARKFLOW_REGENERATE_DOCS: "1"
         run: cargo test -p arkflow-plugin --test docs_inventory_snapshot
 
+      - name: Generate inventory Markdown from the regenerated JSON
+        run: node docs/scripts/generate-component-inventory.mjs
+
       - name: Upload regenerated artifacts
         uses: actions/upload-artifact@v4
         with:
           name: docs-artifacts
           path: |
             docs/reference/component-inventory.json
-            docs/reference/component-inventory.md
+            docs/docs/reference/component-inventory.md
             docs/static/config-schema.json
           if-no-files-found: error

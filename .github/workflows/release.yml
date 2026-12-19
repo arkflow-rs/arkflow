@@ -237,6 +237,37 @@ jobs:
       - name: cargo publish --dry-run (dependency order)
         run: .github/scripts/cargo-publish-dry-run.sh
 
+  dry-run-checksums:
+    name: Collect branch dry-run checksums
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Download build archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: arkflow-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify archives and write the combined manifest
+        working-directory: dist
+        run: |
+          for archive in *.tar.gz; do
+            sha256sum --check "${archive}.sha256"
+          done
+          sha256sum --tag *.tar.gz > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Upload dry-run checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-checksums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     name: Create GitHub Release
     # Binary assets ship whenever the platform builds succeed. The crate
