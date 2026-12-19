@@ -63,6 +63,7 @@ pub(super) fn build(
         return Vec::new();
     };
     let mut path = format!("streams[{index}]");
+    let mut issues = Vec::new();
     if let Some((i, processor, meta)) = adapter
         .failed_processor
         .get()
@@ -84,7 +85,11 @@ pub(super) fn build(
         // this processor's own schema; do not guess at the failing field
         // by matching the deserializer's text. Its original diagnostic is
         // preserved because it can also describe a different problem.
-        if matches!(&error, Error::Serialization(e) if e.is_data()) {
+        let cause = match &error {
+            Error::Serialization(cause) if cause.is_data() => Some(cause),
+            _ => None,
+        };
+        if let Some(cause) = cause {
             let missing_fields: BTreeSet<_> = meta
                 .config_schema
                 .get("required")
@@ -99,26 +104,32 @@ pub(super) fn build(
                         .is_some_and(|config| config.get(field).is_some())
                 })
                 .collect();
-            if !missing_fields.is_empty() {
-                return missing_fields
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, field)| ConfigIssue {
-                        path: field_path(&path, field),
-                        message: if index == 0 {
-                            format!("Required processor field is missing. Processor error: {error}")
-                        } else {
-                            "Required processor field is missing".to_owned()
-                        },
-                    })
-                    .collect();
+            issues.extend(missing_fields.into_iter().map(|field| ConfigIssue {
+                path: field_path(&path, field),
+                message: format!("missing field `{field}`"),
+            }));
+            // A flat input cannot contain a nested missing key. Suppress
+            // only a verbatim duplicate; never extract a path from the
+            // error text. For nested inputs keep the processor error even
+            // when a missing child might share a top-level key's name.
+            if processor
+                .config
+                .as_ref()
+                .and_then(|v| v.as_object())
+                .is_some_and(|m| m.values().all(|v| !v.is_array() && !v.is_object()))
+            {
+                let detail = cause.to_string();
+                if issues.iter().any(|issue| issue.message == detail) {
+                    return issues;
+                }
             }
         }
     }
-    vec![ConfigIssue {
+    issues.push(ConfigIssue {
         path,
         message: error.to_string(),
-    }]
+    });
+    issues
 }
 
 fn field_path(parent: &str, field: &str) -> String {
