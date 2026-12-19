@@ -267,9 +267,9 @@ pub(crate) async fn hub_oidc_login(State(hub): State<hub::Hub>) -> Response {
         );
     };
     fn random_hex() -> Option<String> {
-        use rand::TryRngCore;
+        use rand::TryRng;
         let mut bytes = [0u8; 32];
-        rand::rngs::OsRng.try_fill_bytes(&mut bytes).ok()?;
+        rand::rngs::SysRng.try_fill_bytes(&mut bytes).ok()?;
         Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
     }
     let Some(state) = random_hex() else {
