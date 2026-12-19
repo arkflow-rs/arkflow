@@ -311,9 +311,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
         <PaneTitle
           title={t('jobs.title')}
           count={
-            listData
-              ? t('jobs.countSummary', { visible: visible.length, total: jobs.length })
-              : undefined
+            listData ? t('jobs.countSummary', { visible: visible.length, total: jobs.length }) : undefined
           }
         >
           <div className="actions">
