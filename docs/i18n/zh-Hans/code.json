@@ -310,6 +310,21 @@
   "af.playground.export": {
     "message": "导出 YAML"
   },
+  "af.playground.emptyDlq": {
+    "message": "没有输出。请切到 DLQ 查看被拒绝的记录。"
+  },
+  "af.playground.emptyOutput": {
+    "message": "运行完成，没有输出。请检查输入值和过滤条件。"
+  },
+  "af.playground.rejectedLine": {
+    "message": "JSONL 第 {line} 行解析失败，请检查这一行的输入。"
+  },
+  "af.playground.inputLine": {
+    "message": "JSONL 第 {line} 行"
+  },
+  "af.playground.usingJsonl": {
+    "message": "正在使用下方的 JSONL 数据。清空输入框即可恢复 YAML 中的数据。"
+  },
   "af.playground.inputHint": {
     "message": "每行一条消息，替换单一输入源的数据。留空则使用 YAML 中的输入。分享链接不含这里的数据。"
   },
@@ -1095,7 +1110,7 @@
     "message": "快速开始"
   },
   "home.hero.aurora.action": {
-    "message": "用 YAML 接入数据，用 SQL 实时处理，无需集群。"
+    "message": "用 SQL 实时筛选和转换事件。"
   },
   "home.hero.aurora.explore": {
     "message": "探索数据流"
@@ -1104,7 +1119,7 @@
     "message": "开源流处理引擎"
   },
   "home.hero.aurora.foundation": {
-    "message": "ArkFlow 基于 Rust 和 Apache Arrow 构建。"
+    "message": "用 YAML 连接数据源和输出。"
   },
   "home.hero.aurora.playground": {
     "message": "在线体验"
@@ -1113,10 +1128,10 @@
     "message": "按处理阶段浏览组件"
   },
   "home.hero.aurora.title1": {
-    "message": "一份配置，"
+    "message": "实时流处理，"
   },
   "home.hero.aurora.title2": {
-    "message": "跑通实时数据流。"
+    "message": "从一份配置开始。"
   },
   "home.hero.config": {
     "message": "一份配置"
@@ -1293,7 +1308,7 @@
   },
   "home.meta.description": {
     "description": "Homepage meta description",
-    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源，用 SQL 处理事件，无需搭建集群。"
+    "message": "ArkFlow 是基于 Rust 和 Apache Arrow 的开源流处理引擎。用 YAML 连接数据源和输出，用 SQL 实时筛选和转换事件。"
   },
   "home.meta.title": {
     "description": "Homepage browser tab title",

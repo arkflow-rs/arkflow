@@ -22,7 +22,11 @@ export const FooterWave = memo(function FooterWave(): ReactNode {
       viewBox="0 0 860 420"
       fill="none"
       aria-hidden="true"
-      focusable="false">
+      focusable="false"
+      // Intentional full-bleed artwork — see the data-af-decorative
+      // contract in tools/ui-sweep (UI sweep gate exemption).
+      data-af-decorative="true"
+    >
       <defs>
         <linearGradient id="afh-tail">
           <stop stopColor="#7487f7" stopOpacity="0" />

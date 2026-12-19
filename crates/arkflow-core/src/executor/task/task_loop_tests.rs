@@ -685,6 +685,44 @@ async fn queued_envelopes_are_aborted_on_cancellation() {
     assert!(result.is_ok(), "{result:?}");
 }
 
+/// The manager can keep a remote sender alive until after the kernel returns.
+#[tokio::test(start_paused = true)]
+async fn cancellation_waits_for_local_sender_but_not_remote_sender() {
+    let (mut chain, mut senders) = interior_chain(1, vec![], 2);
+    chain.first_remote_input = Some(1);
+    let local = Arc::new(ProbeAck::default());
+    let remote = Arc::new(ProbeAck::default());
+    senders[0]
+        .send_async(Envelope::Data(ts_batch(1), local.clone()))
+        .await
+        .unwrap();
+    senders[1]
+        .send_async(Envelope::Data(ts_batch(2), remote.clone()))
+        .await
+        .unwrap();
+    let mut cleanup = tokio::spawn(async move { shutdown_interior_chain(&chain, None).await });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut cleanup)
+            .await
+            .is_err(),
+        "local drain still waits for local sender closure"
+    );
+    drop(senders.remove(0));
+    tokio::time::timeout(Duration::from_secs(1), cleanup)
+        .await
+        .expect("remote sender does not hold the kernel open")
+        .expect("no worker panic")
+        .expect("clean cancellation");
+    assert_eq!(local.acks.load(Ordering::SeqCst), 0);
+    assert_eq!(remote.acks.load(Ordering::SeqCst), 0);
+    assert_eq!(local.aborts.load(Ordering::SeqCst), 1);
+    assert_eq!(remote.aborts.load(Ordering::SeqCst), 1);
+    assert!(
+        senders[0].is_disconnected(),
+        "the remote sender remained held"
+    );
+}
+
 /// End of stream on a pooled chain drains the worker pool in order: the
 /// collector sees its result channel disconnect and flushes whatever is
 /// left before the terminal EOS flows downstream.

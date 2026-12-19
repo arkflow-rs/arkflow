@@ -26,6 +26,25 @@ use crate::{codec::Codec, Error, MessageBatchRef, Resource};
 lazy_static::lazy_static! {
     static ref OUTPUT_BUILDERS: RwLock<HashMap<String, Arc<dyn OutputBuilder>>> = RwLock::new(HashMap::new());
 }
+
+/// One unmodified, local source delivery on a single, unbranched edge.
+/// Only the executor can construct this witness. A native connector may
+/// inspect its own source's private proof, never settle the ack itself.
+pub struct DirectDelivery<'a> {
+    pub(crate) batch: &'a MessageBatchRef,
+    pub(crate) context: &'a (dyn std::any::Any + Send + Sync),
+}
+
+impl DirectDelivery<'_> {
+    pub fn batch(&self) -> &MessageBatchRef {
+        self.batch
+    }
+
+    pub fn context<T: 'static>(&self) -> Option<&T> {
+        self.context.downcast_ref()
+    }
+}
+
 /// Feature interface of the output component
 #[async_trait]
 pub trait Output: Send + Sync {
@@ -37,6 +56,14 @@ pub trait Output: Send + Sync {
 
     /// Close the output destination connection
     async fn close(&self) -> Result<(), Error>;
+
+    /// As `write_batch`, with proof of an unmodified source delivery. Unless
+    /// a connector implements a joint broker transaction this is identical
+    /// to an ordinary one-batch write.
+    async fn write_direct(&self, delivery: DirectDelivery<'_>) -> Result<(), Error> {
+        self.write_batch(std::slice::from_ref(delivery.batch()))
+            .await
+    }
 
     /// Write a batch of messages that share one acknowledgement.
     ///

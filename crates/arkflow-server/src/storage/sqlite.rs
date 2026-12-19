@@ -968,12 +968,7 @@ impl SqliteBackend {
         max_retained: i64,
     ) -> Result<usize, StorageError> {
         self.immediate_transaction(|transaction| {
-            // Keep the newest durable start fact for each Job.  A successful
-            // start can later be rewritten to NodeUnavailable with the
-            // recovery_required failure class when an Agent process is
-            // replaced; both forms are recovery evidence and must survive
-            // operation-history retention.
-            let protected = "operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND NOT EXISTS (SELECT 1 FROM cp_operations newer WHERE newer.resource_id = cp_operations.resource_id AND newer.operation = 'job_start' AND (newer.state = 'succeeded' OR newer.operation_json LIKE '%\"failure_class\":\"recovery_required\"%') AND (newer.updated_at_ms > cp_operations.updated_at_ms OR (newer.updated_at_ms = cp_operations.updated_at_ms AND newer.operation_id > cp_operations.operation_id)))";
+            let protected = super::protected_job_starts_sql();
             let mut deleted = transaction.execute(
                 &format!(
                     "DELETE FROM cp_operations WHERE state NOT IN ('queued', 'dispatched', 'acknowledged', 'running') AND updated_at_ms < ?1 AND NOT ({protected})"
@@ -2296,9 +2291,7 @@ impl SqliteBackend {
         resource_id: &str,
     ) -> Result<Vec<PersistedOperation>, StorageError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json FROM cp_operations WHERE resource_id = ?1 AND operation = 'job_start' AND (state = 'succeeded' OR operation_json LIKE '%\"failure_class\":\"recovery_required\"%') ORDER BY updated_at_ms DESC, operation_id DESC LIMIT 4096",
-            )?;
+            let mut statement = connection.prepare(&super::job_start_history_sql())?;
             let rows = statement.query_map([resource_id], |row| {
                 Ok(PersistedOperation {
                     operation_id: row.get(0)?,
@@ -2338,8 +2331,8 @@ impl SqliteBackend {
             let node_ids = serde_json::to_string(&job.node_ids).map_err(|error| {
                 StorageError::Sqlite(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
             })?;
-            connection.execute(
-                "INSERT INTO cp_jobs (job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by, requested_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) ON CONFLICT(job_id) DO UPDATE SET version=excluded.version, spec_json=excluded.spec_json, desired_state=excluded.desired_state, observed_state=excluded.observed_state, convergence=excluded.convergence, generation=excluded.generation, node_ids_json=excluded.node_ids_json, checkpoint_id=excluded.checkpoint_id, last_error=excluded.last_error, updated_at_ms=excluded.updated_at_ms, pause_phase=excluded.pause_phase, pause_artifact_id=excluded.pause_artifact_id, pause_prev_checkpoint_id=excluded.pause_prev_checkpoint_id, pause_retry_count=excluded.pause_retry_count, paused_at_ms=excluded.paused_at_ms, paused_by=excluded.paused_by, requested_by=excluded.requested_by",
+            let changed = connection.execute(
+                UPSERT_JOB_WITH_STOP_FENCE,
                 rusqlite::params![
                     job.job_id,
                     job.version,
@@ -2361,6 +2354,9 @@ impl SqliteBackend {
                     requested_by,
                 ],
             )?;
+            if changed == 0 {
+                return Err(StorageError::JobStopUnconfirmed);
+            }
             Ok(job)
         })
     }
@@ -2406,7 +2402,7 @@ impl SqliteBackend {
             // format, so preserving the newest pointer is both safe and the
             // only choice that cannot regress.
             let changed = connection.execute(
-                "UPDATE cp_jobs SET version=?, spec_json=?, desired_state=?, observed_state=?, convergence=?, generation=?, node_ids_json=?, last_error=?, updated_at_ms=?, requested_by=COALESCE(?, requested_by) WHERE job_id=? AND generation=?",
+                UPDATE_JOB_VERSION_WITH_STOP_FENCE,
                 rusqlite::params![
                     job.version,
                     job.spec_json,
@@ -2417,9 +2413,9 @@ impl SqliteBackend {
                     node_ids,
                     job.last_error,
                     job.updated_at_ms,
-                    requested_by,
                     job.job_id,
                     expected_generation,
+                    requested_by,
                 ],
             )?;
             if changed == 0 {
@@ -2430,6 +2426,9 @@ impl SqliteBackend {
                         |row| row.get::<_, u64>(0),
                     )
                     .optional()?;
+                if current == Some(expected_generation) {
+                    return Err(StorageError::JobStopUnconfirmed);
+                }
                 return Err(StorageError::GenerationConflict {
                     expected: expected_generation,
                     current: current.unwrap_or(0),
@@ -2638,7 +2637,7 @@ impl SqliteBackend {
             // read the Job before the pause began overwrite the pause intent
             // and leave the bookkeeping stale.
             let changed = connection.execute(
-                "UPDATE cp_jobs SET desired_state=?2, requested_by=COALESCE(?6, requested_by), convergence='reconciling', generation=?3, updated_at_ms=?4 WHERE job_id=?1 AND generation=?5 AND pause_phase IS NULL",
+                UPDATE_JOB_DESIRED_STATE,
                 rusqlite::params![
                     job_id,
                     desired_state,
@@ -2650,36 +2649,16 @@ impl SqliteBackend {
             )?;
             if changed == 0 {
                 let current = connection
-                    .query_row(
-                        "SELECT generation, pause_phase FROM cp_jobs WHERE job_id = ?1",
-                        [job_id],
-                        |row| {
-                            Ok((
-                                row.get::<_, u64>(0)?,
-                                row.get::<_, Option<String>>(1)?,
-                            ))
-                        },
-                    )
+                    .query_row(SELECT_JOB_FOR_DESIRED_STATE, [job_id], row_to_job)
                     .optional()?;
-                return match current {
-                    Some((_, Some(phase))) => Err(StorageError::JobPauseConflict {
-                        job_id: job_id.to_owned(),
-                        expected: None,
-                        current: Some(phase),
-                    }),
-                    Some((current, None)) => Err(StorageError::GenerationConflict {
-                        expected: expected_generation,
-                        current,
-                    }),
-                    None => Ok(None),
-                };
+                return resolve_unchanged_job_desired_state(
+                    current,
+                    desired_state,
+                    expected_generation,
+                );
             }
             Ok(connection
-                .query_row(
-                    "SELECT job_id, version, spec_json, desired_state, observed_state, convergence, generation, node_ids_json, checkpoint_id, last_error, updated_at_ms, pause_phase, pause_artifact_id, pause_prev_checkpoint_id, pause_retry_count, paused_at_ms, paused_by FROM cp_jobs WHERE job_id = ?1",
-                    [job_id],
-                    row_to_job,
-                )
+                .query_row(SELECT_JOB_FOR_DESIRED_STATE, [job_id], row_to_job)
                 .optional()?)
         })
     }
@@ -2783,6 +2762,59 @@ impl SqliteBackend {
                 ],
             )?;
             Ok(())
+        })
+    }
+
+    pub(super) fn job_overview_commands(
+        &self,
+        job_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(JOB_OVERVIEW_COMMANDS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![job_id, (JOB_OVERVIEW_LIMIT + 1) as u64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            rows.collect()
+        })
+    }
+
+    pub(super) fn job_overview_cuts(
+        &self,
+        job_id: &str,
+        version: u64,
+        format: u32,
+        pin: Option<&str>,
+        policy_kind: &str,
+        restore: Option<&str>,
+    ) -> Result<Vec<JobCheckpointRecord>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(JOB_OVERVIEW_CUTS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![
+                    job_id,
+                    version,
+                    format,
+                    (JOB_OVERVIEW_LIMIT + 1) as u64,
+                    pin,
+                    policy_kind,
+                    restore
+                ],
+                |row| {
+                    Ok(JobCheckpointRecord {
+                        job_id: job_id.to_owned(),
+                        job_version: row.get(0)?,
+                        checkpoint_id: row.get(1)?,
+                        kind: row.get(2)?,
+                        status: row.get(3)?,
+                        manifest_uri: None,
+                        format_version: row.get(4)?,
+                        created_at_ms: row.get(5)?,
+                        updated_at_ms: row.get(6)?,
+                    })
+                },
+            )?;
+            rows.collect::<Result<Vec<_>, _>>()
         })
     }
 
@@ -3309,6 +3341,25 @@ impl SqliteBackend {
                 [],
             )?;
         }
+        // Install only after legacy tables have gained job_version.
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_cuts
+                ON cp_job_checkpoints(job_id, format_version, kind, job_version DESC,
+                                      updated_at_ms DESC, created_at_ms DESC, checkpoint_id DESC)
+                WHERE status = 'completed'",
+            [],
+        )?;
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_starts
+                ON cp_operations(resource_id) WHERE operation = 'job_start'",
+            [],
+        )?;
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS cp_job_overview_commands
+                ON cp_operations(resource_id, updated_at_ms DESC, operation_id DESC)
+                WHERE operation IN ('job_start','job_stop','job_restart')",
+            [],
+        )?;
         let lease_columns: Vec<String> = connection
             .prepare("PRAGMA table_info(cp_hub_lease)")?
             .query_map([], |row| row.get::<_, String>(1))?
@@ -4130,6 +4181,27 @@ impl StorageBackend for SqliteBackend {
     ) -> Result<Option<DesiredRecord>, StorageError> {
         self.get_desired(node_id, stream_id)
     }
+    async fn stream_startup_rows(
+        &self,
+        node_id: &str,
+    ) -> Result<Vec<super::StreamStartupRow>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(super::STREAM_STARTUP_ROWS_SQL)?;
+            let rows = statement.query_map(
+                rusqlite::params![node_id, super::MAX_STREAM_STARTUP_ROWS + 1],
+                |row| {
+                    Ok(super::StreamStartupRow {
+                        stream_id: row.get(0)?,
+                        generation: row.get(1)?,
+                        state: row.get(2)?,
+                        config_version: row.get(3)?,
+                        content: row.get(4)?,
+                    })
+                },
+            )?;
+            rows.collect()
+        })
+    }
     async fn get_intent(&self, intent_id: &str) -> Result<Option<IntentRecord>, StorageError> {
         self.get_intent(intent_id)
     }
@@ -4248,6 +4320,22 @@ impl StorageBackend for SqliteBackend {
         rollout_id: &str,
     ) -> Result<Vec<RolloutTargetRecord>, StorageError> {
         self.list_rollout_targets(rollout_id)
+    }
+    async fn matching_config_publications(
+        &self,
+        node_id: &str,
+        version_id: Option<&str>,
+    ) -> Result<Vec<AppliedConfigPublication>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(super::APPLIED_CONFIG_PUBLICATIONS)?;
+            let rows = statement.query_map((node_id, version_id), |row| {
+                Ok(AppliedConfigPublication {
+                    id: row.get(0)?,
+                    applied_at_ms: row.get(1)?,
+                })
+            })?;
+            rows.collect()
+        })
     }
     async fn update_rollout(
         &self,

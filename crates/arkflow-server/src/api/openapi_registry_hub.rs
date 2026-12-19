@@ -40,7 +40,7 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
             method: "post",
             planes: &[Plane::Hub],
             op: json!({
-                "summary": "Submit a new Job (optionally pinned to nodes).",
+                "summary": "Submit or replace a Job (optionally pinned to nodes).",
                 "requestBody": json_request(sref("CreateJobRequest"), json!({
                     "spec": job_spec_example(),
                     "node_ids": ["node-a"],
@@ -48,7 +48,8 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                 })),
                 "responses": {
                     "202": json_response("Job accepted.", sref("JobRecord"), job_record_example()),
-                    "422": json_response("The spec is invalid.", api_error(), json!({"code": "invalid_job_spec", "message": "Job id must be unique", "correlation_id": "req-7"})),
+                    "400": json_response("The spec is invalid.", api_error(), json!({"code": "invalid_job_spec", "message": "Invalid Job specification", "correlation_id": "req-7"})),
+                    "409": json_response("The existing Job still has an unconfirmed Stop; the submission does not replace it.", api_error(), json!({"code": "job_stop_unconfirmed", "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },
             }),
@@ -84,6 +85,32 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                 "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "sensor-window-job"})],
                 "responses": {
                     "200": json_response("Job record.", sref("JobRecord"), job_record_example()),
+                    "404": json_response("Unknown Job.", api_error(), json!({"code": "job_not_found", "message": "Unknown Job sensor-window-job", "correlation_id": "req-7"})),
+                    "default": default_error(),
+                },
+            }),
+        },
+        Operation {
+            path: "/jobs/{id}/overview",
+            method: "get",
+            planes: &[Plane::Hub],
+            op: json!({
+                "summary": "Check current-generation task readiness and retained Job recovery history.",
+                "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "sensor-window-job"})],
+                "responses": {
+                    "200": json_response("Read-only runtime overview. A successful start alone does not establish readiness.", sref("JobOverview"), json!({
+                        "job_id": "sensor-window-job", "version": 1, "generation": 2, "desired_state": "running",
+                        "as_of_ms": 1734100000000i64, "status": "recovering", "reason": "restoring_checkpoint",
+                        "expected_tasks": 2, "observed_tasks": 1,
+                        "confirmed_tasks": [{"task_id": "source-0", "node_id": "node-a"}],
+                        "pending_tasks": [{"task_id": "sink-0", "node_id": "node-b"}],
+                        "latest_checkpoint": {"checkpoint_id": "cut-1", "kind": "checkpoint", "completed_at_ms": 1734099900000i64},
+                        "timeline_truncated": false, "timeline": [
+                            {"id":"hop-22", "at_ms":1734099998000i64, "generation":2, "kind":"job_start", "node_id":"node-b", "checkpoint_id":"cut-1", "state":"acknowledged"},
+                            {"id":"hop-20", "at_ms":1734099997000i64, "generation":2, "kind":"job_start", "node_id":"node-a", "checkpoint_id":"cut-1", "state":"succeeded"},
+                            {"id":"checkpoint:1:cut-1", "at_ms":1734099900000i64, "generation":null, "kind":"checkpoint_completed", "node_id":null, "checkpoint_id":"cut-1", "state":"completed"}
+                        ]
+                    })),
                     "404": json_response("Unknown Job.", api_error(), json!({"code": "job_not_found", "message": "Unknown Job sensor-window-job", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },
@@ -236,7 +263,7 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                 "requestBody": json_request(json!({"type": ["object", "null"]}), json!(null)),
                 "responses": {
                     "202": json_response("Restored Job record (state stopped, convergence pending_recovery).", sref("JobRecord"), job_record_example()),
-                    "409": json_response("No restorable version or incompatible state format.", api_error(), json!({"code": "no_previous_job_version", "message": "Job sensor-window-job has no restorable version 1 below the current version 2", "correlation_id": "req-7"})),
+                    "409": json_response("The previous Stop is unconfirmed, no version can be restored, or the state format is incompatible.", api_error(), json!({"code": "job_stop_unconfirmed", "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.", "correlation_id": "req-7"})),
                     "422": json_response("The restored spec failed validation.", api_error(), json!({"code": "invalid_job_plan", "message": "operator graph must have exactly one source", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },
@@ -357,13 +384,14 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
             method: "put",
             planes: &[Plane::Hub],
             op: json!({
-                "summary": "Set a Job's desired state (running or stopped).",
+                "summary": "Set a Job's desired state (running, stopped, or paused).",
                 "parameters": [json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "sensor-window-job"})],
                 "requestBody": json_request(sref("JobDesiredStateRequest"), json!({"state": "running"})),
                 "responses": {
-                    "202": json_response("Desired state stored; reconciliation converges the Job.", sref("JobRecord"), job_record_example()),
+                    "200": json_response("Desired state stored; reconciliation converges the Job.", sref("JobRecord"), job_record_example()),
+                    "400": json_response("Invalid desired state.", api_error(), json!({"code": "invalid_job_state", "message": "state must be stopped, running, or paused", "correlation_id": "req-7"})),
                     "404": json_response("Unknown Job.", api_error(), json!({"code": "job_not_found", "message": "Unknown Job sensor-window-job", "correlation_id": "req-7"})),
-                    "422": json_response("Invalid desired state.", api_error(), json!({"code": "invalid_desired_state", "message": "state must be running or stopped", "correlation_id": "req-7"})),
+                    "409": json_response("A prior Stop requires confirmation before Start, or the current state conflicts.", api_error(), json!({"code": "job_stop_unconfirmed", "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },
             }),
@@ -380,9 +408,10 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
                 ],
                 "requestBody": json_request(json!({"type": ["object", "null"]}), json!(null)),
                 "responses": {
-                    "202": json_response("Action accepted; the Job record reflects the requested transition.", sref("JobRecord"), job_record_example()),
+                    "200": json_response("Desired state stored for start, restart, or stop.", sref("JobRecord"), job_record_example()),
+                    "202": json_response("Pause or resume accepted; reconciliation continues.", sref("JobRecord"), job_record_example()),
                     "404": json_response("Unknown Job or action.", api_error(), json!({"code": "job_not_found", "message": "Unknown Job sensor-window-job", "correlation_id": "req-7"})),
-                    "409": json_response("Action conflicts with the current state.", api_error(), json!({"code": "job_paused", "message": "Resume or stop the paused Job before upgrading it", "correlation_id": "req-7"})),
+                    "409": json_response("Action conflicts with the current state; Start and Restart require confirmation of the previous Stop.", api_error(), json!({"code": "job_stop_unconfirmed", "message": "Previous stop not confirmed. Reconnect the execution nodes before starting the job again.", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },
             }),
@@ -590,9 +619,24 @@ pub(crate) fn hub_operations() -> Vec<Operation> {
             planes: &[Plane::Hub],
             op: json!({
                 "summary": "List the configuration versions a node reports.",
-                "parameters": [json!({"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "node-a"})],
+                "parameters": [
+                    json!({"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}, "example": "node-a"}),
+                    json!({"name": "source", "in": "query", "required": false, "schema": {"type": "string", "enum": ["hub"]}, "description": "Omit for Agent versions used by diff. Request hub for confirmed releases that can be offered as rollback targets."}),
+                ],
                 "responses": {
-                    "200": json_response("Version metadata from the node's report.", json!({"type": "array", "items": sref("ConfigVersion")}), json!([config_version_example()])),
+                    "200": json_response("Agent version metadata by default, or Hub release metadata when source=hub. A volatile Hub identifies Agent-local rollback support explicitly.", json!({
+                        "oneOf": [
+                            {"type": "array", "items": sref("ConfigVersion")},
+                            {"type": "object", "required": ["source", "items"], "properties": {
+                                "source": {"const": "hub"},
+                                "items": {"type": "array", "items": {"type": "object", "required": ["id", "applied_at_ms"], "properties": {
+                                    "id": {"type": "string"},
+                                    "applied_at_ms": {"type": "integer", "minimum": 0},
+                                }}},
+                            }},
+                            {"type": "object", "required": ["source"], "properties": {"source": {"const": "agent"}}},
+                        ]
+                    }), json!([config_version_example()])),
                     "404": json_response("The node has not reported configuration.", api_error(), json!({"code": "node_configuration_unavailable", "message": "Node has not reported configuration", "correlation_id": "req-7"})),
                     "default": default_error(),
                 },

@@ -39,7 +39,7 @@
   padding: 0;
   font-size: clamp(21px, 3cqi, 27px);
   line-height: 1.25;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--af-heading-tracking);
   border: 0;
 }
 
@@ -172,4 +172,80 @@
   background: var(--afh-surface);
   box-shadow: none;
   font-size: 14px;
+}
+
+/* Only the docs landing gets a masthead; the inline tutorial stays on paper. */
+.lesson.launch {
+  --afh-fg: #f4f7ff;
+  --afh-muted: #bfcee5;
+  --afh-border: #accaff35;
+  --afh-accent-strong: #a9dcff;
+  --afh-accent-soft: #3276db35;
+  --afh-surface: #070f1fe8;
+  --afh-surface-2: #101f35e6;
+  --sail-width: max(63%, 438px);
+  --sail-position: 32% 41%;
+  --sail-shade: linear-gradient(90deg, #040812 12%, #040812e6 min(45%, 410px), #04081200 56%);
+  border-color: #192945;
+  color: var(--afh-fg);
+}
+
+.launch .intro h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: inherit;
+  font-weight: 650;
+  text-wrap: balance;
+}
+
+.launch .actions .open {
+  background: #f1f6fd;
+  color: #0b1321;
+}
+
+.launch .actions .open:hover {
+  background: #dcecff;
+}
+
+.launch .guide {
+  color: #f1f5ff;
+}
+
+.launch .sample {
+  box-shadow: 0 12px 30px #0004;
+}
+
+.launch .rows li svg {
+  color: #5ad6ad;
+}
+
+.launch .rows .error,
+.launch .rows .error svg {
+  color: #ffbf81;
+}
+
+.launch :is(a, button):focus-visible {
+  outline: 2px solid #9adfff;
+  outline-offset: 3px;
+}
+
+.launch .adjust:focus-visible {
+  outline-offset: -4px;
+}
+
+@container (max-width: 609px) {
+  .launch .layout {
+    --sail-width: 340px;
+    --sail-position: right -32px top 108px;
+    --sail-shade: linear-gradient(138deg, #040812 24%, #0408128c 46%, transparent 70%);
+  }
+
+  .launch .intro {
+    text-shadow: 0 1px 4px #040812;
+  }
+
+  .launch .open {
+    text-shadow: none;
+  }
 }

@@ -6,11 +6,11 @@ sidebar_position: 6
 
 # Exactly-once delivery
 
-ArkFlow delivers **at-least-once** by default. On recovery, in-flight messages
-are replayed and MAY be redelivered to outputs. For duplicate-intolerant sinks,
-ArkFlow can deliver **exactly-once** (more precisely, *effectively-once*) opt-in,
-via a transactional Kafka output. This page describes what that guarantees,
-how to configure it, and where its boundary lies.
+Replayable sources and durable WAL entries can be replayed after a crash, so
+an output may receive repeats. A Kafka output transaction makes a batch
+visible atomically. Only the supported Kafka source/output pairing commits
+source offsets in the same transaction as the writes. This page explains
+how to configure those guarantees and where duplicates can still occur.
 
 <ConceptScope concept="exactly-once" />
 

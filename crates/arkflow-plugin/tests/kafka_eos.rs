@@ -18,6 +18,8 @@
 //! then drives `KafkaOutput` (exactly_once + transactional_id) through the
 //! public `Output::write_batch` contract and verifies the transactional
 //! semantics with a `read_committed` rdkafka consumer.
+//! For an engine-process SIGKILL at the L3 commit boundary and a no-crash
+//! control, see the standalone `kafka_l3_recovery.md` fixture next to this file.
 //!
 //! Broker choice: the spec/design name redpanda as the example broker. These
 //! tests use `confluentinc/cp-kafka` because (a) it is the Kafka reference

@@ -6,15 +6,15 @@ description: ArkFlow SQL 运算符。
 
 ## 数值运算符（Numerical Operators）
 
-- +（加）
-- -（减）
-- \*（乘）
-- /（除）
-- %（取模）
+- `+`（加）
+- `-`（减）
+- `*`（乘）
+- `/`（除）
+- `%`（取模）
 
  
 
-### `+`
+### `+` {#operator-add}
 
 加法
 
@@ -29,7 +29,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `-`
+### `-` {#operator-subtract}
 
 减法
 
@@ -44,7 +44,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `*`
+### `*` {#operator-multiply}
 
 乘法
 
@@ -59,7 +59,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `/`
+### `/` {#operator-divide}
 
 除法（整数除法向零截断）
 
@@ -74,7 +74,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `%`
+### `%` {#operator-modulo}
 
 取模（求余）
 
@@ -94,18 +94,18 @@ description: ArkFlow SQL 运算符。
 - `<`（小于）
 - `<=`（小于或等于）
 - `>`（大于）
-- >=（大于或等于）
+- `>=`（大于或等于）
 - `<=>`（三向比较，是 IS NOT DISTINCT FROM 的别名）
 - [IS DISTINCT FROM](#is-distinct-from)
 - [IS NOT DISTINCT FROM](#is-not-distinct-from)
-- ~（正则匹配）
-- ~\*（正则匹配，不区分大小写）
-- !~（正则不匹配）
-- !~\*（正则不匹配，不区分大小写）
+- `~`（正则匹配）
+- `~*`（正则匹配，不区分大小写）
+- `!~`（正则不匹配）
+- `!~*`（正则不匹配，不区分大小写）
 
  
 
-### `=`
+### `=` {#operator-equal}
 
 等于
 
@@ -120,7 +120,7 @@ description: ArkFlow SQL 运算符。
 
  
 
-### `!=`
+### `!=` {#operator-not-equal}
 
 不等于
 
@@ -135,7 +135,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<`
+### `<` {#operator-less-than}
 
 小于
 
@@ -150,7 +150,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<=`
+### `<=` {#operator-less-than-or-equal}
 
 小于或等于
 
@@ -165,7 +165,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `>`
+### `>` {#operator-greater-than}
 
 大于
 
@@ -180,7 +180,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `>=`
+### `>=` {#operator-greater-than-or-equal}
 
 大于或等于
 
@@ -195,7 +195,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `<=>`
+### `<=>` {#operator-null-safe-equal}
 
 三向比较运算符。这是一个 NULL 安全的运算符：如果两个操作数相等或都为 NULL，返回 true，否则返回 false。
 
@@ -263,7 +263,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `~`
+### `~` {#operator-regex-match}
 
 正则匹配
 
@@ -278,7 +278,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `~*`
+### `~*` {#operator-regex-match-insensitive}
 
 正则匹配（不区分大小写）
 
@@ -293,7 +293,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `!~`
+### `!~` {#operator-regex-not-match}
 
 正则不匹配
 
@@ -308,7 +308,7 @@ description: ArkFlow SQL 运算符。
 
 
 
-### `!~*`
+### `!~*` {#operator-regex-not-match-insensitive}
 
 正则不匹配（不区分大小写）
 
@@ -321,7 +321,7 @@ description: ArkFlow SQL 运算符。
 +---------------------------------------------------+
 ```
 
-### `~~`
+### `~~` {#operator-like}
 
 LIKE 匹配
 
@@ -334,7 +334,7 @@ SELECT 'datafusion' ~~ 'dat_f%n';
 +---------------------------------------+
 ```
 
-### `~~*`
+### `~~*` {#operator-ilike}
 
 LIKE 匹配（不区分大小写）
 
@@ -347,7 +347,7 @@ SELECT 'datafusion' ~~* 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~`
+### `!~~` {#operator-not-like}
 
 LIKE 不匹配
 
@@ -360,7 +360,7 @@ SELECT 'datafusion' !~~ 'Dat_F%n';
 +----------------------------------------+
 ```
 
-### `!~~*`
+### `!~~*` {#operator-not-ilike}
 
 LIKE 不匹配（不区分大小写）
 
@@ -406,15 +406,15 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 ## 位运算符（Bitwise Operators）
 
-- &（按位与）
-- |（按位或）
-- #（按位异或）
-- >>（按位右移）
+- `&`（按位与）
+- `|`（按位或）
+- `#`（按位异或）
+- `>>`（按位右移）
 - `<<`（按位左移）
 
 
 
-### `&`
+### `&` {#operator-bitwise-and}
 
 按位与
 
@@ -429,7 +429,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `|`
+### `|` {#operator-bitwise-or}
 
 按位或
 
@@ -444,7 +444,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `#`
+### `#` {#operator-bitwise-xor}
 
 按位异或（可与 `^` 互换）
 
@@ -459,7 +459,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `>>`
+### `>>` {#operator-shift-right}
 
 按位右移
 
@@ -474,7 +474,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `<<`
+### `<<` {#operator-shift-left}
 
 按位左移
 
@@ -489,13 +489,13 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 ## 其他运算符（Other Operators）
 
-- ||（字符串拼接）
-- @>（数组包含）
+- `||`（字符串拼接）
+- `@>`（数组包含）
 - `<@`（被数组包含）
 
 
 
-### `||`
+### `||` {#operator-concatenate}
 
 字符串拼接
 
@@ -510,7 +510,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `@>`
+### `@>` {#operator-contains}
 
 数组包含
 
@@ -525,7 +525,7 @@ SELECT 'datafusion' !~~* 'Dat%F_n';
 
 
 
-### `<@`
+### `<@` {#operator-contained-by}
 
 被数组包含
 

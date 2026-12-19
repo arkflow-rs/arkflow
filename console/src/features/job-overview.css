@@ -1,0 +1,292 @@
+/* Keep task readiness, operator intent and historical receipts visually distinct. */
+.job-health,
+.job-history {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+.job-health {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+.health-heading,
+.health-heading > div,
+.job-history > div,
+.job-history h4,
+.job-history button,
+.history-meta span,
+.health-heading button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.health-heading,
+.job-history > div {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.health-heading {
+  background: var(--surface-2);
+  padding: 10px 15px;
+}
+.health-heading > div:first-child {
+  flex: 1 1 310px;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.health-heading > div:last-child {
+  margin-left: auto;
+}
+.health-heading button {
+  padding: 6px 9px;
+}
+.health-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  font-weight: 640;
+}
+.health-verdict::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.health-verdict.ready {
+  color: var(--ok);
+}
+.health-verdict.pending {
+  color: var(--accent);
+}
+.health-verdict.warning {
+  color: var(--warn);
+}
+.health-verdict.danger {
+  color: var(--danger);
+}
+.health-reason {
+  flex: 1 1 225px;
+  color: var(--nav);
+}
+.health-evidence {
+  display: grid;
+  grid-template-columns: 0.72fr 1.25fr 1.1fr;
+  padding-block: 15px;
+  border-top: 1px solid var(--border);
+}
+.health-stop-evidence dd {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.health-stop-node {
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+.health-evidence > div {
+  padding-inline: 16px;
+  min-width: 0;
+}
+.health-evidence > div + div {
+  border-inline-start: 1px solid var(--border);
+}
+.health-evidence dt,
+.job-history p,
+.history-meta,
+.history-time,
+.health-heading small,
+.health-evidence small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.health-evidence dt {
+  margin-bottom: 7px;
+}
+.health-evidence dd {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+}
+.health-evidence details {
+  max-height: 13rem;
+  overflow: auto;
+  max-width: 100%;
+}
+.health-evidence summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: 5px;
+}
+.health-evidence summary:focus-visible {
+  outline-offset: -2px;
+}
+.health-task {
+  display: block;
+}
+.health-evidence strong {
+  font-weight: 580;
+}
+.health-evidence dd > strong {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.health-evidence > div:first-child strong {
+  font-family: inherit;
+  font-size: 19px;
+  line-height: 1.2;
+}
+.health-evidence progress {
+  width: 100%;
+  max-width: 155px;
+  height: 5px;
+  margin-top: 6px;
+  accent-color: var(--accent);
+}
+.job-history {
+  margin: 0 0 18px;
+}
+.job-history > div {
+  min-height: 34px;
+}
+.job-inspect .job-history h4 {
+  font-size: 14px;
+  color: var(--text);
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.job-history ol {
+  padding: 0;
+  margin: 6px 0;
+  list-style: none;
+}
+.job-history li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(145px, 0.92fr) minmax(120px, 1fr) minmax(0, 1.25fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 11px 0 11px 22px;
+}
+.job-history li + li {
+  border-top: 1px solid var(--border);
+}
+.job-history li::before,
+.job-history li::after {
+  position: absolute;
+  content: '';
+  left: 5px;
+}
+.job-history li:not(:last-child)::before {
+  top: 50%;
+  height: calc(50% + 2px);
+  border-left: 1px solid var(--border-strong);
+}
+.job-history li:not(:first-child) .history-time::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 0;
+  height: 50%;
+  border-left: 1px solid var(--border-strong);
+}
+.job-history li::after {
+  left: 1px;
+  top: calc(50% - 4px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--muted);
+  background: var(--surface);
+}
+.job-history li:first-child::after {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.job-history li strong {
+  font-weight: 580;
+}
+.history-generation {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.history-generation.current {
+  color: var(--accent);
+}
+.history-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+}
+.history-meta small {
+  width: 100%;
+  font-family: var(--font-mono);
+}
+.job-history p {
+  margin-top: 6px;
+}
+@media (max-width: 1000px) {
+  .job-history li {
+    grid-template-columns: minmax(130px, 1fr) minmax(130px, 1.2fr) auto;
+  }
+  .history-meta {
+    grid-column: 1/3;
+    grid-row: 2;
+  }
+  .job-history .state {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+}
+@media (max-width: 720px) {
+  .health-heading {
+    padding: 12px;
+    align-items: start;
+  }
+  .health-heading > div:last-child {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .health-evidence {
+    grid-template-columns: 1fr;
+    padding: 0 12px;
+  }
+  .health-evidence > div {
+    padding: 12px 0;
+  }
+  .health-evidence > div + div {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+  .health-evidence dt {
+    margin-bottom: 3px;
+  }
+  .job-history li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 8px;
+    padding-left: 18px;
+  }
+  .job-history li > div:not(.history-meta) {
+    grid-area: 1 / 1;
+  }
+  .job-history li .state {
+    grid-area: 1 / 2;
+    max-width: 112px;
+  }
+  .history-time {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .history-meta {
+    grid-area: 3 / 1 / 4 / -1;
+  }
+}

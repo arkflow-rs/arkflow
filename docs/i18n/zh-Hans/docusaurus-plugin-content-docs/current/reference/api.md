@@ -183,6 +183,7 @@ Content-Type: application/json
 | `GET` | `/jobs` | 列出作业。 |
 | `GET` | `/jobs/{id}` (`/jobs/{id}/status`) | 作业的观测状态。 |
 | `GET` | `/jobs/{id}/detail` | 分配与收敛详情。 |
+| `GET` | `/jobs/{id}/overview` | 当前世代的任务就绪情况与保留的恢复历史。 |
 | `GET` | `/jobs/{id}/versions` | 版本历史。 |
 | `GET` | `/jobs/{id}/plan` | 解释计划：算子边界、分区路由、有状态算子、检查点策略。 |
 | `PUT` | `/jobs/{id}/desired-state` | 生命周期变更：`{"state": "running" \| "stopped" \| "paused"}`。内部执行世代比较并交换；未实现 `If-Match` / `Idempotency-Key` 请求头（见[作业暂停与恢复](#job-pause-and-resume)）。 |
@@ -197,6 +198,16 @@ Content-Type: application/json
 | `POST` | `/jobs/{id}/actions/{action}` | 一次性操作：`start`、`stop`、`restart`、`pause` 或 `resume`。`restart` 是提升世代并从恢复工件还原——不是流式重启。在暂停中的作业上，`start`/`restart` 等价于 resume,`stop` 清除暂停记账。 |
 
 推荐的提交流程：先 `validate`，以 `desired_state: "stopped"` 提交，检查 `detail` 与 `plan`，再切换到 `running`。恢复工件（recovery artifacts）绑定到作业版本与状态格式版本；不兼容的工件会在还原之前被拒绝，而不是破坏状态。
+
+#### 检查任务是否就绪 {#job-overview}
+
+启动或重启后，用作业读取权限请求 `GET /api/v1/jobs/{id}/overview`，先核对 `generation` 与 `version`。判断就绪情况以 `status` 和 `reason` 为准，不能只看命令是否受理或原有 `observed_state` 字段。
+
+- `accepted` 表示 Hub 已受理，`starting` 和 `recovering` 表示启动或恢复仍在进行。查看 `pending_tasks`，定位尚未分配或缺少报告的任务。
+- `running` 要求各任务所在的 Agent 都已成功启动，并在启动成功后上报了当前版本、当前世代的任务。报告有效期为一个租约周期，心跳不会续期。没有流量的空闲作业也可以处于运行状态。
+- 遇到 `unknown`，先检查 Agent 版本和报告。旧 Agent 仍能上报 `job_tasks`，但缺少 `job_task_identities`、`boot_id` 或 `report_seq` 时不能确认就绪。遇到 `stale`，检查租约与世代；遇到 `degraded`，排查任务缺失、归属冲突、命令失败或缺少兼容的已完成恢复点。
+
+`timeline` 按时间倒序返回最多 40 条保留的命令快照和已完成的恢复点，并非完整变更日志。空列表不能证明从未发生故障，`timeline_truncated` 仅表示本次响应达到条数上限。无法确定恢复点所属世代时返回 `generation: null`。`latest_checkpoint` 仅指本版本最近完成的记录，不保证其文件仍可读取。`recovery_confirmed` 要求历史记录能证明作业运行过，新一代启动命令指向同一保留的恢复点，且后续收到各任务的报告。同一代重试可能只是幂等应答。两者均不代表输出已经对账，也不能证明端到端精确一次投递。
 
 #### 作业暂停与恢复 {#job-pause-and-resume}
 

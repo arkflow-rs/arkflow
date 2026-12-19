@@ -29,7 +29,7 @@ events to observe convergence.
 
 <!-- API_ROUTE_INVENTORY:START -->
 
-Generated route inventory: **88 paths, 102 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
+Generated route inventory: **89 paths, 103 operations** under the versioned prefix `/api/v1`, rendered from the Rust operation registry in `crates/arkflow-server/src/api/openapi_registry.rs` into [`docs/reference/openapi.json`](https://github.com/arkflow-rs/arkflow/blob/main/docs/reference/openapi.json). The registry is reconciled against the real axum routers by a workspace test (bidirectional route diff must be zero), so a route cannot exist in one artifact without the other; the machine-readable document carries real request/response schemas and examples for every operation. Conditional OIDC login routes are documented and mounted only when OIDC is configured.
 
 | Path | Methods | Plane |
 | --- | --- | --- |
@@ -73,6 +73,7 @@ Generated route inventory: **88 paths, 102 operations** under the versioned pref
 | `/jobs/{id}/checkpoints` | `GET` `POST` | hub |
 | `/jobs/{id}/desired-state` | `PUT` | hub |
 | `/jobs/{id}/detail` | `GET` | hub |
+| `/jobs/{id}/overview` | `GET` | hub |
 | `/jobs/{id}/plan` | `GET` | hub |
 | `/jobs/{id}/savepoints` | `GET` `POST` | hub |
 | `/jobs/{id}/status` | `GET` | hub |
@@ -336,6 +337,7 @@ pagination envelope (`page`/`page_size`/`total`, see [Pagination](#pagination)).
 | `GET` | `/jobs` | List jobs. |
 | `GET` | `/jobs/{id}` (`/jobs/{id}/status`) | Observed job state. |
 | `GET` | `/jobs/{id}/detail` | Assignment and convergence detail. |
+| `GET` | `/jobs/{id}/overview` | Current-generation task readiness and retained recovery history. |
 | `GET` | `/jobs/{id}/versions` | Version history. |
 | `GET` | `/jobs/{id}/plan` | Explain the plan: operator boundaries, partition routes, stateful operators, checkpoint policy. |
 | `PUT` | `/jobs/{id}/desired-state` | Lifecycle mutation: `{"state": "running" \| "stopped" \| "paused"}`. Applies a generation compare-and-swap internally; no `If-Match` / `Idempotency-Key` headers (see [Job pause and resume](#job-pause-and-resume)). |
@@ -354,6 +356,35 @@ Recommended submit flow: `validate` first, submit with
 `running`. Recovery artifacts are bound to the job version and state format
 version; an incompatible artifact is rejected before restore instead of
 corrupting state.
+
+#### Check task readiness {#job-overview}
+
+After a start or restart, read `GET /api/v1/jobs/{id}/overview` with Job read
+permission. Compare `generation` and `version` with the requested execution.
+Use `status` and `reason` rather than treating an accepted command or the
+legacy `observed_state` as proof of readiness.
+
+- `accepted` means the Hub has the intent. `starting` and `recovering` are not
+  confirmations. Check `pending_tasks` for missing owners or reports.
+- `running` requires a successful start and a fresh task report from each
+  assigned Agent for this version and generation. The report must be newer
+  than the start result and within one lease interval. A heartbeat alone does
+  not refresh it. An idle job can be healthy without processing any rows.
+- If `status` is `unknown`, check Agent versions and reports. Older Agents
+  can still submit `job_tasks`, but cannot confirm readiness without
+  `job_task_identities`, `boot_id` and `report_seq`. For `stale`, check the
+  lease and generation; for `degraded`, check missing or conflicting tasks,
+  failed commands and the availability of a compatible completed cut.
+
+`timeline` contains up to 40 retained command snapshots and completed cuts,
+newest first. An empty list is not a claim that no failure ever happened.
+`timeline_truncated` only signals the response limit. A cut with no reliable
+generation has `generation: null`. `latest_checkpoint` is the newest completed
+record for this version, not proof that its files are still readable.
+`recovery_confirmed` requires a previous execution, a new generation of
+starts targeting one retained cut and subsequent task reports. A
+same-generation retry may be idempotent. Neither status proves correct
+output or exactly-once delivery.
 
 #### Job pause and resume {#job-pause-and-resume}
 

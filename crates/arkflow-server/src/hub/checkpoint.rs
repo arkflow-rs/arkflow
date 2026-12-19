@@ -5,7 +5,60 @@ use super::wire::{AgentOperation, HubOperation, HubOperationState, NodeConnectio
 use super::{now_ms, Hub};
 use crate::agent::delete_checkpoint_artifact;
 use crate::storage::{JobCheckpointRecord, JobRecord};
-use std::collections::BTreeSet;
+use arkflow_core::job::{JobPlan, TaskAttempt};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+/// Keyed synchronization without a fleet-wide critical section.
+/// Idle Jobs don't hold a lock allocation.
+#[derive(Default)]
+pub(super) struct JobLifecycles(Mutex<BTreeMap<String, Weak<Mutex<()>>>>);
+
+impl JobLifecycles {
+    pub(super) async fn lock(&self, job_id: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut active = self.0.lock().await;
+            if let Some(lock) = active.get(job_id).and_then(Weak::upgrade) {
+                lock
+            } else {
+                active.retain(|_, lock| lock.strong_count() > 0);
+                let lock = Arc::new(Mutex::new(()));
+                active.insert(job_id.into(), Arc::downgrade(&lock));
+                lock
+            }
+        };
+        lock.lock_owned().await
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CheckpointStart {
+    pub generation: u64,
+    pub command_id: String,
+    pub succeeded: bool,
+}
+
+struct CaptureDispatch {
+    targets: Vec<String>,
+    assignments: Vec<TaskAttempt>,
+    // Scheduled rounds require a positive receipt for each actual owner.
+    // Manual artifacts keep the original operator-triggered semantics.
+    starts: Option<BTreeMap<String, String>>,
+}
+
+fn ready_for_periodic_checkpoint(job: &JobRecord) -> bool {
+    job.desired_state == "running"
+        && job.observed_state == "running"
+        && job.convergence == "converged"
+        && job.pause_phase.is_none()
+}
+
+fn restoring_split(job: &JobRecord, spec: &arkflow_core::job::JobSpec) -> bool {
+    job.desired_state == "running"
+        && (job.convergence != "converged" || job.observed_state != "running")
+        && super::placement::coordinated_split(spec)
+}
 
 pub(crate) fn recovery_record_is_compatible(
     spec: &arkflow_core::job::JobSpec,
@@ -39,11 +92,75 @@ impl Hub {
         record: JobCheckpointRecord,
         actor: &str,
     ) -> Result<Option<JobRecord>, HubError> {
+        self.record_job_checkpoint_for_generation(record, actor, None)
+            .await
+    }
+
+    pub(super) async fn record_job_checkpoint_for_generation(
+        &self,
+        record: JobCheckpointRecord,
+        actor: &str,
+        scheduled_generation: Option<u64>,
+    ) -> Result<Option<JobRecord>, HubError> {
+        // Match the split-recovery lock order. A same-generation
+        // replacement must not interleave target selection and dispatch.
+        let _reconcile = if scheduled_generation.is_some() {
+            Some(self.start_reconciliations.lock(&record.job_id).await)
+        } else {
+            None
+        };
         let record_for_dispatch = record.clone();
+        let lifecycle = self.checkpoint_lifecycles.lock(&record.job_id).await;
         // A checkpoint produced by a different Job deployment (version) must
         // never repoint the live record's recovery pointer: the artifact row
         // is kept for audit, but recovery keeps its current selection.
+        // A scheduler tick that read the old generation may not overwrite
+        // a newer cut between the check below and the pointer update.
+        let split_gate = self.split_recovery_gate.read().await;
         let current_job = self.job(&record.job_id).await?;
+        if let Some(generation) = scheduled_generation {
+            let Some(job) = current_job.as_ref().filter(|job| {
+                job.generation == generation
+                    && job.version == record.job_version
+                    && ready_for_periodic_checkpoint(job)
+            }) else {
+                return Ok(None);
+            };
+            let Some(plan) = self.cached_plan(&job.spec_json) else {
+                return Err(HubError::InvalidPersistedJob);
+            };
+            let Some(dispatch) = self.periodic_dispatch(job, &plan).await? else {
+                return Ok(None);
+            };
+            // Write the pending record before handing out commands. Keep
+            // the recovery pin untouched unless every owner is enqueued.
+            // Completion also takes this Job's lifecycle lock.
+            if let Some(storage) = &self.storage {
+                storage.upsert_job_checkpoint(record.clone()).await?;
+            }
+            if let Err(error) = self
+                .dispatch_assignments(job, &record, actor, &plan, dispatch)
+                .await
+            {
+                if let Some(storage) = &self.storage {
+                    let mut failed = record;
+                    failed.status = "failed".into();
+                    failed.updated_at_ms = now_ms();
+                    storage.upsert_job_checkpoint(failed).await?;
+                }
+                return Err(error);
+            }
+        }
+        if record.status == "pending"
+            && current_job.as_ref().is_some_and(|job| {
+                serde_json::from_str(&job.spec_json).is_ok_and(|spec| restoring_split(job, &spec))
+            })
+        {
+            return Err(HubError::Invalid(format!(
+                "split Job '{}' must finish restoring before another checkpoint can start",
+                record.job_id
+            )));
+        }
         let version_matches = current_job
             .as_ref()
             .is_some_and(|job| job.version == record.job_version);
@@ -56,11 +173,18 @@ impl Hub {
                 && job.pause_artifact_id.as_deref() != Some(record.checkpoint_id.as_str())
         });
         if let Some(storage) = &self.storage {
-            storage
-                .upsert_job_checkpoint(record.clone())
-                .await
-                .map_err(HubError::from)?;
-            let job = if version_matches && !pause_protects_pointer {
+            if scheduled_generation.is_none() {
+                storage.upsert_job_checkpoint(record.clone()).await?;
+            }
+            let job = if let Some(generation) = scheduled_generation {
+                if !storage
+                    .pin_periodic_checkpoint(&record.job_id, generation, &record.checkpoint_id)
+                    .await?
+                {
+                    return Ok(None);
+                }
+                self.job(&record.job_id).await?
+            } else if version_matches && !pause_protects_pointer {
                 storage
                     .update_job(
                         &record.job_id,
@@ -77,10 +201,7 @@ impl Hub {
                 current_job.clone()
             };
             if let Some(job) = &job {
-                self.jobs
-                    .write()
-                    .await
-                    .insert(job.job_id.clone(), job.clone());
+                self.cache_job(job).await;
                 self.job_checkpoints
                     .write()
                     .await
@@ -93,8 +214,12 @@ impl Hub {
                     .entry(record.job_id.clone())
                     .or_default()
                     .push(record.clone());
-                self.dispatch_job_artifact(job, &record_for_dispatch, actor)
-                    .await?;
+                drop(split_gate);
+                drop(lifecycle);
+                if scheduled_generation.is_none() {
+                    self.dispatch_job_artifact(job, &record_for_dispatch, actor)
+                        .await?;
+                }
                 self.enforce_checkpoint_retention_for_job(&record.job_id)
                     .await?;
             }
@@ -104,29 +229,137 @@ impl Hub {
         let Some(job) = jobs.get_mut(&record.job_id) else {
             return Ok(None);
         };
+        if scheduled_generation.is_some_and(|generation| {
+            job.generation != generation || !ready_for_periodic_checkpoint(job)
+        }) {
+            return Ok(None);
+        }
         if version_matches {
             job.checkpoint_id = Some(record.checkpoint_id.clone());
         }
         job.updated_at_ms = now_ms();
         let result = job.clone();
         drop(jobs);
-        self.job_checkpoints
-            .write()
-            .await
-            .entry(record.job_id.clone())
-            .or_default()
-            .retain(|existing| existing.checkpoint_id != record.checkpoint_id);
-        self.job_checkpoints
-            .write()
-            .await
-            .entry(record.job_id.clone())
-            .or_default()
-            .push(record);
-        self.dispatch_job_artifact(&result, &record_for_dispatch, actor)
-            .await?;
+        {
+            let mut catalog = self.job_checkpoints.write().await;
+            let records = catalog.entry(record.job_id.clone()).or_default();
+            records.retain(|existing| existing.checkpoint_id != record.checkpoint_id);
+            self.invalidate_overview_window(&record.job_id);
+            records.push(record);
+        }
+        drop(split_gate);
+        drop(lifecycle);
+        if scheduled_generation.is_none() {
+            self.dispatch_job_artifact(&result, &record_for_dispatch, actor)
+                .await?;
+        }
         self.enforce_checkpoint_retention_for_job(&record_for_dispatch.job_id)
             .await?;
         Ok(Some(result))
+    }
+
+    /// A durable success can belong to a previous boot. Registration
+    /// reconciles *all* relevant Jobs, not just the periodic 256-Job window;
+    /// require the current dispatch's own receipt after Hub/Agent restart.
+    async fn periodic_dispatch(
+        &self,
+        job: &JobRecord,
+        plan: &JobPlan,
+    ) -> Result<Option<CaptureDispatch>, HubError> {
+        let Some(targets) = self
+            .overview_dispatches
+            .read()
+            .await
+            .get(&job.job_id)
+            .filter(|(generation, _)| *generation == job.generation)
+            .map(|(_, order)| order.clone())
+        else {
+            return Ok(None);
+        };
+        let split = super::placement::coordinated_split(&plan.spec);
+        if split {
+            if let Some(storage) = &self.storage {
+                for row in storage.list_job_start_operations(&job.job_id).await? {
+                    let op: HubOperation = serde_json::from_str(&row.operation_json)
+                        .map_err(|_| HubError::InvalidPersistedJob)?;
+                    if op.generation == job.generation
+                        && (op.failure_class.as_deref() == Some("recovery_required")
+                            || (!op.job_start_cohort.is_empty() && op.job_start_cohort != targets))
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        let assignments = plan
+            .assignments_for_nodes(&targets, job.generation)
+            .map_err(|error| HubError::Invalid(error.to_string()))?;
+        if assignments.is_empty() {
+            return Ok(None);
+        }
+        if !job.node_ids.is_empty() && targets != job.node_ids {
+            let expected = plan
+                .assignments_for_nodes(&job.node_ids, job.generation)
+                .map_err(|error| HubError::Invalid(error.to_string()))?;
+            if assignments != expected {
+                return Ok(None);
+            }
+        }
+        let nodes = self.nodes.read().await;
+        let operations = self.operations.read().await;
+        if self
+            .split_runtime_fences
+            .read()
+            .await
+            .get(&job.job_id)
+            .is_some_and(|fence| fence.generation == job.generation)
+            || operations.values().any(|op| {
+                op.resource_id == job.job_id
+                    && op.generation == job.generation
+                    && op.operation == AgentOperation::JobStart
+                    && (!op.state.is_terminal()
+                        || (split && op.failure_class.as_deref() == Some("recovery_required")))
+            })
+        {
+            return Ok(None);
+        }
+        let now = now_ms();
+        let capabilities = super::nodes::required_capabilities("job_checkpoint");
+        let mut starts = BTreeMap::new();
+        for owner in assignments
+            .iter()
+            .map(|a| &a.node_id)
+            .collect::<BTreeSet<_>>()
+        {
+            let Some(node) = nodes.get(owner) else {
+                return Ok(None);
+            };
+            if !super::operations::command_session_is_live(&node.resource, now)
+                || node.session_expires_at_ms <= now
+                || node.resource.maintenance_state
+                    != arkflow_core::control::NodeMaintenanceState::Active
+                || node.commands.len() + node.leased_commands.len() >= super::MAX_COMMANDS_PER_NODE
+                || (!node.resource.capabilities.is_empty()
+                    && !capabilities
+                        .iter()
+                        .all(|c| node.resource.capabilities.contains(c)))
+            {
+                return Ok(None);
+            }
+            let Some(start) = node
+                .checkpoint_starts
+                .get(&job.job_id)
+                .filter(|s| s.generation == job.generation && s.succeeded)
+            else {
+                return Ok(None);
+            };
+            starts.insert(owner.clone(), start.command_id.clone());
+        }
+        Ok(Some(CaptureDispatch {
+            targets,
+            assignments,
+            starts: Some(starts),
+        }))
     }
 
     async fn dispatch_job_artifact(
@@ -186,14 +419,37 @@ impl Hub {
         let assignments = plan
             .assignments_for_nodes(&targets, job.generation)
             .map_err(|error| HubError::Invalid(error.to_string()))?;
+        self.dispatch_assignments(
+            job,
+            record,
+            actor,
+            &plan,
+            CaptureDispatch {
+                targets,
+                assignments,
+                starts: None,
+            },
+        )
+        .await
+    }
+
+    async fn dispatch_assignments(
+        &self,
+        job: &JobRecord,
+        record: &JobCheckpointRecord,
+        actor: &str,
+        plan: &JobPlan,
+        dispatch: CaptureDispatch,
+    ) -> Result<usize, HubError> {
         let operation = if record.kind == "savepoint" {
             AgentOperation::JobSavepoint
         } else {
             AgentOperation::JobCheckpoint
         };
         let mut dispatched = 0;
-        for node_id in targets {
-            let node_assignments = assignments
+        for node_id in dispatch.targets {
+            let node_assignments = dispatch
+                .assignments
                 .iter()
                 .filter(|assignment| assignment.node_id == node_id)
                 .cloned()
@@ -201,7 +457,12 @@ impl Hub {
             if node_assignments.is_empty() {
                 continue;
             }
-            self.enqueue_with_metadata_as(
+            let expected_start = dispatch
+                .starts
+                .as_ref()
+                .map(|starts| starts.get(&node_id).ok_or(HubError::NodeUnavailable))
+                .transpose()?;
+            self.enqueue_with_metadata_checked_as(
                 node_id,
                 operation.clone(),
                 job.job_id.clone(),
@@ -219,6 +480,7 @@ impl Hub {
                 None,
                 None,
                 actor,
+                expected_start.map(String::as_str),
             )
             .await?;
             dispatched += 1;
@@ -233,6 +495,7 @@ impl Hub {
         status: &str,
         manifest_uri: Option<String>,
     ) -> Result<(), HubError> {
+        let lifecycle = self.checkpoint_lifecycles.lock(job_id).await;
         let kind = if checkpoint_id.starts_with("savepoint-") {
             "savepoint"
         } else {
@@ -298,7 +561,9 @@ impl Hub {
             .or_default()
             .retain(|existing| existing.checkpoint_id != checkpoint_id);
         records.entry(job_id.into()).or_default().push(record);
+        self.invalidate_overview_window(job_id);
         drop(records);
+        drop(lifecycle);
         self.enforce_checkpoint_retention_for_job(job_id).await?;
         Ok(())
     }
@@ -329,7 +594,7 @@ impl Hub {
         let now = now_ms();
         let mut scheduled = 0;
         for job in self.jobs().await? {
-            if job.desired_state != "running" {
+            if !ready_for_periodic_checkpoint(&job) {
                 continue;
             }
             let spec: arkflow_core::job::JobSpec =
@@ -361,8 +626,13 @@ impl Hub {
                 created_at_ms: now,
                 updated_at_ms: now,
             };
-            self.record_job_checkpoint(record).await?;
-            scheduled += 1;
+            if self
+                .record_job_checkpoint_for_generation(record, "system", Some(job.generation))
+                .await?
+                .is_some()
+            {
+                scheduled += 1;
+            }
         }
         Ok(scheduled)
     }
@@ -403,6 +673,7 @@ impl Hub {
         for (job_id, checkpoint_id) in stale {
             if let Some(records) = checkpoints.get_mut(&job_id) {
                 records.retain(|record| record.checkpoint_id != checkpoint_id);
+                self.invalidate_overview_window(&job_id);
             }
         }
         Ok(())
@@ -440,6 +711,12 @@ impl Hub {
         // collect it before resume converges (defensive for savepoints, which
         // retention never collects anyway).
         pinned.extend(self.pinned_job_pause_artifacts(&job.job_id).await);
+        // Convergence does not release a still-referenced recovery pointer.
+        // A late completion must not turn the currently selected cut into a
+        // dangling reference, including before the next participant failure.
+        if super::placement::coordinated_split(spec) {
+            pinned.extend(job.checkpoint_id.iter().cloned());
+        }
 
         // Retention keeps the newest `retention` artifacts that VALIDATE:
         // a missing/corrupt/incompatible newer artifact does not consume the
@@ -481,6 +758,24 @@ impl Hub {
             }
         }
         for record in delete_candidates {
+            // A dispatched periodic round can seal even if its conditional
+            // pin did not commit. Never collect the cut the Job still names.
+            // Check this AFTER budgeting: for a non-split Job a valid newest
+            // pin must still count towards retention, not keep an extra cut.
+            if job.checkpoint_id.as_deref() == Some(record.checkpoint_id.as_str()) {
+                continue;
+            }
+            // Validation can take time. Re-read durable state before touching
+            // the object store; defer a stale sweep to the next completion.
+            let Some(current) = self.job(&job.job_id).await? else {
+                return Ok(());
+            };
+            if current.generation != job.generation
+                || current.version != job.version
+                || current.checkpoint_id != job.checkpoint_id
+            {
+                return Ok(());
+            }
             let artifact = arkflow_core::checkpoint::RecoveryArtifact {
                 id: record.checkpoint_id.clone(),
                 kind: arkflow_core::checkpoint::RecoveryArtifactKind::Checkpoint,
@@ -533,18 +828,21 @@ impl Hub {
                     .await
                     .map_err(HubError::from)?;
             } else {
-                self.job_checkpoints
-                    .write()
-                    .await
+                let mut catalog = self.job_checkpoints.write().await;
+                catalog
                     .entry(record.job_id.clone())
                     .or_default()
                     .retain(|candidate| candidate.checkpoint_id != record.checkpoint_id);
+                self.invalidate_overview_window(&record.job_id);
             }
         }
         Ok(())
     }
 
     async fn enforce_checkpoint_retention_for_job(&self, job_id: &str) -> Result<(), HubError> {
+        // Re-read the pointer only AFTER reserving this Job's lifecycle.
+        // Concurrent selection cannot validate a manifest being removed.
+        let _lifecycle = self.checkpoint_lifecycles.lock(job_id).await;
         let Some(job) = self.job(job_id).await? else {
             return Ok(());
         };
@@ -571,7 +869,29 @@ impl Hub {
             .map_err(|error| HubError::Invalid(format!("invalid persisted Job spec: {error}")))?;
         let plan = arkflow_core::job::JobPlan::compile(spec)
             .map_err(|error| HubError::Invalid(error.to_string()))?;
-        let candidates = if job.node_ids.is_empty() {
+        let durable_cohort =
+            if job.node_ids.is_empty() && super::placement::coordinated_split(&plan.spec) {
+                self.recorded_split_cohort(&job.job_id, operation.generation, &[])
+                    .await?
+            } else {
+                None
+            };
+        // Evicted starts must not shrink the expected set while collecting
+        // a checkpoint. Start aggregation itself can precede publication.
+        let dispatch =
+            if job.node_ids.is_empty() && operation.operation == AgentOperation::JobCheckpoint {
+                self.overview_dispatches
+                    .read()
+                    .await
+                    .get(&job.job_id)
+                    .filter(|(generation, _)| *generation == operation.generation)
+                    .map(|(_, order)| order.clone())
+            } else {
+                None
+            };
+        let candidates = if let Some(cohort) = durable_cohort.or(dispatch) {
+            cohort
+        } else if job.node_ids.is_empty() {
             let nodes = self
                 .operations
                 .read()
