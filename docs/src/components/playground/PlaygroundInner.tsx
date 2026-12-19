@@ -648,18 +648,12 @@ export default function PlaygroundInner({
     const current = new AbortController();
     controller.current = current;
     setStatus('running');
-    // Chunk routing (l2-execute-contract.md §6): the preset's own `chunk`
-    // declaration wins; a window buffer carrying time_field /
-    // aggregate_fields wants the heavy chunk's event-time semantics; and a
-    // base-chunk refusal whose validation flagged an execution blocker (the
-    // bounded SQL subset, or a component outside the base execute set)
-    // escalates to the heavy chunk once before surfacing the error.
+    // Presets may explicitly select the heavy engine. For edited configs,
+    // ask the base engine: its admission check uses the parsed Stream, not
+    // YAML comments, SQL text or values inside input records.
     const text = currentDoc();
     const activePresetEntry = presets?.find((preset) => preset.yaml === text);
-    let variant: WasmChunkVariant =
-      activePresetEntry?.chunk === 'heavy' || /time_field|aggregate_fields/.test(text)
-        ? 'heavy'
-        : 'base';
+    let variant: WasmChunkVariant = activePresetEntry?.chunk === 'heavy' ? 'heavy' : 'base';
     try {
       if (!wasmManifest.available) throw new Error('This deployment has no WebAssembly bundle.');
       let result = await runInWorker(baseUrl, text, jsonl.trim() ? jsonl : '', current.signal, variant);

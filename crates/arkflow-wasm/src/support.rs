@@ -82,6 +82,25 @@ pub(crate) fn check(config: &EngineConfig) -> Result<(), String> {
     leaves(&stream.input)?;
     if let Some(buffer) = &stream.buffer {
         require(ComponentKind::Buffer, &buffer.buffer_type)?;
+        // On base, these windows replay their original payloads. Explicit
+        // event-time fields need the heavy engine instead. Inspect only the
+        // parsed window config; comments and JSON payloads are not settings.
+        #[cfg(not(feature = "phase2"))]
+        if matches!(
+            buffer.buffer_type.as_str(),
+            "tumbling_window" | "session_window"
+        ) && buffer.config.as_ref().is_some_and(|fields| {
+            [
+                "time_field",
+                "timestamp_field",
+                "aggregate_fields",
+                "value_fields",
+            ]
+            .iter()
+            .any(|key| fields.get(*key).is_some())
+        }) {
+            return Err("event-time window replay requires the heavy Playground engine".into());
+        }
     }
     for processor in &stream.pipeline.processors {
         require(ComponentKind::Processor, &processor.processor_type)?;

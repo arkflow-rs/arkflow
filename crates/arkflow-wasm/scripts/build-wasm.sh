@@ -77,6 +77,8 @@ build_one() {
   fi
   local RAW="$CRATE_DIR/target/wasm32-unknown-unknown/wasm-release/arkflow_wasm.wasm"
 
+  mkdir -p "$OUT_DIR"
+
   # The docs build requests only the raw, up-to-date modules; it makes the
   # web-target glue itself and performs its own size and preset gates.
   if [ "$RAW_ONLY" = true ]; then
@@ -90,7 +92,6 @@ build_one() {
 
   echo "==> wasm-bindgen glue (bundler for the docs site, nodejs for the smoke run)"
   rm -rf "$OUT_DIR/$pkg" "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}"
-  mkdir -p "$OUT_DIR"
   wasm-bindgen --target bundler --out-dir "$OUT_DIR/$pkg" "$RAW"
   wasm-bindgen --target nodejs --out-dir "$OUT_DIR/pkg-node${smoke_flag:+-$smoke_flag}" "$RAW"
   local OPTIMIZED="$OUT_DIR/$pkg/arkflow_wasm_bg.wasm"

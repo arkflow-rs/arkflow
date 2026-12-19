@@ -59,12 +59,6 @@ const baseEngine = web
 
 const presets = JSON.parse(readFileSync(presetsFile, 'utf8'));
 
-// Components the BASE chunk can execute — straight from its own
-// capabilities(), so the routing cannot drift from the artifact.
-const baseOps = new Set(
-  JSON.parse(baseEngine.capabilities()).execute_caps?.operators ?? [],
-);
-
 // A successful graph alone is not proof of execution. In particular a
 // missing EOS drain will lose the final row of the batch demo. Base-chunk
 // expectations were calibrated by #1471; heavy-chunk expectations exercise
@@ -100,24 +94,11 @@ let executed = 0;
 for (const preset of presets) {
   const name = preset.id;
 
-  // Chunk routing, exactly the Playground's rule: an explicit per-preset
-  // `chunk` wins (the preset author declares which surface it demos);
-  // otherwise the referenced components — from a structure DAG export on
-  // the base engine, which admits any whitelisted shape — decide: any
-  // component outside the base execute surface runs on the heavy chunk.
-  // A window buffer carrying time_field / aggregate_fields likewise wants
-  // the event-time (heavy) window semantics; the same component without
-  // them plays back processing-time on base.
-  const shapeDag = JSON.parse(baseEngine.export_dag(preset.yaml));
-  const referenced = new Set(
-    (shapeDag.dag?.nodes ?? [])
-      .flatMap((node) => [node.component, node.meta?.codec])
-      .filter(Boolean),
-  );
-  const wantsHeavy =
-    preset.chunk === 'heavy' ||
-    /time_field|aggregate_fields/.test(preset.yaml) ||
-    [...referenced].some((component) => !baseOps.has(component));
+  // Mirror the Playground: only the engine's parsed admission result, not
+  // text matches, can escalate a custom config. Structure-only stays on base.
+  const baseValidation = JSON.parse(baseEngine.parse_and_validate(preset.yaml));
+  const wantsHeavy = preset.chunk === 'heavy' ||
+    (preset.mode !== 'structure' && baseValidation.ok && baseValidation.execution_blocker);
   const engine = wantsHeavy ? heavyEngine : baseEngine;
   const chunk = wantsHeavy ? 'heavy' : 'base';
 
@@ -133,7 +114,7 @@ for (const preset of presets) {
     continue;
   }
 
-  const validated = JSON.parse(engine.parse_and_validate(preset.yaml));
+  const validated = wantsHeavy ? JSON.parse(engine.parse_and_validate(preset.yaml)) : baseValidation;
   if (!validated.ok) {
     console.error(`FAIL ${name}: validation rejected on the ${chunk} chunk:\n${validated.errors.map((e) => `  - ${e.message}`).join('\n')}`);
     failed += 1;

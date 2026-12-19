@@ -39,6 +39,35 @@ fn dag(content: &str) -> Value {
 }
 
 #[test]
+fn window_admission_uses_only_parsed_buffer_fields() {
+    let processing = WINDOW.replace("'hello'", "'aggregate_fields'") + "# time_field: ts";
+    let validated = parse(&processing);
+    assert_eq!(validated["ok"], true, "{validated}");
+    assert!(validated["execution_blocker"].is_null(), "{validated}");
+
+    for field in [
+        "time_field: ts",
+        "timestamp_field: ts",
+        "aggregate_fields: [v]",
+        "value_fields: [v]",
+    ] {
+        let event_time =
+            processing.replace("interval: 10s", &format!("interval: 10s\n      {field}"));
+        let validated = parse(&event_time);
+        assert_eq!(validated["ok"], true, "{validated}");
+        #[cfg(not(feature = "phase2"))]
+        assert!(
+            validated["execution_blocker"]
+                .as_str()
+                .is_some_and(|m| m.contains("heavy")),
+            "{validated}"
+        );
+        #[cfg(feature = "phase2")]
+        assert!(validated["execution_blocker"].is_null(), "{validated}");
+    }
+}
+
+#[test]
 fn capabilities_declare_the_l2_surface() {
     let caps: Value = serde_json::from_str(&capabilities()).unwrap();
     assert_eq!(caps["execute"], true, "L2 executes");

@@ -178,10 +178,10 @@ The independent CI gate (`.github/workflows/wasm.yml`) runs the same
 script plus the crate's native clippy and host tests (the main
 workspace's jobs do not see nested members); it doubles as the mainline
 wasm-drift alarm (a new C dependency escaping the feature partition turns
-it red) and enforces the gzip size budget (≤ 2.0 MB; L2 measured
-1.59 MB). Binary output is never committed — CI uploads
-`crates/arkflow-wasm/target/arkflow-wasm/pkg/` as the `arkflow-wasm-l1`
-artifact for the docs-site build (S2-B).
+it red) and enforces the base chunk’s 2 MiB gzip budget. Binary output is
+never committed. Download the `arkflow-wasm-chunks` artifact for the
+bundler glue and optimized modules: `pkg/` contains the base engine and
+`pkg-heavy/` contains the optional phase-2 engine.
 
 Native builds are untouched: the per-target dependency tables re-arm the
 mainline specs on non-wasm targets, and the `arrow-ipc` fork under
