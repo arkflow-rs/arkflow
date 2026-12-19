@@ -96,6 +96,9 @@ pub(crate) struct ColumnarWindowOperator {
     /// default.
     late_event_policy: LateEventPolicy,
     late_event_route_configured: bool,
+    /// A replay has no upstream source gate. It advances event time explicitly
+    /// and applies the default Drop policy to fixed-window memberships here.
+    replay_event_time: bool,
     /// Session-late/invalid rows counted by this operator. The source gate
     /// cannot see session lateness (it is key- and state-dependent), so the
     /// operator counts its own masks here and the chain loop surfaces the
@@ -305,14 +308,16 @@ impl ColumnarWindowOperator {
         backend: Arc<dyn StateBackend>,
         namespace: impl Into<String>,
     ) -> Self {
-        Self::build(
+        let mut operator = Self::build(
             config,
             backend,
             namespace,
             LateEventPolicy::Drop,
             false,
             None,
-        )
+        );
+        operator.replay_event_time = true;
+        operator
     }
 
     fn build(
@@ -327,6 +332,7 @@ impl ColumnarWindowOperator {
             config,
             late_event_policy,
             late_event_route_configured,
+            replay_event_time: false,
             late_event_rows: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             backend,
             namespace: namespace.into(),
@@ -1004,12 +1010,16 @@ impl ColumnarWindowOperator {
                 if excluded {
                     continue;
                 }
-                // One probe of the buffer map drives both the admission
-                // guards and the accumulation: the guards below only reject
-                // an ABSENT slot — a retained buffer (late-Update
-                // correction, release-race re-admission) is always admitted
-                // — so they live in the Vacant arm of the entry match
-                // instead of preceding a separate `contains_key`.
+                // In replay there is no upstream lateness gate. Reject a closed
+                // fixed-window membership even when its emitted state is still
+                // retained. Compare window ends, not event timestamps: an
+                // out-of-order event can still belong to an open window.
+                if self.replay_event_time
+                    && !matches!(self.config.kind, WindowKind::Session { .. })
+                    && current_watermark.is_some_and(|watermark| window_end <= watermark)
+                {
+                    continue;
+                }
                 let slot = (window_start, key.clone());
                 let entry = match buffers.entry(slot.clone()) {
                     std::collections::btree_map::Entry::Occupied(entry) => {
@@ -1731,7 +1741,11 @@ impl ColumnarWindowOperator {
             drop(operation_guard);
             return Ok(ProcessResult::None);
         }
-        self.observe_watermark(&batch);
+        // Replays receive ordinary source rows, not kernel watermark metadata.
+        // Their driver calls on_watermark after admitting the delivery.
+        if !self.replay_event_time {
+            self.observe_watermark(&batch);
+        }
         // Session boundaries are dynamic and keyed, so the source gate cannot
         // classify an event against a stable `event_time + gap` deadline.
         // Split expired session rows here, before they can create a fresh

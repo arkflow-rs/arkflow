@@ -600,6 +600,27 @@ mod phase2 {
     }
 
     #[test]
+    fn replay_drops_closed_tumbling_memberships_but_keeps_out_of_order_open_ones() {
+        // 5000 fires [0,5000). That buffer is still retained at its boundary,
+        // but 2000 must not correct it. 6000 follows 8000 in an OPEN window.
+        let rows = r#"{"ts":1000,"sensor":"s1","value":1}
+{"ts":5000,"sensor":"s1","value":2}
+{"ts":2000,"sensor":"s1","value":100}
+{"ts":8000,"sensor":"s1","value":3}
+{"ts":6000,"sensor":"s1","value":4}"#;
+        let response = run(TUMBLING, rows);
+        assert_eq!(response["status"], "ok", "{response}");
+        let sample = response["outputs"]["win"]["sample"].as_array().unwrap();
+        assert_eq!(sample.len(), 2, "no late correction: {sample:?}");
+        assert_eq!(sample[0]["window_start"], 0.0);
+        assert_eq!(sample[0]["count"], 1.0);
+        assert_eq!(sample[0]["sum"], 1.0);
+        assert_eq!(sample[1]["window_start"], 5000.0);
+        assert_eq!(sample[1]["count"], 3.0);
+        assert_eq!(sample[1]["sum"], 9.0);
+    }
+
+    #[test]
     fn durable_window_state_never_reaches_the_sandbox() {
         // Durable window state needs a checkpoint specification the stream
         // compiler cannot express — the config fails compile (CONFIG_ERROR)
