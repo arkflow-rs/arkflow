@@ -426,13 +426,18 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
         );
     }
 
-    assert_eq!(hub.schedule_periodic_checkpoints().await.unwrap(), 1);
-    // The manual trigger is single-shot: under load a round can stall, so
-    // re-trigger periodically while waiting (the Hub fences duplicate
-    // checkpoint rounds per generation).
+    // Start acknowledgements and metrics can arrive before reconciliation
+    // makes the job checkpoint-eligible. A tick may also defer while a start
+    // retry is outstanding. Require an accepted round within the same budget
+    // as completion; retry stalled rounds as before.
     let checkpoint_deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut scheduled = false;
     loop {
-        hub.schedule_periodic_checkpoints().await.unwrap();
+        let count = hub.schedule_periodic_checkpoints().await.unwrap();
+        if count != 0 {
+            assert_eq!(count, 1);
+            scheduled = true;
+        }
         let completed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let done = hub
@@ -452,6 +457,7 @@ async fn two_node_hub_agent_checkpoint_and_restart_recover() {
             break;
         }
     }
+    assert!(scheduled, "no periodic checkpoint was scheduled");
     let checkpoint_reached = hub
         .job_checkpoints(&job_id)
         .await

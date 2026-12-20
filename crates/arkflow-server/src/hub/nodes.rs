@@ -1,5 +1,8 @@
 //! Node registry and the Agent pull protocol: register, heartbeat, report, commands.
 
+mod report_bounds;
+
+use self::report_bounds::{bounded_config_versions, bounded_job_snapshots, bounded_job_tasks};
 use super::error::HubError;
 use super::identity::{generate_credential_id, generate_secret, hash_secret};
 use super::placement::node_under_pressure;
@@ -121,49 +124,6 @@ pub(crate) fn sanitize_metrics(metrics: BTreeMap<String, f64>) -> BTreeMap<Strin
         .into_iter()
         .filter(|(key, value)| {
             ALLOWED_NODE_METRICS.contains(&key.as_str()) && value.is_finite() && *value >= 0.0
-        })
-        .collect()
-}
-
-/// Upper bound on per-Job snapshots kept for one node. Jobs are
-/// operator-configured so this is generous; a misbehaving Agent cannot grow
-/// Hub memory without bound.
-const MAX_REPORTED_JOBS_PER_NODE: usize = 256;
-
-/// Keep the bounded set of reported Job snapshots, discarding finite values
-/// only: series cardinality stays at O(jobs x chains) per node.
-fn bounded_job_snapshots(
-    jobs: BTreeMap<String, arkflow_core::executor::metrics::KernelMetricsSnapshot>,
-) -> BTreeMap<String, arkflow_core::executor::metrics::KernelMetricsSnapshot> {
-    jobs.into_iter().take(MAX_REPORTED_JOBS_PER_NODE).collect()
-}
-
-/// Version metadata is small and finite, but the same bounding discipline as
-/// job snapshots applies: a misbehaving Agent cannot grow Hub memory.
-const MAX_REPORTED_VERSIONS_PER_NODE: usize = 128;
-const MAX_REPORTED_TASKS_PER_JOB: usize = 1024;
-
-fn bounded_config_versions(
-    versions: Vec<arkflow_core::configuration::ConfigVersion>,
-) -> Vec<arkflow_core::configuration::ConfigVersion> {
-    versions
-        .into_iter()
-        .take(MAX_REPORTED_VERSIONS_PER_NODE)
-        .collect()
-}
-
-fn bounded_job_tasks(map: BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    map.into_iter()
-        .take(MAX_REPORTED_JOBS_PER_NODE)
-        .map(|(job, tasks)| {
-            (
-                job,
-                tasks
-                    .into_iter()
-                    .filter(|task| !task.is_empty())
-                    .take(MAX_REPORTED_TASKS_PER_JOB)
-                    .collect::<Vec<_>>(),
-            )
         })
         .collect()
 }
@@ -993,13 +953,12 @@ impl Hub {
         // Older clients do not send a process identity. Keep them compatible
         // by treating the fresh session token as their boot identity; the
         // built-in Agent sends its stable `NodeAgentConfig::boot_id`.
-        let registered_boot_id = request
+        let declared_boot_id = request
             .boot_id
             .as_deref()
             .map(str::trim)
-            .filter(|boot_id| !boot_id.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| session_token.clone());
+            .filter(|boot_id| !boot_id.is_empty());
+        let registered_boot_id = declared_boot_id.unwrap_or(&session_token).to_owned();
         // Labels are durable operator state: re-hydrate them from storage so
         // they survive Hub restarts (the in-memory registry is rebuilt from
         // re-registrations). The registration upsert itself never touches the
@@ -1076,7 +1035,9 @@ impl Hub {
                 bootstrap_unconfirmed: auth_mode == "bootstrap_enroll",
                 bootstrap_rotation_pending: false,
                 boot_id: Some(registered_boot_id.clone()),
+                registered_with_boot_id: declared_boot_id.is_some(),
                 report_seq: 0,
+                initial_unsequenced_report: false,
                 last_report_at_ms: 0,
                 // Pressure history is deliberately not carried across
                 // registrations: a reconnecting node re-earns its streak
@@ -1371,9 +1332,15 @@ impl Hub {
                 Some(current) if current == boot_id => {
                     // Same session: the sequence cursor rejects replays.
                     if report.report_seq <= node.report_seq {
+                        // With no accepted sequence yet, zero identifies an
+                        // unsequenced Agent, not fresh node state.
+                        if node.registered_with_boot_id && node.report_seq == 0 {
+                            node.initial_unsequenced_report = true;
+                        }
                         return Ok(());
                     }
                     node.report_seq = report.report_seq;
+                    node.initial_unsequenced_report = false;
                 }
                 Some(_) => {
                     // A delayed report from an older session (the node has
@@ -1529,7 +1496,7 @@ impl Hub {
                 .await
                 .map_err(HubError::from)?
             {
-                if sequenced_configuration || observed_version.is_some() {
+                if sequenced_configuration {
                     let matches_target = observed_version.is_some()
                         && observed_version == config_target.config_version_id;
                     storage

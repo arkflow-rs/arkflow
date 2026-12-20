@@ -93,6 +93,15 @@ impl Input for GenerateInput {
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
+        // An exhausted finite input has no next delivery to pace. Report EOF
+        // immediately so downstream processors can flush their final batch.
+        if self
+            .config
+            .count
+            .is_some_and(|limit| self.count.load(Ordering::SeqCst) >= limit as i64)
+        {
+            return Err(Error::EOF);
+        }
         // Cadence bookkeeping is native-only: std::time::Instant panics on
         // wasm32-unknown-unknown (no clock syscall on that target), and a
         // playground run delivers batches immediately anyway — interval
@@ -370,6 +379,27 @@ mod tests {
         assert!(input.read().await.is_ok());
         // Third read should return EOF
         assert!(matches!(input.read().await, Err(Error::EOF)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn exhausted_generate_does_not_wait_an_extra_interval() {
+        let input = GenerateInput::new(
+            None,
+            GenerateInputConfig {
+                context: "last".into(),
+                interval: Duration::from_secs(60),
+                count: Some(1),
+                batch_size: Some(4),
+            },
+            None,
+        )
+        .unwrap();
+        let (last, _) = input.read().await.unwrap();
+        assert_eq!(last.len(), 1);
+        // A partial final batch must not leave downstream buffers waiting
+        // for a tick intended for a delivery that will never exist.
+        let result = tokio::time::timeout(Duration::from_millis(1), input.read()).await;
+        assert!(matches!(result, Ok(Err(Error::EOF))));
     }
 
     #[tokio::test]

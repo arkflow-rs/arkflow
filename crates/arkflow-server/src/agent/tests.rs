@@ -386,6 +386,108 @@ async fn lifecycle_operation_held_across_its_original_deadline_completes() {
     let _ = tokio::time::timeout(Duration::from_secs(5), hub_task).await;
 }
 
+/// Hold a real registration rebuild past the initial acknowledgement. Only
+/// a confirmed renewal allows the Agent to stop the other stream afterwards.
+#[tokio::test]
+async fn lifecycle_dispatch_rechecks_confirmed_lease_after_rebuild() {
+    use arkflow_core::control::StreamState;
+    use axum::http::StatusCode;
+
+    async fn run(renewals: HubOperationState) {
+        let ack = CancellationToken::new();
+        let seen = ack.clone();
+        let app =
+            axum::Router::new().fallback(move |axum::Json(report): axum::Json<CommandResult>| {
+                let seen = seen.clone();
+                async move {
+                    let mut status = StatusCode::OK;
+                    let mut state = HubOperationState::Running;
+                    match report.state {
+                        HubOperationState::Acknowledged => seen.cancel(),
+                        HubOperationState::Running => match renewals {
+                            HubOperationState::Failed => status = StatusCode::SERVICE_UNAVAILABLE,
+                            other => state = other,
+                        },
+                        _ => {}
+                    }
+                    (status, axum::Json(serde_json::json!({"state": state})))
+                }
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let hub = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let next = engine_config_with_stream("orders");
+        let manager = RuntimeManager::new();
+        for id in ["orders", "retiring"] {
+            manager
+                .register(id.into(), generate_drop_stream(id))
+                .await
+                .unwrap();
+            manager.get(id).await.unwrap().lock().await.state = StreamState::Running;
+        }
+        let (release, released) = tokio::sync::oneshot::channel();
+        let retiring = manager.get("retiring").await.unwrap();
+        let draining = {
+            let mut entry = retiring.lock().await;
+            entry.handle = Some(tokio::spawn(async move {
+                released.await.unwrap();
+                Ok(())
+            }));
+            entry.cancellation.clone()
+        };
+        let mut rebuild = Box::pin(manager.replace_config(&next));
+        tokio::select! {
+            _ = draining.cancelled() => {}
+            result = &mut rebuild => panic!("expected a blocked rebuild, got {result:?}"),
+        }
+        let cp = ControlPlane::new(next.clone(), manager.clone());
+        let command = test_command("stop", "orders", 1, None, now_ms() + 60_000);
+        // A terminal Hub reply fences dispatch even *inside* the last TTL.
+        let ttl = if renewals == HubOperationState::TimedOut {
+            60_000
+        } else {
+            1_500
+        };
+        let client = build_agent_client(&url).unwrap();
+        let config = test_node_config(&url);
+        let auth = test_auth();
+        let jobs = JobRuntime::default();
+        let (result, ()) = tokio::join!(
+            execute_command(&client, &cp, &config, &auth, &command, &jobs, ttl),
+            async {
+                ack.cancelled().await;
+                tokio::time::sleep(Duration::from_millis(2_000)).await;
+                release.send(()).unwrap();
+                rebuild.await.unwrap();
+            }
+        );
+        hub.abort();
+        let result = result.unwrap();
+        let stream = cp.stream("orders").await.unwrap();
+        if renewals == HubOperationState::Running {
+            assert_eq!(result.state, HubOperationState::Succeeded);
+            assert_eq!(cp.operations().await.len(), 1);
+            assert_eq!(stream.state, StreamState::Stopped);
+        } else {
+            assert_eq!(result.state, HubOperationState::TimedOut);
+            assert_eq!(result.failure_class.as_deref(), Some("temporary_execution"));
+            assert!(result.error.unwrap().contains("before lifecycle dispatch"));
+            assert!(cp.operations().await.is_empty());
+            assert_eq!(stream.state, StreamState::Running);
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::join!(
+            run(HubOperationState::Running),
+            run(HubOperationState::Failed),
+            run(HubOperationState::TimedOut),
+        );
+    })
+    .await
+    .expect("a blocked command must settle after release");
+}
+
 /// Watcher + reporter together: the real reporter renews while the operation
 /// is still running, so a watcher decision taken AFTER the original deadline
 /// has passed still chooses Continue.

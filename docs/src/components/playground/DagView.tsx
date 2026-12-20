@@ -27,16 +27,20 @@ import type {WasmDag, WasmDagNode, WasmRunResponse} from './wasmClient';
 // the sink; `input_truncated` belongs to the source. Nodes without a
 // derivable number stay hover-quiet — nothing is invented (D9).
 
-const KIND_TAGS: Record<string, string> = {
-  source: 'SOURCE',
-  map: 'PROCESSOR',
-  filter: 'PROCESSOR',
-  aggregate: 'AGGREGATE',
-  window: 'WINDOW',
-  join: 'JOIN',
-  sink: 'SINK',
-  udf: 'UDF',
-};
+// These are UI badges, not the component names returned by the engine.
+function kindTag(kind: string): string {
+  switch (kind) {
+    case 'source': return translate({id: 'af.playground.kindSource', message: 'SOURCE'});
+    case 'map':
+    case 'filter': return translate({id: 'af.playground.kindProcessor', message: 'PROCESSOR'});
+    case 'aggregate': return translate({id: 'af.playground.kindAggregate', message: 'AGGREGATE'});
+    case 'window': return translate({id: 'af.playground.kindWindow', message: 'WINDOW'});
+    case 'join': return translate({id: 'af.playground.kindJoin', message: 'JOIN'});
+    case 'sink': return translate({id: 'af.playground.kindSink', message: 'SINK'});
+    case 'udf': return translate({id: 'af.playground.kindUdf', message: 'UDF'});
+    default: return kind.toUpperCase();
+  }
+}
 
 function orderNodes(dag: WasmDag): {main: WasmDagNode[]; errorLane: WasmDagNode[]} {
   const byId = new Map(dag.nodes.map((node) => [node.id, node]));
@@ -85,10 +89,10 @@ function nodeMeta(node: WasmDagNode): string {
     bits.push(node.component);
   }
   if (node.meta?.stateful) {
-    bits.push('stateful');
+    bits.push(translate({id: 'af.playground.stateful', message: 'stateful'}));
   }
   if (typeof node.meta?.key_field === 'string') {
-    bits.push(`key: ${node.meta.key_field}`);
+    bits.push(translate({id: 'af.playground.keyField', message: 'key: {key}'}, {key: node.meta.key_field}));
   }
   return bits.join(' · ');
 }
@@ -115,7 +119,7 @@ export default function DagView({
             <div key={node.id} className="af-dagview__step">
               {i > 0 && <div className="af-topology-edge" aria-hidden="true"><span className="af-topology-edge__line" /></div>}
               <div className={clsx('af-topology-card', 'af-dagview__card')}>
-                <div className="af-topology-card__type">{KIND_TAGS[node.kind] ?? node.kind.toUpperCase()}</div>
+                <div className="af-topology-card__type">{kindTag(node.kind)}</div>
                 <div className="af-topology-card__name">{node.label}</div>
                 <div className="af-topology-card__desc">{nodeMeta(node)}</div>
                 {isSink && (
@@ -147,12 +151,12 @@ export default function DagView({
       {errorLane.length > 0 && (
         <div className="af-dagview__errorlane">
           <div className="af-dagview__errorlane-title">
-            error lane
+            {translate({id: 'af.playground.errorLane', message: 'error lane'})}
             {main.length > 0 && <span className="af-dagview__errorlane-arrow" aria-hidden="true">↘</span>}
           </div>
           {errorLane.map((node) => (
             <div key={node.id} className="af-topology-card af-dagview__card af-dagview__card--error">
-              <div className="af-topology-card__type">{KIND_TAGS[node.kind] ?? node.kind.toUpperCase()}</div>
+              <div className="af-topology-card__type">{kindTag(node.kind)}</div>
               <div className="af-topology-card__name">{node.label}</div>
               <div className="af-topology-card__desc">{nodeMeta(node)}</div>
             </div>

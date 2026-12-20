@@ -27,7 +27,7 @@ async fn hub_with_node(label: &str, config: HubConfig) -> Hub {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec![],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -317,7 +317,7 @@ async fn pending_requests_survive_a_hub_restart_and_policy_toggle() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec![],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
