@@ -105,9 +105,9 @@ impl Processor for JsonToArrowProcessor {
 
         let json_data: Vec<u8> = result.join(b"\n" as &[u8]);
         let record_batch = self.json_to_arrow(&json_data)?;
-        Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
-            record_batch,
-        ))))
+        let mut decoded = MessageBatch::new_arrow(record_batch);
+        decoded.set_input_name(msg_batch.get_input_name());
+        Ok(ProcessResult::Single(Arc::new(decoded)))
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -267,6 +267,23 @@ mod tests {
             ProcessResult::Single(batch) => batch,
             _ => panic!("Expected single result"),
         }
+    }
+
+    #[tokio::test]
+    async fn json_to_arrow_preserves_input_name() -> Result<(), Error> {
+        let processor = to_arrow_processor(None);
+        for source in [Some("orders"), Some("payments"), None] {
+            let mut input =
+                MessageBatch::new_binary(vec![br#"{"id":1}"#.to_vec(), br#"{"id":2}"#.to_vec()])?;
+            input.set_input_name(source.map(str::to_owned));
+            let ProcessResult::Single(decoded) = processor.process(Arc::new(input)).await? else {
+                panic!("expected a single decoded batch");
+            };
+            assert_eq!(decoded.get_input_name().as_deref(), source);
+            assert_eq!(decoded.num_rows(), 2);
+            assert!(decoded.schema().field_with_name("id").is_ok());
+        }
+        Ok(())
     }
 
     /// The unprojected path must keep picking up fields that first appear in
