@@ -150,10 +150,38 @@ export function useStreams(nodeId?: string) {
   })
 }
 
+export const JOBS_KEY = ['live', 'jobs'] as const
+
+// A failed attempt remains part of the cached snapshot across fetch cancellation.
+// Only a complete successful list read returns a page with no readFailed marker.
+export type JobsSnapshot = (Page<Job> & { readFailed?: true }) | null
+
 export function useJobs() {
-  return useQuery<Page<Job>>({
-    queryKey: ['live', 'jobs'],
-    queryFn: () => fetchAllPages<Job>((page) => api.jobs(page, FLEET_PAGE_SIZE)),
+  const client = useQueryClient()
+  return useQuery<JobsSnapshot>({
+    queryKey: JOBS_KEY,
+    queryFn: async ({ signal }) => {
+      try {
+        return await fetchAllPages<Job>((page) => api.jobs(page, FLEET_PAGE_SIZE))
+      } catch (cause) {
+        // A denied/missing list invalidates the old snapshot, not just this
+        // attempt. Only another successful GET may populate it again.
+        const status = (cause as { status?: number } | null)?.status
+        if (!signal.aborted) {
+          const discard = [401, 403, 404].includes(status ?? 0)
+          const previous = client.getQueryState<JobsSnapshot>(JOBS_KEY)
+          const retained = discard ? null : previous?.data
+          client.setQueryData<JobsSnapshot>(
+            JOBS_KEY,
+            () => (retained ? { ...retained, readFailed: true } : null),
+            // Recording a failure must not make retained rows look freshly read
+            // or make the shell classify them as having never loaded.
+            { updatedAt: retained ? (previous?.dataUpdatedAt ?? 0) : 0 },
+          )
+        }
+        throw cause
+      }
+    },
     ...live,
   })
 }
