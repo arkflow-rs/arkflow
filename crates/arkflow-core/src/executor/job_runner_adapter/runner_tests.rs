@@ -1922,6 +1922,70 @@ fn scan_plan_tasks() -> (JobPlan, Vec<String>) {
 }
 
 #[test]
+fn restart_and_retention_order_by_published_manifest_not_parent_directory() {
+    let (plan, tasks) = scan_plan_tasks();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let store = crate::checkpoint::FileCheckpointStore::new(root).unwrap();
+    let repository = crate::checkpoint::CheckpointRepository::new(store.clone());
+    let reference = repository
+        .write_state_snapshot("shared", &crate::state::StateSnapshot::new(1, vec![]))
+        .unwrap();
+    // Same timestamp in the IDs: do not compare the sequence lexically.
+    let ids = [
+        "local-runner-scan-job-100-9",
+        "local-runner-scan-job-100-10",
+    ];
+    for (n, id) in ids.iter().enumerate() {
+        let mut manifest = probe_manifest(plan.spec.id.as_str(), &tasks);
+        manifest.checkpoint_id = (*id).to_owned();
+        manifest.in_flight_barrier.checkpoint_id = (*id).to_owned();
+        manifest.state_snapshots = tasks
+            .iter()
+            .map(|task_id| crate::checkpoint::StateSnapshotRef {
+                task_id: task_id.clone(),
+                ..reference.clone()
+            })
+            .collect();
+        write_manifest_under(root, &seal_manifest(manifest));
+        let path = root.join("checkpoints").join(id).join("manifest.json");
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100 + n as u64))
+            .unwrap();
+    }
+    // Deterministically model an unrelated file being added to the older
+    // directory after the newer cut was published (no sleeps / clock races).
+    let older = root.join("checkpoints").join(ids[0]);
+    std::fs::write(older.join("operator-notes.txt"), b"checked").unwrap();
+    let newest_dir = root.join("checkpoints").join(ids[1]);
+    std::fs::File::open(&newest_dir)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(105))
+        .unwrap();
+    let check_order = || {
+        assert_eq!(
+            latest_local_checkpoint(root, &plan)
+                .unwrap()
+                .unwrap()
+                .checkpoint_id,
+            ids[1]
+        );
+        let mut catalog = local_checkpoint_catalog(root, &store, &plan);
+        let removed = catalog.retain_checkpoints(1);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].id, ids[0]);
+    };
+    check_order();
+    // Equal file mtimes (low-resolution volume): sequence 10 is newer than 9.
+    std::fs::File::open(newest_dir.join("manifest.json"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100))
+        .unwrap();
+    check_order();
+}
+
+#[test]
 fn latest_local_checkpoint_surfaces_scan_and_skip_variants() {
     let (plan, _tasks) = scan_plan_tasks();
 
