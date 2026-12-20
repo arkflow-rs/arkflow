@@ -51,14 +51,9 @@ private subnet is already in use, pass a different unused RFC1918 /24 prefix
 own containers, network and volume; evidence stays in the specified output
 directory. It omits generated credentials from the evidence archive.
 
-## CI behavior
+## Verification scope
 
-The dedicated workflow runs on PRs affecting the Hub, Agent, relevant
-executor/checkpoint code, or this fixture. It also supports manual dispatch,
-but does not rerun automatically on every documentation change or duplicate
-each merged PR with a push-triggered run. It compiles one current-checkout
-binary for native smoke and both container cases. The commit, source tree,
-lockfile digest and executable digest are recorded as evidence, not used as a
-fixed production-source gate. Each scenario retains its driver log;
-the artifact also contains Docker inspect proof and schema-versioned Rust
-observations when the fixture reaches the test.
+The Docker cases are run manually with the commands above. The native CI
+runs the fixture unit tests and native smoke; passing them is not evidence that either four-container scenario passed. Keep each
+case’s output directory, the source revision and the executable digest when
+sharing results.
