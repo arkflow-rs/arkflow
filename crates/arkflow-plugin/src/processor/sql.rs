@@ -52,25 +52,35 @@ const DEFAULT_TABLE_NAME: &str = "flow";
 /// consumed by `Temporary::get`. A null or non-UTF-8 key is a configuration
 /// error and fails closed instead of silently dropping or panicking.
 fn utf8_keys(value: ColumnarValue) -> Result<Vec<String>, Error> {
-    match value {
-        ColumnarValue::Scalar(ScalarValue::Utf8(Some(s))) => Ok(vec![s]),
-        ColumnarValue::Array(array) => {
-            let strings = array
-                .as_string_opt::<i32>()
-                .ok_or_else(|| {
-                    Error::Process(
-                        "temporary key expression must evaluate to UTF-8 strings".to_string(),
-                    )
-                })?
-                .iter()
-                .map(|v| {
-                    v.ok_or_else(|| {
-                        Error::Process("temporary key expression evaluated a null key".to_string())
-                    })
-                    .map(|v| v.to_string())
+    fn collect_keys<'a>(
+        values: impl Iterator<Item = Option<&'a str>>,
+    ) -> Result<Vec<String>, Error> {
+        values
+            .map(|v| {
+                v.map(str::to_owned).ok_or_else(|| {
+                    Error::Process("temporary key expression evaluated a null key".to_string())
                 })
-                .collect::<Result<Vec<_>, Error>>()?;
-            Ok(strings)
+            })
+            .collect()
+    }
+
+    match value {
+        ColumnarValue::Scalar(
+            ScalarValue::Utf8(key) | ScalarValue::LargeUtf8(key) | ScalarValue::Utf8View(key),
+        ) => collect_keys(std::iter::once(key.as_deref())),
+        ColumnarValue::Array(array) => {
+            if let Some(a) = array.as_string_opt::<i32>() {
+                return collect_keys(a.iter());
+            }
+            if let Some(a) = array.as_string_opt::<i64>() {
+                return collect_keys(a.iter());
+            }
+            if let Some(a) = array.as_string_view_opt() {
+                return collect_keys(a.iter());
+            }
+            Err(Error::Process(
+                "temporary key expression must evaluate to UTF-8 strings".to_string(),
+            ))
         }
         _ => Err(Error::Process(
             "temporary key expression must evaluate to UTF-8 strings".to_string(),
@@ -892,6 +902,39 @@ mod tests {
         let ints = Int64Array::from(vec![1, 2]);
         let err = utf8_keys(ColumnarValue::Array(std::sync::Arc::new(ints))).unwrap_err();
         assert!(err.to_string().contains("UTF-8"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn temporary_key_expression_accepts_all_arrow_string_layouts() {
+        use datafusion::arrow::array::{ArrayRef, LargeStringArray, StringViewArray};
+
+        let labels = vec!["B", "", "B", "温度"];
+        let arrays: [ArrayRef; 3] = [
+            Arc::new(StringArray::from(labels.clone())),
+            Arc::new(LargeStringArray::from(labels.clone())),
+            Arc::new(StringViewArray::from(labels.clone())),
+        ];
+        for values in arrays {
+            let batch = RecordBatch::try_from_iter([("sensor", values)]).unwrap();
+            let result = expr::evaluate_expr("sensor", &batch).await.unwrap();
+            assert_eq!(utf8_keys(result).unwrap(), labels);
+        }
+        for key in [
+            ScalarValue::LargeUtf8(Some("温度".into())),
+            ScalarValue::Utf8View(Some("温度".into())),
+        ] {
+            assert_eq!(utf8_keys(ColumnarValue::Scalar(key)).unwrap(), ["温度"]);
+        }
+
+        // Reject a real NULL instead of dropping its row or conflating it with "".
+        let nulls: [ArrayRef; 2] = [
+            Arc::new(LargeStringArray::from(vec![Some("a"), None])),
+            Arc::new(StringViewArray::from(vec![Some("a"), None])),
+        ];
+        for a in nulls {
+            let error = utf8_keys(ColumnarValue::Array(a)).unwrap_err();
+            assert!(error.to_string().contains("null key"), "{error}");
+        }
     }
 
     #[tokio::test]
