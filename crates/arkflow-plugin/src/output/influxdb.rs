@@ -149,38 +149,8 @@ impl InfluxDBOutput {
         let num_rows = msg.len();
 
         for row_idx in 0..num_rows {
-            let mut line_parts = Vec::new();
-
-            // 1. Add measurement
-            line_parts.push(measurement.clone());
-
-            // 2. Add tags
-            let mut tag_pairs = Vec::new();
-            if let Some(ref tags) = self.config.tags {
-                for tag_mapping in tags {
-                    if let Some(col_idx) = Self::get_column_index(msg, &tag_mapping.field) {
-                        let column = msg.column(col_idx);
-                        if let Some(value) = Self::get_string_value(column, row_idx) {
-                            // An empty tag value is invalid in line protocol;
-                            // omit the optional tag, not its point.
-                            if value.is_empty() {
-                                continue;
-                            }
-                            validate_text_value(&value, &tag_mapping.field, row_idx)?;
-                            let escaped_key = escape_identifier(&tag_mapping.tag_name);
-                            let escaped_value = escape_tag_value(&value);
-                            tag_pairs.push(format!("{}={}", escaped_key, escaped_value));
-                        }
-                    }
-                }
-            }
-
-            if !tag_pairs.is_empty() {
-                line_parts[0].push(',');
-                line_parts[0].push_str(&tag_pairs.join(","));
-            }
-
-            // 3. Add fields
+            // 1. Find the point's fields before validating its tags.
+            // A row with no emitted fields is not a point.
             let mut field_pairs = Vec::new();
             for field_mapping in &self.config.fields {
                 if let Some(col_idx) = Self::get_column_index(msg, &field_mapping.field) {
@@ -219,6 +189,37 @@ impl InfluxDBOutput {
 
             if field_pairs.is_empty() {
                 continue; // Skip rows with no fields
+            }
+
+            let mut line_parts = Vec::new();
+
+            // 2. Add measurement
+            line_parts.push(measurement.clone());
+
+            // 3. Add tags
+            let mut tag_pairs = Vec::new();
+            if let Some(ref tags) = self.config.tags {
+                for tag_mapping in tags {
+                    if let Some(col_idx) = Self::get_column_index(msg, &tag_mapping.field) {
+                        let column = msg.column(col_idx);
+                        if let Some(value) = Self::get_string_value(column, row_idx) {
+                            // An empty tag value is invalid in line protocol;
+                            // omit the optional tag, not its point.
+                            if value.is_empty() {
+                                continue;
+                            }
+                            validate_text_value(&value, &tag_mapping.field, row_idx)?;
+                            let escaped_key = escape_identifier(&tag_mapping.tag_name);
+                            let escaped_value = escape_tag_value(&value);
+                            tag_pairs.push(format!("{}={}", escaped_key, escaped_value));
+                        }
+                    }
+                }
+            }
+
+            if !tag_pairs.is_empty() {
+                line_parts[0].push(',');
+                line_parts[0].push_str(&tag_pairs.join(","));
             }
 
             line_parts.push(field_pairs.join(","));
@@ -1211,6 +1212,28 @@ mod tests {
                 assert!(!message.contains(invalid));
             }
         }
+    }
+
+    #[test]
+    fn fieldless_rows_do_not_validate_tags_or_block_other_points() {
+        let msg = column_batch(vec![
+            (
+                "host",
+                Arc::new(StringArray::from(vec!["north\nbay", "station"])),
+            ),
+            (
+                "note",
+                Arc::new(StringArray::from(vec![None, Some("ready")])),
+            ),
+            ("ts", Arc::new(Int64Array::from(vec![10, 20]))),
+        ]);
+
+        assert_eq!(
+            string_value_output()
+                .convert_to_line_protocol(&msg)
+                .unwrap(),
+            [r#"m,host=station note="ready" 20"#],
+        );
     }
 
     #[tokio::test]
