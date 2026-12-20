@@ -2,7 +2,15 @@ import { useSearchParams } from 'react-router'
 import { errorMessage } from '../api'
 import { useT } from '../i18n'
 import { useEvents } from '../queries'
-import { Blank, EventRow, Pagination, SkeletonRows, pageParam, pageSizeParam } from './shared'
+import {
+  Blank,
+  EventRow,
+  LastPageRedirect,
+  Pagination,
+  SkeletonRows,
+  pageParam,
+  pageSizeParam,
+} from './shared'
 import { PaneTitle, RecordFilters } from './workbench'
 
 export function Events() {
@@ -29,11 +37,6 @@ export function Events() {
   const total = eventsQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
   const hasFilter = Boolean(eventType || streamId || correlationId)
-  // An old link may name a page beyond the result set. Do not navigate from
-  // an effect (it can unmount a control the user is about to click); render
-  // the effective last page instead.
-  const displayPage = Math.min(page, pages)
-
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
     if (value) next.set(key, value)
@@ -72,10 +75,12 @@ export function Events() {
         onChange={setParam}
         onClear={hasFilter ? clear : undefined}
       />
-      {eventsQuery.isPending || eventsQuery.isPlaceholderData ? (
+      {eventsQuery.isPending || eventsQuery.isPlaceholderData || (eventsQuery.isFetching && page > pages) ? (
         <SkeletonRows rows={5} />
       ) : eventsQuery.isError && !eventsQuery.data ? (
         <Blank icon="offline" text={errorMessage(eventsQuery.error)} />
+      ) : !eventsQuery.isError && total !== undefined && page > pages ? (
+        <LastPageRedirect page={pages} />
       ) : events.length ? (
         <div className="timeline">
           {events.map((event, index) => (
@@ -89,7 +94,11 @@ export function Events() {
       ) : (
         <Blank icon="events" text={t('events.noMatches')} />
       )}
-      <Pagination page={displayPage} pages={pages} onChange={(next) => setParam('page', String(next))} />
+      <Pagination
+        page={Math.min(page, pages)}
+        pages={pages}
+        onChange={(next) => setParam('page', String(next))}
+      />
     </section>
   )
 }

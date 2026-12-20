@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter } from 'react-router'
+import { BrowserRouter, Link } from 'react-router'
 import type { ReactElement } from 'react'
 import { Events } from './features/events'
 import { Audit } from './features/audit'
@@ -28,9 +28,12 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
-const renderWithQueries = (ui: ReactElement) =>
+const renderWithQueries = (
+  ui: ReactElement,
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <ConfirmProvider>
         <BrowserRouter>{ui}</BrowserRouter>
       </ConfirmProvider>
@@ -71,6 +74,108 @@ describe('server-side lists and role gating', () => {
     expect(screen.getByText('Page 2 of 2')).toBeTruthy()
     expect(window.location.search).toContain('event_type=stream_changed')
   })
+
+  it.each([
+    { view: 'events', filter: 'stream_id=s-2', total: 51, last: 2, label: 'stream_changed' },
+    { view: 'audit', filter: 'resource_id=job-7', total: 1, last: 1, label: 'job.start' },
+  ])(
+    'fetches the real last $view page when an old link points beyond it',
+    async ({ view, filter, total, last, label }) => {
+      const pages: number[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          const request = new URL(url, window.location.origin)
+          const page = Number(request.searchParams.get('page'))
+          expect(request.pathname).toMatch(new RegExp('/' + view + '$'))
+          expect(request.searchParams.toString()).toContain(filter)
+          pages.push(page)
+          const row =
+            view === 'audit'
+              ? { event_id: 1, action: label, resource_type: 'job', resource_id: 'job-7' }
+              : { event_id: 1, event_type: label, stream_id: 's-2' }
+          return {
+            ok: true,
+            json: async () => ({
+              items: page === last ? [{ ...row, occurred_at_ms: 10, outcome: 'success' }] : [],
+              page,
+              page_size: 50,
+              total,
+            }),
+          }
+        }),
+      )
+      window.history.replaceState({}, '', `/${view}?page=9&page_size=50&${filter}#records`)
+      const historyLength = window.history.length
+      renderWithQueries(view === 'audit' ? <Audit onError={() => {}} /> : <Events />)
+      expect(await screen.findByText(label)).toBeTruthy()
+      expect(pages).toEqual([9, last])
+      const params = new URLSearchParams(window.location.search)
+      expect(Number(params.get('page') ?? 1)).toBe(last)
+      expect(params.get('page_size')).toBe('50')
+      expect(window.location.hash).toBe('#records')
+      expect(window.history.length).toBe(historyLength)
+    },
+  )
+
+  it.each([
+    { view: 'events', property: 'event_type', cached: false },
+    { view: 'audit', property: 'action', cached: true },
+  ])(
+    'does not redirect $view using a placeholder or stale total while the new page loads',
+    async ({ view, property, cached }) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const target = { page: 3, page_size: 50 }
+      // Audit has the destination cached from when it had only a single page;
+      // events will use the one-page source filter as its placeholder instead.
+      if (cached) client.setQueryData(['audit', target], { ...target, total: 1, items: [] })
+      let release!: () => void
+      const pending = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const requests: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          const params = new URL(url, window.location.origin).searchParams
+          const page = Number(params.get('page'))
+          const narrow = params.has(property)
+          requests.push(narrow ? 'narrow' : 'all:' + page)
+          if (!narrow && page === 3) await pending
+          const name = narrow ? 'narrow-result' : 'expanded-result'
+          const row =
+            view === 'audit'
+              ? { event_id: 12, action: name, resource_type: 'job', resource_id: 'job-7' }
+              : { event_id: 12, event_type: name, stream_id: 's-2' }
+          return {
+            ok: true,
+            json: async () => ({
+              items: [{ ...row, occurred_at_ms: 10, outcome: 'success' }],
+              page,
+              page_size: 50,
+              total: narrow ? 1 : 105,
+            }),
+          }
+        }),
+      )
+      window.history.replaceState({}, '', `/${view}?${property}=narrow`)
+      renderWithQueries(
+        <>
+          <Link to={`/${view}?page=3`}>Open saved page</Link>
+          {view === 'audit' ? <Audit onError={() => {}} /> : <Events />}
+        </>,
+        client,
+      )
+      expect(await screen.findByText('narrow-result')).toBeTruthy()
+      fireEvent.click(screen.getByRole('link', { name: 'Open saved page' }))
+      await waitFor(() => expect(requests).toContain('all:3'))
+      release()
+      expect(await screen.findByText('expanded-result')).toBeTruthy()
+      expect(screen.getByText('Page 3 of 3')).toBeTruthy()
+      expect(window.location.search).toBe('?page=3')
+      expect(requests).toEqual(['narrow', 'all:3'])
+    },
+  )
 
   it('normalizes an out-of-range page size onto a supported size', async () => {
     const fetchMock = vi.fn((url: string) => {
