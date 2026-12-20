@@ -273,6 +273,7 @@ impl InfluxDBOutput {
                     .unwrap();
                 (!array.is_null(row_index)).then(|| array.value(row_index).to_string())
             }
+            DataType::Utf8View => primitive_string!(datafusion::arrow::array::StringViewArray),
             DataType::Int8 => primitive_string!(Int8Array),
             DataType::Int16 => primitive_string!(Int16Array),
             DataType::Int32 => primitive_string!(Int32Array),
@@ -1108,6 +1109,47 @@ mod tests {
         assert_eq!(
             output.convert_to_line_protocol(&msg).unwrap(),
             vec!["m,host=a value=1 10", "m,host=b value=2 20"]
+        );
+    }
+
+    #[test]
+    fn string_view_fields_and_tags_are_emitted_in_line_protocol() {
+        use datafusion::arrow::array::StringViewArray;
+
+        let msg = column_batch(vec![
+            (
+                "host",
+                Arc::new(StringViewArray::from(vec![Some("lab 1"), None, Some("a")])),
+            ),
+            (
+                "note",
+                Arc::new(StringViewArray::from(vec![
+                    Some("a longer status message"),
+                    Some(""),
+                    None,
+                ])),
+            ),
+            ("ts", Arc::new(Int64Array::from(vec![10, 20, 30]))),
+        ]);
+        let output = InfluxDBOutput::new(flexible_config(
+            vec![FieldMapping {
+                field: "note".into(),
+                field_name: "note".into(),
+                field_type: Some(FieldType::String),
+            }],
+            Some(vec![TagMapping {
+                field: "host".into(),
+                tag_name: "host".into(),
+            }]),
+            Some("ts".into()),
+        ))
+        .unwrap();
+        assert_eq!(
+            output.convert_to_line_protocol(&msg).unwrap(),
+            [
+                r#"m,host=lab\ 1 note="a longer status message" 10"#,
+                r#"m note="" 20"#
+            ],
         );
     }
 
