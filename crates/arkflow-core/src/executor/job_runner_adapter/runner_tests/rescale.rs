@@ -429,10 +429,15 @@ fn local_rescale_rejects_same_id_spec_drift_and_legacy_cuts() {
     spec.parallelism = 3;
     let target = JobPlan::compile(spec.clone()).unwrap();
     // An older, perfectly usable exact-width checkpoint must NOT mask
-    // errors in the newest committed cut. Pin the timestamp without sleeps.
+    // errors in the newest committed cut. Pin the manifest timestamp without sleeps.
     let retained = "earlier-width-three";
     persist_empty_cut(&store, &target, retained);
-    std::fs::File::open(dir.path().join("checkpoints").join(retained))
+    let retained_manifest = dir
+        .path()
+        .join("checkpoints")
+        .join(retained)
+        .join("manifest.json");
+    std::fs::File::open(retained_manifest)
         .unwrap()
         .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
         .unwrap();
