@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { Navigate, useLocation } from 'react-router'
 import { api, formatTime } from '../api'
 import type { ControlEvent, Operation } from '../api'
 import { currentLocale, intlLocale, useLocale, useT, dictionaries, type TKey } from '../i18n'
@@ -156,6 +157,16 @@ export function pageParam(searchParams: URLSearchParams): number {
   const requested = Number(searchParams.get('page') ?? '1')
   return Number.isSafeInteger(requested) && requested >= 1 ? requested : 1
 }
+// A bookmarked page can disappear after retention. Correct the URL so the
+// query fetches the last page; clamping the pager alone leaves its rows empty.
+export function LastPageRedirect({ page }: { page: number }) {
+  const { pathname, search, hash, state } = useLocation()
+  const params = new URLSearchParams(search)
+  if (page === 1) params.delete('page')
+  else params.set('page', String(page))
+  return <Navigate replace to={{ pathname, search: params.toString(), hash }} state={state} />
+}
+
 export function Pagination({
   page,
   pages,

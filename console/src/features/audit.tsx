@@ -3,7 +3,16 @@ import { useSearchParams } from 'react-router'
 import { type AuditRecord, errorMessage, formatTime } from '../api'
 import { useAudit } from '../queries'
 import { useT } from '../i18n'
-import { Blank, Pagination, SkeletonRows, StateBadge, TimeStamp, pageParam, pageSizeParam } from './shared'
+import {
+  Blank,
+  LastPageRedirect,
+  Pagination,
+  SkeletonRows,
+  StateBadge,
+  TimeStamp,
+  pageParam,
+  pageSizeParam,
+} from './shared'
 import { Glyph } from './console-icons'
 import { PaneTitle, RecordFilters } from './workbench'
 
@@ -31,14 +40,11 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
   const records = auditQuery.data?.items ?? []
   const total = auditQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
+  const waitingForPageCount = page > pages && auditQuery.fetchStatus !== 'idle'
 
   useEffect(() => {
     if (auditQuery.isError) onError(errorMessage(auditQuery.error))
   }, [auditQuery.isError, auditQuery.error, onError])
-
-  // Render the effective last page for an out-of-range link instead of
-  // navigating from an effect.
-  const displayPage = Math.min(page, pages)
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
@@ -81,10 +87,12 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
           {t('work.range')}: {formatTime(fromMs)} – {formatTime(toMs)}
         </p>
       )}
-      {auditQuery.isPending || auditQuery.isPlaceholderData ? (
+      {auditQuery.isPending || auditQuery.isPlaceholderData || waitingForPageCount ? (
         <SkeletonRows rows={5} />
       ) : auditQuery.isError ? (
         <Blank icon="offline" text={errorMessage(auditQuery.error)} />
+      ) : total !== undefined && page > pages ? (
+        <LastPageRedirect page={pages} />
       ) : records.length ? (
         <>
           <div className="audit-columns work-columns" aria-hidden="true">
@@ -101,7 +109,11 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
       ) : (
         <Blank icon="audit" text={t('audit.noMatching')} />
       )}
-      <Pagination page={displayPage} pages={pages} onChange={(next) => setParam('page', String(next))} />
+      <Pagination
+        page={Math.min(page, pages)}
+        pages={pages}
+        onChange={(next) => setParam('page', String(next))}
+      />
     </section>
   )
 }
