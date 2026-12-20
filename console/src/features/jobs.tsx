@@ -19,6 +19,8 @@ import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './share
 import { Glyph } from './console-icons'
 import { PaneTitle, SearchBox, useReveal } from './workbench'
 import {
+  JOBS_KEY,
+  type JobsSnapshot,
   useJobDetail,
   useJobVersions,
   useJobs,
@@ -145,7 +147,12 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const confirm = useConfirm()
   const copilot = useCopilot()
   const jobsQuery = useJobs()
-  const jobs = useMemo(() => jobsQuery.data?.items ?? [], [jobsQuery.data?.items])
+  const listData = jobsQuery.data
+  const jobs = useMemo(() => listData?.items ?? [], [listData])
+  // failureCount includes the first failed attempt while automatic retry
+  // is pending; isError alone only reflects an exhausted retry budget.
+  const listFailed =
+    jobsQuery.isError || jobsQuery.failureCount > 0 || listData === null || listData?.readFailed === true
   const nodes = useNodes().data?.items ?? []
   const [params, setParams] = useSearchParams()
   const selectedJobId = params.get('job_id') || undefined
@@ -180,31 +187,30 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   const [filter, setFilter] = useState('')
   const [state, setState] = useState('all')
   const [plan, setPlan] = useState<{ jobId: string; version: number; planJson: string }>()
-  const [editor, setEditor] = useState<{
-    mode: 'create' | 'upgrade' | 'atomic'
-    job?: Job
-    savepoint?: JobCheckpoint
-    proposalSpec?: { id: number; spec: JobSpec }
-  }>()
+  const [editor, setEditor] = useState<
+    ({ mode: 'create'; job?: undefined } | { mode: 'upgrade' | 'atomic'; job: Job }) & {
+      savepoint?: JobCheckpoint
+      proposalSpec?: { id: number; spec: JobSpec }
+    }
+  >()
   const [busy, setBusy] = useState('')
   const pendingJobProposal = copilot.pendingJobProposal
+  const isUpgradeProposal = pendingJobProposal?.proposal.mode === 'upgrade'
+  const proposalTarget = isUpgradeProposal
+    ? jobs.find((item) => item.job_id === pendingJobProposal?.proposal.target_job_id)
+    : undefined
+  const deferUpgrade = isUpgradeProposal && (listFailed || !proposalTarget)
   useEffect(() => {
-    if (!pendingJobProposal) return
-    const targetId = pendingJobProposal.proposal.target_job_id
-    const targetJob =
-      pendingJobProposal.proposal.mode === 'upgrade' && targetId
-        ? jobs.find((item) => item.job_id === targetId)
-        : undefined
+    if (!pendingJobProposal || deferUpgrade) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- opening VisualJobEditor from an explicit Copilot JobSpec proposal
     setEditor({
-      mode: targetJob ? 'atomic' : 'create',
-      job: targetJob,
+      ...(proposalTarget ? { mode: 'atomic' as const, job: proposalTarget } : { mode: 'create' as const }),
       proposalSpec: {
         id: pendingJobProposal.id,
         spec: pendingJobProposal.proposal.spec as unknown as JobSpec,
       },
     })
-  }, [pendingJobProposal, jobs])
+  }, [pendingJobProposal, deferUpgrade, isUpgradeProposal, proposalTarget])
   const invalidateJobs = () => {
     void queryClient.invalidateQueries({ queryKey: ['live', 'jobs'] })
     void queryClient.invalidateQueries({ queryKey: ['live', 'job-detail'] })
@@ -235,6 +241,22 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       reportJobFailure(cause)
     }
   }
+  // A confirmation dialog may outlive the last successful list read.
+  // Recheck the query at submission rather than trusting that render's row.
+  const actionFromJob = async (targetId: string, label: string, fn: () => Promise<unknown>) => {
+    const snapshot = queryClient.getQueryState<JobsSnapshot>(JOBS_KEY)
+    if (
+      snapshot?.status !== 'success' ||
+      snapshot.fetchFailureCount > 0 ||
+      !snapshot.data ||
+      snapshot.data.readFailed ||
+      !snapshot.data.items.some((item) => item.job_id === targetId)
+    ) {
+      toast.warning(t('jobs.refreshBeforeAction'))
+      return
+    }
+    await action(label, fn)
+  }
   const setStateFor = async (job: Job) => {
     if (stopNeedsConfirmation(job)) return
     const stopping = job.desired_state === 'running'
@@ -245,7 +267,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
+    void actionFromJob(job.job_id, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
       await api.setJobState(job.job_id, stopping ? 'stopped' : 'running')
       toast.success(t('toast.accepted'))
     })
@@ -259,7 +281,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.pausing'), async () => {
+    void actionFromJob(job.job_id, t('jobs.pausing'), async () => {
       await api.pauseJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -273,7 +295,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.resuming'), async () => {
+    void actionFromJob(job.job_id, t('jobs.resuming'), async () => {
       await api.resumeJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -287,7 +309,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void action(t('jobs.stopping'), async () => {
+    void actionFromJob(job.job_id, t('jobs.stopping'), async () => {
       await api.setJobState(job.job_id, 'stopped')
       toast.success(t('toast.accepted'))
     })
@@ -299,9 +321,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
         <PaneTitle
           title={t('jobs.title')}
           count={
-            jobsQuery.data
-              ? t('jobs.countSummary', { visible: visible.length, total: jobs.length })
-              : undefined
+            listData ? t('jobs.countSummary', { visible: visible.length, total: jobs.length }) : undefined
           }
         >
           <div className="actions">
@@ -357,11 +377,21 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
             </button>
           )}
         </div>
-        {jobsQuery.isPending ? (
+        {listFailed && (
+          <div className="warning" role="status">
+            <span>{t(listData ? 'jobs.listRefreshFailed' : 'jobs.listLoadFailed')}</span>{' '}
+            <button
+              type="button"
+              disabled={jobsQuery.isFetching}
+              onClick={() => void jobsQuery.refetch({ cancelRefetch: false })}
+            >
+              {t('jobs.retryList')}
+            </button>
+          </div>
+        )}
+        {jobsQuery.isPending && !listFailed ? (
           <SkeletonRows rows={4} />
-        ) : jobsQuery.isError && !jobsQuery.data ? (
-          <Blank icon="offline" text={t('shell.unavailable')} />
-        ) : visible.length === 0 ? (
+        ) : listFailed && !visible.length ? null : visible.length === 0 ? (
           <Blank icon="jobs" text={jobs.length ? t('jobs.empty') : t('work.noJobs')} />
         ) : (
           <div className="job-rows">
@@ -439,7 +469,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                   <PauseResumeAction
                     job={job}
                     canMutate={canMutate}
-                    busy={!!busy}
+                    busy={!!busy || listFailed}
                     onPause={() => void pauseFor(job)}
                     onResume={() => void resumeFor(job)}
                   />
@@ -449,7 +479,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
                     </button>
                   ) : (
                     <button
-                      disabled={!canMutate || !!busy}
+                      disabled={!canMutate || !!busy || listFailed}
                       onClick={() => (job.pause_phase ? void stopPausedFor(job) : void setStateFor(job))}
                     >
                       {job.pause_phase || job.desired_state === 'running' ? t('jobs.stop') : t('jobs.start')}
@@ -468,9 +498,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
               <button onClick={() => setSelectedJobId()}>{t('jobs.close')}</button>
               <Blank
                 icon="offline"
-                text={
-                  pollError || (jobsQuery.isError || listed ? t('shell.unavailable') : t('health.notListed'))
-                }
+                text={pollError || (listFailed || listed ? t('shell.unavailable') : t('health.notListed'))}
               />
             </>
           ) : (
@@ -485,11 +513,11 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           pollError={pollError}
           nodes={nodes}
           canMutate={canMutate && !pollError}
-          busy={!!busy}
+          busy={!!busy || listFailed}
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
           onRefresh={invalidateJobs}
-          onAction={action}
+          onAction={(label, fn) => actionFromJob(selected.job.job_id, label, fn)}
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
           onViewPlan={(planJson) =>
@@ -497,14 +525,25 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           }
         />
       )}
+      {pendingJobProposal && deferUpgrade && !jobsQuery.isPending && (
+        <div className="warning" role="status">
+          {t('jobs.upgradeTargetUnavailable')}{' '}
+          <button type="button" onClick={() => copilot.consumeJobProposal(pendingJobProposal.id)}>
+            {t('jobs.close')}
+          </button>
+        </div>
+      )}
       {editor && (
         <VisualJobEditor
           key={`${editor.mode}:${editor.job?.job_id ?? ''}:${editor.savepoint?.checkpoint_id ?? ''}:${editor.proposalSpec?.id ?? ''}`}
           mode={editor.mode}
+          targetUnavailable={
+            editor.mode !== 'create' && !jobs.some((item) => item.job_id === editor.job.job_id)
+          }
           job={editor.job}
           savepoint={editor.savepoint}
           nodes={nodes}
-          busy={!!busy}
+          busy={!!busy || (editor.mode !== 'create' && listFailed)}
           canMutate={canMutate}
           proposalSpec={editor.proposalSpec}
           onProposalConsumed={copilot.consumeJobProposal}
@@ -515,10 +554,12 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
             invalidateJobs()
           }}
           onRefresh={invalidateJobs}
-          onAction={action}
+          onAction={
+            editor.mode === 'create' ? action : (label, fn) => actionFromJob(editor.job.job_id, label, fn)
+          }
         />
       )}
-      {plan && (
+      {plan && jobs.some((item) => item.job_id === plan.jobId) && (
         <PlanModal
           title={t('jobs.planTitle', { jobId: plan.jobId, version: plan.version })}
           content={plan.planJson}

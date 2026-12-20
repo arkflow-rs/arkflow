@@ -11,9 +11,11 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -216,6 +218,68 @@ def stopped_stream(lab):
     print("PASS: stopped before/during/after both restarts; explicit start emits only 41")
 
 
+def publish_while_stopped(lab):
+    lab.start_hub()
+    lab.start_agent("A")
+    lab.at_least_values("A", 0, 1)
+    p = "/nodes/A/streams/orders/desired-state"
+    lab.api("PUT", p, {"state": "stopped"}, expected=202,
+            **{"Idempotency-Key": "stop-before-publish"})
+    stopped = until(lambda: lab.state("A"),
+                    lambda x: x.get("state") == "stopped" and x.get("convergence") == "in_sync",
+                    "confirmed stop before publishing")
+    generation = stopped["generation"]
+    n = len(lab.rows("A"))
+
+    def applied(value, state, expected_generation):
+        snapshot = until(lambda: lab.state("A"),
+                         lambda x: x.get("observed_config_version") == f"restart-{value}",
+                         f"Agent applied version {value}")
+        assert snapshot["state"] == snapshot["desired"]["state"] == state, snapshot
+        assert snapshot["generation"] == snapshot["observed_generation"] == expected_generation, snapshot
+        assert snapshot["convergence"] == "in_sync", snapshot
+
+    rid = lab.configure("A", 42)
+    done = lab.converged(rid)
+    assert done["targets"][0]["state"] == "succeeded", done["targets"]
+    applied(42, "stopped", generation)
+    time.sleep(1)
+    assert len(lab.rows("A")) == n, "publish implicitly started a stopped Stream"
+
+    def confirmed_boot():
+        # A GET immediately after SIGKILL could still reflect the old lease.
+        uri = (lab.dir / "hub.sqlite").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            row = db.execute(
+                "SELECT boot_id FROM cp_stream_observed WHERE node_id = 'A' AND stream_id = 'orders' "
+                "AND report_seq > 0 AND observed_generation = ? AND observed_state = 'stopped' "
+                "AND applied_config_version = 'restart-42'", (generation,),
+            ).fetchone()
+            return row[0] if row else None
+
+    previous = until(confirmed_boot, bool, "original Agent stopped receipt")
+    lab.stop("A", hard=True)
+    lab.start_agent("A")
+    until(confirmed_boot, lambda boot: boot and boot != previous, "new Agent stopped receipt")
+    applied(42, "stopped", generation)
+    time.sleep(1)
+    assert len(lab.rows("A")) == n, "Agent restart started a stopped Stream"
+    lab.api("PUT", p, {"state": "running"}, expected=202,
+            **{"If-Match": f'"generation-{generation}"'})
+    lab.at_least_values("A", n, 42)
+    started = until(lambda: lab.state("A"),
+                    lambda x: x.get("state") == "running" and x.get("convergence") == "in_sync",
+                    "confirmed explicit start")
+    lab.converged(lab.configure("A", 43))
+    applied(43, "running", started["generation"])
+    until(lambda: lab.rows("A"), lambda x: x[-4:] == [43] * 4, "new running configuration")
+    rollback = lab.api("POST", "/nodes/A/configuration/rollback/restart-42", expected=202)
+    lab.converged(rollback["rollout_id"])
+    applied(42, "running", started["generation"])
+    until(lambda: lab.rows("A"), lambda x: x[-4:] == [42] * 4, "running rollback")
+    print("PASS: stopped publish and restart emitted nothing; explicit start emitted 42, then 43, rollback 42")
+
+
 def fleet(lab, hard):
     lab.start_hub()
     for node in ("A", "B", "C"):
@@ -317,6 +381,7 @@ def main():
     p.add_argument("--hub", type=lambda path: Path(path).resolve(strict=True), required=True)
     scenarios = {
         "stopped": stopped_stream,
+        "stopped-publish": publish_while_stopped,
         "fleet": lambda lab: fleet(lab, hard=True),
         "fleet-graceful": lambda lab: fleet(lab, hard=False),
         "version-drift": expected_version_drift,

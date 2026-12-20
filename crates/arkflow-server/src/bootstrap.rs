@@ -13,6 +13,7 @@ use crate::storage::table_copier;
 use crate::storage::{ControlPlaneStore, StorageActor, StorageBackend};
 use crate::{serve_hub, ServerConfig};
 use std::error::Error;
+use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 /// Whether a storage value selects the PostgreSQL backend (the normal
@@ -135,7 +136,7 @@ pub async fn run_backup(
             ));
             return Ok(2);
         }
-        if let Some(message) = sqlite_control_plane_file_guard(&store) {
+        if let Err(message) = sqlite_control_plane_store_guard(Path::new(&store)) {
             error_sink(format!("backup failed: {message}"));
             return Ok(2);
         }
@@ -186,42 +187,71 @@ pub async fn run_restore(
         ));
         return Ok(2);
     }
-    if !std::path::Path::new(&from).exists() {
-        error_sink(format!(
-            "restore failed: snapshot file does not exist: {from}"
-        ));
-        return Ok(2);
-    }
-    if let Some(message) = sqlite_control_plane_file_guard(&from) {
-        error_sink(format!("restore failed: {message}"));
-        return Ok(2);
-    }
+    let snapshot = match standalone_restore_source(Path::new(&from)) {
+        Ok(path) => path,
+        Err(message) => {
+            error_sink(format!("restore failed: {message}"));
+            return Ok(2);
+        }
+    };
     // Open a WORKING COPY of the snapshot, never the archive itself: the
     // normal backend open flips the file's journal mode and may run schema
     // migration, and the archived backup must stay byte-identical (this also
     // lets restore read a snapshot from read-only media). The copy is
     // removed when the restore finishes, success or failure.
-    let work_dir = std::env::temp_dir().join(format!(
-        "arkflow-restore-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis())
-            .unwrap_or_default()
-    ));
-    let work_copy = work_dir.join("snapshot.sqlite");
-    if let Err(error) =
-        std::fs::create_dir_all(&work_dir).and_then(|()| std::fs::copy(&from, &work_copy))
-    {
-        error_sink(format!(
-            "restore failed: could not stage a working copy of the snapshot: {error}"
-        ));
+    let (_work_dir, work_copy) = match stage_restore_snapshot(&snapshot) {
+        Ok(staged) => staged,
+        Err(error) => {
+            error_sink(format!(
+                "restore failed: could not stage a working copy of the snapshot: {error}"
+            ));
+            return Ok(2);
+        }
+    };
+    // Check again in case a sidecar appeared while the archive was being
+    // copied. A live store is not a supported restore source; use backup.
+    if let Err(message) = require_no_sqlite_sidecars(&snapshot) {
+        error_sink(format!("restore failed: {message}"));
         return Ok(2);
     }
-    let outcome =
-        run_restore_from_snapshot(work_copy.to_string_lossy().as_ref(), &to, error_sink).await;
-    let _ = std::fs::remove_dir_all(&work_dir);
-    outcome
+    // Inspect the working copy rather than opening the original through SQLite.
+    if let Err(message) = require_control_plane_tables(&work_copy, &snapshot) {
+        error_sink(format!("restore failed: {message}"));
+        return Ok(2);
+    }
+    run_restore_from_snapshot(work_copy.to_string_lossy().as_ref(), &to, error_sink).await
+}
+
+fn stage_restore_snapshot(from: &Path) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    // Each restore owns its directory, even with concurrent calls in one process.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("arkflow-restore-");
+    #[cfg(unix)]
+    let dir_permissions = std::fs::Permissions::from_mode(0o700);
+    #[cfg(unix)]
+    builder.permissions(dir_permissions.clone());
+    let work_dir = builder.tempdir()?;
+    // A restrictive umask may mask owner write or search permissions. Set
+    // the final mode on this private directory without changing the umask.
+    #[cfg(unix)]
+    std::fs::set_permissions(work_dir.path(), dir_permissions)?;
+    let work_copy = work_dir.path().join("snapshot.sqlite");
+
+    // Copy the bytes, not the archive's permissions: SQLite opens the working
+    // copy for writes even when the archive itself is read-only.
+    let mut archive = std::fs::File::open(from)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut copy = options.open(&work_copy)?;
+    #[cfg(unix)]
+    copy.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    std::io::copy(&mut archive, &mut copy)?;
+    Ok((work_dir, work_copy))
 }
 
 /// Restore body after the snapshot has been staged as a writable working
@@ -272,7 +302,7 @@ async fn run_restore_from_snapshot(
             }
         }
     } else {
-        if let Some(message) = sqlite_control_plane_file_guard(to) {
+        if let Err(message) = sqlite_control_plane_store_guard(Path::new(to)) {
             error_sink(format!("restore failed: {message}"));
             return Ok(2);
         }
@@ -294,38 +324,99 @@ async fn run_restore_from_snapshot(
     Ok(0)
 }
 
-/// A SQLite file handed to `backup --from` (the source store), `restore
-/// --from` (the snapshot), or `restore --to` (the target) must be a
-/// control-plane database. A nonexistent or zero-length file passes (the
-/// real open path creates it); an existing non-empty file is only accepted
-/// when it already looks like a control-plane database — silently DDL-ing
-/// `cp_*` tables into an unrelated SQLite file would destroy its contents,
-/// and treating an unrelated file as a "snapshot" would restore nothing
-/// while looking successful.
-fn sqlite_control_plane_file_guard(path: &str) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() == 0 {
-        return None;
+/// Restore only from a self-contained backup. The SQLite main file alone
+/// does not contain committed transactions still held in a WAL, and a
+/// rollback journal may be needed to read a consistent database.
+fn standalone_restore_source(file: &Path) -> Result<PathBuf, String> {
+    let path = file.canonicalize().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            format!("snapshot file does not exist: {}", file.display())
+        } else {
+            format!("cannot open snapshot file {}: {error}", file.display())
+        }
+    })?;
+    let metadata = path
+        .metadata()
+        .map_err(|error| format!("cannot inspect snapshot file {}: {error}", path.display()))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "expected a regular snapshot file: {}",
+            path.display()
+        ));
     }
+    if metadata.len() == 0 {
+        return Err(format!(
+            "snapshot file is empty: {}; use a file created by arkflow-server backup",
+            path.display()
+        ));
+    }
+    require_no_sqlite_sidecars(&path)?;
+    Ok(path)
+}
+
+fn require_no_sqlite_sidecars(path: &Path) -> Result<(), String> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match Path::new(&sidecar).symlink_metadata() {
+            Ok(_) => {
+                return Err(format!(
+                    "expected a standalone snapshot; SQLite sidecar {suffix} is present for {}; use arkflow-server backup",
+                    path.display()
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "cannot check SQLite sidecar {suffix} for {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A new store path or zero-length placeholder can be initialized by SQLite.
+/// An existing database must be recognizable before the normal open path
+/// adds or migrates control-plane tables.
+fn sqlite_control_plane_store_guard(path: &Path) -> Result<(), String> {
+    match path.metadata() {
+        Ok(metadata) if metadata.is_file() && metadata.len() == 0 => Ok(()),
+        Ok(metadata) if metadata.is_file() => require_control_plane_tables(path, path),
+        Ok(_) => Err(format!(
+            "expected a regular SQLite store file: {}",
+            path.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "cannot inspect SQLite store {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn require_control_plane_tables(path: &Path, label: &Path) -> Result<(), String> {
     let connection =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .ok()?;
-    let has_control_plane_tables: Option<bool> = connection
+            .map_err(|error| format!("cannot read SQLite file {}: {error}", label.display()))?;
+    // These two exact names are in the base schema, including older stores.
+    // Leave schema version checks and migrations to the normal open path.
+    let is_control_plane: bool = connection
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name LIKE 'cp%')",
+            "SELECT COUNT(*) = 2 FROM sqlite_master \
+             WHERE type = 'table' AND name IN ('cp_nodes', 'cp_jobs')",
             [],
             |row| row.get(0),
         )
-        .ok();
-    match has_control_plane_tables {
-        // Not readable as SQLite at all: let the real open path produce the
-        // actionable error.
-        None => None,
-        Some(true) => None,
-        Some(false) => Some(format!(
-            "refusing to use {path}: it is not a control-plane database"
-        )),
+        .map_err(|error| format!("cannot read SQLite schema {}: {error}", label.display()))?;
+    if !is_control_plane {
+        return Err(format!(
+            "refusing to use {}: it is not a control-plane database",
+            label.display()
+        ));
     }
+    Ok(())
 }
 
 /// Validate the HA configuration against the selected storage backend.
@@ -402,4 +493,88 @@ pub async fn serve_from_config(
         hub = hub.with_allow_shared_node_token_break_glass(true);
     }
     serve_hub(hub, config, cancellation).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restore_working_copies_have_independent_lifetimes() {
+        let archives = tempfile::tempdir().unwrap();
+        let first = archives.path().join("first");
+        let second = archives.path().join("second");
+        std::fs::write(&first, b"first archive").unwrap();
+        std::fs::write(&second, b"second archive").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o400)).unwrap();
+        }
+
+        let (first_dir, first_copy) = super::stage_restore_snapshot(&first).unwrap();
+        let (_second_dir, second_copy) = super::stage_restore_snapshot(&second).unwrap();
+        assert_ne!(first_copy.parent(), second_copy.parent());
+        assert!(!first_copy.metadata().unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(&first_copy).unwrap(), b"first archive");
+        std::fs::write(&first_copy, b"updated working copy").unwrap();
+        drop(first_dir);
+
+        assert!(!first_copy.exists());
+        assert_eq!(std::fs::read(&second_copy).unwrap(), b"second archive");
+        assert_eq!(std::fs::read(&first).unwrap(), b"first archive");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_staging_keeps_owner_permissions_under_restrictive_umask() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CHILD_ARCHIVE: &str = "ARKFLOW_TEST_PRIVATE_RESTORE_ARCHIVE";
+        if let Some(archive) = std::env::var_os(CHILD_ARCHIVE) {
+            let (dir, copy) =
+                super::stage_restore_snapshot(std::path::Path::new(&archive)).unwrap();
+            assert_eq!(
+                dir.path().metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+
+            let connection = rusqlite::Connection::open(&copy).unwrap();
+            connection
+                .pragma_update(None, "journal_mode", "WAL")
+                .unwrap();
+            connection
+                .execute("INSERT INTO sample VALUES (1)", [])
+                .unwrap();
+            drop(connection);
+            return;
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let archive = fixture.path().join("archive.sqlite");
+        let connection = rusqlite::Connection::open(&archive).unwrap();
+        connection
+            .execute("CREATE TABLE sample(value INTEGER)", [])
+            .unwrap();
+        drop(connection);
+        let original = std::fs::read(&archive).unwrap();
+        // Change the mask only in the child, not in this test binary where
+        // other tests may be building their fixtures concurrently.
+        let module = module_path!().split_once("::").unwrap().1;
+        let test =
+            format!("{module}::restore_staging_keeps_owner_permissions_under_restrictive_umask");
+        let output = std::process::Command::new("sh")
+            .args(["-c", "umask 0777; exec \"$@\"", "arkflow-restore-test"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env(CHILD_ARCHIVE, &archive)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(&archive).unwrap(), original);
+    }
 }

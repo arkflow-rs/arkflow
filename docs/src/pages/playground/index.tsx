@@ -20,7 +20,7 @@ import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import PlaygroundInner from '../../components/playground/PlaygroundInner';
 import type {PresetEntry} from '../../components/playground/PlaygroundInner';
 import presetsJson from '@site/src/data/playground-presets.json';
-import {decodeConfigHash, encodeConfigHash} from '../../components/playground/configHash';
+import {decodeConfigHash, encodeConfigHash, resolveConfigNavigation} from '../../components/playground/configHash';
 
 // Fullscreen Playground (SPEC §4.1): the same engine surface as the
 // embedded form, extended to the viewport with URL-hash sharing — the
@@ -43,11 +43,15 @@ export default function PlaygroundPage(): ReactNode {
     } else {
       setConfig(presets[0]?.yaml ?? '');
     }
-    const onHashChange = () => {
-      const fromHash = decodeConfigHash(window.location.hash);
-      if (fromHash !== null) {
-        // External navigation to a shared URL remounts the editor.
-        setConfig(fromHash);
+    const onHashChange = (event: HashChangeEvent) => {
+      const nextConfig = resolveConfigNavigation(
+        new URL(event.oldURL).hash,
+        new URL(event.newURL).hash,
+        presets[0]?.yaml ?? '',
+      );
+      if (nextConfig !== null) {
+        // A shared URL (or Back to the plain page) starts a fresh editor.
+        setConfig(nextConfig);
         setEpoch((e) => e + 1);
       }
     };

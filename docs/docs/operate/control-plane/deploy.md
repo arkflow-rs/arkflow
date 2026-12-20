@@ -512,6 +512,16 @@ Vite inlines `VITE_API_TOKEN` into the public JavaScript bundle, anyone who
 can load the console can extract it; use it only on trusted networks and
 prefer OIDC authentication in production (leave the token unset).
 
+### Check the connection in the console
+
+On a token-based Hub, enter your operator credential in this tab. Never paste it in a URL or include it in a screenshot.
+
+<ControlPlaneScreenshot step="operator-sign-in" alt="Empty runtime credential prompt and Use credential button" />
+
+Open Settings to check which backend the console is reading. This only confirms the connection, not that an Agent has registered.
+
+<ControlPlaneScreenshot step="connection" alt="Settings shows the API version, backend and refresh interval" />
+
 ## Migration from the health-centric console
 
 The old UI treated the backend as a health and aggregate-stream monitor. The
@@ -535,6 +545,14 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**Hub replicas sharing a database.** Before serving rollout reads and writes
+on the new release, drain older Hub replicas and make sure none can still
+write to the shared database. The upgrade preserves existing rollouts and
+initializes their revision to zero. Older Hub writers do not advance that
+revision, so mixed-version Hub writers cannot preserve rollout ordering.
+If you roll back the Hub, reload any open console tabs once traffic has
+switched. The console toolbar's Refresh does not clear cached revisions.
+
 Agents present their session credential only in the `Authorization: Bearer`
 header. The Hub still accepts the legacy query parameter so Agents from older
 releases keep polling after the Hub is upgraded, but an upgraded Agent requires
@@ -545,3 +563,14 @@ session TTL (`health_check.agent_session_ttl_ms`, one hour by default) bounds
 how long a leaked session credential can authenticate; Agents re-register
 transparently when it elapses, so keep it comfortably above the longest
 expected command (for example a long checkpoint) to avoid result resubmission.
+
+Registration and polling do not make an Agent eligible for a **configuration rollout**.
+The Agent must register with a nonempty process `boot_id` and send reports with
+an increasing `report_seq`. The Hub rejects a new rollout targeting a known
+incompatible Agent. If a target joins later with an incompatible Agent, the Hub
+pauses the rollout before dispatching its configuration. Before restarting an
+already-enrolled Agent, verify that its per-node credential will survive the
+restart (for example, in the file configured by `ARKFLOW_NODE_CREDENTIAL_FILE`).
+If the credential was not saved, follow [Node identity and per-node credentials](#node-identity-and-per-node-credentials)
+to provision a replacement; the shared bootstrap token is not a replacement.
+Resume the existing rollout only after the upgraded Agent re-registers and reports.

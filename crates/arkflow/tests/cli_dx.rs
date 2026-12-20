@@ -45,6 +45,23 @@ fn validate_success_prints_ok_to_stdout() {
 }
 
 #[test]
+fn component_discovery_rejects_unknown_output_formats() {
+    for args in [
+        &["components", "list", "--format", "jsno"][..],
+        &["components", "show", "input", "generate", "-f", "jsno"][..],
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("jsno") && stderr.contains("json"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn failure_paths_write_stderr_and_keep_stdout_clean() {
     let dir = tempfile::tempdir().unwrap();
 

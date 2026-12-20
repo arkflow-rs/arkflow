@@ -307,6 +307,11 @@ export const zh = {
   'config.pasteYaml': '请粘贴该节点的完整配置。不会复制已脱敏的生效配置。',
   'config.temporaryCandidate': '临时候选配置 · 离开页面或切换节点后不会保留',
   'config.discard': '放弃候选配置',
+  'config.confirmLeave': '要丢弃节点 {node} 未保存的配置并离开此页吗？',
+  'config.discardAndLeave': '丢弃并离开',
+  'config.confirmNodeSwitch': '要丢弃节点 {node} 未保存的配置并切换节点吗？',
+  'config.discardAndSwitch': '丢弃并切换',
+  'config.keepEditing': '继续编辑',
   'config.confirmDiscard': '放弃尚未保存的候选配置？',
   'config.approvalRequired':
     '此 Hub 要求审批。配置未发布，也未自动提交审批。离开前请保留候选配置。若已有对应的 Hub 版本号，请在“发布”页选择目标节点并提交审批。',
@@ -532,6 +537,12 @@ export const zh = {
 
   // Jobs page
   'jobs.title': '有状态作业',
+  'jobs.listLoadFailed': '无法加载作业列表。',
+  'jobs.listRefreshFailed': '作业列表刷新失败。当前显示上次读取的结果，列表恢复前仅供查看。',
+  'jobs.refreshBeforeAction': '请重新读取作业列表后，再确认操作。',
+  'jobs.upgradeDraftPaused': '升级草稿已暂停，编辑内容已保留。目标作业重新出现在列表中后可继续。',
+  'jobs.upgradeTargetUnavailable': '未打开升级提案：必须先在最新的作业列表中找到目标作业。',
+  'jobs.retryList': '重新读取作业列表',
   'jobs.countSummary': '已注册 {total} 个，当前 {visible} 个',
   'jobs.createJob': '创建作业',
   'jobs.filterLabel': '作业筛选',
@@ -715,6 +726,7 @@ export const zh = {
   'rollouts.pause': '暂停',
   'rollouts.cancel': '取消',
   'rollouts.rollback': '回滚',
+  'rollouts.detailUnconfirmed': '发布历史与详情暂时无法确认同一状态。两者一致后才能操作。',
   'rollouts.liveProgressPaused': '实时进度已暂停，当前显示最后一组已知目标。{error}',
   'rollouts.batchSize': '批次大小 {size}',
   'rollouts.targetNotObserved': '目标尚未观测到版本',

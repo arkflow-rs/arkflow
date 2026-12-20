@@ -11551,117 +11551,118 @@ Key log lines to monitor:
 # Manage a fleet
 URL: https://arkflow-rs.com/docs/get-started/control-plane-fleet
 
-# Tutorial: operating a fleet with the control plane
+# Your first console publish and rollback
 
-Stand up a Hub, register two compute nodes, target a rollout by label, and
-verify convergence. Takes about 20 minutes and uses only loopback processes.
+Practice on **one disposable local node**, without Copilot. The same two inputs should produce two rows on A, one on B and two again after rollback. Do **not** use a production node: publishing replaces its stream configuration.
 
-**Prerequisites.** Built `arkflow` and `arkflow-server` binaries
-(`cargo build -p arkflow -p arkflow-server`); no external database — the
-tutorial uses SQLite storage on loopback with explicit credentials.
+Use the **same repository checkout** for the Hub, Agent and console. You need the [source-build prerequisites](/docs/get-started/install/), Node.js 24.x with its bundled npm, Bash, curl, jq and openssl; keep local ports 8080, 5173 and 18991 free. Except for the console command, use one Bash terminal at the repository root.
 
-## 1. Start the Hub
+## 1. Start one Hub and one Agent
 
-```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-mkdir -p /tmp/arkflow-fleet
-ARKFLOW_HUB_STORAGE=/tmp/arkflow-fleet/hub.sqlite \
-ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
-ARKFLOW_HUB_INSECURE_LOCAL=true \
-arkflow-server
+Bind to loopback. The two tokens are random for this lab; never paste them into a candidate configuration, publish them or reuse them.
+
+```bash validate=foreign reason="Local Hub setup"
+cargo build --locked -p arkflow -p arkflow-server
+BIN="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/debug"
+LAB="$(mktemp -d)"
+OP="$(openssl rand -hex 24)"
+ENROLL="$(openssl rand -hex 24)"
+( cd "$LAB" && exec env ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
+    ARKFLOW_HUB_STORAGE="$LAB/hub.sqlite" ARKFLOW_OPERATOR_TOKEN="$OP" \
+    ARKFLOW_NODE_TOKEN="$ENROLL" "$BIN/arkflow-server" ) >"$LAB/hub.log" 2>&1 &
+HUB_PID=$!
 ```
 
-`ARKFLOW_HUB_STORAGE` plus `ARKFLOW_HUB_INSECURE_LOCAL` (loopback only) makes
-the Hub durable and development-friendly. A production Hub drops the
-insecure-local flag and adds real credentials — see the
-[deployment guide](/docs/operate/control-plane/deploy).
-
-**Expected result:** the process starts; `curl -s
-http://127.0.0.1:8080/api/v1/system` returns the principal echo.
-
-## 2. Register an Agent node
-
-Create `node-a.yaml`:
-
-```yaml validate=full
-logging:
-  level: info
+```bash validate=foreign reason="Create and run a local bootstrap config"
+cat >"$LAB/node-a.yaml" <<'YAML'
 health_check:
   enabled: false
   hub_urls: ["http://127.0.0.1:8080"]
-  node_id: "node-a"
-  node_token: "replace-with-node-token"
-  api_prefix: "/api/v1"
+  node_id: node-a
+  observability: {enabled: false}
 streams:
-  - id: demo-events
-    input:
-      type: generate
-      context: '{"site": "a", "value": 1}'
-      interval: 1s
-      batch_size: 1
+  - id: bootstrap
+    input: {type: generate, context: '{"ready":true}', interval: 1s, batch_size: 1}
+    pipeline: {processors: []}
+    output: {type: drop}
+YAML
+( cd "$LAB" && exec env ARKFLOW_NODE_TOKEN="$ENROLL" \
+    ARKFLOW_NODE_CREDENTIAL_FILE="$LAB/node-a.credential" \
+    "$BIN/arkflow" --config "$LAB/node-a.yaml" ) >"$LAB/agent.log" 2>&1 &
+AGENT_PID=$!
+```
+
+## 2. Open the console and find your node
+
+In a second terminal at the same checkout, start the development console. Its API proxy points to the local Hub.
+
+```bash validate=foreign reason="Local console"
+cd console
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Open `http://127.0.0.1:5173`. If prompted, run `printf '%s\n' "$OP"` in the first terminal and enter that operator token only in the local console. In **Overview**, expand **node-a** and confirm it is online. No node? Check `"$LAB/agent.log"` and `"$LAB/hub.log"`. A 401 calls for the operator token, not the Agent enrollment token.
+
+<ControlPlaneScreenshot step="fleet-online" alt="Overview with the online node-a expanded" />
+
+## 3. Publish version A without Copilot
+
+Open **Configuration**, select online **node-a**, choose **New blank YAML**, and paste the complete candidate below. The diff removes the bootstrap stream intentionally. **Validate**, **Publish**, then confirm the target. See the [step-by-step screenshots](/docs/operate/control-plane/console/#publish-a-node-configuration-without-copilot) for the controls.
+
+```yaml validate=full
+streams:
+  - id: first-publish
+    input: {type: http, address: "127.0.0.1:18991", path: /readings}
     pipeline:
       thread_num: 1
-      processors: []
-    output:
-      type: stdout
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: SELECT id, value FROM flow WHERE value >= 20
+        - type: arrow_to_json
+    output: {type: stdout}
 ```
 
-Run it:
+Open this release in **Rollouts**. Record its actual **configuration version ID** as A (not the rollout ID). Wait for a converged release and a successful node-a row reporting exactly that version before sending data. An offline node, pending acknowledgement or a mismatched version is not success.
 
-```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-arkflow --config node-a.yaml
+<ControlPlaneScreenshot step="rollout-ack" alt="Converged release with the matching observed configuration version on the target" />
+
+Send the two records below in the first terminal. HTTP success only means the request was received: inspect fresh Agent output. If the last row `[30,30]` is not visible yet, rerun **only `show_rows`**, not the input.
+
+```bash validate=foreign reason="Send synthetic records and inspect stdout"
+send_sample() {
+  first_line=$(( $(wc -l <"$LAB/agent.log") + 1 ))
+  for v in 20 30; do
+    curl -fsS -o /dev/null -H 'Content-Type: application/json' \
+      -d "{\"id\":$v,\"value\":$v}" http://127.0.0.1:18991/readings || return 1
+  done
+}
+show_rows() {
+  tail -n "+$first_line" "$LAB/agent.log" | jq -Rc 'fromjson? | select(type=="object" and has("id") and has("value")) | [.id,.value]'
+}
+send_sample && show_rows
 ```
 
-**Expected result:** the node registers (`agent.register` in the Hub event
-log) and the stream runs locally. The registered example
-`control-plane-node` is the same shape.
+## 4. Compare version B, then roll back
 
-## 3. Inspect the fleet
+Start a new blank candidate. Paste the same complete configuration and change only `value >= 20` to `value >= 30`. Validate, publish and confirm again. Record the new configuration version as B; it must differ from A. Wait for node-a to report B, then run `send_sample && show_rows`.
 
-Query the API (insecure-local mode accepts unauthenticated requests; a
-production Hub requires a Bearer token):
+In the configuration publication history for node-a, select the **recorded version A** and choose Rollback. Confirm the target, open the newly created rollout and wait for the node to report A again. Run `send_sample && show_rows` once more. See the [illustrated rollback](/docs/operate/control-plane/reconciliation/).
 
-```bash validate=foreign reason="Control-plane API call, not an ArkFlow config"
-curl -s http://127.0.0.1:8080/api/v1/nodes | jq
-```
+| Stage | Version actually reported by node-a | Fresh `[id,value]` rows |
+| --- | --- | --- |
+| First publish | A | `[20,20]`, `[30,30]` |
+| Changed threshold | B | `[30,30]` |
+| Rollback | A | `[20,20]`, `[30,30]` |
 
-**Expected result:** `node-a` with its reported resources and stream state.
-The web console is a separate deployment (`console/` in the repository) that
-talks to this API — see the [console walkthrough](/docs/operate/control-plane/console).
+**Optional: target by label.** To extend the exercise, add a demo label to node-a in Overview. In Rollouts select the recorded version A and match the same label. Confirm that the preview contains only node-a before choosing whether to create the rollout; nodes joining later do not join an existing rollout. See [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting/).
 
-## 4. Label the fleet and target a rollout
+<ControlPlaneScreenshot step="rollout-targets" alt="Label targeting with a preview of the matched node before rollout" />
 
-Label the node, then create a rollout targeting `{"env":"dev"}`:
+## 5. Stop the demo
 
-```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -X PUT -H 'Content-Type: application/json' \
-  -d '{"labels":{"env":"dev"}}' http://127.0.0.1:8080/api/v1/nodes/node-a/labels
-curl -s -H 'Content-Type: application/json' \
-  -d '{"selector":{"env":"dev"},"version":<version-id>}' \
-  http://127.0.0.1:8080/api/v1/rollouts
-```
-
-**Expected result:** the rollout pins the resolved node set (one node now);
-adding a node with the label later requires a new rollout — selectors resolve
-once. See [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting).
-
-## 5. Watch convergence and the audit trail
-
-- `GET /api/v1/rollouts/{id}` until every resolved node reports the target.
-- `GET /api/v1/events` shows `agent.register`, label replacement, and rollout
-  records with actors.
-- The console (`/docs/operate/control-plane/console`) mirrors the same views.
-
-## 6. Clean up
-
-Stop the node process, then the Hub. State lives in
-`/tmp/arkflow-fleet/hub.sqlite` — delete the directory to start fresh.
-
-## Where to go next
-
-- [Distributed job tutorial](/docs/get-started/distributed-job) — a real DAG job
-- [Hub HA and failover](/docs/operate/control-plane/ha-and-failover)
-- [Production readiness](/docs/operate/production-readiness)
-- [Fleet rollout case](/docs/build/recipes/case-fleet-rollout)
+Stop the console with Ctrl+C in the second terminal. In the first, run `kill "$AGENT_PID" "$HUB_PID"` to stop this lab’s two processes. Its logs, SQLite store and node credentials remain in `"$LAB"`; do not share that directory. For multi-node selection see [node labels and targeting](/docs/operate/control-plane/node-labels-and-targeting/); for production use the [deployment guide](/docs/operate/control-plane/deploy/).
 
 ---
 
@@ -12709,6 +12710,8 @@ The control plane turns a set of ArkFlow nodes into an operated fleet: a
 and report observations, and a **web console** gives operators one pane of
 glass.
 
+**New to the console?** Start with [your first publish and rollback](/docs/get-started/control-plane-fleet/): connect one node, publish manually, and verify rollback against its real output.
+
 1. [Overview](./control-plane/overview.md) — architecture and the desired-state model.
 2. [Deployment](./control-plane/deploy.md) — run the Hub, agents, and console.
 3. [Web console](./control-plane/console.md) — a tour of every console view.
@@ -12717,6 +12720,8 @@ glass.
 
 Every console action is a documented HTTP route — see the
 [API reference](../reference/api.md).
+
+**Follow the screenshots:** [find a registered node](/docs/get-started/control-plane-fleet/), [edit, validate and publish a configuration](./control-plane/console.md#publish-a-node-configuration-without-copilot), [verify the node and roll back](./control-plane/reconciliation.md), or [trace an action](./control-plane/operations.md).
 
 ---
 
@@ -13032,6 +13037,20 @@ keyed state across a changed parallelism, and per-task `resources` requests
 (`cpu_millicores`, `memory_bytes`) that participate in placement accounting —
 as form controls, serializing both back to their absent form when cleared.
 
+### Inspect a job and its recovery records
+
+Select the job by ID. Node health and job state are separate: a healthy node can host a stopped job.
+
+<ControlPlaneScreenshot step="jobs-catalog" alt="Jobs list containing sensor-hub-demo and its current state" />
+
+Read both desired and observed state. Use the detail tabs for the plan, tasks, recovery and versions.
+
+<ControlPlaneScreenshot step="jobs-detail" alt="Job detail for sensor-hub-demo with state, placement and detail tabs" />
+
+Open Recovery to inspect the artifact used for pause or resume. An artifact ID is not a substitute for an observed running state.
+
+<ControlPlaneScreenshot step="job-recovery" alt="Recovery tab for sensor-hub-demo with checkpoint and savepoint information" />
+
 ## Job pause and resume
 
 The Jobs list and detail panel expose **Pause** on a converged running Job and
@@ -13050,6 +13069,18 @@ includes a `paused` option. See
 [Streaming jobs → Pause and resume](../../build/jobs.md#pause-and-resume) for the
 server-side semantics and the replay boundary.
 
+Choose Pause for a running, converged job. Read the recovery and replay warning before confirming.
+
+<ControlPlaneScreenshot step="job-pause-confirm" alt="Pause confirmation explains the recovery artifact and replay boundary" />
+
+Wait for the paused phase. A click or an accepted request is not evidence that state capture and stopping completed.
+
+<ControlPlaneScreenshot step="job-paused" alt="The job list shows the paused job and its Resume control" />
+
+Choose Resume on the paused row. After confirmation, check observed state and convergence again before sending new work.
+
+<ControlPlaneScreenshot step="job-resume-confirm" alt="Resume dialog for sensor-hub-demo describes replay" />
+
 ## Node maintenance actions
 
 The overview cards expose three node actions for fleet maintenance. Each one
@@ -13064,6 +13095,14 @@ asks for confirmation before it fires:
 
 While a node is not `active`, its overview card shows the current state
 (`draining` or `maintenance`) as a badge next to the node name.
+
+Choose Maintain on the target node and confirm its ID in the dialog before changing scheduling.
+
+<ControlPlaneScreenshot step="maintenance-confirm" alt="Node maintenance confirmation dialog for node-a" />
+
+After maintenance is active, use Resume on that same record to return the node to scheduling. Maintenance is not the same as draining work.
+
+<ControlPlaneScreenshot step="maintenance-state" alt="Expanded node in maintenance with the Resume action" />
 
 ## Navigation and URLs
 
@@ -13173,6 +13212,28 @@ and the runtime prompt is not used.
    configuration; omitted streams may stop. The usual Hub approval policy
    still applies. **Discard candidate** returns to the read-only snapshot without publishing.
 
+Under Configuration, select the node you intend to change. The following screens use node-a.
+
+<ControlPlaneScreenshot step="config-choose-node" alt="The Configuration view lists an online node with a link to read its configuration" />
+
+Choose New blank YAML or import a file. Paste the complete intended configuration, not just the changed field.
+
+<ControlPlaneScreenshot step="config-candidate" alt="Temporary candidate editor with YAML and validation controls" />
+
+Open the difference preview. Read the active snapshot on the left and the proposed content on the right. Check for streams unintentionally omitted.
+
+<ControlPlaneScreenshot step="config-preview" alt="Side-by-side active snapshot and proposed YAML for sensor-readings" />
+
+Validate the exact content you are about to publish. Editing the candidate invalidates that check.
+
+<ControlPlaneScreenshot step="config-validated" alt="Candidate editor after node validation with Publish available" />
+
+Check the target in the confirmation dialog. Accepting the dialog queues a change; it is not an acknowledgement from the node.
+
+<ControlPlaneScreenshot step="publish-confirm" alt="Publish confirmation names node-a and warns that omitted streams may stop" />
+
+After publishing, [inspect the rollout](./reconciliation.md) and its observed node version. Do not stop at the submission toast.
+
 ## AI Copilot
 
 When connected to a Hub that advertises `"ai_copilot"` in `/system`
@@ -13225,6 +13286,12 @@ the selected language.
 
 Backend-returned messages (API errors, event payloads) are displayed as
 received and are not translated by the console.
+
+## Inspect a component configuration
+
+Open Components to inspect an entry before editing a candidate. The example belongs to that component, not to the active node configuration.
+
+<ControlPlaneScreenshot step="component-detail" alt="Component inspector showing the selected registry entry and its configuration fields" />
 
 ## Console walkthrough
 
@@ -13797,6 +13864,16 @@ Vite inlines `VITE_API_TOKEN` into the public JavaScript bundle, anyone who
 can load the console can extract it; use it only on trusted networks and
 prefer OIDC authentication in production (leave the token unset).
 
+### Check the connection in the console
+
+On a token-based Hub, enter your operator credential in this tab. Never paste it in a URL or include it in a screenshot.
+
+<ControlPlaneScreenshot step="operator-sign-in" alt="Empty runtime credential prompt and Use credential button" />
+
+Open Settings to check which backend the console is reading. This only confirms the connection, not that an Agent has registered.
+
+<ControlPlaneScreenshot step="connection" alt="Settings shows the API version, backend and refresh interval" />
+
 ## Migration from the health-centric console
 
 The old UI treated the backend as a health and aggregate-stream monitor. The
@@ -13820,6 +13897,14 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**Hub replicas sharing a database.** Before serving rollout reads and writes
+on the new release, drain older Hub replicas and make sure none can still
+write to the shared database. The upgrade preserves existing rollouts and
+initializes their revision to zero. Older Hub writers do not advance that
+revision, so mixed-version Hub writers cannot preserve rollout ordering.
+If you roll back the Hub, reload any open console tabs once traffic has
+switched. The console toolbar's Refresh does not clear cached revisions.
+
 Agents present their session credential only in the `Authorization: Bearer`
 header. The Hub still accepts the legacy query parameter so Agents from older
 releases keep polling after the Hub is upgraded, but an upgraded Agent requires
@@ -13830,6 +13915,17 @@ session TTL (`health_check.agent_session_ttl_ms`, one hour by default) bounds
 how long a leaked session credential can authenticate; Agents re-register
 transparently when it elapses, so keep it comfortably above the longest
 expected command (for example a long checkpoint) to avoid result resubmission.
+
+Registration and polling do not make an Agent eligible for a **configuration rollout**.
+The Agent must register with a nonempty process `boot_id` and send reports with
+an increasing `report_seq`. The Hub rejects a new rollout targeting a known
+incompatible Agent. If a target joins later with an incompatible Agent, the Hub
+pauses the rollout before dispatching its configuration. Before restarting an
+already-enrolled Agent, verify that its per-node credential will survive the
+restart (for example, in the file configured by `ARKFLOW_NODE_CREDENTIAL_FILE`).
+If the credential was not saved, follow [Node identity and per-node credentials](#node-identity-and-per-node-credentials)
+to provision a replacement; the shared bootstrap token is not a replacement.
+Resume the existing rollout only after the upgraded Agent re-registers and reports.
 
 ---
 
@@ -14087,6 +14183,14 @@ editor, no savepoint selection required) and renders the active
 orchestration's phase, savepoint, and actions in the detail panel. The replay
 semantics above are shown in the confirmation dialog.
 
+From a running job, choose Atomic upgrade. Review the proposed graph, then validate it before submitting. This screenshot shows the editor, not a completed upgrade.
+
+<ControlPlaneScreenshot step="upgrade-editor" alt="Atomic upgrade editor opened from the running job, with graph validation and submit controls" />
+
+Verify that the old and proposed graphs connect the intended source and sink.
+
+<ControlPlaneScreenshot step="upgrade-graph" alt="The source, edge and sink rendered on the job upgrade canvas" />
+
 ---
 
 # Node labels and selector targeting
@@ -14151,6 +14255,10 @@ or you want the console and API to describe targets by environment and tier.
    labelled yet.
 5. If `approval_required` is on, submit for approval; the approver sees the
    pinned node set.
+
+After setting labels, switch the target method to Label selector. Check the matched nodes before creating the rollout; other nodes will not be changed.
+
+<ControlPlaneScreenshot step="rollout-targets" alt="Rollout form with the staging and edge label selector and matched node" />
 
 ## Verification
 
@@ -14290,6 +14398,16 @@ maintenance, but does not cancel in-flight work.
 Rollback disables the operational mutation or readiness policy at the proxy
 or deployment layer. It does not delete desired state, event history, or audit
 records, and the Hub performs no automatic destructive remediation.
+
+## Follow an operation in the console
+
+Filter Events by the node to see the chronology of registration, publication and node reports.
+
+<ControlPlaneScreenshot step="events-filter" alt="Event log scoped to node-a with the active filter visible" />
+
+In Audit, filter by resource ID and check the actor and outcome. An accepted mutation is not proof of successful execution; compare it with the rollout target.
+
+<ControlPlaneScreenshot step="audit-filter" alt="Audit history filtered to the resource node-a, with actor, action and outcome" />
 
 ---
 
@@ -14458,6 +14576,10 @@ stale one. The console presents fleet health and per-node summaries first;
 select a node to scope runtime, configuration, events, and operations views to
 it.
 
+Open Runtime for the same node. Verify the expected stream is present; its row does not by itself prove that the output data is correct.
+
+<ControlPlaneScreenshot step="runtime-streams" alt="Runtime view for node-a showing the sensor-readings stream" />
+
 ## Next steps
 
 - [Deploy](./deploy.md) — run the Hub, compute nodes, and console.
@@ -14600,6 +14722,10 @@ desired target.
    desired generation and state.
 4. **Fleet**: expand gradually while watching blocked Intents, retry counts,
    lease expiries, and reconciliation latency.
+
+In Rollouts, open the matching release. Compare the configuration version in its header with the observed version on the target row. If they differ, keep investigating.
+
+<ControlPlaneScreenshot step="rollout-ack" alt="A converged rollout with node-a marked succeeded and an observed configuration version" />
 
 ## Failure and restart behavior
 
@@ -14785,6 +14911,14 @@ failed version or rewrite the previous observed report. The operation remains
 visible with its failure class and correlation ID, while the new version is
 tracked independently until observed convergence.
 
+In Configuration, use the Hub release history to select the known-good version, rather than the latest timestamp.
+
+<ControlPlaneScreenshot step="config-history" alt="Configuration release history lists version IDs and rollback controls" />
+
+Confirm the version and node, then open the new rollout. Rollback is another change; the old history remains. Replay the same known input to verify the old behavior is back.
+
+<ControlPlaneScreenshot step="rollback-confirm" alt="Rollback confirmation identifies the previous version and target node" />
+
 ---
 
 # Secrets and approvals
@@ -14869,6 +15003,10 @@ Operational requirements:
   version is new content and is rejected.
 - **Terminal decisions.** Rejected and expired requests are terminal; submit a
   new request to republish.
+
+In Approvals, inspect the version, requester and pinned targets before a different authorized person decides. A pending request has not published anything.
+
+<ControlPlaneScreenshot step="approvals-pending" alt="A pending approval names its requesting principal, configuration version and pinned target node" />
 
 ## Least privilege and audit
 
@@ -15192,6 +15330,18 @@ answers `401` and no OIDC login flow is configured — see
 [web console](./console.md#users-and-credentials) for the interaction details
 and the token storage boundary.
 
+As an administrator, open Users and select the intended identity by its user ID.
+
+<ControlPlaneScreenshot step="users" alt="User directory with synthetic viewer docs-viewer and its role" />
+
+Choose Create user to set the role and any scope. Check these before issuing credentials.
+
+<ControlPlaneScreenshot step="user-form" alt="Create user form with role and resource-scope controls" />
+
+Use Credentials on the selected row. Issued values are displayed once; never copy the bearer secret into a ticket or screenshot.
+
+<ControlPlaneScreenshot step="credential-metadata" alt="Selected demo user’s credentials panel with metadata and issuance controls, without any secret values" />
+
 ## Sensitivity and operational notes
 
 - **Plaintext is one-shot.** Treat an issued token like a password: copy it
@@ -15284,6 +15434,10 @@ signing from it. To clear a secret, submit an explicitly empty string.
 
 The console exposes the same surface on the Settings page: list, add, edit,
 pause/enable, and per-subscription test delivery.
+
+In Settings, add a subscription, then check its ID, destination and event prefixes. The example address is intentionally not routable and no delivery is asserted here.
+
+<ControlPlaneScreenshot step="webhook-form" alt="Webhook subscription form prepared with a non-routable example destination" />
 
 ## Delivery semantics
 
