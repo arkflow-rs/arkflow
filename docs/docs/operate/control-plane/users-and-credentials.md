@@ -278,6 +278,18 @@ answers `401` and no OIDC login flow is configured — see
 [web console](./console.md#users-and-credentials) for the interaction details
 and the token storage boundary.
 
+As an administrator, open Users and select the intended identity by its user ID.
+
+<ControlPlaneScreenshot step="users" alt="User directory with synthetic viewer docs-viewer and its role" />
+
+Choose Create user to set the role and any scope. Check these before issuing credentials.
+
+<ControlPlaneScreenshot step="user-form" alt="Create user form with role and resource-scope controls" />
+
+Use Credentials on the selected row. Issued values are displayed once; never copy the bearer secret into a ticket or screenshot.
+
+<ControlPlaneScreenshot step="credential-metadata" alt="Selected demo user’s credentials panel with metadata and issuance controls, without any secret values" />
+
 ## Sensitivity and operational notes
 
 - **Plaintext is one-shot.** Treat an issued token like a password: copy it

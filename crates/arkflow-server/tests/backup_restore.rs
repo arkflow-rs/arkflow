@@ -461,16 +461,21 @@ async fn backup_and_restore_refusals_are_actionable_and_fail_closed() {
     );
     assert_eq!(std::fs::read(&existing).unwrap(), b"sentinel");
 
-    // Restoring into a non-control-plane SQLite file is refused outright.
+    // A normal non-ArkFlow database, even with a table starting with 'cp',
+    // is refused without adding tables or altering the original rows.
     let unrelated = dir.path().join("unrelated.sqlite");
     let connection = rusqlite::Connection::open(&unrelated).unwrap();
     connection
         .execute(
-            "CREATE TABLE user_data (id INTEGER PRIMARY KEY, value TEXT)",
+            "CREATE TABLE cpu_metrics (id INTEGER PRIMARY KEY, value INTEGER)",
             [],
         )
         .unwrap();
+    connection
+        .execute("INSERT INTO cpu_metrics VALUES (1, 25)", [])
+        .unwrap();
     drop(connection);
+    let unrelated_bytes = std::fs::read(&unrelated).unwrap();
     let snapshot_path = dir.path().join("snap2.sqlite");
     let code = bootstrap::run_backup(
         &args(&[
@@ -505,6 +510,8 @@ async fn backup_and_restore_refusals_are_actionable_and_fail_closed() {
         "{:?}",
         messages.borrow()
     );
+
+    assert_eq!(std::fs::read(&unrelated).unwrap(), unrelated_bytes);
 
     // Restoring FROM a non-control-plane "snapshot" is refused too: an
     // unrelated SQLite file would restore nothing while looking successful.
@@ -551,6 +558,139 @@ async fn backup_and_restore_refusals_are_actionable_and_fail_closed() {
             .any(|m| m.contains("not a control-plane database")),
         "{:?}",
         messages.borrow()
+    );
+}
+
+fn backup_restore_args(from: &std::path::Path, to: &std::path::Path) -> Vec<String> {
+    args(&[
+        "--from",
+        from.to_str().unwrap(),
+        "--to",
+        to.to_str().unwrap(),
+    ])
+}
+
+#[tokio::test]
+async fn restore_refuses_empty_files_but_accepts_older_schema_and_empty_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty_download = dir.path().join("empty-download.sqlite");
+    let existing = dir.path().join("existing.sqlite");
+    let new = dir.path().join("new.sqlite");
+    std::fs::File::create(&empty_download).unwrap();
+    let store = ControlPlaneStore::open(existing.to_str().unwrap())
+        .await
+        .unwrap();
+    drop(store);
+    let original = std::fs::read(&existing).unwrap();
+
+    for path in [&existing, &new] {
+        let (messages, mut sink) = collector();
+        let code = bootstrap::run_restore(&backup_restore_args(&empty_download, path), &mut sink)
+            .await
+            .unwrap();
+        assert_eq!(code, 2);
+        assert!(messages
+            .borrow()
+            .iter()
+            .any(|m| m.contains("snapshot file is empty")));
+    }
+    assert_eq!(std::fs::read(&existing).unwrap(), original);
+    assert!(!new.exists());
+
+    let snapshot = dir.path().join("valid-empty.sqlite");
+    let (_, mut sink) = collector();
+    assert_eq!(
+        bootstrap::run_backup(&backup_restore_args(&existing, &snapshot), &mut sink,)
+            .await
+            .unwrap(),
+        0
+    );
+    // The lightweight control-plane recognition must not reject previously
+    // supported older/unversioned snapshots before the normal migration.
+    {
+        let connection = rusqlite::Connection::open(&snapshot).unwrap();
+        connection.pragma_update(None, "user_version", 0).unwrap();
+    }
+    let original_snapshot = std::fs::read(&snapshot).unwrap();
+    std::fs::File::create(&new).unwrap();
+    assert_eq!(
+        bootstrap::run_restore(&backup_restore_args(&snapshot, &new), &mut sink,)
+            .await
+            .unwrap(),
+        0
+    );
+    let restored = rusqlite::Connection::open(&new).unwrap();
+    assert_eq!(sqlite_int(&restored, "SELECT COUNT(*) FROM cp_jobs"), 0);
+    assert_eq!(std::fs::read(&snapshot).unwrap(), original_snapshot);
+}
+
+#[tokio::test]
+async fn restore_refuses_live_wal_but_backup_captures_committed_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = dir.path().join("active.sqlite");
+    let target = dir.path().join("restored.sqlite");
+    let snapshot = dir.path().join("snapshot.sqlite");
+    let store = ControlPlaneStore::open(active.to_str().unwrap())
+        .await
+        .unwrap();
+    drop(store);
+    let connection = rusqlite::Connection::open(&active).unwrap();
+    connection
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    connection
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO cp_jobs(job_id, version, spec_json, updated_at_ms) \
+             VALUES ('committed-job', 1, '{}', 1)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(sqlite_int(&connection, "SELECT COUNT(*) FROM cp_jobs"), 1);
+    assert!(
+        dir.path()
+            .join("active.sqlite-wal")
+            .metadata()
+            .unwrap()
+            .len()
+            > 0
+    );
+
+    let (messages, mut sink) = collector();
+    assert_eq!(
+        bootstrap::run_restore(&backup_restore_args(&active, &target), &mut sink,)
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(messages
+        .borrow()
+        .iter()
+        .any(|m| m.contains("SQLite sidecar") && m.contains("arkflow-server backup")));
+    assert!(!target.exists());
+
+    assert_eq!(
+        bootstrap::run_backup(&backup_restore_args(&active, &snapshot), &mut sink,)
+            .await
+            .unwrap(),
+        0
+    );
+    drop(connection);
+    assert_eq!(
+        bootstrap::run_restore(&backup_restore_args(&snapshot, &target), &mut sink,)
+            .await
+            .unwrap(),
+        0
+    );
+    let connection = rusqlite::Connection::open(&target).unwrap();
+    assert_eq!(
+        sqlite_int(
+            &connection,
+            "SELECT COUNT(*) FROM cp_jobs WHERE job_id='committed-job'"
+        ),
+        1
     );
 }
 

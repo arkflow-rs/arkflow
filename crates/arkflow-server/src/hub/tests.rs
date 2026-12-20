@@ -1941,7 +1941,7 @@ async fn rollout_dispatch_keeps_reference_when_secret_missing() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -1990,7 +1990,7 @@ async fn rollout_dispatch_preresolves_secret_references() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2054,7 +2054,7 @@ async fn reconcile_once_pre_resolution_failure_blocks_the_intent() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2136,7 +2136,7 @@ async fn rollout_reconciler_dispatches_only_the_current_batch() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some(format!("boot-{node_id}")),
             data_plane_max_connections: None,
         })
         .await
@@ -2187,7 +2187,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -2227,7 +2227,7 @@ async fn rollout_converges_only_after_target_configuration_is_observed() {
         jobs: BTreeMap::new(),
         configuration: None,
         configuration_version: Some("cfg-health".into()),
-        boot_id: Some(session.session_token.clone()),
+        boot_id: Some("boot-a".into()),
         connected_hub: None,
         report_seq: 1,
         config_versions: Vec::new(),
@@ -2264,7 +2264,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
             node_token: "node-secret".into(),
             protocol_version: "v1".into(),
             capabilities: vec!["configuration".into()],
-            boot_id: None,
+            boot_id: Some("boot-a".into()),
             data_plane_max_connections: None,
         })
         .await
@@ -2275,7 +2275,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec!["configuration".into()],
-        boot_id: None,
+        boot_id: Some("boot-b".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -2326,6 +2326,8 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         .await
         .unwrap();
     assert_eq!(resumed.state, "applying");
+    // Resume is an explicit new application, not a replay of a pre-pause attempt.
+    hub.reconcile_rollouts().await.unwrap();
 
     hub.report(NodeReport {
         auth: AgentAuth {
@@ -2342,7 +2344,7 @@ async fn rollout_state_machine_covers_gates_drain_restart_rollback_and_cancel() 
         jobs: BTreeMap::new(),
         configuration: None,
         configuration_version: Some("cfg-state-a".into()),
-        boot_id: Some(node_a.session_token.clone()),
+        boot_id: Some("boot-a".into()),
         connected_hub: None,
         report_seq: 1,
         config_versions: Vec::new(),
@@ -2466,7 +2468,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
                 node_token: "node-secret".into(),
                 protocol_version: "v1".into(),
                 capabilities: vec!["configuration".into()],
-                boot_id: None,
+                boot_id: Some(format!("boot-{node_id}")),
                 data_plane_max_connections: None,
             })
             .await
@@ -2532,7 +2534,7 @@ async fn multiple_agent_rollout_smoke_completes_through_commands_and_reports() {
             jobs: BTreeMap::new(),
             configuration: None,
             configuration_version: Some("cfg-e2e".into()),
-            boot_id: Some(auth.session_token.clone()),
+            boot_id: Some(format!("boot-{node_id}")),
             connected_hub: None,
             report_seq: 1,
             config_versions: Vec::new(),
@@ -3993,6 +3995,42 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
         "every planned assignment succeeded, so the Job reports running"
     );
     assert_eq!(observed.convergence, "converged");
+}
+
+// A retry can cross a decimal ID boundary before the clock advances. The
+// older timeout must not hide its successful replacement in aggregate state.
+#[tokio::test]
+async fn same_millisecond_start_retry_uses_the_numeric_operation_sequence() {
+    let hub = Hub::new(config());
+    let attempt = |id: &str, node: &str, state: HubOperationState| -> HubOperation {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "command_id": id, "node_id": node, "operation": "job_start",
+            "resource_id": "orders", "generation": 1, "state": state,
+            "progress": 0, "created_at_ms": 1000
+        }))
+        .unwrap()
+    };
+    let other = attempt("hop-4", "worker-a", HubOperationState::Succeeded);
+    let timeout = attempt("hop-9", "worker-b", HubOperationState::TimedOut);
+    let retry = attempt("hop-10", "worker-b", HubOperationState::Succeeded);
+    {
+        let mut operations = hub.operations.write().await;
+        for attempt in [other, timeout, retry.clone()] {
+            operations.insert(attempt.id.clone(), attempt);
+        }
+    }
+    let result: CommandResult = serde_json::from_value(serde_json::json!({
+        "command_id": retry.command_id, "operation_id": retry.id,
+        "state": "succeeded", "generation": 1, "progress": 100
+    }))
+    .unwrap();
+    assert_eq!(
+        hub.aggregate_job_start_state(&retry, &result)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("running")
+    );
 }
 
 /// Verification (repair-kernel-review-findings task 2.3): the terminal

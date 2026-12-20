@@ -1,114 +1,118 @@
 ---
 title: 管理节点集群
 sidebar_position: 5
-description: 教程——搭建 Hub、注册 Agent，并按标签向舰队发布。
+description: 从空白 Hub 开始，连接一个 Agent，在控制台手动发布、核对输出并回滚。
 ---
 
-# 教程：用控制面运营舰队
+# 第一次在控制台发布与回滚
 
-搭建一个 Hub、注册两个计算节点、按标签定向一次 rollout，并验证收敛。约需
-20 分钟，全程只用回环进程。
+用一个一次性本地节点练习。发布 A 后，同一批输入应输出两行；改成 B 后只输出一行；回滚再得到原来的两行。全程不需要 Copilot。**不要在生产节点上做**：发布会替换完整的流配置。
 
-**前置条件。** 构建好的 `arkflow` 与 `arkflow-server` 二进制
-(`cargo build -p arkflow -p arkflow-server`)；无需外部数据库——教程在回环
-地址上使用 SQLite 存储并显式设置凭据。
+从同一个 ArkFlow 仓库检出版本运行 Hub、Agent 和控制台。需要[源码构建环境](/zh-Hans/docs/get-started/install/)、Node.js 24.x（使用随附的 npm）、Bash、curl、jq 和 openssl，并预留本地端口 8080、5173、18991。以下除控制台命令外都在仓库根目录的同一个 Bash 终端执行。
 
-## 1. 启动 Hub
+## 1. 启动一个 Hub 和一个 Agent
 
-```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-mkdir -p /tmp/arkflow-fleet
-ARKFLOW_HUB_STORAGE=/tmp/arkflow-fleet/hub.sqlite \
-ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
-ARKFLOW_HUB_INSECURE_LOCAL=true \
-arkflow-server
+只监听回环地址。令牌为本次练习随机生成，不要复制到候选配置，也不要公开或复用。
+
+```bash validate=foreign reason="Local Hub setup"
+cargo build --locked -p arkflow -p arkflow-server
+BIN="$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/debug"
+LAB="$(mktemp -d)"
+OP="$(openssl rand -hex 24)"
+ENROLL="$(openssl rand -hex 24)"
+( cd "$LAB" && exec env ARKFLOW_HUB_ADDRESS=127.0.0.1:8080 \
+    ARKFLOW_HUB_STORAGE="$LAB/hub.sqlite" ARKFLOW_OPERATOR_TOKEN="$OP" \
+    ARKFLOW_NODE_TOKEN="$ENROLL" "$BIN/arkflow-server" ) >"$LAB/hub.log" 2>&1 &
+HUB_PID=$!
 ```
 
-`ARKFLOW_HUB_STORAGE` 加 `ARKFLOW_HUB_INSECURE_LOCAL`（仅限回环）让 Hub 既
-持久又适合开发。生产 Hub 应去掉 insecure-local 标志并配置真实凭据——参见
-[部署指南](/zh-Hans/docs/operate/control-plane/deploy)。
-
-**预期结果：** 进程启动；`curl -s http://127.0.0.1:8080/api/v1/system` 返回
-principal echo。
-
-## 2. 注册 Agent 节点
-
-创建 `node-a.yaml`:
-
-```yaml validate=full
-logging:
-  level: info
+```bash validate=foreign reason="Create and run a local bootstrap config"
+cat >"$LAB/node-a.yaml" <<'YAML'
 health_check:
   enabled: false
   hub_urls: ["http://127.0.0.1:8080"]
-  node_id: "node-a"
-  node_token: "replace-with-node-token"
-  api_prefix: "/api/v1"
+  node_id: node-a
+  observability: {enabled: false}
 streams:
-  - id: demo-events
-    input:
-      type: generate
-      context: '{"site": "a", "value": 1}'
-      interval: 1s
-      batch_size: 1
+  - id: bootstrap
+    input: {type: generate, context: '{"ready":true}', interval: 1s, batch_size: 1}
+    pipeline: {processors: []}
+    output: {type: drop}
+YAML
+( cd "$LAB" && exec env ARKFLOW_NODE_TOKEN="$ENROLL" \
+    ARKFLOW_NODE_CREDENTIAL_FILE="$LAB/node-a.credential" \
+    "$BIN/arkflow" --config "$LAB/node-a.yaml" ) >"$LAB/agent.log" 2>&1 &
+AGENT_PID=$!
+```
+
+## 2. 打开控制台，找到节点
+
+在另一个终端，从同一仓库根目录启动开发控制台；其 API 代理默认连接刚启动的 Hub。
+
+```bash validate=foreign reason="Local console"
+cd console
+npm ci
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+打开 `http://127.0.0.1:5173`。若提示身份凭证，在第一个终端用 `printf '%s\n' "$OP"` 取出本次操作员令牌，只输入本地控制台。进入「总览」，展开 **node-a** 并确认在线。没有节点时先看 `"$LAB/agent.log"` 与 `"$LAB/hub.log"`；401 时检查输入的是操作员令牌，而不是 Agent 注册令牌。
+
+<ControlPlaneScreenshot step="fleet-online" alt="总览中展开的在线节点 node-a" />
+
+## 3. 不用 Copilot，手动发布 A 版
+
+打开「配置」→ 选择在线的 **node-a** →「新建空白 YAML」，粘贴下面这份完整的候选配置。差异中原来的 `bootstrap` 流会被移除，这在本练习中是预期的。点击「校验」→「发布」→ 确认目标节点。有疑问可对照[逐步截图](/zh-Hans/docs/operate/control-plane/console/#publish-a-node-configuration-without-copilot)。
+
+```yaml validate=full
+streams:
+  - id: first-publish
+    input: {type: http, address: "127.0.0.1:18991", path: /readings}
     pipeline:
       thread_num: 1
-      processors: []
-    output:
-      type: stdout
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: SELECT id, value FROM flow WHERE value >= 20
+        - type: arrow_to_json
+    output: {type: stdout}
 ```
 
-运行：
+在「发布」中打开此次发布详情，记下**实际生成的配置版本 ID** 为 A（不是发布记录 ID）。等 node-a 的观测配置版本与它相同、目标成功且发布已收敛，再送入样本。节点离线、等待上报或版本不一致都不算成功。
 
-```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-arkflow --config node-a.yaml
+<ControlPlaneScreenshot step="rollout-ack" alt="发布详情中，节点的观测配置版本与目标一致" />
+
+在第一个终端发送下面两条样本。请求返回成功只说明 HTTP 已接收；以 Agent 的新输出为准。若尚未看到最后一行 `[30,30]`，稍后**只重跑 `show_rows`**，不要重复发送。
+
+```bash validate=foreign reason="Send synthetic records and inspect stdout"
+send_sample() {
+  first_line=$(( $(wc -l <"$LAB/agent.log") + 1 ))
+  for v in 20 30; do
+    curl -fsS -o /dev/null -H 'Content-Type: application/json' \
+      -d "{\"id\":$v,\"value\":$v}" http://127.0.0.1:18991/readings || return 1
+  done
+}
+show_rows() {
+  tail -n "+$first_line" "$LAB/agent.log" | jq -Rc 'fromjson? | select(type=="object" and has("id") and has("value")) | [.id,.value]'
+}
+send_sample && show_rows
 ```
 
-**预期结果：** 节点注册（Hub 事件日志出现 `agent.register`），流在本地运行。
-已登记示例 `control-plane-node` 就是同样的形态。
+## 4. 对照 B 版，再回滚
 
-## 3. 查看舰队
+再次打开「新建空白 YAML」，粘贴同一份完整配置，只把 `value >= 20` 改成 `value >= 30`。重新校验、发布并确认。记下此次生成的配置版本为 B；它应不同于 A。按上一步等待 node-a 上报 B，再执行 `send_sample && show_rows`。
 
-查询 API（insecure-local 模式接受未认证请求；生产 Hub 需要 Bearer 令牌）:
+在 node-a 的配置发布历史中选择**先前记下的 A 版**并回滚。确认目标节点，打开新生成的发布记录，等节点重新上报 A；再执行 `send_sample && show_rows`。参见[图解回滚](/zh-Hans/docs/operate/control-plane/reconciliation/)。
 
-```bash validate=foreign reason="Control-plane API call, not an ArkFlow config"
-curl -s http://127.0.0.1:8080/api/v1/nodes | jq
-```
+| 阶段 | node-a 上报的实际版本 | 本次输出 `[id,value]`（逐行） |
+| --- | --- | --- |
+| 第一次发布 | A | `[20,20]`、`[30,30]` |
+| 更改阈值 | B | `[30,30]` |
+| 回滚 | A | `[20,20]`、`[30,30]` |
 
-**预期结果：** `node-a` 及其上报的资源与流状态。Web 控制台是独立的部署
-（仓库中的 `console/`），对接这个 API——参见
-[控制台演练](/zh-Hans/docs/operate/control-plane/console)。
+**可选：按标签定向发布。** 若需要继续练习，在「总览」给 node-a 添加一个演示标签，再到「发布」选择记录过的 A 版和相同的标签选择器。确认匹配列表只包含 node-a，再决定是否创建发布；稍后加入的节点不会自动加入已有发布。详见[节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting/)。
 
-## 4. 打标签并定向 rollout
+<ControlPlaneScreenshot step="rollout-targets" alt="按标签选择目标并在发布前核对匹配的节点" />
 
-给节点打标签，然后创建以 `{"env":"dev"}` 为 selector 的 rollout:
+## 5. 关闭演示环境
 
-```bash validate=foreign reason="Control-plane API calls, not an ArkFlow config"
-curl -X PUT -H 'Content-Type: application/json' \
-  -d '{"labels":{"env":"dev"}}' http://127.0.0.1:8080/api/v1/nodes/node-a/labels
-curl -s -H 'Content-Type: application/json' \
-  -d '{"selector":{"env":"dev"},"version":<version-id>}' \
-  http://127.0.0.1:8080/api/v1/rollouts
-```
-
-**预期结果：** rollout 固定解析出的节点集（现在是一个节点）；之后带着标签
-加入的节点需要新建 rollout——selector 只解析一次。参见
-[节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting)。
-
-## 5. 观察收敛与审计链
-
-- `GET /api/v1/rollouts/{id}` 直到每个解析节点都上报目标。
-- `GET /api/v1/events` 显示 `agent.register`、标签替换与 rollout 记录及
-  actor。
-- 控制台（`/docs/operate/control-plane/console`）呈现同样的视图。
-
-## 6. 清理
-
-先停节点进程，再停 Hub。状态保存在 `/tmp/arkflow-fleet/hub.sqlite`——删除
-该目录即可从头开始。
-
-## 下一步
-
-- [分布式 Job 教程](/zh-Hans/docs/get-started/distributed-job)——真正的 DAG job
-- [Hub HA 与故障切换](/zh-Hans/docs/operate/control-plane/ha-and-failover)
-- [生产就绪](/zh-Hans/docs/operate/production-readiness)
-- [舰队 rollout 案例](/zh-Hans/docs/build/recipes/case-fleet-rollout)
+用 Ctrl+C 停止第二个终端的控制台。在第一个终端执行 `kill "$AGENT_PID" "$HUB_PID"`，停掉本次的两个进程。本次日志、SQLite 数据库与节点凭证留在 `"$LAB"`，不要分享此目录。多节点按标签发布请另看[节点标签与定向](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting/)；生产环境请按[部署指南](/zh-Hans/docs/operate/control-plane/deploy/)配置。

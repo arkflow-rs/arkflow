@@ -1,10 +1,27 @@
 {
   "tagline": {
     "en": "High-performance Rust stream processing engine",
-    "zh-Hans": "高性能 Rust 流处理引擎"
+    "zh-Hans": "高性能 Rust 流处理引擎",
+    "undefined": "High-performance Rust stream processing engine"
   },
   "announcementBar.content": {
     "en": "✨ <b>New architecture</b>: a unified streaming job runtime — kernel rebuild, durability, control plane, and web console. <a href=\"/docs/build/jobs\">See what changed</a>",
-    "zh-Hans": "✨ <b>全新架构</b>:统一的流式作业运行时 —— 内核重构、持久化保障、控制平面与 Web 控制台。<a href=\"/zh-Hans/docs/build/jobs\">了解变更详情</a>"
+    "zh-Hans": "✨ <b>全新架构</b>:统一的流式作业运行时 —— 内核重构、持久化保障、控制平面与 Web 控制台。<a href=\"/zh-Hans/docs/build/jobs\">了解变更详情</a>",
+    "undefined": "✨ <b>New architecture</b>: a unified streaming job runtime — kernel rebuild, durability, control plane, and web console. <a href=\"/docs/build/jobs\">See what changed</a>"
+  },
+  "navbar.search.text": {
+    "en": "Search…",
+    "zh-Hans": "搜索文档…",
+    "undefined": "Search…"
+  },
+  "navbar.search.label": {
+    "en": "Search (Command K)",
+    "zh-Hans": "搜索文档（⌘K）",
+    "undefined": "Search (Command K)"
+  },
+  "navbar.github.label": {
+    "en": "GitHub repository",
+    "zh-Hans": "GitHub 仓库",
+    "undefined": "GitHub repository"
   }
 }

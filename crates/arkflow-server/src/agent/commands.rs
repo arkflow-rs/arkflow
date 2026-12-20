@@ -141,8 +141,11 @@ pub(super) fn spawn_progress_reports(
                             );
                         }
                         // The Hub already settled the command (its lease
-                        // sweep timed it out): stop reporting.
-                        Ok(false) => break,
+                        // sweep timed it out): also fence pending dispatch.
+                        Ok(false) => {
+                            task_cancel.cancel();
+                            break;
+                        }
                         // Transport failure: retry on the next tick; the
                         // Hub's lease sweep remains the fallback.
                         Err(_) => {}
@@ -531,14 +534,25 @@ pub(super) async fn execute_command(
         | AgentOperation::Reconcile
         | AgentOperation::Unknown(_) => {
             let operation = match cp
-                .lifecycle(
+                .lifecycle_with_lease(
                     &command.resource_id,
                     command.operation.as_str(),
                     command.correlation_id.clone(),
+                    || {
+                        !progress.cancel.is_cancelled()
+                            && !command_expired(progress.deadline_ms(), now_ms())
+                    },
                 )
                 .await
             {
                 Ok(operation) => operation,
+                Err(arkflow_core::Error::Timeout) => {
+                    result.state = HubOperationState::TimedOut;
+                    result.progress = 100;
+                    result.error = Some("Command lease lost before lifecycle dispatch".into());
+                    result.failure_class = Some("temporary_execution".into());
+                    return deliver_result(client, config, auth, result).await;
+                }
                 Err(error) => {
                     return deliver_result(
                         client,

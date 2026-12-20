@@ -30,15 +30,17 @@ machine failure, connector offset recovery or end-to-end exactly-once delivery.
 ## Run locally
 
 From the repository root, use a Linux x86-64 machine with Rust stable, Bash,
-Python 3.10+, Docker Engine and Compose v2, and the native dependencies in
-`.github/workflows/docker-cold-rescale.yml`. Give the script a **new** path:
+Python 3.10+, Docker Engine and Compose v2, and the native build dependencies. On Ubuntu 24.04 these are
+`cmake clang pkg-config libsqlite3-dev libssl-dev protobuf-compiler`.
+Give the script a **new** path:
 
 ~~~sh
 CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
   bash ci/docker-cold-rescale/verify.sh /tmp/arkflow-cold-check
 ~~~
 
-The workflow runs the same script. It checks the guard tests and Linux process
+The Docker regression runs locally, not as a GitHub Actions check.
+The native CI covers the loopback and oracle, not container isolation. It checks the guard tests and Linux process
 smoke, mutates evidence to test the oracle, then runs the Docker regression
 with the same compiled test executable. Each container fleet must report that
 exact executable SHA-256. The build context allows only the
