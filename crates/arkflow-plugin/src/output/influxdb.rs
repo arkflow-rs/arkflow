@@ -118,6 +118,20 @@ impl InfluxDBOutput {
                 "InfluxDB batch_size must be greater than zero".to_string(),
             ));
         }
+        // These names are written into a single line-protocol point.
+        // Source Arrow column names are only used for lookup.
+        validate_identifier(&config.measurement, "measurement")?;
+        if let Some(tags) = &config.tags {
+            for (index, tag) in tags.iter().enumerate() {
+                validate_identifier(&tag.tag_name, format_args!("tags[{index}].tag_name"))?;
+            }
+        }
+        for (index, field) in config.fields.iter().enumerate() {
+            validate_identifier(
+                &field.field_name,
+                format_args!("fields[{index}].field_name"),
+            )?;
+        }
         Ok(Self {
             config,
             client: Arc::new(Mutex::new(None)),
@@ -564,6 +578,15 @@ fn validate_text_value(value: &str, column: &str, index: usize) -> Result<(), Er
     Ok(())
 }
 
+fn validate_identifier(name: &str, setting: impl std::fmt::Display) -> Result<(), Error> {
+    if name.contains(['\r', '\n']) {
+        return Err(Error::Config(format!(
+            "InfluxDB {setting} must not contain line breaks"
+        )));
+    }
+    Ok(())
+}
+
 /// Escape measurement/tag/field keys
 fn escape_identifier(s: &str) -> String {
     s.replace('\\', "\\\\")
@@ -889,6 +912,35 @@ mod tests {
             flush_interval: None,
             retry_count: Some(1),
             timeout_ms: Some(1000),
+        }
+    }
+
+    #[test]
+    fn line_breaks_in_destination_identifiers_are_rejected_at_construction() {
+        for label in ["sensor\nroom", "sensor\rroom", "sensor\r\nroom"] {
+            let valid = typed_config("http://127.0.0.1:1".into(), 10);
+            let mut bad_measurement = valid.clone();
+            bad_measurement.measurement = label.into();
+            let mut bad_tag = valid.clone();
+            bad_tag.tags.as_mut().unwrap()[0].tag_name = label.into();
+            let mut bad_field = valid;
+            bad_field.fields[0].field_name = label.into();
+
+            for (setting, config) in [
+                ("measurement", bad_measurement),
+                ("tags[0].tag_name", bad_tag),
+                ("fields[0].field_name", bad_field),
+            ] {
+                let result = InfluxDBOutput::new(config);
+                assert!(
+                    matches!(
+                        result,
+                        Err(Error::Config(ref msg)) if msg.contains(setting)
+                            && msg.contains("line breaks") && !msg.contains(label)
+                    ),
+                    "{setting} should reject a line break without echoing the name"
+                );
+            }
         }
     }
 
