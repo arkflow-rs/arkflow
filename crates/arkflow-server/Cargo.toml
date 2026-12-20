@@ -45,6 +45,7 @@ object_store = { workspace = true }
 bytes = { workspace = true }
 prometheus = { workspace = true }
 sysinfo = { workspace = true }
+tempfile = { workspace = true }
 async-trait = { workspace = true }
 
 # Feature gating: mirrors arkflow-plugin's family features (forwarded 1:1).
@@ -90,7 +91,6 @@ engine-minimal = ["arkflow-plugin/engine-minimal"]
 [dev-dependencies]
 rcgen = "0.14"
 tower = { workspace = true }
-tempfile = { workspace = true }
 datafusion = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

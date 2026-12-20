@@ -198,27 +198,35 @@ pub async fn run_restore(
     // migration, and the archived backup must stay byte-identical (this also
     // lets restore read a snapshot from read-only media). The copy is
     // removed when the restore finishes, success or failure.
-    let work_dir = std::env::temp_dir().join(format!(
-        "arkflow-restore-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis())
-            .unwrap_or_default()
-    ));
-    let work_copy = work_dir.join("snapshot.sqlite");
-    if let Err(error) =
-        std::fs::create_dir_all(&work_dir).and_then(|()| std::fs::copy(&from, &work_copy))
+    let (_work_dir, work_copy) = match stage_restore_snapshot(&from) {
+        Ok(staged) => staged,
+        Err(error) => {
+            error_sink(format!(
+                "restore failed: could not stage a working copy of the snapshot: {error}"
+            ));
+            return Ok(2);
+        }
+    };
+    run_restore_from_snapshot(work_copy.to_string_lossy().as_ref(), &to, error_sink).await
+}
+
+fn stage_restore_snapshot(from: &str) -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    // Each restore owns its directory, even with concurrent calls in one process.
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("arkflow-restore-");
+    #[cfg(unix)]
     {
-        error_sink(format!(
-            "restore failed: could not stage a working copy of the snapshot: {error}"
-        ));
-        return Ok(2);
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let outcome =
-        run_restore_from_snapshot(work_copy.to_string_lossy().as_ref(), &to, error_sink).await;
-    let _ = std::fs::remove_dir_all(&work_dir);
-    outcome
+    let work_dir = builder.tempdir()?;
+    let work_copy = work_dir.path().join("snapshot.sqlite");
+    // Copy the bytes, not the archive's permissions: SQLite opens the working
+    // copy for writes even when the archive itself is read-only.
+    let mut archive = std::fs::File::open(from)?;
+    let mut copy = std::fs::File::create_new(&work_copy)?;
+    std::io::copy(&mut archive, &mut copy)?;
+    Ok((work_dir, work_copy))
 }
 
 /// Restore body after the snapshot has been staged as a writable working
@@ -399,4 +407,35 @@ pub async fn serve_from_config(
         hub = hub.with_allow_shared_node_token_break_glass(true);
     }
     serve_hub(hub, config, cancellation).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restore_working_copies_have_independent_lifetimes() {
+        let archives = tempfile::tempdir().unwrap();
+        let first = archives.path().join("first");
+        let second = archives.path().join("second");
+        std::fs::write(&first, b"first archive").unwrap();
+        std::fs::write(&second, b"second archive").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o400)).unwrap();
+        }
+
+        let (first_dir, first_copy) =
+            super::stage_restore_snapshot(first.to_str().unwrap()).unwrap();
+        let (_second_dir, second_copy) =
+            super::stage_restore_snapshot(second.to_str().unwrap()).unwrap();
+        assert_ne!(first_copy.parent(), second_copy.parent());
+        assert!(!first_copy.metadata().unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(&first_copy).unwrap(), b"first archive");
+        std::fs::write(&first_copy, b"updated working copy").unwrap();
+        drop(first_dir);
+
+        assert!(!first_copy.exists());
+        assert_eq!(std::fs::read(&second_copy).unwrap(), b"second archive");
+        assert_eq!(std::fs::read(&first).unwrap(), b"first archive");
+    }
 }
