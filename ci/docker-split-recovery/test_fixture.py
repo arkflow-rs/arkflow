@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from run import handoff_volume_name
 from fixture import NODES, ROLES, put, validate_runtime, verify_recovery
 
 
@@ -72,6 +73,13 @@ class RecoveryEvidenceTest(unittest.TestCase):
         result, manifest = sample("interrupted")
         with self.assertRaisesRegex(RuntimeError, "distinct and unsealed"):
             verify_recovery(result, manifest, "interrupted", True)
+
+    def test_handoff_volume_evidence_is_independent_of_inspect_mount_order(self):
+        volume = {"Destination": "/handoff", "Type": "volume", "RW": True, "Name": "checkpoints"}
+        tmpfs = {"Destination": "/tmp", "Type": "tmpfs", "RW": True}
+        for mounts in ([tmpfs, volume], [volume, tmpfs]):
+            with self.subTest(first=mounts[0]["Destination"]):
+                self.assertEqual(handoff_volume_name(mounts, "node-a"), "checkpoints")
 
     def test_same_namespace_cannot_pass_docker_gate(self):
         with TemporaryDirectory() as tmp:

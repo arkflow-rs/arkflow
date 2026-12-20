@@ -21,6 +21,14 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
+def handoff_volume_name(mounts, role):
+    shared = [m for m in mounts if m["Destination"] == "/handoff"]
+    require(len(shared) == 1 and shared[0]["Type"] == "volume" and shared[0]["RW"] and
+            all(m in shared or (m["Type"] == "tmpfs" and m["Destination"] == "/tmp")
+                for m in mounts), f"unexpected mount on {role}")
+    return shared[0]["Name"]
+
+
 def run_case(args):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -62,16 +70,12 @@ def run_case(args):
                     f"unexpected runtime permissions or exposed ports on {role}")
             nets = value["NetworkSettings"]["Networks"]
             require(set(nets) == {network["Name"]}, f"unexpected network attachment on {role}")
-            mounts = value["Mounts"]
-            shared = [m for m in mounts if m["Destination"] == "/handoff"]
-            require(len(shared) == 1 and shared[0]["Type"] == "volume" and shared[0]["RW"] and
-                    all(m in shared or (m["Type"] == "tmpfs" and m["Destination"] == "/tmp")
-                        for m in mounts), f"unexpected mount on {role}")
-            volumes.add(shared[0]["Name"])
+            volume = handoff_volume_name(value["Mounts"], role)
+            volumes.add(volume)
             images.add(value["Image"])
             proof["roles"][role] = {
                 "id": value["Id"], "sandbox_id": value["NetworkSettings"]["SandboxID"],
-                "ip": nets[network["Name"]]["IPAddress"], "volume": mounts[0]["Name"],
+                "ip": nets[network["Name"]]["IPAddress"], "volume": volume,
                 "host_pid": value["State"]["Pid"],
                 "netns": run("docker", "exec", short_id, "readlink", "/proc/self/ns/net").stdout.strip(),
             }
