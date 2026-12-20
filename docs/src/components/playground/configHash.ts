@@ -40,6 +40,16 @@ export function decodeConfigHash(hash: string): string | null {
   }
 }
 
+/** Config to load for an external hash change, or null to leave the editor alone. */
+export function resolveConfigNavigation(oldHash: string, newHash: string, defaultConfig: string): string | null {
+  const shared = decodeConfigHash(newHash);
+  if (shared !== null) return shared;
+  // Returning from a shared config to the plain page must match a reload.
+  // Moving to ordinary anchors (e.g. Skip to main content) is not a reset.
+  if (newHash === '' && decodeConfigHash(oldHash) !== null) return defaultConfig;
+  return null;
+}
+
 /** URL (including hash) of the fullscreen Playground for a given config. */
 export function playgroundUrl(baseUrl: string, yaml: string): string {
   return `${baseUrl}playground#config=${encodeConfigHash(yaml)}`;
