@@ -278,7 +278,7 @@ impl KafkaInput {
                 tokio::time::sleep(crate::retry::sleep_duration(
                     backoff_base_ms,
                     &retry_config,
-                    || rand::Rng::random(&mut rand::rng()),
+                    || rand::RngExt::random(&mut rand::rng()),
                 ))
                 .await;
                 // Close may have fired during the backoff: do not start
@@ -1234,7 +1234,7 @@ impl Input for KafkaInput {
                                 let wait = crate::retry::sleep_duration(
                                     backoff_base_ms,
                                     &seek_backoff,
-                                    || rand::Rng::random(&mut rand::rng()),
+                                    || rand::RngExt::random(&mut rand::rng()),
                                 );
                                 let remaining = deadline
                                     .checked_duration_since(tokio::time::Instant::now())

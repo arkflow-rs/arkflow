@@ -943,9 +943,9 @@ impl Hub {
         // enumerable by anyone who can reach the Hub and defeat the
         // constant-time comparisons downstream.
         let session_token: String = {
-            use rand::TryRngCore;
+            use rand::TryRng;
             let mut bytes = [0u8; 32];
-            rand::rngs::OsRng
+            rand::rngs::SysRng
                 .try_fill_bytes(&mut bytes)
                 .expect("OS RNG cannot fail");
             bytes.iter().map(|byte| format!("{byte:02x}")).collect()
