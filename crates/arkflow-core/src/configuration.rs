@@ -1,5 +1,7 @@
 //! Control-plane configuration parsing, validation, and redaction helpers.
 
+mod stream_diagnostics;
+
 use crate::config::EngineConfig;
 use crate::Error;
 use serde::{Deserialize, Serialize};
@@ -347,7 +349,7 @@ pub fn validate_config(config: &EngineConfig) -> ConfigValidationReport {
         // validation adapter never opens the durable WAL — validation must
         // not hold the redb exclusive lock the real startup needs; the WAL
         // configuration itself is validated synchronously.
-        if let Err(error) = (|| -> Result<(), crate::Error> {
+        let issues = (|| -> Result<Vec<ConfigIssue>, crate::Error> {
             if let Some(durability) = stream.durability.as_ref() {
                 durability.validate()?;
             }
@@ -363,14 +365,16 @@ pub fn validate_config(config: &EngineConfig) -> ConfigValidationReport {
             )?;
             let resource = adapter.build_resource()?;
             let plan = crate::job::JobPlan::compile(spec)?;
-            crate::executor::graph::ExecutionGraphBuilder::default()
-                .build(&plan, &adapter, &resource)?;
-            Ok(())
-        })() {
-            errors.push(ConfigIssue {
+            Ok(stream_diagnostics::build(
+                &plan, &adapter, &resource, stream, index,
+            ))
+        })();
+        match issues {
+            Ok(issues) => errors.extend(issues),
+            Err(error) => errors.push(ConfigIssue {
                 path: format!("streams[{index}]"),
                 message: error.to_string(),
-            });
+            }),
         }
     }
     for (index, job) in config.jobs.iter().enumerate() {
