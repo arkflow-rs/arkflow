@@ -4,6 +4,9 @@
 //! subcommand and the hub bootstrap live here so they can be exercised
 //! in-process by integration tests.
 
+mod backup_inspect;
+pub use backup_inspect::run_backup_inspect;
+
 use crate::hub::{Hub, HubConfig, HubHaConfig};
 use crate::oidc::OidcFederation;
 use crate::storage::table_copier;

@@ -12889,7 +12889,19 @@ Consistency semantics:
   transaction, so the snapshot reflects one point in time. The long read holds
   an MVCC snapshot; schedule backups off-peak.
 
-Verify the snapshot before trusting it:
+Inspect a completed backup **offline**, using a Hub binary with the same store schema:
+
+```bash
+arkflow-server backup inspect --from /backups/hub-2026-12-05.sqlite
+```
+
+This read-only command checks the SQLite file and reports the schema version and
+row counts for the tables the backup tool copies. It never prints row values.
+Pass a standalone snapshot, not a live store or database URL. A nonzero exit
+means inspection failed; a successful read is **not a successful restore**.
+To prove recoverability, rehearse a restore into an empty store as described below.
+
+For a separate SQLite integrity check:
 
 ```bash
 sqlite3 /backups/hub-2026-12-05.sqlite 'PRAGMA integrity_check;'
