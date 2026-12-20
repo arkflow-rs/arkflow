@@ -69,6 +69,7 @@ fn build_cli_command() -> Command {
                                     .long("format")
                                     .short('f')
                                     .value_name("FORMAT")
+                                    .value_parser(["text", "json"])
                                     .default_value("text")
                                     .help("Output format: text or json."),
                             ),
@@ -93,6 +94,7 @@ fn build_cli_command() -> Command {
                                     .long("format")
                                     .short('f')
                                     .value_name("FORMAT")
+                                    .value_parser(["text", "json"])
                                     .default_value("text")
                                     .help("Output format: text or json."),
                             ),
