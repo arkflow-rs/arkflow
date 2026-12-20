@@ -1236,6 +1236,48 @@ describe('job editor determinism', () => {
     expect(cleared.resources).toBeUndefined()
   })
 
+  it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
+    const fetchMock = editorFetchMock()
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const existingIds = ['generate-1', 'generate-2']
+    const job = {
+      ...upgradeJob,
+      spec_json: JSON.stringify({
+        id: 'orders',
+        version: 3,
+        operators: existingIds.map((id) => ({ id, kind: 'source' })),
+        sources: existingIds.map((operator_id) => ({ operator_id, input_type: 'generate' })),
+      }),
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="atomic"
+        job={job as unknown as Job}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(await view.findByRole('button', { name: /generate/i }))
+    fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/jobs/validate'))).toBe(true),
+    )
+    const call = fetchMock.mock.calls.find(([url]) => url.endsWith('/jobs/validate'))
+    const { spec } = JSON.parse((call?.at(1) as RequestInit).body as string)
+    expect(spec.operators.map((op: { id: string }) => op.id)).toEqual([...existingIds, 'generate-3'])
+    expect(spec.sources.map((source: { operator_id: string }) => source.operator_id)).toEqual([
+      ...existingIds,
+      'generate-3',
+    ])
+  })
+
   it('generates collision-free node ids across add/delete/add', async () => {
     const fetchMock = editorFetchMock()
     globalThis.fetch = fetchMock as unknown as typeof fetch
