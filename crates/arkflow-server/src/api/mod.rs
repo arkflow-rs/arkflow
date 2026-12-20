@@ -425,12 +425,12 @@ impl From<&ListPageQuery> for PageQuery {
 }
 
 #[derive(Debug, Deserialize)]
-struct OperationQuery {
+struct OperationQuery<S> {
     page: Option<usize>,
     page_size: Option<usize>,
     resource_id: Option<String>,
     operation: Option<String>,
-    state: Option<arkflow_core::control::OperationState>,
+    state: Option<S>,
     correlation_id: Option<String>,
     node_id: Option<String>,
 }

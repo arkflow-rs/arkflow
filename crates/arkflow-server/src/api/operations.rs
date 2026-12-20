@@ -11,7 +11,7 @@ use axum::Json;
 
 pub(super) async fn hub_operations(
     State(hub): State<hub::Hub>,
-    Query(query): Query<OperationQuery>,
+    Query(query): Query<OperationQuery<hub::HubOperationState>>,
     headers: HeaderMap,
 ) -> Response {
     if let Err(response) = require_operator_action(
@@ -32,17 +32,7 @@ pub(super) async fn hub_operations(
     if let Some(value) = query.operation {
         items.retain(|item| item.operation.as_str() == value);
     }
-    // The Hub's own state set is a superset of the control-plane states the
-    // query accepts; map onto it so the list and total honour the filter.
     if let Some(state) = query.state {
-        let state = match state {
-            arkflow_core::control::OperationState::Queued => hub::HubOperationState::Queued,
-            arkflow_core::control::OperationState::Running => hub::HubOperationState::Running,
-            arkflow_core::control::OperationState::Succeeded => hub::HubOperationState::Succeeded,
-            arkflow_core::control::OperationState::Failed => hub::HubOperationState::Failed,
-            arkflow_core::control::OperationState::Cancelled => hub::HubOperationState::Cancelled,
-            arkflow_core::control::OperationState::TimedOut => hub::HubOperationState::TimedOut,
-        };
         items.retain(|item| item.state == state);
     }
     if let Some(correlation_id) = query.correlation_id {
@@ -143,7 +133,7 @@ pub(super) async fn hub_cancel_operation(
 
 pub(super) async fn operations(
     State(cp): State<ControlPlane>,
-    Query(query): Query<OperationQuery>,
+    Query(query): Query<OperationQuery<arkflow_core::control::OperationState>>,
 ) -> Json<Page<arkflow_core::control::OperationRecord>> {
     let mut items = cp.operations().await;
     if let Some(resource_id) = query.resource_id {
