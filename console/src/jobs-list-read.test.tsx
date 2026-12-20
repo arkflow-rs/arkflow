@@ -326,6 +326,31 @@ it('resumes the unsubmitted draft after its target returns to the list', async (
   expect(m.writes).toEqual([])
 })
 
+it('adds independent config properties without clearing existing values', async () => {
+  const m = mount([job])
+  await screen.findByText(job.job_id)
+  fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
+  fireEvent.click(await screen.findByText('rename-config'))
+  const add = screen.getByRole('button', { name: 'Add property' })
+  fireEvent.click(add)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Value key' }), { target: { value: 'retained' } })
+  fireEvent.click(add)
+  expect(screen.getByRole('textbox', { name: 'Value key' })).toHaveValue('retained')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Value key2' }), { target: { value: 'second' } })
+  fireEvent.click(add)
+  expect(screen.getByRole('textbox', { name: 'Value key3' })).toHaveValue('')
+  fireEvent.click(screen.getByRole('button', { name: 'Validate Plan' }))
+  await vi.waitFor(() => expect(m.writes).toContain('/api/v1/jobs/validate'))
+  const request = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/jobs/validate'))!
+  const { spec } = JSON.parse(String(request[1]?.body))
+  expect(spec.operators[0].config).toMatchObject({
+    before: 'keep',
+    key: 'retained',
+    key2: 'second',
+    key3: '',
+  })
+})
+
 it('does not carry an uncommitted key to another item when array rows shift', async () => {
   mount([job], 200, false, [
     {

@@ -181,6 +181,12 @@ function KeyValueForm({
   const t = useT()
   const drafts = useContext(KeyDraftContext)!
   const entries = Object.entries(value ?? {})
+  const addProperty = () => {
+    const current = value ?? {}
+    let key = 'key'
+    for (let suffix = 2; Object.hasOwn(current, key); suffix++) key = `key${suffix}`
+    onChange({ ...current, [key]: '' })
+  }
   const commitRename = (draftKey: string, renamed: string) => {
     drafts.write(path, draftKey, value)
     if (renamed === draftKey || renamed.trim() === '') return
@@ -231,7 +237,7 @@ function KeyValueForm({
           </button>
         </div>
       ))}
-      <button type="button" onClick={() => onChange({ ...(value ?? {}), key: '' })}>
+      <button type="button" onClick={addProperty}>
         {t('editor.addProperty')}
       </button>
     </div>
