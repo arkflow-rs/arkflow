@@ -138,7 +138,7 @@ async fn approval_flow_over_http_end_to_end() {
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec![],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await
@@ -317,7 +317,7 @@ async fn approval_segregation_rejects_self_approval_and_audits_distinct_admin_ch
         node_token: "node-secret".into(),
         protocol_version: "v1".into(),
         capabilities: vec![],
-        boot_id: None,
+        boot_id: Some("boot-a".into()),
         data_plane_max_connections: None,
     })
     .await

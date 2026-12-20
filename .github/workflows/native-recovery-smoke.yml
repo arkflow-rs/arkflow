@@ -1,0 +1,131 @@
+name: Native recovery smoke
+
+# The labels on paths also select the original native test suites below.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-recovery-smoke.yml' # both
+      - 'ci/docker-cold-rescale/**' # cold
+      - 'crates/arkflow-server/src/agent/**' # cold
+      - 'crates/arkflow-core/src/checkpoint.rs' # both
+      - 'crates/arkflow-core/src/checkpoint/**' # both
+      - 'crates/arkflow-core/src/executor/**' # both
+      - 'crates/arkflow-core/src/job.rs' # both
+      - 'crates/arkflow-core/src/job/**' # both
+      - 'crates/arkflow-core/src/state/**' # cold
+      - 'crates/arkflow-core/Cargo.toml' # both
+      - 'crates/arkflow-server/Cargo.toml' # both
+      - 'Cargo.toml' # both
+      - 'Cargo.lock' # both
+      - 'ci/docker-split-recovery/**' # split
+      - 'crates/arkflow-server/src/**' # split
+      - 'crates/arkflow-server/tests/two_node_job_smoke.rs' # split
+      - 'crates/arkflow-server/tests/support/pause_resume.rs' # split
+      - 'crates/arkflow-server/tests/support/split_*.rs' # split
+      - 'crates/arkflow-core/src/runtime/**' # split
+      - 'crates/arkflow-plugin/src/lib.rs' # split
+      - 'crates/arkflow-plugin/src/processor/**' # split
+      - 'crates/arkflow-plugin/Cargo.toml' # split
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native recovery smoke (no containers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CFLAGS: -std=gnu17
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The PR three-dot diff needs both commits and their merge base.
+          fetch-depth: 0
+      - name: Select native suites for the changed paths
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_BRANCH: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          workflow = Path(".github/workflows/native-recovery-smoke.yml").read_text()
+          rules = re.findall(r"^      - '([^']+)' # (cold|split|both)$", workflow, re.M)
+          assert rules, "no suite path rules"
+          comparison = os.environ["PR_BASE"] + "..." + os.environ["PR_HEAD"]
+          paths = subprocess.check_output(["git", "diff", "--no-renames", "--name-only",
+                                           "-z", comparison, "--"]).split(b"\0")
+          paths = [os.fsdecode(p) for p in paths if p]
+          selected = set()
+          for pattern, suite in rules:
+              rex = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+              if any(re.fullmatch(rex, p) for p in paths):
+                  selected.update(("cold", "split") if suite == "both" else (suite,))
+          if os.environ["BASE_BRANCH"] != "main":
+              selected.discard("split")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for suite in ("cold", "split"):
+                  print(f"{suite}={str(suite in selected).lower()}", file=out)
+          PY
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.cold == 'true' || steps.scope.outputs.split == 'true'
+      - name: Install native build prerequisites
+        if: steps.scope.outputs.cold == 'true' || steps.scope.outputs.split == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang pkg-config libsqlite3-dev libssl-dev protobuf-compiler
+      - name: Compile selected engine-minimal targets together
+        if: steps.scope.outputs.cold == 'true' || steps.scope.outputs.split == 'true'
+        env:
+          COLD: ${{ steps.scope.outputs.cold }}
+          SPLIT: ${{ steps.scope.outputs.split }}
+        run: |
+          set -euo pipefail
+          targets=()
+          if [[ "$COLD" == true ]]; then targets+=(--lib); fi
+          if [[ "$SPLIT" == true ]]; then targets+=(--test two_node_job_smoke); fi
+          cargo test --locked -p arkflow-server --no-default-features --features engine-minimal \
+            "${targets[@]}" --no-run --message-format=json > "$RUNNER_TEMP/recovery-build.jsonl"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          artifacts = [json.loads(line) for line in
+                       (Path(os.environ["RUNNER_TEMP"]) / "recovery-build.jsonl").read_text().splitlines()]
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              for suite, name in (("COLD", "arkflow_server"), ("SPLIT", "two_node_job_smoke")):
+                  if os.environ[suite] == "true":
+                      binary, = {a["executable"] for a in artifacts if a.get("reason") == "compiler-artifact"
+                                 and a["target"]["name"] == name and a.get("executable")}
+                      print(f"{suite}_BIN={Path(binary).resolve(strict=True)}", file=out)
+          PY
+      - name: Verify cold restore guards, loopback recovery and oracle
+        if: steps.scope.outputs.cold == 'true'
+        run: |
+          set -euo pipefail
+          "$COLD_BIN" --ignored --list | grep -Fx 'agent::cold_rescale::worker: test'
+          "$COLD_BIN" agent::split_restore:: | tee "$RUNNER_TEMP/recovery-guards.log"
+          grep -Eq 'test result: ok\. [1-9][0-9]* passed;' "$RUNNER_TEMP/recovery-guards.log"
+          python3 ci/docker-cold-rescale/run.py --binary "$COLD_BIN" --out "$RUNNER_TEMP/native-cold"
+          python3 ci/docker-cold-rescale/test_oracle.py "$RUNNER_TEMP/native-cold"
+      - name: Verify split fixture and native smoke
+        if: steps.scope.outputs.split == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci/docker-split-recovery -p 'test_*.py'
+          cd crates/arkflow-server
+          "$SPLIT_BIN" --test-threads=1

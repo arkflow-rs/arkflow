@@ -1051,7 +1051,10 @@ impl ColumnarWindowOperator {
                     entry.merge(&seed);
                 }
                 if matches!(self.config.kind, WindowKind::Session { .. }) {
-                    entry.session_end_ms = entry.session_end_ms.max(window_end);
+                    // The session match above has already extended this end over
+                    // every merged window. The empty buffer's zero is not a
+                    // valid lower bound for events before the Unix epoch.
+                    entry.session_end_ms = window_end;
                 }
                 match value_column {
                     BatchValueColumn::Count => {

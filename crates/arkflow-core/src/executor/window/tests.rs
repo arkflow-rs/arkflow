@@ -561,6 +561,47 @@ async fn session_windows_extend_within_gap_and_fire_after() {
 }
 
 #[tokio::test]
+async fn session_windows_keep_disjoint_pre_epoch_events_separate() {
+    let backend = Arc::new(crate::state::InMemoryStateBackend::new(1).unwrap());
+    let mut config = eviction_config(default_max_buffered_keys());
+    config.kind = WindowKind::Session { gap_ms: 1_000 };
+    let op = ColumnarWindowOperator::new(config, backend, "pre-epoch-session");
+
+    // The second arrival is out of order but still within the first gap.
+    // The third arrival is more than a second later, so it must not merge.
+    op.process(batch(
+        vec![(-4_300, "a", 2), (-5_000, "a", 1), (-2_600, "a", 4)],
+        None,
+    ))
+    .await
+    .unwrap();
+
+    let ProcessResult::SingleWithAck(fired, ack) = op.on_watermark(-1_600).await.unwrap() else {
+        panic!("both sessions should fire before the Unix epoch");
+    };
+    let batch = fired.record_batch();
+    let i64_values = |name: &str| {
+        batch
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .unwrap()
+            .values()
+    };
+    assert_eq!(i64_values("window_start"), &[-5_000, -2_600]);
+    assert_eq!(i64_values("window_end"), &[-3_300, -1_600]);
+    let counts = batch
+        .column_by_name("count")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<UInt64Array>()
+        .unwrap();
+    assert_eq!(counts.values(), &[2, 1]);
+    ack.ack().await.unwrap();
+}
+
+#[tokio::test]
 async fn late_session_bridge_preserves_emitted_update_state() {
     let dir = tempfile::tempdir().unwrap();
     let backend: Arc<dyn StateBackend> =

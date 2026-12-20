@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   keepPreviousData,
+  replaceEqualDeep,
   useMutation,
   useQuery,
   useQueryClient,
@@ -18,11 +19,13 @@ import {
   type OperationListQuery,
   type Page,
   type Rollout,
+  type RolloutDetail,
   type StreamStatus,
   JOB_DETAIL_INTERVAL_MS,
   ROLLOUT_DETAIL_INTERVAL_MS,
   SNAPSHOT_INTERVAL_MS,
 } from './api'
+import { compareRolloutObservations, sameRolloutIdentity } from './rollout-observation'
 
 // The last error raised by any mounted ['live', ...] query, or null while all
 // live resources are healthy. Lets the shell mark the view stale even when the
@@ -206,6 +209,20 @@ export function useRollouts() {
   return useQuery<Page<Rollout>>({
     queryKey: ['live', 'rollouts'],
     queryFn: () => fetchAllPages<Rollout>((page) => api.rollouts(page, FLEET_PAGE_SIZE)),
+    // A detail poll may have advanced a row while the list was in flight.
+    // Compare at cache write time, but keep the server's membership and order.
+    structuralSharing: (previous, incoming) => {
+      if (!previous) return incoming
+      const cached = new Map((previous as Page<Rollout>).items.map((row) => [row.rollout_id, row]))
+      const page = incoming as Page<Rollout>
+      const items = page.items.map((row) => {
+        const known = cached.get(row.rollout_id)
+        return known && sameRolloutIdentity(known, row) && compareRolloutObservations(known, row) > 0
+          ? known
+          : row
+      })
+      return replaceEqualDeep(previous, { ...page, items })
+    },
     ...live,
   })
 }
@@ -231,11 +248,22 @@ export function useConfigApprovals(status?: string) {
 }
 
 export function useRolloutDetail(rolloutId: string | undefined) {
-  return useQuery({
+  return useQuery<RolloutDetail>({
     queryKey: ['live', 'rollout-detail', rolloutId ?? null],
     queryFn: () => api.rollout(rolloutId!),
     enabled: Boolean(rolloutId),
     refetchInterval: ROLLOUT_DETAIL_INTERVAL_MS,
+    structuralSharing: (previous, incoming) => {
+      const known = previous as RolloutDetail | undefined
+      const detail = incoming as RolloutDetail
+      if (
+        known &&
+        sameRolloutIdentity(known.rollout, detail.rollout) &&
+        compareRolloutObservations(known.rollout, detail.rollout) > 0
+      )
+        return known
+      return replaceEqualDeep(previous, incoming)
+    },
     placeholderData: keepPreviousData,
   })
 }

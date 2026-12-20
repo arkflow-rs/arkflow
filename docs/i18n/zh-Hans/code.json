@@ -103,10 +103,10 @@
     "message": "复制失败"
   },
   "af.codegroup.try": {
-    "message": "在 Playground 中打开 ↗"
+    "message": "在线试用 ↗"
   },
   "af.codegroup.tryTitle": {
-    "message": "在浏览器 Playground 中打开这份配置"
+    "message": "在线试用这份配置"
   },
   "af.docsHome.quickApi": {
     "description": "Quick link to the HTTP API reference",
@@ -263,7 +263,7 @@
     "message": "正在用浏览器内引擎编译…"
   },
   "af.playground.degradeBody": {
-    "message": "当前环境未能加载浏览器内 wasm 引擎，此处无法给出任何结果——Playground 绝不渲染伪造结果。请在本地运行同一份配置："
+    "message": "未能加载浏览器内的 WebAssembly 引擎，无法显示运行结果。你可以在本地运行同一份配置："
   },
   "af.playground.degradeCli": {
     "message": "CLI 参考 →"
@@ -311,7 +311,7 @@
     "message": "导出 YAML"
   },
   "af.playground.emptyDlq": {
-    "message": "没有输出。请切到 DLQ 查看被拒绝的记录。"
+    "message": "没有输出。请到「死信队列」查看被拒绝的记录。"
   },
   "af.playground.emptyOutput": {
     "message": "运行完成，没有输出。请检查输入值和过滤条件。"
@@ -338,7 +338,7 @@
     "message": "输入数据 · JSON Lines（可选）"
   },
   "af.playground.load": {
-    "message": "加载 Playground"
+    "message": "加载在线试用"
   },
   "af.playground.moreErrors": {
     "message": "…另有 {count} 条"
@@ -353,7 +353,7 @@
     "message": " · 批次：{count}"
   },
   "af.playground.outputCounted": {
-    "message": " · 仅计数（该 sink 会丢弃行）"
+    "message": " · 仅计数（此输出组件不保留数据行）"
   },
   "af.playground.outputRows": {
     "message": "行"
@@ -377,7 +377,7 @@
     "message": "回放不等待生成器定时器，批处理和窗口在输入结束时排空。SQL 按批执行，可过滤、按一列分组，或对同一批数据做自连接。跨表关联和外部服务需使用原生 ArkFlow。"
   },
   "af.playground.pageTitle": {
-    "message": "Playground"
+    "message": "在线试用"
   },
   "af.playground.preset.batch.desc": {
     "message": "5 行数据，每 2 行合为一批。输入结束时，剩下的 1 行也会输出，共 3 批。"
@@ -413,7 +413,7 @@
     "message": "立即回放 12 条读数，不等待原生定时器。"
   },
   "af.playground.preset.hello.label": {
-    "message": "Hello 管道"
+    "message": "入门管道"
   },
   "af.playground.preset.join.desc": {
     "message": "按编号匹配设备和父节点。两个别名读取同一个有界批次。"
@@ -482,10 +482,10 @@
     "message": "仅检查结构"
   },
   "af.playground.tabDag": {
-    "message": "DAG 拓扑"
+    "message": "执行拓扑"
   },
   "af.playground.tabDlq": {
-    "message": "DLQ"
+    "message": "死信队列"
   },
   "af.playground.tabOutput": {
     "message": "输出"
@@ -2038,7 +2038,7 @@
     "message": "标签"
   },
   "af.playground.stale": {
-    "message": "配置已修改——结果可能过期，Run 后刷新。"
+    "message": "配置已修改，请重新运行以刷新结果。"
   },
   "af.playground.runHint": {
     "message": "运行流水线（{shortcut}）"
@@ -2054,5 +2054,41 @@
   },
   "af.playground.dagInputTruncated": {
     "message": "重放输入已截断"
+  },
+  "af.playground.resultViews": {
+    "message": "运行结果视图"
+  },
+  "af.playground.panes": {
+    "message": "在线试用面板"
+  },
+  "af.playground.kindSource": {
+    "message": "输入源"
+  },
+  "af.playground.kindProcessor": {
+    "message": "处理器"
+  },
+  "af.playground.kindAggregate": {
+    "message": "聚合"
+  },
+  "af.playground.kindWindow": {
+    "message": "窗口"
+  },
+  "af.playground.kindJoin": {
+    "message": "关联"
+  },
+  "af.playground.kindSink": {
+    "message": "输出端"
+  },
+  "af.playground.kindUdf": {
+    "message": "自定义函数"
+  },
+  "af.playground.stateful": {
+    "message": "有状态"
+  },
+  "af.playground.keyField": {
+    "message": "键：{key}"
+  },
+  "af.playground.errorLane": {
+    "message": "错误分支"
   }
 }

@@ -63,6 +63,10 @@ or you want the console and API to describe targets by environment and tier.
 5. If `approval_required` is on, submit for approval; the approver sees the
    pinned node set.
 
+After setting labels, switch the target method to Label selector. Check the matched nodes before creating the rollout; other nodes will not be changed.
+
+<ControlPlaneScreenshot step="rollout-targets" alt="Rollout form with the staging and edge label selector and matched node" />
+
 ## Verification
 
 - `GET /api/v1/rollouts/{id}` lists the resolved nodes and their convergence.

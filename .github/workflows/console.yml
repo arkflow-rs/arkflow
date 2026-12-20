@@ -10,6 +10,11 @@ on:
     paths:
       - 'console/**'
 
+concurrency:
+  # Coalesce only successive commits of the same pull request.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   console-check:
     runs-on: ubuntu-latest

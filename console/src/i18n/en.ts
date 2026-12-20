@@ -313,6 +313,11 @@ export const en = {
   'config.pasteYaml': 'Paste the complete configuration for this node. The redacted snapshot is not copied.',
   'config.temporaryCandidate': 'Temporary candidate · Not saved when you leave this page or switch nodes',
   'config.discard': 'Discard candidate',
+  'config.confirmLeave': 'Discard the unsaved configuration for {node} and leave this page?',
+  'config.discardAndLeave': 'Discard and leave',
+  'config.confirmNodeSwitch': 'Discard the unsaved configuration for {node} and switch nodes?',
+  'config.discardAndSwitch': 'Discard and switch',
+  'config.keepEditing': 'Keep editing',
   'config.confirmDiscard': 'Discard your unsaved configuration?',
   'config.approvalRequired':
     'This Hub requires approval. Nothing was published or submitted for review. Keep a copy before leaving. If a matching Hub version exists, select it and the node in Rollouts and submit for approval.',
@@ -738,6 +743,8 @@ export const en = {
   'rollouts.pause': 'Pause',
   'rollouts.cancel': 'Cancel',
   'rollouts.rollback': 'Rollback',
+  'rollouts.detailUnconfirmed':
+    'Cannot confirm the current rollout state from history and detail. Actions are unavailable until the observations agree.',
   'rollouts.liveProgressPaused': 'Live progress paused; showing the last known targets. {error}',
   'rollouts.batchSize': 'batch size {size}',
   'rollouts.targetNotObserved': 'target not observed',

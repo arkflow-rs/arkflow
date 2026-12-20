@@ -59,6 +59,61 @@ fn row_to_session_pg(row: &Row<'_>) -> Result<SessionRecord, StorageError> {
     })
 }
 
+impl PostgresBackend {
+    async fn interrupt_config_delivery(
+        &self,
+        rollout_id: &str,
+        batch: Option<u32>,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        let mut transaction = self.begin().await?;
+        let changed = match batch {
+            Some(batch) => {
+                transaction
+                    .execute(
+                        super::PAUSE_ROLLOUT_PARENT,
+                        binds![rollout_id, now_ms, batch],
+                    )
+                    .await?
+            }
+            None => {
+                transaction
+                    .execute(super::CANCEL_ROLLOUT_PARENT, binds![rollout_id, now_ms])
+                    .await?
+            }
+        };
+        if changed == 0 {
+            transaction.commit().await?;
+            return Ok(None);
+        }
+        let ids = transaction
+            .query_all(super::ROLLOUT_ATTEMPT_IDS, binds![rollout_id], |row| {
+                row.get(0)
+            })
+            .await?;
+        let (reason, target_sql) = match batch {
+            Some(_) => ("rollout_paused", super::PAUSE_ROLLOUT_TARGETS),
+            None => ("rollout_cancelled", super::CANCEL_ROLLOUT_TARGETS),
+        };
+        transaction
+            .execute(super::RETIRE_ROLLOUT_OUTBOX, binds![rollout_id, now_ms])
+            .await?;
+        for sql in [
+            super::RETIRE_ROLLOUT_ATTEMPTS,
+            super::RETIRE_ROLLOUT_INTENTS,
+        ] {
+            transaction
+                .execute(sql, binds![rollout_id, now_ms, reason])
+                .await?;
+        }
+        transaction
+            .execute(target_sql, binds![rollout_id, now_ms])
+            .await?;
+        transaction.commit().await?;
+        Ok(Some(ids))
+    }
+}
+
 #[async_trait]
 impl StorageBackend for PostgresBackend {
 
@@ -1296,8 +1351,8 @@ impl StorageBackend for PostgresBackend {
                 let affected_streams_converged = if mutation.stream_id == "__configuration__" {
                     let blockers = transaction
                         .query_row(
-                            "SELECT COUNT(*) FROM cp_stream_desired d LEFT JOIN cp_stream_observed o ON o.node_id = d.node_id AND o.stream_id = d.stream_id WHERE d.node_id = ?1 AND d.stream_id <> '__configuration__' AND (o.stream_id IS NULL OR o.observed_generation <> d.generation OR o.observed_state <> d.desired_state OR o.applied_config_version IS NULL OR o.applied_config_version <> ?2)",
-                            binds![mutation.node_id, mutation.config_version_id],
+                            super::CONFIGURATION_BLOCKERS_SQL,
+                            binds![mutation.node_id, mutation.config_version_id, mutation.boot_id, mutation.report_seq],
                             |row| row.get::<i64>(0),
                         )
                         .await
@@ -1558,7 +1613,7 @@ impl StorageBackend for PostgresBackend {
             let mut connection = self.lease().await?;
             connection
                 .query_row(
-                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE rollout_id = ?1",
+                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE rollout_id = ?1",
                     binds![rollout_id],
                     |row| {
                         Ok(RolloutRecord {
@@ -1572,6 +1627,7 @@ impl StorageBackend for PostgresBackend {
                             correlation_id: row.get(7)?,
                             created_at_ms: row.get(8)?,
                             updated_at_ms: row.get(9)?,
+                            revision: row.get(10)?,
                         })
                     },
                 ).await
@@ -1579,6 +1635,47 @@ impl StorageBackend for PostgresBackend {
         }
     }
 
+
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError> {
+        let mut connection = self.lease().await?;
+        let rows = connection
+            .query_all(READ_ROLLOUT_SNAPSHOT, binds![rollout_id], |row| {
+                let rollout = RolloutRecord {
+                    rollout_id: row.get(0)?,
+                    config_version_id: row.get(1)?,
+                    state: row.get(2)?,
+                    batch_size: row.get(3)?,
+                    current_batch: row.get(4)?,
+                    total_targets: row.get(5)?,
+                    actor: row.get(6)?,
+                    correlation_id: row.get(7)?,
+                    created_at_ms: row.get(8)?,
+                    updated_at_ms: row.get(9)?,
+                    revision: row.get(10)?,
+                };
+                let node: Option<String> = row.get(11)?;
+                let target = if let Some(node_id) = node {
+                    Some(RolloutTargetRecord {
+                        rollout_id: rollout.rollout_id.clone(),
+                        node_id,
+                        ordinal: row.get(12)?,
+                        state: row.get(13)?,
+                        attempt_id: row.get(14)?,
+                        error: row.get(15)?,
+                        observed_config_version: row.get(16)?,
+                        updated_at_ms: row.get(17)?,
+                    })
+                } else {
+                    None
+                };
+                Ok((rollout, target))
+            })
+            .await?;
+        Ok(collect_rollout_snapshot(rows))
+    }
 
     async fn list_rollout_targets(
         &self,
@@ -1636,7 +1733,7 @@ impl StorageBackend for PostgresBackend {
             let mut transaction = self.begin().await?;
             let __ret = async {
             transaction.execute(
-                "UPDATE cp_rollouts SET state = ?1, current_batch = ?2, updated_at_ms = ?3 WHERE rollout_id = ?4",
+                "UPDATE cp_rollouts SET revision = revision + 1, state = ?1, current_batch = ?2, updated_at_ms = ?3 WHERE rollout_id = ?4",
                 binds![state, current_batch, updated_at_ms, rollout_id],
             ).await?;
             Ok(())
@@ -1667,35 +1764,28 @@ impl StorageBackend for PostgresBackend {
         rollout_id: &str,
         now_ms: u64,
     ) -> Result<Option<Vec<String>>, StorageError> {
-        let mut transaction = self.begin().await?;
-        if transaction
-            .execute(super::CANCEL_ROLLOUT_PARENT, binds![rollout_id, now_ms])
-            .await? == 0
-        {
-            transaction.commit().await?;
-            return Ok(None);
-        }
-        let ids = transaction
-            .query_all(super::ROLLOUT_ATTEMPT_IDS, binds![rollout_id], |row| row.get(0))
-            .await?;
-        for sql in [
-            super::CANCEL_ROLLOUT_OUTBOX,
-            super::CANCEL_ROLLOUT_ATTEMPTS,
-            super::CANCEL_ROLLOUT_INTENTS,
-            super::CANCEL_ROLLOUT_TARGETS,
-        ] {
-            transaction.execute(sql, binds![rollout_id, now_ms]).await?;
-        }
-        transaction.commit().await?;
-        Ok(Some(ids))
+        self.interrupt_config_delivery(rollout_id, None, now_ms).await
     }
 
+    async fn pause_rollout(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.interrupt_config_delivery(rollout_id, Some(batch), now_ms).await
+    }
 
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
-        {
-            let mut transaction = self.begin().await?;
-            let __ret = async {
-            transaction.execute(
+        let mut transaction = self.begin().await?;
+        transaction
+            .execute(
+                ADVANCE_ROLLOUT_TARGET_REVISION,
+                binds![update.rollout_id, update.node_id],
+            )
+            .await?;
+        transaction
+            .execute(
                 "UPDATE cp_rollout_targets SET state = ?1, attempt_id = ?2, error = ?3, observed_config_version = ?4, updated_at_ms = ?5 WHERE rollout_id = ?6 AND node_id = ?7",
                 binds![
                     update.state,
@@ -1706,14 +1796,11 @@ impl StorageBackend for PostgresBackend {
                     update.rollout_id,
                     update.node_id,
                 ],
-            ).await?;
-            Ok(())
-            }.await;
-            transaction.commit().await?;
-            __ret
-        }
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(())
     }
-
 
     async fn get_config_version_content(
         &self,
@@ -1737,7 +1824,7 @@ impl StorageBackend for PostgresBackend {
             let mut connection = self.lease().await?;
             let rows = connection.query_all(
                 &q(
-                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE state NOT IN ('converged', 'cancelled', 'rolled_back') ORDER BY created_at_ms",
+                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE state NOT IN ('converged', 'cancelled', 'rolled_back') ORDER BY created_at_ms",
                 ),
                 &[],
                 |row| {
@@ -1752,6 +1839,7 @@ impl StorageBackend for PostgresBackend {
                     correlation_id: row.get(7)?,
                     created_at_ms: row.get(8)?,
                     updated_at_ms: row.get(9)?,
+                    revision: row.get(10)?,
                 })
             }).await?;
             Ok(rows)
@@ -1764,7 +1852,7 @@ impl StorageBackend for PostgresBackend {
             let mut connection = self.lease().await?;
             let rows = connection.query_all(
                 &q(
-                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts ORDER BY created_at_ms DESC, rollout_id DESC LIMIT 1024",
+                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts ORDER BY created_at_ms DESC, rollout_id DESC LIMIT 1024",
                 ),
                 &[],
                 |row| {
@@ -1779,6 +1867,7 @@ impl StorageBackend for PostgresBackend {
                     correlation_id: row.get(7)?,
                     created_at_ms: row.get(8)?,
                     updated_at_ms: row.get(9)?,
+                    revision: row.get(10)?,
                 })
             }).await?;
             Ok(rows)
@@ -1937,7 +2026,7 @@ impl StorageBackend for PostgresBackend {
         let mut connection = self.lease().await?;
         connection
             .query_row(
-                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE correlation_id = ?1 ORDER BY created_at_ms LIMIT 1",
+                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE correlation_id = ?1 ORDER BY created_at_ms LIMIT 1",
                 binds![correlation_id],
                 |row| {
                     Ok(RolloutRecord {
@@ -1951,6 +2040,7 @@ impl StorageBackend for PostgresBackend {
                         correlation_id: row.get(7)?,
                         created_at_ms: row.get(8)?,
                         updated_at_ms: row.get(9)?,
+                        revision: row.get(10)?,
                     })
                 },
             )
