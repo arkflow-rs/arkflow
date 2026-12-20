@@ -4,27 +4,70 @@ English · [简体中文](README_zh.md)
 
 [![Rust CI](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml/badge.svg)](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml)
 
-ArkFlow is a Rust stream processing engine. Define a pipeline in YAML: read events from Kafka or MQTT, transform them with SQL over Apache Arrow batches, and send the results to a database or another topic.
+**ArkFlow is a Rust stream processing engine for routing, filtering, and transforming data in flight.** Define your inputs, processing steps, and outputs in YAML. Run a pipeline in one process, or use the control plane to manage a fleet. SQL operates on Apache Arrow batches through DataFusion.
 
-## Try a pipeline
+[Try in the browser](https://arkflow-rs.com/playground/) · [Install](https://arkflow-rs.com/docs/get-started/install/) · [Documentation](https://arkflow-rs.com/docs/) · [Releases](https://github.com/arkflow-rs/arkflow/releases)
 
-1. Open the [SQL quickstart](https://arkflow-rs.com/docs/get-started/quickstart/#check-output) and launch its example in the browser. No installation or account needed.
-2. Press **Run**. Of three sensor readings, only `north` (21.5) and `south` (14.2) meet the filter `value >= 10`. Try changing the threshold to `20`: only `north` remains.
+## What you can build
 
-The [Playground](https://arkflow-rs.com/playground/) uses in-memory data; it does not connect to your brokers. To run the same filter locally, [build the CLI](https://arkflow-rs.com/docs/get-started/install/) and save the [example configuration](https://arkflow-rs.com/docs/get-started/quickstart/#run-the-same-filter-from-a-terminal) as `readings-sql.yaml`. From the checkout:
+- **Route or reshape events.** Read orders from Kafka, filter and reshape them with SQL, and send the result to another topic. For telemetry, read MQTT or Modbus and group readings into [time windows](https://arkflow-rs.com/docs/solutions/industrial-iot/).
+- **Move database changes downstream.** Decode Debezium CDC events, or read Confluent Schema Registry payloads with the matching codec. See the [component catalog](https://arkflow-rs.com/docs/components/) for connectors, schemas, and examples.
+- **Plan for failures.** Use a [dead-letter queue](https://arkflow-rs.com/docs/build/dead-letter-queues/) to inspect bad records. Enable a [write-ahead log (WAL)](https://arkflow-rs.com/docs/build/wal/) when an input cannot replay on its own. [Exactly-once output](https://arkflow-rs.com/docs/build/exactly-once/) depends on the configured source and sink; check the supported modes before relying on it.
+
+## Quickstart: filter three sensor readings
+
+**No install:** open the [SQL example in the quickstart](https://arkflow-rs.com/docs/get-started/quickstart/#check-output), launch it in the Playground, and press **Run**. The browser example uses sample data; it does not test broker connectivity or crash recovery.
+
+**Run locally:** [build the CLI](https://arkflow-rs.com/docs/get-started/install/) and save this complete configuration as `readings-sql.yaml` in the checkout. It needs no broker, database, or credentials.
+
+```yaml
+streams:
+  - id: readings
+    input:
+      type: memory
+      messages:
+        - '{"sensor":"north","value":21.5}'
+        - '{"sensor":"west","value":9.8}'
+        - '{"sensor":"south","value":14.2}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value AS reading FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+      codec:
+        type: json
+      append_newline: true
+```
 
 ```sh
 ./target/release/arkflow --config readings-sql.yaml --validate &&
   ./target/release/arkflow --config readings-sql.yaml
 ```
 
-## Where to go next
+Look for `north` (21.5) and `south` (14.2), in either order, then stop with Ctrl+C. Change the threshold to `20` and run again: only `north` should remain. The [full quickstart](https://arkflow-rs.com/docs/get-started/quickstart/) shows how to try your own JSONL and tell an empty result from a bad record.
 
-- [Choose a component](https://arkflow-rs.com/docs/components/): find configuration fields and examples, including Debezium CDC and Confluent Schema Registry codecs.
-- [Recover after a crash](https://arkflow-rs.com/docs/build/wal/): enable a write-ahead log (WAL) for an input. For Kafka, see [exactly-once output](https://arkflow-rs.com/docs/build/exactly-once/) for the supported source/sink combinations and where duplicates are still possible.
-- [Publish and roll back in the console](https://arkflow-rs.com/docs/get-started/control-plane-fleet/): start a Hub and one Agent, publish two versions to a test node, and compare the actual output after rollback.
+## From a local pipeline to a fleet
 
-These docs track `main`. For a [released version](https://github.com/arkflow-rs/arkflow/releases), use its matching documentation in the site's version menu.
+Start with a **standalone engine** when one machine can run your pipelines. Use the CLI to validate YAML before starting it, or see the [Docker guide](https://arkflow-rs.com/docs/operate/docker/) for container deployment.
+
+When you need to manage several nodes, add the **Hub, Agents, and web console**. The Hub tracks the intended configuration; Agents report what they are actually running. In the console you can validate a candidate configuration, publish it to a node, and inspect release history before rolling back.
+
+![ArkFlow web console: validated YAML for node-a, with Publish enabled and version and rollback history on the right](docs/static/img/console/workflows/config-validated-en-light.webp)
+
+*Console screenshot from a test node: the candidate passed validation. It is not live until it is published and the node reports the new version.*
+
+Follow the [first console publish and rollback](https://arkflow-rs.com/docs/get-started/control-plane-fleet/) with one Hub and one Agent. Check the node's version **and** its output, not just the success message. For architecture and operations, see the [control-plane guide](https://arkflow-rs.com/docs/operate/control-plane/).
+
+## Reference and community
+
+- Start with a [Stream](https://arkflow-rs.com/docs/build/streams/) for a pipeline with an input, processing steps, and an output. Use a [Job DAG](https://arkflow-rs.com/docs/build/jobs/) when you need joins or branching.
+- To test whether a specific record replays after a crash, run the local [durable pipeline tutorial](https://arkflow-rs.com/docs/get-started/durable-pipeline/).
+
+[Contribute](https://arkflow-rs.com/docs/contribute/) · [Apache 2.0 License](LICENSE) · [CNCF Landscape listing](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow)
+
+The website's **Next** docs track `main`. If you use a released version, select its matching documentation in the version menu.
 
 <details>
 <summary>Component type names for YAML configuration</summary>
@@ -94,8 +137,4 @@ These docs track `main`. For a [released version](https://github.com/arkflow-rs/
 
 </details>
 
-## Project
-
-[Contribute](https://arkflow-rs.com/docs/contribute/) · [CNCF Landscape listing](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow) · [Apache License 2.0](LICENSE)
-
-**Users:** Conalog (South Korea). To be listed, share your use case in [Who's using ArkFlow?](https://github.com/arkflow-rs/arkflow/issues/252).
+**Users:** Conalog (South Korea). Share your use case in [Who's using ArkFlow?](https://github.com/arkflow-rs/arkflow/issues/252) if you want to be listed. Join the [Discord community](https://discord.gg/CwKhzb8pux) to discuss the project.

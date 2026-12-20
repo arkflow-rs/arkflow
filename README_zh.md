@@ -4,27 +4,70 @@
 
 [![Rust CI](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml/badge.svg)](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml)
 
-ArkFlow 是用 Rust 编写的流处理引擎。用 YAML 定义一条管道：从 Kafka 或 MQTT 读取事件，用 SQL 处理 Apache Arrow 格式的批数据，再把结果写入数据库或另一个主题。
+**ArkFlow 是一个 Rust 流处理引擎，用来路由、过滤和转换持续到来的数据。** 用 YAML 定义输入、处理步骤和输出。可以在一个进程里运行管道，也可以用控制面管理多个节点。SQL 基于 DataFusion，在 Apache Arrow 批数据上执行。
 
-## 试跑一条管道
+[在线试用](https://arkflow-rs.com/zh-Hans/playground/) · [安装](https://arkflow-rs.com/zh-Hans/docs/get-started/install/) · [使用文档](https://arkflow-rs.com/zh-Hans/docs/) · [发布版本](https://github.com/arkflow-rs/arkflow/releases)
 
-1. 打开 [SQL 快速上手](https://arkflow-rs.com/zh-Hans/docs/get-started/quickstart/#check-output)，进入教程里的浏览器示例，无需安装或注册。
-2. 点**运行**。三条传感器读数中，只有 `north`（21.5）和 `south`（14.2）满足 `value >= 10`。把阈值改为 `20` 再运行，就只剩 `north`。
+## 可以用它做什么
 
-[在线试用](https://arkflow-rs.com/zh-Hans/playground/)处理的是内存中的数据，不会连接你的消息服务。要在本机运行相同的过滤条件，先[编译命令行程序](https://arkflow-rs.com/zh-Hans/docs/get-started/install/)，把[示例配置](https://arkflow-rs.com/zh-Hans/docs/get-started/quickstart/#run-the-same-filter-from-a-terminal)保存为 `readings-sql.yaml`，再从仓库根目录执行：
+- **清洗和分发事件。** 从 Kafka 读取订单事件，用 SQL 筛选记录、整理字段，再写到另一个主题。也可以从 MQTT 或 Modbus 采集读数，按[时间窗口](https://arkflow-rs.com/zh-Hans/docs/solutions/industrial-iot/)汇总。
+- **转发数据库变更。** 解析 Debezium CDC 事件，或用对应的编解码器读取 Confluent Schema Registry 消息。[组件目录](https://arkflow-rs.com/zh-Hans/docs/components/)列出了连接器、配置字段和示例。
+- **处理坏数据和故障。** 把坏记录送入[死信队列](https://arkflow-rs.com/zh-Hans/docs/build/dead-letter-queues/)排查。源端不能重放时，可以启用[预写日志（WAL）](https://arkflow-rs.com/zh-Hans/docs/build/wal/)。[恰好一次输出](https://arkflow-rs.com/zh-Hans/docs/build/exactly-once/)取决于输入和输出的组合，使用前先确认适用范围。
+
+## 快速上手：过滤三条传感器读数
+
+**不安装：** 打开[快速上手的 SQL 示例](https://arkflow-rs.com/zh-Hans/docs/get-started/quickstart/#check-output)，进入在线试用页，点**运行**。这是浏览器里的样本练习，不验证消息服务连接或崩溃恢复。
+
+**在本机运行：** [编译命令行程序](https://arkflow-rs.com/zh-Hans/docs/get-started/install/)，把下面的完整配置保存为仓库根目录下的 `readings-sql.yaml`。这个例子不需要消息服务、数据库或凭据。
+
+```yaml
+streams:
+  - id: readings
+    input:
+      type: memory
+      messages:
+        - '{"sensor":"north","value":21.5}'
+        - '{"sensor":"west","value":9.8}'
+        - '{"sensor":"south","value":14.2}'
+    pipeline:
+      processors:
+        - type: json_to_arrow
+        - type: sql
+          query: "SELECT sensor, value AS reading FROM flow WHERE value >= 10"
+    output:
+      type: stdout
+      codec:
+        type: json
+      append_newline: true
+```
 
 ```sh
 ./target/release/arkflow --config readings-sql.yaml --validate &&
   ./target/release/arkflow --config readings-sql.yaml
 ```
 
-## 下一步
+终端应输出 `north`（21.5）和 `south`（14.2），顺序不限。看到结果后按 Ctrl+C 停止；把阈值改成 `20` 再运行，就只剩 `north`。[完整教程](https://arkflow-rs.com/zh-Hans/docs/get-started/quickstart/)还介绍了怎么换成自己的 JSONL，以及怎样区分「没有匹配」和「数据有误」。
 
-- [选择组件](https://arkflow-rs.com/zh-Hans/docs/components/)：查配置字段和示例，包括 Debezium CDC 和 Confluent Schema Registry 编解码器。
-- [故障后恢复数据](https://arkflow-rs.com/zh-Hans/docs/build/wal/)：为输入启用预写日志（WAL）。使用 Kafka 时，先看[恰好一次输出的适用范围](https://arkflow-rs.com/zh-Hans/docs/build/exactly-once/)，确认哪些输入和输出组合受支持、什么时候仍可能重复写入。
-- [在控制台发布和回滚](https://arkflow-rs.com/zh-Hans/docs/get-started/control-plane-fleet/)：启动一个 Hub 和一个 Agent，在测试节点上先后发布两个版本，再核对回滚后的实际输出。
+## 从单机运行到管理多个节点
 
-以上文档对应 `main` 分支。使用[正式发布版](https://github.com/arkflow-rs/arkflow/releases)时，请在官网版本菜单选择与之对应的文档。
+一台机器就能运行管道时，直接用**单机引擎**。启动前用命令行校验 YAML；如果要用容器部署，参见 [Docker 指南](https://arkflow-rs.com/zh-Hans/docs/operate/docker/)。
+
+需要统一管理多个节点时，再加上 **Hub、Agent 和 Web 控制台**。Hub 记录目标配置，Agent 上报节点实际运行的版本。控制台可以校验候选配置、发布到节点，并查看发布记录以便回滚。
+
+![ArkFlow 控制台：node-a 的 YAML 配置已通过校验，可以发布，右侧是节点版本和回滚记录](docs/static/img/console/workflows/config-validated-zh-light.webp)
+
+*测试节点上的控制台实拍。此时仅通过配置校验，要等发布完成、节点回报新版本，才能确认生效。*
+
+跟着[第一次在控制台发布与回滚](https://arkflow-rs.com/zh-Hans/docs/get-started/control-plane-fleet/)启动一个 Hub 和一个 Agent。验收时核对节点版本**和实际输出**，不要只看界面提示。架构和日常运维见[控制面指南](https://arkflow-rs.com/zh-Hans/docs/operate/control-plane/)。
+
+## 参考与社区
+
+- 一条输入→处理→输出的管道，从 [Stream 配置](https://arkflow-rs.com/zh-Hans/docs/build/streams/)看起；需要多输入关联或多路分支，再看 [Job DAG](https://arkflow-rs.com/zh-Hans/docs/build/jobs/)。
+- 要测试崩溃后能否重放指定记录，可按[耐久管道教程](https://arkflow-rs.com/zh-Hans/docs/get-started/durable-pipeline/)做一次本地演练。
+
+[参与贡献](https://arkflow-rs.com/zh-Hans/docs/contribute/) · [Apache 2.0 许可证](LICENSE) · [CNCF 云原生全景图条目](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow)
+
+官网的 **Next** 文档跟随 `main` 分支。使用正式版时，请在版本菜单选择与发布版本对应的文档。
 
 <details>
 <summary>查看 YAML 配置可用的组件类型名</summary>
@@ -94,8 +137,4 @@ ArkFlow 是用 Rust 编写的流处理引擎。用 YAML 定义一条管道：从
 
 </details>
 
-## 项目
-
-[参与贡献](https://arkflow-rs.com/zh-Hans/docs/contribute/) · [CNCF 云原生全景图条目](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow) · [Apache 2.0 许可证](LICENSE)
-
-**用户：** Conalog（韩国）。若希望列入此处，可在[谁在使用 ArkFlow？](https://github.com/arkflow-rs/arkflow/issues/252)中介绍你的使用场景。
+**用户：** Conalog（韩国）。若希望列入此处，可在[谁在使用 ArkFlow？](https://github.com/arkflow-rs/arkflow/issues/252)中介绍你的使用场景。也可以加入 [Discord 社区](https://discord.gg/CwKhzb8pux)讨论。
