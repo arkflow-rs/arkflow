@@ -3997,6 +3997,42 @@ async fn job_observed_state_waits_for_every_assignment_and_ignores_retryable_pee
     assert_eq!(observed.convergence, "converged");
 }
 
+// A retry can cross a decimal ID boundary before the clock advances. The
+// older timeout must not hide its successful replacement in aggregate state.
+#[tokio::test]
+async fn same_millisecond_start_retry_uses_the_numeric_operation_sequence() {
+    let hub = Hub::new(config());
+    let attempt = |id: &str, node: &str, state: HubOperationState| -> HubOperation {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "command_id": id, "node_id": node, "operation": "job_start",
+            "resource_id": "orders", "generation": 1, "state": state,
+            "progress": 0, "created_at_ms": 1000
+        }))
+        .unwrap()
+    };
+    let other = attempt("hop-4", "worker-a", HubOperationState::Succeeded);
+    let timeout = attempt("hop-9", "worker-b", HubOperationState::TimedOut);
+    let retry = attempt("hop-10", "worker-b", HubOperationState::Succeeded);
+    {
+        let mut operations = hub.operations.write().await;
+        for attempt in [other, timeout, retry.clone()] {
+            operations.insert(attempt.id.clone(), attempt);
+        }
+    }
+    let result: CommandResult = serde_json::from_value(serde_json::json!({
+        "command_id": retry.command_id, "operation_id": retry.id,
+        "state": "succeeded", "generation": 1, "progress": 100
+    }))
+    .unwrap();
+    assert_eq!(
+        hub.aggregate_job_start_state(&retry, &result)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("running")
+    );
+}
+
 /// Verification (repair-kernel-review-findings task 2.3): the terminal
 /// failure half of the aggregation — once the complete assignment set is
 /// evaluated and any assignment reports a permanent execution failure,
