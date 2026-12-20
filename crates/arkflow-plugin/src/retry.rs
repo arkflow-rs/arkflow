@@ -138,7 +138,7 @@ impl RetryUtils {
                 0.0
             }
             #[cfg(not(test))]
-            rand::Rng::random(&mut rand::rng())
+            rand::RngExt::random(&mut rand::rng())
         };
         let mut attempt = 0;
         let mut base_ms = config.initial_delay_ms as f64;
@@ -199,7 +199,7 @@ impl RetryUtils {
                 0.0
             }
             #[cfg(not(test))]
-            rand::Rng::random(&mut rand::rng())
+            rand::RngExt::random(&mut rand::rng())
         };
         let mut attempt = 0;
         let mut base_ms = config.initial_delay_ms as f64;

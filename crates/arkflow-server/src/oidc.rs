@@ -630,9 +630,9 @@ impl OidcFederation {
     /// session id (the cookie value). `None` means the OS random source is
     /// unavailable — callers must fail the request, never fall back.
     pub fn create_session(&self, principal: OperatorPrincipal) -> Option<String> {
-        use rand::TryRngCore;
+        use rand::TryRng;
         let mut bytes = [0u8; 32];
-        rand::rngs::OsRng.try_fill_bytes(&mut bytes).ok()?;
+        rand::rngs::SysRng.try_fill_bytes(&mut bytes).ok()?;
         let sid: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, (_, created)| created.elapsed() < SESSION_TTL);
