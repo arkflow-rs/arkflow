@@ -278,6 +278,19 @@ pub struct DesiredRecord {
 pub const MAX_STREAM_STARTUP_ROWS: usize = 4096;
 const STREAM_STARTUP_ROWS_SQL: &str = "SELECT stream_id, generation, desired_state, config_version_id, NULL AS content FROM cp_stream_desired WHERE node_id = ?1 AND stream_id <> '__configuration__' UNION ALL SELECT i.stream_id, i.generation, i.desired_state, i.config_version_id, v.content_ref FROM (SELECT stream_id, generation, desired_state, config_version_id FROM cp_intents WHERE node_id = ?1 AND stream_id = '__configuration__' AND intent_type = 'apply_configuration' AND state = 'converged' ORDER BY generation DESC LIMIT 1) i LEFT JOIN cp_config_versions v ON v.config_version_id = i.config_version_id ORDER BY stream_id LIMIT ?2";
 
+// A node report writes its individual Streams before __configuration__.
+// Require positive evidence from this very report; a missing generation
+// (SQL NULL), a previous boot or an omitted Stream must not count as a match.
+const CONFIGURATION_BLOCKERS_SQL: &str = "
+    SELECT COUNT(*) FROM cp_stream_desired d
+    WHERE d.node_id = ?1 AND d.stream_id <> '__configuration__' AND NOT EXISTS (
+        SELECT 1 FROM cp_stream_observed o
+        WHERE o.node_id = d.node_id AND o.stream_id = d.stream_id
+          AND o.observed_generation = d.generation AND o.observed_state = d.desired_state
+          AND o.applied_config_version = ?2 AND o.boot_id = ?3 AND o.report_seq = ?4
+          AND o.boot_id <> '' AND o.report_seq > 0
+    )";
+
 pub struct StreamStartupRow {
     pub stream_id: String,
     pub generation: u64,
@@ -458,6 +471,10 @@ pub struct RolloutRecord {
     pub correlation_id: Option<String>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    /// The persisted revision, encoded as decimal to retain precision in JSON.
+    /// Only persisted reads populate it; action responses are acknowledgements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1028,17 +1045,56 @@ pub const SCHEMA_VERSION: u32 = 7;
 // re-dispatched under the same id, but cannot change their resource identity.
 const UPSERT_OPERATION: &str = "INSERT INTO cp_operations (operation_id, node_id, resource_id, operation, state, created_at_ms, updated_at_ms, operation_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(operation_id) DO UPDATE SET state = excluded.state, updated_at_ms = excluded.updated_at_ms, operation_json = excluded.operation_json WHERE cp_operations.node_id = excluded.node_id AND cp_operations.resource_id = excluded.resource_id AND cp_operations.operation = excluded.operation AND (cp_operations.operation_id NOT LIKE 'hop-%' OR cp_operations.created_at_ms = excluded.created_at_ms)";
 
-const RESUME_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'applying', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state = 'paused'";
+pub type RolloutSnapshot = (RolloutRecord, Vec<RolloutTargetRecord>);
+
+/// A single SQL statement keeps the rollout and all its targets on one snapshot.
+const READ_ROLLOUT_SNAPSHOT: &str = "SELECT r.rollout_id, r.config_version_id, r.state,
+    r.batch_size, r.current_batch, r.total_targets, r.actor, r.correlation_id,
+    r.created_at_ms, r.updated_at_ms, CAST(r.revision AS TEXT),
+    t.node_id, t.ordinal, t.state, t.attempt_id, t.error,
+    t.observed_config_version, t.updated_at_ms
+    FROM cp_rollouts r LEFT JOIN cp_rollout_targets t ON t.rollout_id = r.rollout_id
+    WHERE r.rollout_id = ?1 ORDER BY t.ordinal, t.node_id";
+
+// Take the parent row lock first, matching batched parent/target updates.
+const ADVANCE_ROLLOUT_TARGET_REVISION: &str = "UPDATE cp_rollouts SET revision = revision + 1
+    WHERE rollout_id = ?1 AND EXISTS (
+        SELECT 1 FROM cp_rollout_targets WHERE rollout_id = ?1 AND node_id = ?2
+    )";
+
+fn collect_rollout_snapshot(
+    rows: Vec<(RolloutRecord, Option<RolloutTargetRecord>)>,
+) -> Option<RolloutSnapshot> {
+    let mut rows = rows.into_iter();
+    let (rollout, first) = rows.next()?;
+    let targets = first
+        .into_iter()
+        .chain(rows.filter_map(|(_, target)| target))
+        .collect();
+    Some((rollout, targets))
+}
+
+const RESUME_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'applying', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state = 'paused'";
 const RESUME_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET state = 'pending', error = NULL, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('paused', 'failed')";
-const CANCEL_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET state = 'cancelled', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state NOT IN ('converged', 'cancelled', 'rolled_back')";
+// Retiring a configuration delivery stops future Hub dispatch. It never
+// asserts that an already-delivered Agent change was undone.
+const PAUSE_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'paused', current_batch = ?3, updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'applying', 'paused')";
+const PAUSE_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET
+    state = CASE WHEN state = 'failed' THEN 'failed' ELSE 'paused' END,
+    error = CASE WHEN state = 'failed' THEN error ELSE 'Rollout paused; further delivery stopped. Check the observed version for previously dispatched work.' END,
+    attempt_id = COALESCE((SELECT i.intent_id FROM cp_intents i WHERE i.intent_type = 'apply_configuration'
+        AND i.node_id = cp_rollout_targets.node_id AND substr(i.idempotency_key, 1, length(?1) + 1) = ?1 || ':'
+        ORDER BY i.generation DESC LIMIT 1), attempt_id),
+    updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'applying', 'paused', 'failed')";
+const CANCEL_ROLLOUT_PARENT: &str = "UPDATE cp_rollouts SET revision = revision + 1, state = 'cancelled', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state NOT IN ('converged', 'cancelled', 'rolled_back')";
 // Both the original apply key ("<rollout>:<node>") and a resumed target's
 // per-failure key start with the same rollout id and separator. Use the key
 // rather than cp_rollout_targets.attempt_id: a process can die after creating
 // its durable intent but before storing the link on the target.
 const ROLLOUT_ATTEMPT_IDS: &str = "SELECT a.attempt_id FROM cp_attempts a JOIN cp_intents i ON a.intent_id = i.intent_id WHERE i.intent_type = 'apply_configuration' AND substr(i.idempotency_key, 1, length(?1) + 1) = ?1 || ':'";
-const CANCEL_ROLLOUT_OUTBOX: &str = "UPDATE cp_outbox SET processed_at_ms = ?2 WHERE processed_at_ms IS NULL AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
-const CANCEL_ROLLOUT_ATTEMPTS: &str = "UPDATE cp_attempts SET state = 'cancelled', failure_class = 'rollout_cancelled', finished_at_ms = ?2 WHERE state = 'queued' AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
-const CANCEL_ROLLOUT_INTENTS: &str = "UPDATE cp_intents SET state = 'cancelled', convergence_state = 'degraded', next_retry_at_ms = NULL, last_failure_class = 'rollout_cancelled', updated_at_ms = ?2 WHERE state IN ('accepted', 'converging', 'retrying') AND intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':'";
+const RETIRE_ROLLOUT_OUTBOX: &str = "UPDATE cp_outbox SET processed_at_ms = ?2 WHERE processed_at_ms IS NULL AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
+const RETIRE_ROLLOUT_ATTEMPTS: &str = "UPDATE cp_attempts SET state = 'cancelled', failure_class = ?3, finished_at_ms = ?2 WHERE state = 'queued' AND intent_id IN (SELECT intent_id FROM cp_intents WHERE intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':')";
+const RETIRE_ROLLOUT_INTENTS: &str = "UPDATE cp_intents SET state = 'cancelled', convergence_state = 'degraded', next_retry_at_ms = NULL, last_failure_class = ?3, updated_at_ms = ?2 WHERE state IN ('accepted', 'converging', 'retrying') AND intent_type = 'apply_configuration' AND substr(idempotency_key, 1, length(?1) + 1) = ?1 || ':'";
 const CANCEL_ROLLOUT_TARGETS: &str = "UPDATE cp_rollout_targets SET state = 'cancelled', error = 'rollout cancelled by operator', updated_at_ms = ?2 WHERE rollout_id = ?1 AND state IN ('pending', 'paused', 'applying')";
 
 /// Outcome of `begin_write_fence`: a lock held until `end_write_fence`
@@ -1589,6 +1645,9 @@ storage_ops! {
     ("get_rollout", GetRollout, get_rollout) plain Option<RolloutRecord> {
         rollout_id: String as s,
     },
+    ("get_rollout_snapshot", GetRolloutSnapshot, get_rollout_snapshot) plain Option<RolloutSnapshot> {
+        rollout_id: String as s,
+    },
     ("list_rollout_targets", ListRolloutTargets, list_rollout_targets) plain Vec<RolloutTargetRecord> {
         rollout_id: String as s,
     },
@@ -1604,6 +1663,11 @@ storage_ops! {
     },
     ("resume_rollout", ResumeRollout, resume_rollout) fenced bool {
         rollout_id: String as s,
+        now_ms: u64 as v,
+    },
+    ("pause_rollout", PauseRollout, pause_rollout) fenced Option<Vec<String>> {
+        rollout_id: String as s,
+        batch: u32 as v,
         now_ms: u64 as v,
     },
     ("cancel_rollout", CancelRollout, cancel_rollout) fenced Option<Vec<String>> {
@@ -1988,6 +2052,10 @@ pub trait StorageBackend: Send + Sync + 'static {
         created_by: Option<&str>,
     ) -> Result<(), StorageError>;
     async fn get_rollout(&self, rollout_id: &str) -> Result<Option<RolloutRecord>, StorageError>;
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError>;
     async fn list_rollout_targets(
         &self,
         rollout_id: &str,
@@ -2005,6 +2073,15 @@ pub trait StorageBackend: Send + Sync + 'static {
         updated_at_ms: u64,
     ) -> Result<(), StorageError>;
     async fn resume_rollout(&self, rollout_id: &str, now_ms: u64) -> Result<bool, StorageError>;
+    async fn pause_rollout(
+        &self,
+        _rollout_id: &str,
+        _batch: u32,
+        _now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        Err(StorageError::Unsupported("atomic rollout pause"))
+    }
+
     /// Atomically retire the rollout and unsent work. Return its attempt ids
     /// so the Hub can also discard any commands buffered in memory.
     async fn cancel_rollout(
@@ -2945,6 +3022,19 @@ impl StorageBackend for ControlPlaneStore {
             Self::Postgres(backend) => StorageBackend::get_rollout(backend, rollout_id).await,
         }
     }
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::get_rollout_snapshot(backend, rollout_id).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::get_rollout_snapshot(backend, rollout_id).await
+            }
+        }
+    }
     async fn list_rollout_targets(
         &self,
         rollout_id: &str,
@@ -3009,6 +3099,21 @@ impl StorageBackend for ControlPlaneStore {
             }
             Self::Postgres(backend) => {
                 StorageBackend::resume_rollout(backend, rollout_id, now_ms).await
+            }
+        }
+    }
+    async fn pause_rollout(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        match self {
+            Self::Sqlite(backend) => {
+                StorageBackend::pause_rollout(backend, rollout_id, batch, now_ms).await
+            }
+            Self::Postgres(backend) => {
+                StorageBackend::pause_rollout(backend, rollout_id, batch, now_ms).await
             }
         }
     }

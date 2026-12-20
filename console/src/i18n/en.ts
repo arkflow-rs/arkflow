@@ -738,6 +738,8 @@ export const en = {
   'rollouts.pause': 'Pause',
   'rollouts.cancel': 'Cancel',
   'rollouts.rollback': 'Rollback',
+  'rollouts.detailUnconfirmed':
+    'Cannot confirm the current rollout state from history and detail. Actions are unavailable until the observations agree.',
   'rollouts.liveProgressPaused': 'Live progress paused; showing the last known targets. {error}',
   'rollouts.batchSize': 'batch size {size}',
   'rollouts.targetNotObserved': 'target not observed',

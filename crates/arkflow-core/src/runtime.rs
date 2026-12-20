@@ -85,18 +85,46 @@ impl OperationStore {
     pub async fn find_or_create(
         &self,
         operation: impl Into<String>,
-        resource_type: impl Into<String>,
-        resource_id: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> OperationRecord {
+        let mut rows = self.operations.write().await;
+        Self::get_or_queue(&mut rows, operation, kind, id, correlation_id)
+    }
+
+    /// Check admission and claim in one critical section: no orphaned
+    /// Queued record if the lease lapses while waiting for the store.
+    pub(crate) async fn admit_lifecycle(
+        &self,
+        operation: &str,
+        id: &str,
+        correlation_id: Option<String>,
+        lease_valid: impl FnOnce() -> bool,
+    ) -> Result<(OperationRecord, bool), Error> {
+        let mut rows = self.operations.write().await;
+        if !lease_valid() {
+            return Err(Error::Timeout);
+        }
+        let record = Self::get_or_queue(&mut rows, operation, "stream", id, correlation_id);
+        let claimed = Self::claim_locked(&mut rows, &record.id);
+        Ok((record, claimed))
+    }
+
+    fn get_or_queue(
+        operations: &mut BTreeMap<String, OperationRecord>,
+        operation: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
         correlation_id: Option<String>,
     ) -> OperationRecord {
         let operation = operation.into();
-        let resource_type = resource_type.into();
-        let resource_id = resource_id.into();
-        let mut operations = self.operations.write().await;
+        let kind = kind.into();
+        let id = id.into();
         if let Some(active) = operations.values().find(|record| {
             record.operation == operation
-                && record.resource_type == resource_type
-                && record.resource_id == resource_id
+                && record.resource_type == kind
+                && record.resource_id == id
                 && matches!(
                     record.state,
                     OperationState::Queued | OperationState::Running
@@ -104,29 +132,22 @@ impl OperationStore {
         }) {
             return active.clone();
         }
-        let now = now_ms();
-        let id = format!("op-{}", OPERATION_SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let record = OperationRecord {
-            id: id.clone(),
-            operation,
-            resource_type,
-            resource_id,
-            state: OperationState::Queued,
-            progress: 0,
-            created_at_ms: now,
-            started_at_ms: None,
-            finished_at_ms: None,
-            correlation_id,
-            error: None,
-            result: None,
-        };
-        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
-        operations.insert(id, record.clone());
-        record
+        Self::queue(operations, operation, kind, id, correlation_id)
     }
 
     pub async fn create(
         &self,
+        operation: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
+        correlation_id: Option<String>,
+    ) -> OperationRecord {
+        let mut rows = self.operations.write().await;
+        Self::queue(&mut rows, operation, kind, id, correlation_id)
+    }
+
+    fn queue(
+        operations: &mut BTreeMap<String, OperationRecord>,
         operation: impl Into<String>,
         resource_type: impl Into<String>,
         resource_id: impl Into<String>,
@@ -148,8 +169,7 @@ impl OperationStore {
             error: None,
             result: None,
         };
-        let mut operations = self.operations.write().await;
-        evict_terminal_to_capacity(&mut operations, MAX_OPERATIONS);
+        evict_terminal_to_capacity(operations, MAX_OPERATIONS);
         operations.insert(id, record.clone());
         record
     }
@@ -159,6 +179,10 @@ impl OperationStore {
     /// it; only the caller that wins this CAS executes it.
     pub async fn claim_for_dispatch(&self, id: &str) -> bool {
         let mut operations = self.operations.write().await;
+        Self::claim_locked(&mut operations, id)
+    }
+
+    fn claim_locked(operations: &mut BTreeMap<String, OperationRecord>, id: &str) -> bool {
         let Some(record) = operations.get_mut(id) else {
             return false;
         };
@@ -486,6 +510,8 @@ impl JobMetricsRegistry {
 /// budget; the types stay re-exported here so `crate::runtime::LocalJob*`
 /// paths are stable.
 mod local_job_status;
+mod rebuild;
+use rebuild::StreamConfigSnapshot;
 
 pub use local_job_status::{LocalJobState, LocalJobStatus, LocalJobStatusRegistry};
 
@@ -493,6 +519,11 @@ pub use local_job_status::{LocalJobState, LocalJobStatus, LocalJobStatusRegistry
 #[derive(Clone)]
 pub struct RuntimeManager {
     entries: Arc<RwLock<BTreeMap<String, Arc<Mutex<RuntimeEntry>>>>>,
+    // A lifecycle command must not look up or stamp an entry in the gap
+    // between unregister and rebuild. Readers do not serialize independent
+    // commands. Unlike ControlPlane's version lock, this excludes disk history
+    // writes and Hub calls; the runtime bounds shutdown and startup itself.
+    pub(crate) registration_gate: Arc<RwLock<()>>,
     events: EventStore,
     observed_config_version: Arc<RwLock<Option<String>>>,
     job_metrics: JobMetricsRegistry,
@@ -534,6 +565,7 @@ impl Default for RuntimeManager {
     fn default() -> Self {
         Self {
             entries: Arc::new(RwLock::new(BTreeMap::new())),
+            registration_gate: Arc::new(RwLock::new(())),
             events: EventStore::default(),
             observed_config_version: Arc::new(RwLock::new(None)),
             job_metrics: JobMetricsRegistry::default(),
@@ -591,6 +623,7 @@ impl RuntimeManager {
     }
 
     pub async fn set_last_completed_action(&self, id: &str, action_id: String) {
+        let _registration = self.registration_gate.read().await;
         if let Some(entry) = self.get(id).await {
             entry.lock().await.last_completed_action_id = Some(action_id);
         }
@@ -605,6 +638,7 @@ impl RuntimeManager {
         generation: u64,
         config_version: Option<String>,
     ) {
+        let _registration = self.registration_gate.read().await;
         let Some(entry) = self.get(id).await else {
             return;
         };
@@ -1087,18 +1121,20 @@ impl RuntimeManager {
     /// A failed reconciliation attempts to restore the complete prior snapshot.
     pub async fn replace_config(&self, config: &EngineConfig) -> Result<Vec<String>, Error> {
         let new_ids = config.stream_ids()?;
+        let _registration = self.registration_gate.write().await;
         let current = self.config_snapshot().await;
         let mut affected = Vec::new();
 
         let result = async {
-            for (id, old_config, old_state) in &current {
+            for previous in &current {
+                let id = &previous.id;
                 let new_config = new_ids
                     .iter()
                     .position(|new_id| new_id == id)
                     .map(|index| &config.streams[index]);
                 let changed = match new_config {
                     Some(new_config) => {
-                        serde_json::to_value(old_config)? != serde_json::to_value(new_config)?
+                        serde_json::to_value(&previous.config)? != serde_json::to_value(new_config)?
                     }
                     None => true,
                 };
@@ -1107,16 +1143,13 @@ impl RuntimeManager {
                     self.remove(id).await;
                     affected.push(id.clone());
                     if let Some(new_config) = new_config {
-                        self.register(id.clone(), new_config.clone()).await?;
-                        if is_active(*old_state) {
-                            self.start(id).await?;
-                        }
+                        self.rebuild_stream(previous, new_config, false).await?;
                     }
                 }
             }
 
             for (index, id) in new_ids.iter().enumerate() {
-                if !current.iter().any(|(current_id, _, _)| current_id == id) {
+                if !current.iter().any(|previous| &previous.id == id) {
                     self.register(id.clone(), config.streams[index].clone())
                         .await?;
                     self.start(id).await?;
@@ -1138,26 +1171,16 @@ impl RuntimeManager {
         Ok(affected)
     }
 
-    async fn config_snapshot(&self) -> Vec<(String, StreamConfig, StreamState)> {
-        let entries: Vec<_> = self.entries.read().await.values().cloned().collect();
-        let mut snapshot = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let runtime = entry.lock().await;
-            snapshot.push((runtime.id.clone(), runtime.config.clone(), runtime.state));
-        }
-        snapshot
-    }
-
     /// Reconcile the registry back to a previous snapshot without touching
     /// streams whose configuration is unchanged. The old implementation
     /// stopped and rebuilt every stream, so a failed apply also restarted
     /// streams that never participated in it; a second failure then left the
     /// remaining streams removed.
-    async fn restore_snapshot(
-        &self,
-        snapshot: &[(String, StreamConfig, StreamState)],
-    ) -> Result<(), Error> {
-        let snapshot_ids: BTreeSet<&str> = snapshot.iter().map(|(id, _, _)| id.as_str()).collect();
+    async fn restore_snapshot(&self, snapshot: &[StreamConfigSnapshot]) -> Result<(), Error> {
+        let snapshot_ids: BTreeSet<&str> = snapshot
+            .iter()
+            .map(|previous| previous.id.as_str())
+            .collect();
         let mut first_error: Option<Error> = None;
 
         // Drop runtimes that the failed reconciliation introduced.
@@ -1170,12 +1193,14 @@ impl RuntimeManager {
             }
         }
 
-        for (id, config, state) in snapshot {
+        for previous in snapshot {
+            let id = &previous.id;
             let rebuild = match self.get(id).await {
                 None => true,
                 Some(entry) => {
                     let runtime = entry.lock().await;
-                    serde_json::to_value(&runtime.config).ok() != serde_json::to_value(config).ok()
+                    serde_json::to_value(&runtime.config).ok()
+                        != serde_json::to_value(&previous.config).ok()
                 }
             };
             if rebuild {
@@ -1183,16 +1208,10 @@ impl RuntimeManager {
                     first_error.get_or_insert(error);
                 }
                 self.remove(id).await;
-                if let Err(error) = self.register(id.clone(), config.clone()).await {
+                if let Err(error) = self.rebuild_stream(previous, &previous.config, true).await {
                     first_error.get_or_insert(error);
-                    continue;
                 }
-                if is_active(*state) {
-                    if let Err(error) = self.start(id).await {
-                        first_error.get_or_insert(error);
-                    }
-                }
-            } else if is_active(*state) {
+            } else if is_active(previous.state) {
                 // Unchanged configuration: keep the live instance. Only
                 // restart it if the failed apply left it stopped.
                 let needs_start = match self.get(id).await {

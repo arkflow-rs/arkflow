@@ -3235,7 +3235,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
 
 .af-param__row {
   display: grid;
-  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
 }
 
 @media (max-width: 1023.98px) {
@@ -3265,6 +3265,7 @@ html[lang='zh-Hans'] article .markdown :is(h1, h2, h3, h4, h5, h6) {
   background: none;
   border: none;
   padding: 0;
+  overflow-wrap: anywhere;
 }
 
 .af-param__type {
