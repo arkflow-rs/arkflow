@@ -5289,10 +5289,14 @@ async fn hub_metrics_exports_per_node_data_plane_rejection_counters() {
 }
 
 async fn scrape_hub_metrics(app: &Router) -> String {
+    scrape_hub_metrics_at(app, "/api/v1/metrics").await
+}
+
+async fn scrape_hub_metrics_at(app: &Router, uri: &str) -> String {
     let response = app
         .clone()
         .oneshot(
-            axum::http::Request::get("/api/v1/metrics")
+            axum::http::Request::get(uri)
                 .header("authorization", "Bearer operator")
                 .body(axum::body::Body::empty())
                 .unwrap(),
@@ -5304,6 +5308,54 @@ async fn scrape_hub_metrics(app: &Router) -> String {
         .await
         .unwrap();
     String::from_utf8(body.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn hub_prometheus_node_filter_applies_to_every_node_labelled_family() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    for node_id in ["node-a", "node-b"] {
+        let session = register_hub_node(&app, node_id).await;
+        let mut report = agent_report_body(&session);
+        report["metrics"] =
+            serde_json::json!({"input_batches": 3.0, "data_plane_rejected_connections": 2.0});
+        report["jobs"] = serde_json::json!({"orders": {
+            "chains": {}, "checkpoint_duration_ms": 3, "checkpoint_failures": 0,
+            "watermark_lag_ms": 1, "late_events": 0
+        }});
+        report_node_raw(&app, report).await;
+    }
+    let fleet = scrape_hub_metrics(&app).await;
+    let selected = scrape_hub_metrics_at(&app, "/api/v1/metrics?node_id=node-a").await;
+    let absent = scrape_hub_metrics_at(&app, "/api/v1/metrics?node_id=missing").await;
+    assert!(absent
+        .lines()
+        .any(|line| line.starts_with("arkflow_control_plane_ready ")));
+    for (family, label) in [
+        ("arkflow_node_compatibility", "node_id"),
+        ("arkflow_node_capability", "node_id"),
+        ("arkflow_node_metric", "node_id"),
+        ("arkflow_data_plane_rejected_connections_total", "node"),
+        ("arkflow_job_watermark_lag_ms", "node"),
+    ] {
+        let series_for = |text: &str, node: &str| {
+            let family = format!("{family}{{");
+            let label = format!("{label}=\"{node}\"");
+            text.lines()
+                .any(|line| line.starts_with(&family) && line.contains(&label))
+        };
+        for node in ["node-a", "node-b"] {
+            assert!(
+                series_for(&fleet, node),
+                "{family} missing {node} before filtering"
+            );
+            assert_eq!(
+                series_for(&selected, node),
+                node == "node-a",
+                "{family}: {node}"
+            );
+            assert!(!series_for(&absent, node), "{family}: unexpected {node}");
+        }
+    }
 }
 
 #[tokio::test]

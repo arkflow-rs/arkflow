@@ -87,7 +87,13 @@ pub(super) async fn hub_metrics(
             ));
         }
     }
+    // Node-specific scrape selectors apply to every node-labelled family;
+    // unlabelled Hub and fleet-wide aggregates above remain global.
+    let includes_node = |id: &str| query.node_id.as_deref().is_none_or(|wanted| wanted == id);
     for node in hub.nodes().await {
+        if !includes_node(&node.id) {
+            continue;
+        }
         let node_id = prometheus_label(&node.id);
         let protocol = prometheus_label(&node.protocol_version);
         let software = prometheus_label(&node.version);
@@ -141,6 +147,9 @@ pub(super) async fn hub_metrics(
     // jobs/node reports is merged instead of repeating its HELP/TYPE header.
     let mut data_plane = Vec::new();
     for (node_id, jobs) in hub.job_metrics().await {
+        if !includes_node(&node_id) {
+            continue;
+        }
         for (job_id, snapshot) in &jobs {
             data_plane.extend(crate::metrics::kernel_job_families(
                 job_id,
