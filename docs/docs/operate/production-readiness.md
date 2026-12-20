@@ -1,4 +1,5 @@
 ---
+title: Production readiness checklist
 sidebar_position: 9
 description: A production readiness checklist for deploying and operating ArkFlow.
 ---
