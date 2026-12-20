@@ -1456,6 +1456,11 @@
         },
         "updated_at_ms": {
           "type": "integer"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "Monotonic revision of the persisted rollout and its targets; present on reads."
         }
       }
     },
@@ -18844,6 +18849,11 @@
                   },
                   "updated_at_ms": {
                     "type": "integer"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$",
+                    "description": "Monotonic revision of the persisted rollout and its targets; present on reads."
                   }
                 }
               },
@@ -19244,6 +19254,11 @@
                   },
                   "updated_at_ms": {
                     "type": "integer"
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9]+$",
+                    "description": "Monotonic revision of the persisted rollout and its targets; present on reads."
                   }
                 }
               },
