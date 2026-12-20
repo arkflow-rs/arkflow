@@ -30,9 +30,9 @@ pub(crate) enum FederatedSessionAdmission {
 }
 
 pub(crate) fn generate_secret() -> Result<String, HubError> {
-    use rand::TryRngCore;
+    use rand::TryRng;
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng
+    rand::rngs::SysRng
         .try_fill_bytes(&mut bytes)
         .map_err(|_| HubError::Invalid("OS random source is unavailable".into()))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -672,9 +672,9 @@ impl Hub {
         principal: OperatorPrincipal,
         user_id: Option<String>,
     ) -> Option<String> {
-        use rand::TryRngCore;
+        use rand::TryRng;
         let mut bytes = [0u8; 32];
-        rand::rngs::OsRng.try_fill_bytes(&mut bytes).ok()?;
+        rand::rngs::SysRng.try_fill_bytes(&mut bytes).ok()?;
         let session_id: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let storage = self.storage.as_ref()?;
         let now = now_ms();
@@ -844,9 +844,9 @@ fn session_hash(session_id: &str) -> String {
 }
 
 pub(crate) fn generate_credential_id() -> Result<String, HubError> {
-    use rand::TryRngCore;
+    use rand::TryRng;
     let mut bytes = [0u8; 8];
-    rand::rngs::OsRng
+    rand::rngs::SysRng
         .try_fill_bytes(&mut bytes)
         .map_err(|_| HubError::Invalid("OS random source is unavailable".into()))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())

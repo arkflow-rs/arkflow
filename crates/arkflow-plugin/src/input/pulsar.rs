@@ -344,7 +344,7 @@ impl Input for PulsarInput {
                                             delay = crate::retry::sleep_duration(
                                                 backoff_base_ms,
                                                 &retry_config,
-                                                || rand::Rng::random(&mut rand::rng()),
+                                                || rand::RngExt::random(&mut rand::rng()),
                                             );
                                         }
                                         Err(_lock_budget_elapsed) => {

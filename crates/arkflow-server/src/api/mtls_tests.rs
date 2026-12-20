@@ -326,21 +326,30 @@ async fn hub_mtls_agent_required_allows_operators_enforces_agent_cert_and_san_bi
     assert!(err.to_string().contains("tls_key"), "{err}");
 
     let mut agent_task = tokio::spawn(agent::run(empty_cp, agent_cfg, agent_cancel.clone()));
-    let reg_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while hub.nodes().await.is_empty() {
-        assert!(tokio::time::Instant::now() < reg_deadline);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    // The Hub can expose a registered node before the registration audit is persisted.
+    // Wait for both independently observable effects of the real Agent registration.
+    let audits = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if !hub.nodes().await.is_empty() {
+                let audits = hub.audit(Some("node-a")).await.unwrap();
+                if audits
+                    .iter()
+                    .any(|r| r.action == "agent.register" && r.outcome == "accepted")
+                {
+                    break audits;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("mTLS agent did not register and persist its accepted audit within 10s");
 
-    // (4) Verify audits captured missing_client_certificate & cert_node_identity_mismatch + accepted.
-    let audits = hub.audit(Some("node-a")).await.unwrap();
+    // (4) Verify the rejection audits remain visible alongside the accepted registration.
     assert!(audits.iter().any(|r| r.action == "agent.auth_rejected"
         && r.failure_code.as_deref() == Some("missing_client_certificate")));
     assert!(audits.iter().any(|r| r.action == "agent.auth_rejected"
         && r.failure_code.as_deref() == Some("cert_node_identity_mismatch")));
-    assert!(audits
-        .iter()
-        .any(|r| r.action == "agent.register" && r.outcome == "accepted"));
 
     agent_cancel.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(5), &mut agent_task).await;

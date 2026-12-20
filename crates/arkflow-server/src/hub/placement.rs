@@ -1180,9 +1180,9 @@ impl Hub {
                         let mut desired = existing_for_gen.cloned().unwrap_or_default();
                         for edge_pair in &cross_edges {
                             desired.entry(edge_pair.clone()).or_insert_with(|| {
-                                use rand::TryRngCore;
+                                use rand::TryRng;
                                 let mut bytes = [0u8; 32];
-                                rand::rngs::OsRng
+                                rand::rngs::SysRng
                                     .try_fill_bytes(&mut bytes)
                                     .expect("OS RNG cannot fail");
                                 bytes.iter().map(|byte| format!("{byte:02x}")).collect()
