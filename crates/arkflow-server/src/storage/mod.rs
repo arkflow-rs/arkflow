@@ -633,6 +633,16 @@ macro_rules! job_record_can_replace {
     };
 }
 
+// A pause phase can advance without changing generation. A stopped report
+// may have computed convergence before the stop completed; use the phase
+// of the row being written instead of restoring that stale classification.
+const UPDATE_JOB_OBSERVATION: &str = "UPDATE cp_jobs SET observed_state=?2, \
+    convergence=CASE WHEN desired_state='paused' AND ?2='stopped' THEN \
+        CASE WHEN pause_phase='paused' THEN 'converged' ELSE 'reconciling' END \
+        ELSE ?3 END, \
+    generation=?4, checkpoint_id=COALESCE(?5, checkpoint_id), last_error=?6, \
+    updated_at_ms=?7 WHERE job_id=?1 AND generation=?8";
+
 const UPDATE_JOB_DESIRED_STATE: &str = concat!(
     "UPDATE cp_jobs SET desired_state=?2, requested_by=COALESCE(?6, requested_by), convergence='reconciling', generation=?3, updated_at_ms=?4 WHERE job_id=?1 AND generation=?5 AND pause_phase IS NULL AND (?2 NOT IN ('running','stopped') OR ",
     job_record_can_replace!(),

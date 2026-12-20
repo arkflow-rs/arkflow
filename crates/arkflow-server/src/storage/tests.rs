@@ -4097,6 +4097,12 @@ async fn job_pause_transitions_are_phase_guarded_and_preserve_the_running_genera
         .unwrap()
         .unwrap();
     assert_eq!(stopping.pause_phase.as_deref(), Some("stopping"));
+    // A report calculated from the wrong side of a same-generation phase
+    // change must not prematurely complete a pause or undo its convergence.
+    let observe_stopped =
+        |hint| store.update_job_observation("paused-job", "stopped", hint, 1, 1, None, None);
+    let premature = observe_stopped("converged").await.unwrap().unwrap();
+    assert_eq!(premature.convergence, "reconciling");
     let paused = store
         .update_job_pause(
             "paused-job",
@@ -4107,6 +4113,10 @@ async fn job_pause_transitions_are_phase_guarded_and_preserve_the_running_genera
         .unwrap();
     assert_eq!(paused.pause_phase.as_deref(), Some("paused"));
     assert_eq!(paused.generation, 1);
+    let late = observe_stopped("reconciling").await.unwrap().unwrap();
+    assert_eq!(late.convergence, "converged");
+    assert_eq!(late.pause_phase.as_deref(), Some("paused"));
+    assert_eq!(late.checkpoint_id, paused.checkpoint_id);
 
     // Resume bumps the generation (a new kernel generation starts from
     // the pause artifact).

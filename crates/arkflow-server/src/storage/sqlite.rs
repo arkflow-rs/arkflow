@@ -2627,7 +2627,7 @@ impl SqliteBackend {
     ) -> Result<Option<JobRecord>, StorageError> {
         self.immediate_transaction(|connection| {
             let changed = connection.execute(
-                "UPDATE cp_jobs SET observed_state=?2, convergence=?3, generation=?4, checkpoint_id=COALESCE(?5, checkpoint_id), last_error=?6, updated_at_ms=?7 WHERE job_id=?1 AND generation=?8",
+                UPDATE_JOB_OBSERVATION,
                 rusqlite::params![
                     job_id,
                     observed_state,
