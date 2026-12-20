@@ -307,6 +307,11 @@ export const zh = {
   'config.pasteYaml': '请粘贴该节点的完整配置。不会复制已脱敏的生效配置。',
   'config.temporaryCandidate': '临时候选配置 · 离开页面或切换节点后不会保留',
   'config.discard': '放弃候选配置',
+  'config.confirmLeave': '要丢弃节点 {node} 未保存的配置并离开此页吗？',
+  'config.discardAndLeave': '丢弃并离开',
+  'config.confirmNodeSwitch': '要丢弃节点 {node} 未保存的配置并切换节点吗？',
+  'config.discardAndSwitch': '丢弃并切换',
+  'config.keepEditing': '继续编辑',
   'config.confirmDiscard': '放弃尚未保存的候选配置？',
   'config.approvalRequired':
     '此 Hub 要求审批。配置未发布，也未自动提交审批。离开前请保留候选配置。若已有对应的 Hub 版本号，请在“发布”页选择目标节点并提交审批。',
