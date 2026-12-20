@@ -1986,6 +1986,43 @@ fn restart_and_retention_order_by_published_manifest_not_parent_directory() {
 }
 
 #[test]
+fn local_manifest_scan_only_skips_entry_errors_for_retention() {
+    let dir = tempfile::tempdir().unwrap();
+    let make_manifest = |id, seconds| {
+        let dir = dir.path().join(id);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::File::create(dir.join("manifest.json"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+        dir
+    };
+    let older = make_manifest("older", 100);
+    let newer = make_manifest("newer", 101);
+    let entries = || {
+        [
+            Ok(newer.clone()),
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "directory entry disappeared",
+            )),
+            Ok(older.clone()),
+        ]
+    };
+    let error = local_manifest_candidates(entries(), LocalManifestScan::Restore).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    let paths = local_manifest_candidates(entries(), LocalManifestScan::Retention)
+        .unwrap()
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paths,
+        [older.join("manifest.json"), newer.join("manifest.json")]
+    );
+}
+
+#[test]
 fn latest_local_checkpoint_surfaces_scan_and_skip_variants() {
     let (plan, _tasks) = scan_plan_tasks();
 

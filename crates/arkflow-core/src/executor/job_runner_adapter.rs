@@ -677,14 +677,26 @@ fn validate_manifest_task_compatibility(
     Ok(())
 }
 
+enum LocalManifestScan {
+    Restore,
+    Retention,
+}
+
 /// A cut becomes recoverable when its manifest is published. Files added next
 /// to an old manifest must not promote that cut on restart or at retention.
 fn local_manifest_candidates(
-    directory: &std::path::Path,
+    entries: impl IntoIterator<Item = std::io::Result<PathBuf>>,
+    scan: LocalManifestScan,
 ) -> std::io::Result<Vec<(std::time::SystemTime, PathBuf)>> {
     let mut candidates = Vec::new();
-    for entry in std::fs::read_dir(directory)? {
-        let path = entry?.path().join("manifest.json");
+    for entry in entries {
+        let path = match entry {
+            Ok(path) => path.join("manifest.json"),
+            // A partial list is useful for retention, but must never drive
+            // restore: a failed entry could have held the newest checkpoint.
+            Err(_) if matches!(scan, LocalManifestScan::Retention) => continue,
+            Err(error) => return Err(error),
+        };
         let Ok(metadata) = path.metadata() else {
             continue;
         };
@@ -733,7 +745,7 @@ fn latest_local_checkpoint(
             crate::checkpoint::RecoveryArtifactKind::Checkpoint,
         ),
     };
-    let candidates = match local_manifest_candidates(&directory) {
+    let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -743,6 +755,16 @@ fn latest_local_checkpoint(
             )))
         }
     };
+    let candidates = local_manifest_candidates(
+        entries.map(|entry| entry.map(|entry| entry.path())),
+        LocalManifestScan::Restore,
+    )
+    .map_err(|error| {
+        Error::Process(format!(
+            "scan local recovery directory '{}': {error}",
+            directory.display()
+        ))
+    })?;
     let repository = crate::checkpoint::CheckpointRepository::new(
         crate::checkpoint::FileCheckpointStore::new(root)?,
     );
@@ -1226,7 +1248,12 @@ fn local_checkpoint_catalog(
 ) -> crate::checkpoint::CheckpointCatalog {
     let mut catalog = crate::checkpoint::CheckpointCatalog::default();
     let directory = root.join("checkpoints");
-    let Ok(candidates) = local_manifest_candidates(&directory) else {
+    let Ok(candidates) = std::fs::read_dir(directory).and_then(|entries| {
+        local_manifest_candidates(
+            entries.map(|entry| entry.map(|entry| entry.path())),
+            LocalManifestScan::Retention,
+        )
+    }) else {
         return catalog;
     };
     let repository = crate::checkpoint::CheckpointRepository::new(store.clone());
