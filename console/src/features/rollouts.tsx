@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, errorMessage, Rollout, RolloutDetail } from '../api'
+import { api, errorMessage, type Page, Rollout, RolloutDetail } from '../api'
 import { useLocale, useT } from '../i18n'
 import { RolloutAuditHistory } from './rollout-audit-history'
 import { Blank, displayName, SkeletonRows, StateBadge, TimeStamp } from './shared'
@@ -10,6 +10,7 @@ import { Note, PaneTitle, SearchBox, useReveal } from './workbench'
 import { usePrompt } from './confirm'
 import { useNodes, useMutationFailure, useRolloutDetail, useRollouts } from '../queries'
 import { useStatus } from '../queries'
+import { compareRolloutObservations, sameRolloutIdentity } from '../rollout-observation'
 
 type RolloutsProps = { onError: (message: string) => void; canMutate?: boolean }
 
@@ -33,8 +34,42 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   // new selection loads; rendering that placeholder would expose pause /
   // cancel / rollback actions targeting the previous rollout's id under the
   // new selection. Treat a mismatched identity as "still loading".
+  const summary = rollouts.find((row) => row.rollout_id === selectedId)
+  const observed = detailQuery.data?.rollout
+  // Use the persisted revision for ordering. If the same revision (or a
+  // legacy Hub's timestamp) carries conflicting progress, show it as unconfirmed.
+  const sameRollout =
+    !!summary && !!observed && observed.rollout_id === selectedId && sameRolloutIdentity(summary, observed)
+  const ordering = sameRollout ? compareRolloutObservations(observed, summary) : 0
+  const detailUnconfirmed =
+    sameRollout &&
+    (ordering < 0 ||
+      (ordering === 0 &&
+        (observed.state !== summary.state ||
+          observed.current_batch !== summary.current_batch ||
+          observed.batch_size !== summary.batch_size ||
+          observed.total_targets !== summary.total_targets)))
   const selected =
-    detailQuery.data && detailQuery.data.rollout.rollout_id === selectedId ? detailQuery.data : undefined
+    observed && observed.rollout_id === selectedId && (!summary || (sameRollout && !detailUnconfirmed))
+      ? detailQuery.data
+      : undefined
+
+  // Detail refreshes every 5s; history only every 30s. Publish the newer
+  // observation to its matching row, keeping it even when the panel closes.
+  // Never freshen the rest of the list or mask a failed list refresh.
+  const latest = selected?.rollout
+  useEffect(() => {
+    if (!latest || !summary || releasesQuery.isError || compareRolloutObservations(latest, summary) <= 0)
+      return
+    queryClient.setQueryData<Page<Rollout>>(
+      ['live', 'rollouts'],
+      (page) => {
+        if (!page?.items.includes(summary)) return
+        return { ...page, items: page.items.map((row) => (row === summary ? latest : row)) }
+      },
+      { updatedAt: releasesQuery.dataUpdatedAt },
+    )
+  }, [latest, summary, queryClient, releasesQuery.isError, releasesQuery.dataUpdatedAt])
   const pollError = detailQuery.isError ? errorMessage(detailQuery.error) : ''
   const [version, setVersion] = useState('')
   const [targets, setTargets] = useState<string[]>([])
@@ -282,7 +317,13 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
       </section>
       {selectedId && !selected && (
         <section className="panel" aria-live="polite">
-          {pollError ? <Blank icon="offline" text={pollError} /> : <SkeletonRows rows={3} />}
+          {pollError ? (
+            <Blank icon="offline" text={pollError} />
+          ) : detailUnconfirmed ? (
+            <div className="warning">{t('rollouts.detailUnconfirmed')}</div>
+          ) : (
+            <SkeletonRows rows={3} />
+          )}
         </section>
       )}
       {selected && (

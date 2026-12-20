@@ -13,6 +13,7 @@
  */
 
 import type {ComponentType} from 'react';
+import ControlPlaneScreenshot from '@site/src/components/docs/ControlPlaneScreenshot';
 import MDXComponentsOriginal from '@theme-original/MDXComponents';
 import type MDXComponentsType from '@theme/MDXComponents';
 import Steps, {Step} from '@site/src/components/mdx/Steps';
@@ -53,6 +54,7 @@ import {
 
 const MDXComponents = {
   ...(MDXComponentsOriginal as unknown as Record<string, ComponentType<any>>),
+  ControlPlaneScreenshot,
   Steps,
   Step,
   CodeGroup,

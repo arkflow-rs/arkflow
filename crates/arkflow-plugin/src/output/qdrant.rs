@@ -530,7 +530,7 @@ mod tests {
             let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
             let request_log = requests.clone();
             std::thread::spawn(move || {
-                for stream in listener.incoming() {
+                'connections: for stream in listener.incoming() {
                     let mut stream = match stream {
                         Ok(stream) => stream,
                         Err(_) => break,
@@ -542,7 +542,7 @@ mod tests {
                     loop {
                         use std::io::Read;
                         if stream.read_exact(&mut byte).is_err() {
-                            break;
+                            continue 'connections;
                         }
                         buffer.push(byte[0]);
                         if buffer.ends_with(b"\r\n\r\n") {
@@ -560,7 +560,9 @@ mod tests {
                     let mut body_bytes = vec![0u8; content_length];
                     if content_length > 0 {
                         use std::io::Read;
-                        let _ = stream.read_exact(&mut body_bytes);
+                        if stream.read_exact(&mut body_bytes).is_err() {
+                            continue;
+                        }
                     }
                     let body = String::from_utf8_lossy(&body_bytes).to_string();
                     request_log
@@ -909,6 +911,8 @@ mod tests {
             mock.addr,
             serde_json::json!({"retry_count": 0}),
         ));
+        // A TCP readiness probe is not an upsert and must not consume the first reply.
+        drop(std::net::TcpStream::connect(mock.addr).unwrap());
         // 2,500 rows -> chunks 1,000/1,000/500; chunk 2 fails after retries
         // are exhausted, so chunk 3 must never be sent.
         let error = output

@@ -34,7 +34,7 @@ import { Components } from './features/components'
 import { Events } from './features/events'
 import { Settings } from './features/settings'
 import { Audit } from './features/audit'
-import { ConfirmProvider } from './features/confirm'
+import { ConfirmProvider, useConfirm } from './features/confirm'
 import { CopilotDrawer, CopilotProvider, useCopilot } from './features/copilot'
 import { resolvedTheme } from './theme'
 import { Rollouts } from './features/rollouts'
@@ -237,7 +237,26 @@ function ConsoleShell() {
     }
   }
 
-  const setNodeParam = (value: string) => {
+  const confirm = useConfirm()
+  const unsavedCandidate = useRef<{ node: string } | null>(null)
+  const trackCandidate = useCallback((node: string | null) => {
+    unsavedCandidate.current = node ? { node } : null
+  }, [])
+  const allowDiscard = async (kind: 'node' | 'page') => {
+    const owner = unsavedCandidate.current
+    if (owner && owner.node === selectedNode) {
+      const discard = await confirm({
+        title: t(kind === 'node' ? 'config.confirmNodeSwitch' : 'config.confirmLeave', { node: owner.node }),
+        confirmLabel: t(kind === 'node' ? 'config.discardAndSwitch' : 'config.discardAndLeave'),
+        cancelLabel: t('config.keepEditing'),
+      })
+      // A different editor can be mounted while the confirmation is open.
+      return discard && unsavedCandidate.current === owner
+    }
+    return true
+  }
+  const setNodeParam = async (value: string) => {
+    if (value === selectedNode || !(await allowDiscard('node'))) return
     const next = new URLSearchParams(searchParams)
     if (value) next.set('node_id', value)
     else next.delete('node_id')
@@ -339,7 +358,28 @@ function ConsoleShell() {
                   return (
                     <NavLink
                       key={item.key}
-                      onClick={() => setMenuOpen(false)}
+                      onClick={(event) => {
+                        // Preserve native new-tab/window behavior: the draft stays open in this tab.
+                        if (
+                          event.button !== 0 ||
+                          event.ctrlKey ||
+                          event.metaKey ||
+                          event.shiftKey ||
+                          event.altKey
+                        )
+                          return
+                        setMenuOpen(false)
+                        if (
+                          !unsavedCandidate.current ||
+                          item.path === location.pathname ||
+                          event.defaultPrevented
+                        )
+                          return
+                        event.preventDefault()
+                        void allowDiscard('page').then((discard) => {
+                          if (discard) navigate(item.path + navSearch)
+                        })
+                      }}
                       to={navSearch ? `${item.path}${navSearch}` : item.path}
                       end={item.path === '/'}
                       className={({ isActive }) => (isActive ? 'active' : '')}
@@ -551,6 +591,7 @@ function ConsoleShell() {
                     nodesPending={nodesQuery.isPending}
                     nodesUnavailable={nodesQuery.isError && !nodesQuery.data}
                     onSelectNode={setNodeParam}
+                    onUnsavedNodeCandidate={trackCandidate}
                     canMutate={nodeReachable && can('configure')}
                   />
                 }

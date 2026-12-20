@@ -149,3 +149,11 @@ The Jobs page exposes an **Atomic upgrade** action on running Jobs (the DAG
 editor, no savepoint selection required) and renders the active
 orchestration's phase, savepoint, and actions in the detail panel. The replay
 semantics above are shown in the confirmation dialog.
+
+From a running job, choose Atomic upgrade. Review the proposed graph, then validate it before submitting. This screenshot shows the editor, not a completed upgrade.
+
+<ControlPlaneScreenshot step="upgrade-editor" alt="Atomic upgrade editor opened from the running job, with graph validation and submit controls" />
+
+Verify that the old and proposed graphs connect the intended source and sink.
+
+<ControlPlaneScreenshot step="upgrade-graph" alt="The source, edge and sink rendered on the job upgrade canvas" />

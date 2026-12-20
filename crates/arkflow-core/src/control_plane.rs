@@ -263,21 +263,44 @@ impl ControlPlane {
         operation: &str,
         correlation_id: Option<String>,
     ) -> Result<OperationRecord, Error> {
-        if self.runtime_manager.get(id).await.is_none() {
-            return Err(Error::Config(format!("Unknown stream runtime: {id}")));
-        }
-        let record = self
-            .operations
-            .find_or_create(operation, "stream", id, correlation_id)
+        self.lifecycle_with_lease(id, operation, correlation_id, || true)
+            .await
+    }
+
+    /// Check the current lease after all admission waits. A rejected command
+    /// returns Timeout without dispatch; an admitted worker owns settlement
+    /// even if its caller disconnects or its lease expires later.
+    pub async fn lifecycle_with_lease(
+        &self,
+        id: &str,
+        operation: &str,
+        correlation_id: Option<String>,
+        lease_valid: impl FnOnce() -> bool,
+    ) -> Result<OperationRecord, Error> {
+        // Pin the registration from lookup through the detached command,
+        // but never across the Agent's HTTP progress or result delivery.
+        let registration = self
+            .runtime_manager
+            .registration_gate
+            .clone()
+            .read_owned()
             .await;
-        if !matches!(record.state, OperationState::Queued) {
+        let entry = self
+            .runtime_manager
+            .get(id)
+            .await
+            .ok_or_else(|| Error::Config(format!("Unknown stream runtime: {id}")))?;
+        let mut runtime = entry.lock().await;
+        let (record, claimed) = self
+            .operations
+            .admit_lifecycle(operation, id, correlation_id, lease_valid)
+            .await?;
+        if !claimed {
             return Ok(record);
         }
-        // Two concurrent requests can both observe the same Queued record;
-        // only the atomic claim winner may spawn the lifecycle task.
-        if !self.operations.claim_for_dispatch(&record.id).await {
-            return Ok(self.operations.get(&record.id).await.unwrap_or(record));
-        }
+        // No await between the guarded claim and the detached worker.
+        runtime.active_operation_id = Some(record.id.clone());
+        drop(runtime);
         let store = self.operations.clone();
         let manager = self.runtime_manager.clone();
         let events = self.events.clone();
@@ -285,10 +308,8 @@ impl ControlPlane {
         let stream_id = id.to_string();
         let operation_name = operation.to_string();
         let correlation_id = record.correlation_id.clone();
-        manager
-            .set_active_operation(&stream_id, Some(operation_id.clone()))
-            .await;
         tokio::spawn(async move {
+            let _registration = registration;
             store
                 .update(&operation_id, OperationState::Running, 10, None)
                 .await;

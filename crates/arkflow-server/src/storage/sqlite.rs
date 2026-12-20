@@ -1384,8 +1384,8 @@ impl SqliteBackend {
                     .is_none_or(|action_id| Some(action_id) == mutation.action_id.as_deref());
                 let affected_streams_converged = if mutation.stream_id == "__configuration__" {
                     let blockers: i64 = transaction.query_row(
-                        "SELECT COUNT(*) FROM cp_stream_desired d LEFT JOIN cp_stream_observed o ON o.node_id = d.node_id AND o.stream_id = d.stream_id WHERE d.node_id = ?1 AND d.stream_id <> '__configuration__' AND (o.stream_id IS NULL OR o.observed_generation <> d.generation OR o.observed_state <> d.desired_state OR o.applied_config_version IS NULL OR o.applied_config_version <> ?2)",
-                        rusqlite::params![mutation.node_id, mutation.config_version_id],
+                        super::CONFIGURATION_BLOCKERS_SQL,
+                        rusqlite::params![mutation.node_id, mutation.config_version_id, mutation.boot_id, mutation.report_seq],
                         |row| row.get(0),
                     )?;
                     blockers == 0
@@ -1612,7 +1612,7 @@ impl SqliteBackend {
         self.with_connection(|connection| {
             connection
                 .query_row(
-                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE rollout_id = ?1",
+                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE rollout_id = ?1",
                     [rollout_id],
                     |row| {
                         Ok(RolloutRecord {
@@ -1626,10 +1626,54 @@ impl SqliteBackend {
                             correlation_id: row.get(7)?,
                             created_at_ms: row.get(8)?,
                             updated_at_ms: row.get(9)?,
+                            revision: row.get(10)?,
                         })
                     },
                 )
                 .optional()
+        })
+    }
+
+    pub fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError> {
+        self.with_connection(|connection| {
+            let mut statement = connection.prepare(READ_ROLLOUT_SNAPSHOT)?;
+            let rows = statement
+                .query_map([rollout_id], |row| {
+                    let rollout = RolloutRecord {
+                        rollout_id: row.get(0)?,
+                        config_version_id: row.get(1)?,
+                        state: row.get(2)?,
+                        batch_size: row.get(3)?,
+                        current_batch: row.get(4)?,
+                        total_targets: row.get(5)?,
+                        actor: row.get(6)?,
+                        correlation_id: row.get(7)?,
+                        created_at_ms: row.get(8)?,
+                        updated_at_ms: row.get(9)?,
+                        revision: row.get(10)?,
+                    };
+                    let node: Option<String> = row.get(11)?;
+                    let target = if let Some(node_id) = node {
+                        Some(RolloutTargetRecord {
+                            rollout_id: rollout.rollout_id.clone(),
+                            node_id,
+                            ordinal: row.get(12)?,
+                            state: row.get(13)?,
+                            attempt_id: row.get(14)?,
+                            error: row.get(15)?,
+                            observed_config_version: row.get(16)?,
+                            updated_at_ms: row.get(17)?,
+                        })
+                    } else {
+                        None
+                    };
+                    Ok((rollout, target))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(collect_rollout_snapshot(rows))
         })
     }
 
@@ -1666,7 +1710,7 @@ impl SqliteBackend {
     ) -> Result<(), StorageError> {
         self.immediate_transaction(|transaction| {
             transaction.execute(
-                "UPDATE cp_rollouts SET state = ?1, current_batch = ?2, updated_at_ms = ?3 WHERE rollout_id = ?4",
+                "UPDATE cp_rollouts SET revision = revision + 1, state = ?1, current_batch = ?2, updated_at_ms = ?3 WHERE rollout_id = ?4",
                 rusqlite::params![state, current_batch, updated_at_ms, rollout_id],
             )?;
             Ok(())
@@ -1675,6 +1719,10 @@ impl SqliteBackend {
 
     pub fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {
         self.immediate_transaction(|transaction| {
+            transaction.execute(
+                ADVANCE_ROLLOUT_TARGET_REVISION,
+                rusqlite::params![update.rollout_id, update.node_id],
+            )?;
             transaction.execute(
                 "UPDATE cp_rollout_targets SET state = ?1, attempt_id = ?2, error = ?3, observed_config_version = ?4, updated_at_ms = ?5 WHERE rollout_id = ?6 AND node_id = ?7",
                 rusqlite::params![
@@ -1709,7 +1757,7 @@ impl SqliteBackend {
     pub fn recover_rollouts(&self) -> Result<Vec<RolloutRecord>, StorageError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE state NOT IN ('converged', 'cancelled', 'rolled_back') ORDER BY created_at_ms",
+                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE state NOT IN ('converged', 'cancelled', 'rolled_back') ORDER BY created_at_ms",
             )?;
             let rows = statement.query_map([], |row| {
                 Ok(RolloutRecord {
@@ -1723,6 +1771,7 @@ impl SqliteBackend {
                     correlation_id: row.get(7)?,
                     created_at_ms: row.get(8)?,
                     updated_at_ms: row.get(9)?,
+                    revision: row.get(10)?,
                 })
             })?;
             rows.collect()
@@ -1732,7 +1781,7 @@ impl SqliteBackend {
     pub fn list_rollouts(&self) -> Result<Vec<RolloutRecord>, StorageError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
-                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts ORDER BY created_at_ms DESC, rollout_id DESC LIMIT 1024",
+                "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts ORDER BY created_at_ms DESC, rollout_id DESC LIMIT 1024",
             )?;
             let rows = statement.query_map([], |row| {
                 Ok(RolloutRecord {
@@ -1746,6 +1795,7 @@ impl SqliteBackend {
                     correlation_id: row.get(7)?,
                     created_at_ms: row.get(8)?,
                     updated_at_ms: row.get(9)?,
+                    revision: row.get(10)?,
                 })
             })?;
             rows.collect()
@@ -1873,7 +1923,7 @@ impl SqliteBackend {
         self.with_connection(|connection| {
             connection
                 .query_row(
-                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms FROM cp_rollouts WHERE correlation_id = ?1 ORDER BY created_at_ms LIMIT 1",
+                    "SELECT rollout_id, config_version_id, state, batch_size, current_batch, total_targets, actor, correlation_id, created_at_ms, updated_at_ms, CAST(revision AS TEXT) FROM cp_rollouts WHERE correlation_id = ?1 ORDER BY created_at_ms LIMIT 1",
                     [correlation_id],
                     |row| {
                         Ok(RolloutRecord {
@@ -1887,6 +1937,7 @@ impl SqliteBackend {
                             correlation_id: row.get(7)?,
                             created_at_ms: row.get(8)?,
                             updated_at_ms: row.get(9)?,
+                            revision: row.get(10)?,
                         })
                     },
                 )
@@ -2858,7 +2909,7 @@ impl SqliteBackend {
     }
 
     fn migrate(&self) -> Result<(), StorageError> {
-        let connection = self.connection.lock().map_err(|_| StorageError::Poisoned)?;
+        let mut connection = self.connection.lock().map_err(|_| StorageError::Poisoned)?;
         connection.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS cp_nodes (
@@ -3136,6 +3187,7 @@ impl SqliteBackend {
                 correlation_id TEXT,
                 created_at_ms INTEGER NOT NULL,
                 updated_at_ms INTEGER NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (config_version_id)
                     REFERENCES cp_config_versions(config_version_id)
             );
@@ -3247,6 +3299,24 @@ impl SqliteBackend {
                 ON cp_outbox(processed_at_ms, available_at_ms);
             "#,
         )?;
+        // Keep startup checks and ALTER atomic if two connections open an old database.
+        {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let has_rollout_revision = transaction
+                .prepare("PRAGMA table_info(cp_rollouts)")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<Result<Vec<_>, _>>()?
+                .iter()
+                .any(|column| column == "revision");
+            if !has_rollout_revision {
+                transaction.execute(
+                    "ALTER TABLE cp_rollouts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )?;
+            }
+            transaction.commit()?;
+        }
         let has_idempotency_key: bool = connection
             .prepare("PRAGMA table_info(cp_intents)")?
             .query_map([], |row| row.get::<_, String>(1))?
@@ -4033,6 +4103,50 @@ fn sqlite_suffix_max(
     Ok(max)
 }
 
+impl SqliteBackend {
+    async fn interrupt_config_delivery(
+        &self,
+        rollout_id: &str,
+        batch: Option<u32>,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.immediate_transaction(|transaction| {
+            let args = rusqlite::params![rollout_id, now_ms];
+            let changed = match batch {
+                Some(batch) => transaction.execute(
+                    super::PAUSE_ROLLOUT_PARENT,
+                    rusqlite::params![rollout_id, now_ms, batch],
+                )?,
+                None => transaction.execute(super::CANCEL_ROLLOUT_PARENT, args)?,
+            };
+            if changed == 0 {
+                return Ok(None);
+            }
+            let ids = {
+                let mut statement = transaction.prepare(super::ROLLOUT_ATTEMPT_IDS)?;
+                let rows = statement.query_map([rollout_id], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<Vec<String>>>()?
+            };
+            let (reason, target_sql) = match batch {
+                Some(_) => ("rollout_paused", super::PAUSE_ROLLOUT_TARGETS),
+                None => ("rollout_cancelled", super::CANCEL_ROLLOUT_TARGETS),
+            };
+            transaction.execute(
+                super::RETIRE_ROLLOUT_OUTBOX,
+                rusqlite::params![rollout_id, now_ms],
+            )?;
+            for sql in [
+                super::RETIRE_ROLLOUT_ATTEMPTS,
+                super::RETIRE_ROLLOUT_INTENTS,
+            ] {
+                transaction.execute(sql, rusqlite::params![rollout_id, now_ms, reason])?;
+            }
+            transaction.execute(target_sql, rusqlite::params![rollout_id, now_ms])?;
+            Ok(Some(ids))
+        })
+    }
+}
+
 #[async_trait]
 impl StorageBackend for SqliteBackend {
     async fn set_desired(&self, mutation: DesiredMutation) -> Result<IntentRecord, StorageError> {
@@ -4315,6 +4429,12 @@ impl StorageBackend for SqliteBackend {
     async fn get_rollout(&self, rollout_id: &str) -> Result<Option<RolloutRecord>, StorageError> {
         self.get_rollout(rollout_id)
     }
+    async fn get_rollout_snapshot(
+        &self,
+        rollout_id: &str,
+    ) -> Result<Option<RolloutSnapshot>, StorageError> {
+        self.get_rollout_snapshot(rollout_id)
+    }
     async fn list_rollout_targets(
         &self,
         rollout_id: &str,
@@ -4362,26 +4482,18 @@ impl StorageBackend for SqliteBackend {
         rollout_id: &str,
         now_ms: u64,
     ) -> Result<Option<Vec<String>>, StorageError> {
-        self.immediate_transaction(|transaction| {
-            let args = rusqlite::params![rollout_id, now_ms];
-            if transaction.execute(super::CANCEL_ROLLOUT_PARENT, args)? == 0 {
-                return Ok(None);
-            }
-            let ids = {
-                let mut statement = transaction.prepare(super::ROLLOUT_ATTEMPT_IDS)?;
-                let rows = statement.query_map([rollout_id], |row| row.get(0))?;
-                rows.collect::<rusqlite::Result<Vec<String>>>()?
-            };
-            for sql in [
-                super::CANCEL_ROLLOUT_OUTBOX,
-                super::CANCEL_ROLLOUT_ATTEMPTS,
-                super::CANCEL_ROLLOUT_INTENTS,
-                super::CANCEL_ROLLOUT_TARGETS,
-            ] {
-                transaction.execute(sql, rusqlite::params![rollout_id, now_ms])?;
-            }
-            Ok(Some(ids))
-        })
+        self.interrupt_config_delivery(rollout_id, None, now_ms)
+            .await
+    }
+
+    async fn pause_rollout(
+        &self,
+        rollout_id: &str,
+        batch: u32,
+        now_ms: u64,
+    ) -> Result<Option<Vec<String>>, StorageError> {
+        self.interrupt_config_delivery(rollout_id, Some(batch), now_ms)
+            .await
     }
 
     async fn update_rollout_target(&self, update: RolloutTargetUpdate) -> Result<(), StorageError> {

@@ -69,6 +69,19 @@ function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;
 }
 
+const CAP_DESCRIPTION: Record<string, string> = {
+  eos: 'Exactly-once delivery supported',
+  job_ok: 'Usable in Job DAG configs',
+  mtls: 'Mutual TLS support',
+  stream_ok: 'Usable in Stream configs',
+  tls: 'TLS support',
+  wal: 'Write-ahead log durability',
+};
+
+function capDescription(cap: string): string {
+  return CAP_DESCRIPTION[cap] ?? cap;
+}
+
 export default function ComponentExplorer(): ReactNode {
   const {colorMode} = useColorMode();
   const [query, setQuery] = useState('');
@@ -154,7 +167,8 @@ export default function ComponentExplorer(): ReactNode {
               key={cap}
               type="button"
               className={clsx('af-explorer__chip', capability === cap && 'af-explorer__chip--active')}
-              onClick={() => setCapability(cap)}>
+              onClick={() => setCapability(cap)}
+              title={capDescription(cap)}>
               {cap}
             </button>
           ))}
@@ -219,8 +233,9 @@ export default function ComponentExplorer(): ReactNode {
                               {tokens.map((line, i) => (
                                 <span key={i} {...getLineProps({line})}>
                                   {line.map((token, k) => (
-                                    <span key={k} {...getTokenProps({token})} />
+                                    token.empty ? null : <span key={k} {...getTokenProps({token})} />
                                   ))}
+                                  {i < tokens.length - 1 ? '\n' : null}
                                 </span>
                               ))}
                             </code>

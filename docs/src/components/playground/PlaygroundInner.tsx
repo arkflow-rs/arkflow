@@ -564,6 +564,7 @@ export default function PlaygroundInner({
         doc: initialConfig,
         extensions: [
           lineNumbers(),
+          EditorView.lineWrapping,
           history(),
           keymap.of([
             {
@@ -590,7 +591,7 @@ export default function PlaygroundInner({
             }
           }),
           EditorView.contentAttributes.of({
-            'aria-label': label ?? 'Pipeline configuration editor',
+            'aria-label': label ?? translate({id: 'af.playground.editorLabel', message: 'Pipeline configuration editor'}),
           }),
         ],
       }),
@@ -859,7 +860,7 @@ export default function PlaygroundInner({
             {translate({id: 'af.playground.wasmChip', message: 'Wasm · in-browser'})}{gz ? ` · ${gz}` : ''}
           </span>
         </div>
-        <div className="af-playground__rstabs" role="tablist" aria-label="Result views">
+        <div className="af-playground__rstabs" role="tablist" aria-label={translate({id: 'af.playground.resultViews', message: 'Result views'})}>
           {(
             [
               ['dag', {id: 'af.playground.tabDag', message: 'DAG topology', description: 'Playground result tab: compiled DAG'}],
@@ -1039,7 +1040,7 @@ export default function PlaygroundInner({
       </div>
 
       {/* Narrow-viewport segmented switcher (hidden on desktop by CSS) */}
-      <div className="af-playground__seg" role="tablist" aria-label="Playground panes">
+      <div className="af-playground__seg" role="tablist" aria-label={translate({id: 'af.playground.panes', message: 'Playground panes'})}>
         {(
           [
             ['editor', {id: 'af.playground.segEditor', message: 'Editor', description: 'Mobile segment switch: editor pane'}],
