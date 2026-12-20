@@ -15,6 +15,8 @@ pub struct RegisterRequest {
     /// Stable identity of the Agent process. It is independent from the
     /// per-registration session token, so a reconnect in the same process
     /// does not look like a process restart to report/reconciliation logic.
+    /// Legacy Agents may omit this to register, but durable configuration
+    /// rollouts require it and a positive, increasing report_seq.
     #[serde(default)]
     pub boot_id: Option<String>,
     /// Advertised cross-node data-plane address ("host:port"). Present only

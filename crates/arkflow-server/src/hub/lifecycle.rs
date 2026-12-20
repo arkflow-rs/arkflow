@@ -12,6 +12,17 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use subtle::ConstantTimeEq;
 
+// Several start attempts can be created in one millisecond. Hub operation
+// IDs are decimal counters, not lexicographically ordered strings.
+fn start_attempt_order(op: &HubOperation) -> (u64, u64, &str) {
+    let sequence = op
+        .id
+        .strip_prefix("hop-")
+        .and_then(|suffix| suffix.parse().ok())
+        .unwrap_or_default();
+    (op.created_at_ms, sequence, &op.id)
+}
+
 impl Hub {
     pub async fn observe_job(
         &self,
@@ -572,9 +583,7 @@ impl Hub {
             latest_by_node
                 .entry(peer.node_id.clone())
                 .and_modify(|current| {
-                    if (peer.created_at_ms, peer.id.as_str())
-                        > (current.created_at_ms, current.id.as_str())
-                    {
+                    if start_attempt_order(&peer) > start_attempt_order(current) {
                         *current = peer.clone();
                     }
                 })

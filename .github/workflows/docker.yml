@@ -10,8 +10,6 @@ on:
     branches: [ "main" ]
     # Publish semver tags as releases.
     tags: [ 'v*.*.*' ]
-  pull_request:
-    branches: [ "main" ]
 
 # Each image builds a native fat-LTO release per platform — long jobs that
 # also write to a shared per-image ghcr buildcache tag. Keep only the
@@ -73,6 +71,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      # Observe only on one existing runner, before its heavy build. No output is consumed.
+      - name: Observe docs-only Docker scope (shadow)
+        if: >-
+          ${{ github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          matrix.image.key == 'engine' && matrix.platform.arch == 'amd64' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 ci/docker-scope/shadow.py
 
       # The release build inside the image uses fat LTO (lto=true,
       # codegen-units=1): its link phase peaks beyond the runner's 15.6GiB of

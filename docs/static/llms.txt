@@ -35,7 +35,7 @@
 - [Event time and watermarks](https://arkflow-rs.com/docs/concepts/event-time-and-watermarks): Event time, watermarks, idle partitions, and late-event handling in ArkFlow.
 - [Stream joins](https://arkflow-rs.com/docs/concepts/stream-joins): Keyed interval joins in ArkFlow — semantics, bounds, and recovery.
 - [Contribute](https://arkflow-rs.com/docs/contribute): Contribute code and documentation to ArkFlow — environment, component pattern, docs gates, and review flow.
-- [Manage a fleet](https://arkflow-rs.com/docs/get-started/control-plane-fleet): Tutorial — stand up a Hub, register agents, and roll out to a labelled fleet.
+- [Manage a fleet](https://arkflow-rs.com/docs/get-started/control-plane-fleet): Connect one Agent to a fresh Hub, publish in the console, verify output and roll back.
 - [Distributed job](https://arkflow-rs.com/docs/get-started/distributed-job): Tutorial — debug a job locally, then submit it to a Hub fleet.
 - [Durable pipeline](https://arkflow-rs.com/docs/get-started/durable-pipeline): Verify local WAL replay after a process crash with a uniquely identified record.
 - [Install](https://arkflow-rs.com/docs/get-started/install)

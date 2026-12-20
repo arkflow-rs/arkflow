@@ -722,6 +722,8 @@ const PG_DDL: &str = r#"
                     REFERENCES cp_config_versions(config_version_id)
             );
 
+            ALTER TABLE cp_rollouts ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+
             CREATE TABLE IF NOT EXISTS cp_rollout_targets (
                 rollout_id TEXT COLLATE "C" NOT NULL,
                 node_id TEXT COLLATE "C" NOT NULL,

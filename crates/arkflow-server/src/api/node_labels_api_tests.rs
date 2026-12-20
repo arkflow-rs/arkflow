@@ -35,7 +35,7 @@ async fn register_node_with_token(
         node_token: node_token.into(),
         protocol_version: "v1".into(),
         capabilities: vec![],
-        boot_id: None,
+        boot_id: Some(format!("boot-{node_id}")),
         data_plane_max_connections: None,
     })
     .await
