@@ -36,6 +36,7 @@ export function Events() {
   const events = eventsQuery.data?.items ?? []
   const total = eventsQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
+  const waitingForPageCount = page > pages && eventsQuery.fetchStatus !== 'idle'
   const hasFilter = Boolean(eventType || streamId || correlationId)
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
@@ -75,7 +76,7 @@ export function Events() {
         onChange={setParam}
         onClear={hasFilter ? clear : undefined}
       />
-      {eventsQuery.isPending || eventsQuery.isPlaceholderData || (eventsQuery.isFetching && page > pages) ? (
+      {eventsQuery.isPending || eventsQuery.isPlaceholderData || waitingForPageCount ? (
         <SkeletonRows rows={5} />
       ) : eventsQuery.isError && !eventsQuery.data ? (
         <Blank icon="offline" text={errorMessage(eventsQuery.error)} />

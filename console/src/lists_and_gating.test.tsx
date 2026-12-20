@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Link } from 'react-router'
 import type { ReactElement } from 'react'
 import { Events } from './features/events'
@@ -174,6 +174,57 @@ describe('server-side lists and role gating', () => {
       expect(screen.getByText('Page 3 of 3')).toBeTruthy()
       expect(window.location.search).toBe('?page=3')
       expect(requests).toEqual(['narrow', 'all:3'])
+    },
+  )
+
+  it.each([{ view: 'events' }, { view: 'audit' }])(
+    'keeps the bookmarked $view page while an offline refetch is paused',
+    async ({ view }) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const target = { page: 3, page_size: 50 }
+      const key = view === 'audit' ? ['audit', target] : ['live', 'events', target]
+      client.setQueryData(key, { ...target, total: 1, items: [] })
+      const row =
+        view === 'audit'
+          ? { event_id: 14, action: 'reconnected-row', resource_type: 'job', resource_id: 'job-7' }
+          : { event_id: 14, event_type: 'reconnected-row', stream_id: 's-2' }
+      const requests: number[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          const page = Number(new URL(url, window.location.origin).searchParams.get('page'))
+          requests.push(page)
+          return {
+            ok: true,
+            json: async () => ({
+              page,
+              page_size: 50,
+              total: 105,
+              items: page === 3 ? [{ ...row, occurred_at_ms: 10, outcome: 'success' }] : [],
+            }),
+          }
+        }),
+      )
+      const wasOnline = onlineManager.isOnline()
+      onlineManager.setOnline(false)
+      try {
+        window.history.replaceState({}, '', `/${view}?page=3`)
+        renderWithQueries(view === 'audit' ? <Audit onError={() => {}} /> : <Events />, client)
+        expect(client.getQueryState(key)?.fetchStatus).toBe('paused')
+        expect(window.location.search).toBe('?page=3')
+        expect(requests).toEqual([])
+
+        await act(async () => {
+          onlineManager.setOnline(true)
+        })
+        expect(await screen.findByText('reconnected-row')).toBeTruthy()
+        expect(screen.getByText('Page 3 of 3')).toBeTruthy()
+        expect(window.location.search).toBe('?page=3')
+        expect(requests).toEqual([3])
+      } finally {
+        cleanup()
+        onlineManager.setOnline(wasOnline)
+      }
     },
   )
 

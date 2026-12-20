@@ -40,6 +40,7 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
   const records = auditQuery.data?.items ?? []
   const total = auditQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
+  const waitingForPageCount = page > pages && auditQuery.fetchStatus !== 'idle'
 
   useEffect(() => {
     if (auditQuery.isError) onError(errorMessage(auditQuery.error))
@@ -86,7 +87,7 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
           {t('work.range')}: {formatTime(fromMs)} – {formatTime(toMs)}
         </p>
       )}
-      {auditQuery.isPending || auditQuery.isPlaceholderData || (auditQuery.isFetching && page > pages) ? (
+      {auditQuery.isPending || auditQuery.isPlaceholderData || waitingForPageCount ? (
         <SkeletonRows rows={5} />
       ) : auditQuery.isError ? (
         <Blank icon="offline" text={errorMessage(auditQuery.error)} />
