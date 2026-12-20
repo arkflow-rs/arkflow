@@ -564,6 +564,7 @@ export default function PlaygroundInner({
         doc: initialConfig,
         extensions: [
           lineNumbers(),
+          EditorView.lineWrapping,
           history(),
           keymap.of([
             {
