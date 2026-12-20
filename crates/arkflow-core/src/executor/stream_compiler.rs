@@ -222,7 +222,7 @@ pub fn compile_stream(stream: &StreamConfig, index: usize) -> Result<JobSpec, Er
     // Stateful window buffers already sit upstream, preserving legacy
     // buffer-before-processor semantics.
     for (position, processor) in stream.pipeline.processors.iter().enumerate() {
-        let operator_id = format!("p{position}-{}", sanitize_id(&processor.processor_type));
+        let operator_id = processor_operator_id(position, &processor.processor_type);
         operators.push(OperatorSpec {
             id: operator_id.clone(),
             kind: OperatorKind::Map,
@@ -393,6 +393,11 @@ pub fn compile_engine_streams(config: &crate::config::EngineConfig) -> Result<Ve
         .enumerate()
         .map(|(index, stream)| compile_stream(stream, index))
         .collect()
+}
+
+/// Identity shared by the compiler and the validation diagnostic source map.
+pub(crate) fn processor_operator_id(position: usize, processor_type: &str) -> String {
+    format!("p{position}-{}", sanitize_id(processor_type))
 }
 
 fn sanitize_id(raw: &str) -> String {

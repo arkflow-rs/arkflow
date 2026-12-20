@@ -55,6 +55,94 @@ afterEach(() => {
 })
 
 describe('console application', () => {
+  it('keeps a nonempty Hub candidate on cancel and switches only on explicit discard', async () => {
+    window.history.replaceState(null, '', '/configuration?node_id=node-a')
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => {
+        if (url.endsWith('/system')) return { id: 'arkflow-control-hub', capabilities: [] }
+        if (url.includes('/nodes?')) return page(['node-a', 'node-b'].map((id) => ({ id, state: 'online' })))
+        if (url.includes('/configuration/versions'))
+          return url.includes('source=hub') ? { source: 'agent' } : []
+        if (url.endsWith('/configuration')) return { streams: [] }
+        return page([])
+      },
+    }))
+    render(<App />)
+    const select = screen.getByLabelText('Compute node')
+    const switchTo = (target: string) => fireEvent.change(select, { target: { value: target } })
+    const editor = () => screen.getByLabelText('Configuration editor')
+    const open = () => screen.findByRole('button', { name: 'New blank YAML' })
+    fireEvent.click(await open())
+    const yaml = '# my draft\nstreams: []\n'
+    fireEvent.change(editor(), { target: { value: yaml } })
+    switchTo('node-b')
+    let dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveAccessibleName('Discard the unsaved configuration for node-a and switch nodes?')
+    expect(window.location.search).toBe('?node_id=node-a')
+    fireEvent.click(within(dialog).getByText('Keep editing'))
+    expect(editor()).toHaveValue(yaml)
+    expect(select).toHaveValue('node-a')
+    switchTo('')
+    dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByText('Discard and switch'))
+    expect(await screen.findByText('Select a configuration target')).toBeVisible()
+    expect(select).toHaveValue('')
+    expect(window.location.search).toBe('')
+    switchTo('node-b')
+    fireEvent.click(await open())
+    // An untouched blank candidate has nothing to lose. No extra prompt.
+    switchTo('node-a')
+    expect(await open()).toBeVisible()
+    expect(window.location.search).toBe('?node_id=node-a')
+    expect(editor()).not.toHaveValue(yaml)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+
+  it('guards dirty sidebar navigation without publishing or persisting the candidate', async () => {
+    window.history.replaceState(null, '', '/configuration?node_id=node-a')
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => {
+        if (url.endsWith('/system')) return { id: 'arkflow-control-hub', capabilities: [] }
+        if (url.includes('/nodes?')) return page([{ id: 'node-a', state: 'online' }])
+        if (url.includes('/configuration/versions'))
+          return url.includes('source=hub') ? { source: 'agent' } : []
+        if (url.endsWith('/configuration')) return { streams: [] }
+        return page([])
+      },
+    }))
+    render(<App />)
+    const newYaml = () => screen.findByRole('button', { name: 'New blank YAML' })
+    const editor = () => screen.getByLabelText('Configuration editor')
+    const events = () => screen.getByRole('link', { name: 'Events' })
+    const unloadIsBlocked = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    fireEvent.click(await newYaml())
+    expect(unloadIsBlocked()).toBe(false)
+    const yaml = '# customer shape\nstreams: []\n'
+    fireEvent.change(editor(), { target: { value: yaml } })
+    expect(unloadIsBlocked()).toBe(true)
+    fireEvent.click(events())
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveAccessibleName('Discard the unsaved configuration for node-a and leave this page?')
+    fireEvent.click(within(dialog).getByText('Keep editing'))
+    expect(editor()).toHaveValue(yaml)
+    expect(window.location.pathname).toBe('/configuration')
+    fireEvent.click(events())
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Discard and leave'))
+    await waitFor(() => expect(window.location.pathname).toBe('/events'))
+    expect(window.location.search).toBe('?node_id=node-a')
+    expect(unloadIsBlocked()).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Configuration' }))
+    fireEvent.click(await newYaml())
+    expect(editor()).not.toHaveValue(yaml)
+    fireEvent.click(events())
+    await waitFor(() => expect(window.location.pathname).toBe('/events'))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true)
+  })
+
   it('renders dashboard state and stream metrics', async () => {
     render(<App />)
     expect(await screen.findByText('Fleet health')).toBeInTheDocument()

@@ -558,6 +558,7 @@ async fn audit_and_rollout_records_survive_store_reopen() {
                 correlation_id: Some("corr-1".into()),
                 created_at_ms: 10,
                 updated_at_ms: 10,
+                revision: None,
             },
             vec![RolloutTargetRecord {
                 rollout_id: "rollout-1".into(),
@@ -652,6 +653,7 @@ async fn rollout_creation_is_atomic_when_a_target_conflicts() {
                 correlation_id: None,
                 created_at_ms: 10,
                 updated_at_ms: 10,
+                revision: None,
             },
             vec![
                 RolloutTargetRecord {
@@ -1993,6 +1995,72 @@ async fn configuration_convergence_waits_for_affected_streams() {
 }
 
 #[tokio::test]
+async fn configuration_requires_stream_receipts_from_the_same_report() {
+    let store =
+        ControlPlaneStore::contract("configuration_requires_stream_receipts_from_the_same_report")
+            .await;
+    let stream = store
+        .set_desired(DesiredMutation {
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            desired_state: "stopped".into(),
+            expected_generation: Some(0),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let config = store
+        .set_desired(DesiredMutation {
+            node_id: "node-a".into(),
+            stream_id: "__configuration__".into(),
+            desired_state: "configured".into(),
+            config_version_id: Some("v42".into()),
+            intent_type: Some("apply_configuration".into()),
+            payload_json: Some(r#"{"format":"json","content":"v42"}"#.into()),
+            expected_generation: Some(0),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let generation = Some(stream.generation);
+    for (boot, seq, observed, state, report) in [
+        ("prior", 1, generation, "stopped", 1),
+        ("current", 2, None, "stopped", 2),
+        ("current", 3, generation, "failed", 3),
+        ("current", 4, generation, "stopped", 5),
+        ("current", 6, generation, "stopped", 6),
+    ] {
+        let row = ObservedMutation {
+            node_id: "node-a".into(),
+            stream_id: "orders".into(),
+            boot_id: Some(boot.into()),
+            report_seq: seq,
+            observed_generation: observed,
+            observed_state: state.into(),
+            config_version_id: Some("v42".into()),
+            action_id: None,
+            snapshot_json: "{}".into(),
+            last_error_code: None,
+            last_error_message: None,
+        };
+        store.record_observed(row.clone()).await.unwrap();
+        store
+            .record_observed(ObservedMutation {
+                stream_id: "__configuration__".into(),
+                boot_id: Some("current".into()),
+                report_seq: report,
+                observed_generation: Some(config.generation),
+                observed_state: "configured".into(),
+                ..row
+            })
+            .await
+            .unwrap();
+        let intent = store.get_intent(&config.intent_id).await.unwrap().unwrap();
+        assert_eq!(intent.state == "converged", report == 6, "report {report}");
+    }
+}
+
+#[tokio::test]
 async fn expired_attempt_becomes_ambiguous_until_fresh_report() {
     let store =
         ControlPlaneStore::contract("expired_attempt_becomes_ambiguous_until_fresh_report").await;
@@ -2268,6 +2336,7 @@ async fn config_approval_lifecycle_cas_and_sweep() {
                 correlation_id: Some("corr-adopt".into()),
                 created_at_ms: 10,
                 updated_at_ms: 10,
+                revision: None,
             },
             vec![RolloutTargetRecord {
                 rollout_id: "rollout-adopt".into(),
@@ -2402,6 +2471,7 @@ async fn config_approval_sweep_resolves_stuck_approving() {
                 correlation_id: Some("corr-adopt2".into()),
                 created_at_ms: 12,
                 updated_at_ms: 12,
+                revision: None,
             },
             vec![RolloutTargetRecord {
                 rollout_id: "rollout-adopt2".into(),
@@ -2483,6 +2553,7 @@ async fn rollout_lifecycle_round_trips_and_recovers() {
                 correlation_id: Some("corr-1".into()),
                 created_at_ms: 10,
                 updated_at_ms: 10,
+                revision: None,
             },
             vec![
                 target("rollout-1", "node-a", 0),
@@ -2520,6 +2591,7 @@ async fn rollout_lifecycle_round_trips_and_recovers() {
             correlation_id: Some("corr-1".into()),
             created_at_ms: 10,
             updated_at_ms: 10,
+            revision: Some("0".into()),
         }
     );
     assert!(store
@@ -2573,6 +2645,7 @@ async fn rollout_lifecycle_round_trips_and_recovers() {
                 correlation_id: None,
                 created_at_ms: 20,
                 updated_at_ms: 20,
+                revision: None,
             },
             Vec::new(),
             "{}",
@@ -2602,6 +2675,7 @@ async fn rollout_lifecycle_round_trips_and_recovers() {
                 correlation_id: None,
                 created_at_ms: 30,
                 updated_at_ms: 30,
+                revision: None,
             },
             vec![target("rollout-3", "node-c", 0)],
         )
@@ -3401,6 +3475,7 @@ async fn every_fenced_mutation_family_rejects_a_stale_leader() {
         correlation_id: None,
         created_at_ms: 1,
         updated_at_ms: 1,
+        revision: None,
     };
 
     assert_stale(actor.upsert_job(job.clone()).await);
@@ -4232,6 +4307,104 @@ async fn bootless_reports_are_never_gated_by_the_sequence_cursor() {
     assert_eq!(reports[0].outcome, "running", "newest first");
 }
 
+#[tokio::test]
+async fn rollout_read_revision_survives_equal_and_backward_wall_clock() {
+    let store =
+        ControlPlaneStore::contract("rollout_read_revision_survives_equal_and_backward_wall_clock")
+            .await;
+    let rollout_id = "revision-demo";
+    store
+        .create_rollout_with_content(
+            RolloutRecord {
+                rollout_id: rollout_id.into(),
+                config_version_id: "cfg-revision".into(),
+                state: "pending".into(),
+                batch_size: 1,
+                current_batch: 0,
+                total_targets: 1,
+                actor: None,
+                correlation_id: None,
+                created_at_ms: 50,
+                updated_at_ms: 50,
+                revision: None,
+            },
+            vec![RolloutTargetRecord {
+                rollout_id: rollout_id.into(),
+                node_id: "node-1".into(),
+                ordinal: 0,
+                state: "pending".into(),
+                attempt_id: None,
+                error: None,
+                observed_config_version: None,
+                updated_at_ms: 50,
+            }],
+            "{}",
+            None,
+        )
+        .await
+        .unwrap();
+
+    let (first, _) = store
+        .get_rollout_snapshot(rollout_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.revision.as_deref(), Some("0"));
+
+    store
+        .update_rollout(rollout_id, "applying", 0, 50)
+        .await
+        .unwrap();
+    let (second, _) = store
+        .get_rollout_snapshot(rollout_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.revision.as_deref(), Some("1"));
+    assert_eq!(second.updated_at_ms, first.updated_at_ms);
+
+    store
+        .update_rollout_target(RolloutTargetUpdate {
+            rollout_id: rollout_id.into(),
+            node_id: "node-1".into(),
+            state: "converged".into(),
+            attempt_id: None,
+            error: None,
+            observed_config_version: Some("cfg-revision".into()),
+            updated_at_ms: 49,
+        })
+        .await
+        .unwrap();
+    let (third, targets) = store
+        .get_rollout_snapshot(rollout_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(third.revision.as_deref(), Some("2"));
+    assert_eq!(targets[0].state, "converged");
+    assert_eq!(targets[0].updated_at_ms, 49);
+
+    store
+        .update_rollout(rollout_id, "converged", 0, 49)
+        .await
+        .unwrap();
+    let (latest, targets) = store
+        .get_rollout_snapshot(rollout_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(latest.revision.as_deref(), Some("3"));
+    assert_eq!(latest.updated_at_ms, 49);
+    assert_eq!(latest.state, "converged");
+    assert_eq!(targets[0].state, "converged");
+    assert_eq!(store.list_rollouts().await.unwrap(), vec![latest]);
+    assert!(store
+        .get_rollout_snapshot("missing")
+        .await
+        .unwrap()
+        .is_none());
+}
+
 /// Rollout creation is keyed by identity: a duplicate rollout id (or a
 /// duplicate target within one rollout) errors atomically instead of
 /// silently merging histories.
@@ -4261,6 +4434,7 @@ async fn rollout_identity_conflicts_are_atomic_errors() {
                 correlation_id: None,
                 created_at_ms: 10,
                 updated_at_ms: 10,
+                revision: None,
             },
             vec![target("rollout-1", "node-a")],
             "{}",
@@ -4283,6 +4457,7 @@ async fn rollout_identity_conflicts_are_atomic_errors() {
                 correlation_id: None,
                 created_at_ms: 20,
                 updated_at_ms: 20,
+                revision: None,
             },
             Vec::new(),
             "{}",
@@ -4303,6 +4478,7 @@ async fn rollout_identity_conflicts_are_atomic_errors() {
                 correlation_id: None,
                 created_at_ms: 30,
                 updated_at_ms: 30,
+                revision: None,
             },
             Vec::new(),
         )
@@ -4328,6 +4504,7 @@ async fn rollout_identity_conflicts_are_atomic_errors() {
                 correlation_id: None,
                 created_at_ms: 40,
                 updated_at_ms: 40,
+                revision: None,
             },
             vec![target("rollout-2", "node-a"), target("rollout-2", "node-a")],
             "{}",

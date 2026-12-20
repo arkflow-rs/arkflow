@@ -57,6 +57,20 @@ keyed state across a changed parallelism, and per-task `resources` requests
 (`cpu_millicores`, `memory_bytes`) that participate in placement accounting —
 as form controls, serializing both back to their absent form when cleared.
 
+### Inspect a job and its recovery records
+
+Select the job by ID. Node health and job state are separate: a healthy node can host a stopped job.
+
+<ControlPlaneScreenshot step="jobs-catalog" alt="Jobs list containing sensor-hub-demo and its current state" />
+
+Read both desired and observed state. Use the detail tabs for the plan, tasks, recovery and versions.
+
+<ControlPlaneScreenshot step="jobs-detail" alt="Job detail for sensor-hub-demo with state, placement and detail tabs" />
+
+Open Recovery to inspect the artifact used for pause or resume. An artifact ID is not a substitute for an observed running state.
+
+<ControlPlaneScreenshot step="job-recovery" alt="Recovery tab for sensor-hub-demo with checkpoint and savepoint information" />
+
 ## Job pause and resume
 
 The Jobs list and detail panel expose **Pause** on a converged running Job and
@@ -75,6 +89,18 @@ includes a `paused` option. See
 [Streaming jobs → Pause and resume](../../build/jobs.md#pause-and-resume) for the
 server-side semantics and the replay boundary.
 
+Choose Pause for a running, converged job. Read the recovery and replay warning before confirming.
+
+<ControlPlaneScreenshot step="job-pause-confirm" alt="Pause confirmation explains the recovery artifact and replay boundary" />
+
+Wait for the paused phase. A click or an accepted request is not evidence that state capture and stopping completed.
+
+<ControlPlaneScreenshot step="job-paused" alt="The job list shows the paused job and its Resume control" />
+
+Choose Resume on the paused row. After confirmation, check observed state and convergence again before sending new work.
+
+<ControlPlaneScreenshot step="job-resume-confirm" alt="Resume dialog for sensor-hub-demo describes replay" />
+
 ## Node maintenance actions
 
 The overview cards expose three node actions for fleet maintenance. Each one
@@ -89,6 +115,14 @@ asks for confirmation before it fires:
 
 While a node is not `active`, its overview card shows the current state
 (`draining` or `maintenance`) as a badge next to the node name.
+
+Choose Maintain on the target node and confirm its ID in the dialog before changing scheduling.
+
+<ControlPlaneScreenshot step="maintenance-confirm" alt="Node maintenance confirmation dialog for node-a" />
+
+After maintenance is active, use Resume on that same record to return the node to scheduling. Maintenance is not the same as draining work.
+
+<ControlPlaneScreenshot step="maintenance-state" alt="Expanded node in maintenance with the Resume action" />
 
 ## Navigation and URLs
 
@@ -198,6 +232,28 @@ and the runtime prompt is not used.
    configuration; omitted streams may stop. The usual Hub approval policy
    still applies. **Discard candidate** returns to the read-only snapshot without publishing.
 
+Under Configuration, select the node you intend to change. The following screens use node-a.
+
+<ControlPlaneScreenshot step="config-choose-node" alt="The Configuration view lists an online node with a link to read its configuration" />
+
+Choose New blank YAML or import a file. Paste the complete intended configuration, not just the changed field.
+
+<ControlPlaneScreenshot step="config-candidate" alt="Temporary candidate editor with YAML and validation controls" />
+
+Open the difference preview. Read the active snapshot on the left and the proposed content on the right. Check for streams unintentionally omitted.
+
+<ControlPlaneScreenshot step="config-preview" alt="Side-by-side active snapshot and proposed YAML for sensor-readings" />
+
+Validate the exact content you are about to publish. Editing the candidate invalidates that check.
+
+<ControlPlaneScreenshot step="config-validated" alt="Candidate editor after node validation with Publish available" />
+
+Check the target in the confirmation dialog. Accepting the dialog queues a change; it is not an acknowledgement from the node.
+
+<ControlPlaneScreenshot step="publish-confirm" alt="Publish confirmation names node-a and warns that omitted streams may stop" />
+
+After publishing, [inspect the rollout](./reconciliation.md) and its observed node version. Do not stop at the submission toast.
+
 ## AI Copilot
 
 When connected to a Hub that advertises `"ai_copilot"` in `/system`
@@ -250,6 +306,12 @@ the selected language.
 
 Backend-returned messages (API errors, event payloads) are displayed as
 received and are not translated by the console.
+
+## Inspect a component configuration
+
+Open Components to inspect an entry before editing a candidate. The example belongs to that component, not to the active node configuration.
+
+<ControlPlaneScreenshot step="component-detail" alt="Component inspector showing the selected registry entry and its configuration fields" />
 
 ## Console walkthrough
 

@@ -24,6 +24,10 @@ desired target.
 4. **Fleet**: expand gradually while watching blocked Intents, retry counts,
    lease expiries, and reconciliation latency.
 
+In Rollouts, open the matching release. Compare the configuration version in its header with the observed version on the target row. If they differ, keep investigating.
+
+<ControlPlaneScreenshot step="rollout-ack" alt="A converged rollout with node-a marked succeeded and an observed configuration version" />
+
 ## Failure and restart behavior
 
 Temporary transport/node failures preserve desired state and schedule a
@@ -207,3 +211,11 @@ Rollback is a new configuration Intent and generation. It does not delete the
 failed version or rewrite the previous observed report. The operation remains
 visible with its failure class and correlation ID, while the new version is
 tracked independently until observed convergence.
+
+In Configuration, use the Hub release history to select the known-good version, rather than the latest timestamp.
+
+<ControlPlaneScreenshot step="config-history" alt="Configuration release history lists version IDs and rollback controls" />
+
+Confirm the version and node, then open the new rollout. Rollback is another change; the old history remains. Replay the same known input to verify the old behavior is back.
+
+<ControlPlaneScreenshot step="rollback-confirm" alt="Rollback confirmation identifies the previous version and target node" />

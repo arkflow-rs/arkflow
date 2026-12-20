@@ -405,7 +405,13 @@ export function JobEditor({
       : /output|sink/i.test(component.kind)
         ? 'sink'
         : 'processor'
-    const id = `${component.name.replace(/[^a-zA-Z0-9_-]/g, '-')}-${++nodeCounter.current}`
+    // An existing or imported graph can already contain ids never issued by this editor.
+    const prefix = component.name.replace(/[^a-zA-Z0-9_-]/g, '-')
+    const occupied = new Set(dagNodes.map((node) => node.id))
+    let id: string
+    do {
+      id = `${prefix}-${++nodeCounter.current}`
+    } while (occupied.has(id))
     const data: DagNodeData = {
       label: id,
       kind,
