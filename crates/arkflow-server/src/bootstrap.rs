@@ -220,20 +220,33 @@ pub async fn run_restore(
 }
 
 fn stage_restore_snapshot(from: &Path) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
     // Each restore owns its directory, even with concurrent calls in one process.
     let mut builder = tempfile::Builder::new();
     builder.prefix("arkflow-restore-");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
+    let dir_permissions = std::fs::Permissions::from_mode(0o700);
+    #[cfg(unix)]
+    builder.permissions(dir_permissions.clone());
     let work_dir = builder.tempdir()?;
+    // A restrictive umask may mask owner write or search permissions. Set
+    // the final mode on this private directory without changing the umask.
+    #[cfg(unix)]
+    std::fs::set_permissions(work_dir.path(), dir_permissions)?;
     let work_copy = work_dir.path().join("snapshot.sqlite");
+
     // Copy the bytes, not the archive's permissions: SQLite opens the working
     // copy for writes even when the archive itself is read-only.
     let mut archive = std::fs::File::open(from)?;
-    let mut copy = std::fs::File::create_new(&work_copy)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut copy = options.open(&work_copy)?;
+    #[cfg(unix)]
+    copy.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     std::io::copy(&mut archive, &mut copy)?;
     Ok((work_dir, work_copy))
 }
@@ -505,5 +518,60 @@ mod tests {
         assert!(!first_copy.exists());
         assert_eq!(std::fs::read(&second_copy).unwrap(), b"second archive");
         assert_eq!(std::fs::read(&first).unwrap(), b"first archive");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_staging_keeps_owner_permissions_under_restrictive_umask() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CHILD_ARCHIVE: &str = "ARKFLOW_TEST_PRIVATE_RESTORE_ARCHIVE";
+        if let Some(archive) = std::env::var_os(CHILD_ARCHIVE) {
+            let (dir, copy) =
+                super::stage_restore_snapshot(std::path::Path::new(&archive)).unwrap();
+            assert_eq!(
+                dir.path().metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+
+            let connection = rusqlite::Connection::open(&copy).unwrap();
+            connection
+                .pragma_update(None, "journal_mode", "WAL")
+                .unwrap();
+            connection
+                .execute("INSERT INTO sample VALUES (1)", [])
+                .unwrap();
+            drop(connection);
+            return;
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let archive = fixture.path().join("archive.sqlite");
+        let connection = rusqlite::Connection::open(&archive).unwrap();
+        connection
+            .execute("CREATE TABLE sample(value INTEGER)", [])
+            .unwrap();
+        drop(connection);
+        let original = std::fs::read(&archive).unwrap();
+        // Change the mask only in the child, not in this test binary where
+        // other tests may be building their fixtures concurrently.
+        let module = module_path!().split_once("::").unwrap().1;
+        let test =
+            format!("{module}::restore_staging_keeps_owner_permissions_under_restrictive_umask");
+        let output = std::process::Command::new("sh")
+            .args(["-c", "umask 0777; exec \"$@\"", "arkflow-restore-test"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env(CHILD_ARCHIVE, &archive)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::fs::read(&archive).unwrap(), original);
     }
 }
