@@ -161,6 +161,12 @@ impl InfluxDBOutput {
                     if let Some(col_idx) = Self::get_column_index(msg, &tag_mapping.field) {
                         let column = msg.column(col_idx);
                         if let Some(value) = Self::get_string_value(column, row_idx) {
+                            // An empty tag value is invalid in line protocol;
+                            // omit the optional tag, not its point.
+                            if value.is_empty() {
+                                continue;
+                            }
+                            validate_text_value(&value, &tag_mapping.field, row_idx)?;
                             let escaped_key = escape_identifier(&tag_mapping.tag_name);
                             let escaped_value = escape_tag_value(&value);
                             tag_pairs.push(format!("{}={}", escaped_key, escaped_value));
@@ -201,6 +207,7 @@ impl InfluxDBOutput {
                         }
                         Some(FieldType::String) | None => {
                             if let Some(value) = Self::get_string_value(column, row_idx) {
+                                validate_text_value(&value, &field_mapping.field, row_idx)?;
                                 let escaped_key = escape_identifier(&field_mapping.field_name);
                                 let escaped_value = escape_field_value(&value);
                                 field_pairs.push(format!("{}=\"{}\"", escaped_key, escaped_value));
@@ -542,6 +549,18 @@ impl Output for InfluxDBOutput {
         self.connected.store(false, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// Line protocol does not preserve raw line breaks in a point's text
+/// values. Fail conversion before any lines enter the HTTP write buffer.
+fn validate_text_value(value: &str, column: &str, index: usize) -> Result<(), Error> {
+    if value.contains(['\r', '\n']) {
+        return Err(Error::Process(format!(
+            "InfluxDB row {} column {column:?}: line breaks are not supported in tag or string field values",
+            index + 1
+        )));
+    }
+    Ok(())
 }
 
 /// Escape measurement/tag/field keys
@@ -1119,7 +1138,11 @@ mod tests {
         let msg = column_batch(vec![
             (
                 "host",
-                Arc::new(StringViewArray::from(vec![Some("lab 1"), None, Some("a")])),
+                Arc::new(StringViewArray::from(vec![
+                    Some("lab 1"),
+                    Some(""),
+                    Some("a"),
+                ])),
             ),
             (
                 "note",
@@ -1151,6 +1174,65 @@ mod tests {
                 r#"m note="" 20"#
             ],
         );
+    }
+
+    fn string_value_output() -> InfluxDBOutput {
+        InfluxDBOutput::new(flexible_config(
+            vec![FieldMapping {
+                field: "note".into(),
+                field_name: "note".into(),
+                field_type: None,
+            }],
+            Some(vec![TagMapping {
+                field: "host".into(),
+                tag_name: "host".into(),
+            }]),
+            Some("ts".into()),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn line_breaks_in_tags_and_fields_are_conversion_errors() {
+        use datafusion::arrow::array::StringViewArray;
+
+        let output = string_value_output();
+        for invalid in ["north\nbay", "north\rbay", "north\r\nbay"] {
+            for (host, note, column) in [(invalid, "ready", "host"), ("station", invalid, "note")] {
+                let msg = column_batch(vec![
+                    ("host", Arc::new(StringViewArray::from(vec![host]))),
+                    ("note", Arc::new(StringArray::from(vec![note]))),
+                    ("ts", Arc::new(Int64Array::from(vec![10]))),
+                ]);
+                let error = output.convert_to_line_protocol(&msg).unwrap_err();
+                assert!(matches!(&error, Error::Process(_)));
+                let message = error.to_string();
+                assert!(message.contains(column) && message.contains("line breaks"));
+                assert!(!message.contains(invalid));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_text_does_not_poison_pending_writes() {
+        let output = string_value_output();
+        // Leave the HTTP client absent deliberately: this test never sends
+        // anything, and observes the conversion failure before network I/O.
+        output.connected.store(true, Ordering::SeqCst);
+        let make = |note| {
+            Arc::new(column_batch(vec![
+                ("host", Arc::new(StringArray::from(vec!["station"]))),
+                ("note", Arc::new(StringArray::from(vec![note]))),
+                ("ts", Arc::new(Int64Array::from(vec![10]))),
+            ]))
+        };
+
+        let error = output
+            .write_batch(&[make("ready"), make("shift\nchange")])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Process(_)));
+        assert!(output.batch_buffer.lock().await.is_empty());
     }
 
     #[test]
