@@ -5,7 +5,7 @@
 use super::wire::{FrameHeader, Quad, FRAME_TAG_LEN};
 use crate::Error;
 use hmac::{Hmac, KeyInit, Mac};
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::sync::Arc;

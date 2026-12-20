@@ -1037,7 +1037,7 @@ pub(super) fn remember_completed_command(
 /// growth is identical for every node. Randomizing within the window keeps the
 /// exponential bound while desynchronizing the re-registration burst.
 pub(super) fn jittered_backoff(backoff: Duration) -> Duration {
-    use rand::Rng;
+    use rand::RngExt;
     if backoff.is_zero() {
         return backoff;
     }
