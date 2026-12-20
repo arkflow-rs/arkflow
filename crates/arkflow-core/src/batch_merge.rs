@@ -9,6 +9,7 @@ use crate::Error;
 use datafusion::arrow::array::{new_null_array, ArrayRef, RecordBatch};
 use datafusion::arrow::compute::concat_batches;
 use datafusion::arrow::datatypes::{Field, Schema};
+use datafusion::arrow::record_batch::RecordBatchOptions;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,12 +25,7 @@ pub fn normalize_and_concat(batches: &[RecordBatch]) -> Result<RecordBatch, Erro
         // Even without a merge, a duplicate column name makes every later
         // by-name lookup resolve to the first copy — the same stale-value
         // failure the multi-batch path rejects.
-        if let Some(name) = duplicate_column_name(batches[0].schema().as_ref()) {
-            return Err(Error::Process(format!(
-                "batch merge: a batch has duplicate column `{name}`; merging by name would \
-                 silently drop one of them"
-            )));
-        }
+        ensure_unique_column_names(batches[0].schema_ref())?;
         return Ok(batches[0].clone());
     }
 
@@ -37,16 +33,19 @@ pub fn normalize_and_concat(batches: &[RecordBatch]) -> Result<RecordBatch, Erro
     concat_batches(&schema, &projected).map_err(|e| Error::Process(format!("batch merge: {}", e)))
 }
 
-/// First column name that appears more than once in `schema`. Arrow permits
-/// duplicate field names; a by-name projection would silently pick one.
-fn duplicate_column_name(schema: &Schema) -> Option<String> {
+/// Arrow permits duplicate field names; a by-name projection would silently pick one.
+fn ensure_unique_column_names(schema: &Schema) -> Result<(), Error> {
     let mut seen = std::collections::HashSet::new();
-    schema
-        .fields()
-        .iter()
-        .map(|field| field.name())
-        .find(|name| !seen.insert(*name))
-        .cloned()
+    for field in schema.fields() {
+        let name = field.name();
+        if !seen.insert(name) {
+            return Err(Error::Process(format!(
+                "batch merge: a batch has duplicate column `{name}`; merging by name would \
+                 silently drop one of them"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Project each batch onto the union schema (first-seen column order,
@@ -57,15 +56,19 @@ fn duplicate_column_name(schema: &Schema) -> Option<String> {
 pub fn normalize_to_union(
     batches: &[RecordBatch],
 ) -> Result<(Arc<Schema>, Vec<RecordBatch>), Error> {
+    // When there is nothing to reconcile, preserve metadata and nullability.
+    // The result must not change schema just because rows span several batches.
+    if let Some(first) = batches.first() {
+        let schema = first.schema_ref();
+        if batches[1..].iter().all(|b| b.schema_ref() == schema) {
+            ensure_unique_column_names(schema)?;
+            return Ok((Arc::clone(schema), batches.to_vec()));
+        }
+    }
     let mut fields: Vec<Field> = Vec::new();
     let mut positions: HashMap<String, usize> = HashMap::new();
     for batch in batches {
-        if let Some(name) = duplicate_column_name(batch.schema().as_ref()) {
-            return Err(Error::Process(format!(
-                "batch merge: a batch has duplicate column `{name}`; merging by name would \
-                 silently drop one of them"
-            )));
-        }
+        ensure_unique_column_names(batch.schema_ref())?;
         for field in batch.schema().fields() {
             match positions.get(field.name()) {
                 None => {
@@ -113,6 +116,90 @@ fn project_to_schema(batch: &RecordBatch, schema: &Schema) -> Result<RecordBatch
             Err(_) => columns.push(new_null_array(field.data_type(), batch.num_rows())),
         }
     }
-    RecordBatch::try_new(Arc::new(schema.clone()), columns)
-        .map_err(|e| Error::Process(format!("batch merge: {e}")))
+    // A zero-column projection still has rows; Arrow cannot infer them from arrays.
+    RecordBatch::try_new_with_options(
+        Arc::new(schema.clone()),
+        columns,
+        &RecordBatchOptions::new().with_row_count(Some(batch.num_rows())),
+    )
+    .map_err(|e| Error::Process(format!("batch merge: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datafusion::arrow::array::Int64Array;
+    use datafusion::arrow::datatypes::DataType;
+
+    #[test]
+    fn batching_does_not_rewrite_identical_schemas() {
+        let schema = Arc::new(Schema::new_with_metadata(
+            vec![Field::new("id", DataType::Int64, false)],
+            HashMap::from([("unit".into(), "orders".into())]),
+        ));
+        let batch = |id| {
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![id]))])
+                .unwrap()
+        };
+        let merged = normalize_and_concat(&[batch(1_i64), batch(2_i64)]).unwrap();
+        assert_eq!(merged.schema(), schema);
+        assert_eq!(merged.num_rows(), 2);
+    }
+
+    #[test]
+    fn projecting_zero_column_batches_keeps_their_rows() {
+        let batch = |source: &str, rows| {
+            let schema = Schema::new_with_metadata(
+                Vec::<Field>::new(),
+                HashMap::from([("source".into(), source.to_string())]),
+            );
+            RecordBatch::try_new_with_options(
+                Arc::new(schema),
+                vec![],
+                &RecordBatchOptions::new().with_row_count(Some(rows)),
+            )
+            .unwrap()
+        };
+        let merged = normalize_and_concat(&[batch("first", 2), batch("second", 3)]).unwrap();
+        assert_eq!(merged.num_rows(), 5);
+        assert_eq!(merged.num_columns(), 0);
+    }
+
+    #[test]
+    fn identical_schemas_with_duplicate_columns_are_still_rejected() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false);
+            2
+        ]));
+        let batch = RecordBatch::new_empty(schema);
+        assert!(matches!(
+            normalize_and_concat(&[batch.clone(), batch]),
+            Err(Error::Process(msg)) if msg.contains("duplicate column `id`")
+        ));
+    }
+
+    #[test]
+    fn different_schemas_still_fill_missing_columns_with_nulls() {
+        let batch = |name: &str, value: i64| {
+            RecordBatch::try_new(
+                Arc::new(Schema::new(vec![Field::new(name, DataType::Int64, false)])),
+                vec![Arc::new(Int64Array::from(vec![value]))],
+            )
+            .unwrap()
+        };
+        let merged = normalize_and_concat(&[batch("id", 7), batch("amount", 15)]).unwrap();
+        assert_eq!(merged.num_rows(), 2);
+        assert_eq!(merged.schema().fields().len(), 2);
+        let values = |i| {
+            merged
+                .column(i)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values(0), vec![Some(7), None]);
+        assert_eq!(values(1), vec![None, Some(15)]);
+    }
 }
