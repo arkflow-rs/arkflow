@@ -1,389 +1,101 @@
 # ArkFlow
 
-<p align="center">
-<img align="center" width="150px" src="images/logo.svg">
-<p align="center">
+English · [简体中文](README_zh.md)
 
-English | [中文](README_zh.md)
+[![Rust CI](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml/badge.svg)](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml)
 
-[![Rust](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml/badge.svg)](https://github.com/arkflow-rs/arkflow/actions/workflows/rust.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+ArkFlow is a Rust stream processing engine. Define a pipeline in YAML: read events from Kafka or MQTT, transform them with SQL over Apache Arrow batches, and send the results to a database or another topic.
 
-[Docs](https://arkflow-rs.com/docs/) | [0.5 release docs](https://arkflow-rs.com/docs/0.5.x/intro)
+## Try a pipeline
 
-<a href="https://www.producthunt.com/posts/arkflow?embed=true&utm_source=badge-featured&utm_medium=badge&utm_souce=badge-arkflow" target="_blank"><img src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=942804&theme=light&t=1743136262336" alt="ArkFlow - High&#0045;performance&#0032;rust&#0032;stream&#0032;processing&#0032;engine | Product Hunt" style="width: 250px; height: 54px;" width="250" height="54" /></a>
+1. Open the [SQL quickstart](https://arkflow-rs.com/docs/get-started/quickstart/#check-output) and launch its example in the browser. No installation or account needed.
+2. Press **Run**. Of three sensor readings, only `north` (21.5) and `south` (14.2) meet the filter `value >= 10`. Try changing the threshold to `20`: only `north` remains.
 
-High performance Rust stream processing engine seamlessly integrates AI capabilities, 
-providing powerful real-time data processing and intelligent analysis. 
-It not only supports multiple input/output sources and processors, but also integrates LLM, embedding, and vector-search services, 
-enabling streaming data and inference, anomaly detection, and complex event processing.
+The [Playground](https://arkflow-rs.com/playground/) uses in-memory data; it does not connect to your brokers. To run the same filter locally, [build the CLI](https://arkflow-rs.com/docs/get-started/install/) and save the [example configuration](https://arkflow-rs.com/docs/get-started/quickstart/#run-the-same-filter-from-a-terminal) as `readings-sql.yaml`. From the checkout:
 
-##  Cloud Native Landscape
-
-<p float="left">
-<img src="images/cncf-logo.svg" width="200"/>&nbsp;&nbsp;&nbsp;
-<img src="images/cncf-landscape-logo.svg" width="150"/>
-</p>
-
-ArkFlow enlisted in the [CNCF Cloud Native Landscape](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow).
-
-## Features
-
-- **High Performance**: Built on Rust and Tokio async runtime, offering excellent performance and low latency (benchmark methodology: [docs/develop/benchmark.md](docs/docs/develop/benchmark.md))
-- **Durable Delivery**: Opt-in per-stream WAL durability for at-least-once delivery, with optional exactly-once for transactional sinks
-- **Multiple Data Sources**: Support for Kafka, MQTT, HTTP, files, SQL databases, and many other input/output sources
-- **Powerful Processing**: Built-in SQL queries, Python UDFs, JSON processing, Protobuf encoding/decoding, batch processing, and VRL
-- **Streaming Codecs**: JSON and Protobuf codecs, plus Debezium CDC envelopes and Confluent Schema Registry wire-format
-- **Control Plane**: An optional Hub and web console to observe, configure, and operate multiple ArkFlow compute nodes as a fleet
-- **Extensible**: Modular design, easy to extend with new input, buffer, output, and processor components
-
-## Installation
-
-### Docker
-
-Prebuilt images are published to GHCR (the entrypoint is
-`arkflow --config /app/etc/config.yaml`):
-
-```bash
-docker run --platform linux/amd64 -d --name arkflow \
-  -p 8080:8080 \
-  -v $PWD/config.yaml:/app/etc/config.yaml:ro \
-  ghcr.io/arkflow-rs/arkflow:v0.6.0
+```sh
+./target/release/arkflow --config readings-sql.yaml --validate &&
+  ./target/release/arkflow --config readings-sql.yaml
 ```
 
-Control plane (Hub) and console images are also available:
-`ghcr.io/arkflow-rs/arkflow-server`, `ghcr.io/arkflow-rs/arkflow-console`.
-See [Operate → Docker](docs/docs/operate/docker.md) for volumes, health
-checks, and validation.
+## Where to go next
 
-### Building from Source
+- [Choose a component](https://arkflow-rs.com/docs/components/): find configuration fields and examples, including Debezium CDC and Confluent Schema Registry codecs.
+- [Recover after a crash](https://arkflow-rs.com/docs/build/wal/): enable a write-ahead log (WAL) for an input. For Kafka, see [exactly-once output](https://arkflow-rs.com/docs/build/exactly-once/) for the supported source/sink combinations and where duplicates are still possible.
+- [Publish and roll back in the console](https://arkflow-rs.com/docs/get-started/control-plane-fleet/): start a Hub and one Agent, publish two versions to a test node, and compare the actual output after rollback.
 
-```bash
-# Clone the repository
-git clone https://github.com/arkflow-rs/arkflow.git
-cd arkflow
+These docs track `main`. For a [released version](https://github.com/arkflow-rs/arkflow/releases), use its matching documentation in the site's version menu.
 
-# Build the project
-cargo build --release
+<details>
+<summary>Component type names for YAML configuration</summary>
 
-# Run tests
-cargo test
-```
-
-## Quick Start
-
-1. Create a configuration file `config.yaml`:
-
-```yaml
-logging:
-  level: info
-streams:
-  - input:
-      type: "generate"
-      context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1s
-      batch_size: 10
-
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: "json_to_arrow"
-        - type: "sql"
-          query: "SELECT * FROM flow WHERE value >= 10"
-
-    output:
-      type: "stdout"
-    error_output:
-      type: "stdout"
-```
-
-2. Run ArkFlow:
-
-```bash
-./target/release/arkflow --config config.yaml
-```
-
-## Configuration Guide
-
-ArkFlow uses YAML format configuration files, supporting the following main configuration items:
-
-### Top-level Configuration
-
-```yaml
-logging:
-  level: info  # Log level: debug, info, warn, error
-
-streams: # Stream definition list
-  - input:      # Input configuration
-    # ...
-    pipeline:   # Processing pipeline configuration
-    # ...
-    output:     # Output configuration
-    # ...
-    error_output: # Error output configuration
-    # ...
-    buffer:     # Buffer configuration
-    # ... 
-```
-
-### Input Components
-
-ArkFlow supports multiple input sources:
+**Inputs**
 
 <!-- README_COMPONENTS:input START -->
 
-- **Kafka** (`kafka`): Read data from Kafka topics
-- **MQTT** (`mqtt`): Subscribe to messages from MQTT topics
-- **HTTP** (`http`): Receive data via HTTP
-- **File** (`file`): Reading data from files (CSV, JSON, Parquet, Avro, Arrow) with cloud storage support
-- **Generate** (`generate`): Generate synthetic test data
-- **SQL** (`sql`): Query data from SQL databases (MySQL, PostgreSQL, SQLite)
-- **NATS** (`nats`): Subscribe to messages from NATS topics with JetStream support
-- **AMQP 0.9 / RabbitMQ** (`amqp09`): Consume messages from AMQP 0.9/0.9.1 (RabbitMQ) queues
-- **Pulsar** (`pulsar`): Subscribe to messages from Pulsar topics
-- **Redis** (`redis`): Subscribe to messages from Redis pub/sub channels or lists
-- **WebSocket** (`websocket`): Subscribe to messages from WebSocket connections
-- **Modbus** (`modbus`): Read data from Modbus devices
-- **Memory** (`memory`): In-memory data source for testing
-- **Multiple Inputs** (`multiple_inputs`): Combine multiple input streams into one pipeline
+- **Message brokers** (`kafka` / `mqtt` / `nats` / `amqp09` / `pulsar`): Consume messages.
+- **Network** (`http` / `websocket` / `modbus`): Read network events or device data.
+- **Storage** (`file` / `redis`): Read from files or Redis.
+- **SQL** (`sql`): Query a database.
+- **Testing** (`generate` / `memory`): Generate records or supply sample messages.
+- **Multiple inputs** (`multiple_inputs`): Combine input streams.
 
 <!-- README_COMPONENTS:input END -->
 
-Example:
-
-```yaml
-input:
-  type: kafka
-  brokers:
-    - localhost:9092
-  topics:
-    - test-topic
-  consumer_group: test-group
-  client_id: arkflow
-  start_from_latest: true
-```
-
-### Processors
-
-ArkFlow provides multiple data processors:
+**Processors**
 
 <!-- README_COMPONENTS:processor START -->
 
-- **JSON** (`json_to_arrow` / `arrow_to_json`): JSON data processing and transformation
-- **SQL** (`sql`): Process data using SQL queries
-- **Protobuf** (`arrow_to_protobuf` / `protobuf_to_arrow`): Protobuf encoding/decoding
-- **Batch Processing** (`batch`): Process messages in batches
-- **VRL** (`vrl`): Process data using [VRL](https://vector.dev/docs/reference/vrl/)
-- **Python** (`python`): Run Python user-defined functions over the batch
-- **Embedding** (`embedding`): Batch-embed a text column via an OpenAI-compatible API and append vector columns
-- **LLM** (`llm`): Send each row to an OpenAI-compatible chat completions API with bounded concurrency and append completions
-- **Vector Search** (`vector_search`): Search a Qdrant collection for top-k nearest neighbors of each row's vector and append matches as JSON
-- **Milvus Search** (`milvus_search`): Search a Milvus collection for top-k nearest neighbors of each row's vector with one REST request per row
-- **pgvector Search** (`pgvector_search`): Search a PostgreSQL table with the pgvector extension for top-k nearest neighbors of each row's vector
-- **Lookup** (`lookup`): Enrich each row with dimension-table columns resolved from an external service, with a TTL cache and bounded ordered concurrency
+- **Query and transform** (`sql` / `vrl` / `python`): Process each batch.
+- **Convert** (`json_to_arrow` / `arrow_to_json` / `protobuf_to_arrow` / `arrow_to_protobuf`): Convert between bytes and Arrow batches.
+- **Batch** (`batch`): Group messages.
+- **Enrich** (`lookup` / `embedding` / `llm`): Look up values, compute embeddings or call a language model.
+- **Vector search** (`vector_search` / `milvus_search` / `pgvector_search`): Query an external vector store.
 
 <!-- README_COMPONENTS:processor END -->
 
-Example:
-
-```yaml
-pipeline:
-  thread_num: 4
-  processors:
-    - type: json_to_arrow
-    - type: sql
-      query: "SELECT * FROM flow WHERE value >= 10"
-```
-
-### Output Components
-
-ArkFlow supports multiple output targets:
+**Outputs**
 
 <!-- README_COMPONENTS:output START -->
 
-- **Kafka** (`kafka`): Write data to Kafka topics
-- **MQTT** (`mqtt`): Publish messages to MQTT topics
-- **HTTP** (`http`): Send data via HTTP
-- **Iceberg** (`iceberg`): Append rows to an existing Apache Iceberg table via a REST catalog, with optional exactly-once delivery from Kafka sources
-- **InfluxDB** (`influxdb`): Write time-series data to InfluxDB 2.x
-- **MongoDB** (`mongodb`): Write documents to a MongoDB collection
-- **NATS** (`nats`): Publish messages to NATS topics
-- **AMQP 0.9 / RabbitMQ** (`amqp09`): Publish messages to AMQP 0.9/0.9.1 (RabbitMQ) exchanges
-- **Pulsar** (`pulsar`): Publish messages to Pulsar topics
-- **Redis** (`redis`): Write to Redis lists, hashes, strings, or pub/sub channels
-- **SQL** (`sql`): Write to SQL databases (MySQL, PostgreSQL) with batch inserts and UPSERT
-- **Standard Output** (`stdout`): Output data to the console
-- **Drop** (`drop`): Discard data
-- **Qdrant** (`qdrant`): Upsert vectors and payloads into a Qdrant collection
-- **pgvector** (`pgvector`): Upsert vectors and JSON payloads into a PostgreSQL table with the pgvector extension
-- **Milvus** (`milvus`): Upsert vectors and JSON payloads into a Milvus collection via the REST v2 API
+- **Messaging** (`kafka` / `mqtt` / `nats` / `amqp09` / `pulsar` / `http`): Publish or send messages.
+- **Storage** (`sql` / `redis` / `mongodb` / `influxdb` / `iceberg`): Write records to a database or table.
+- **Vector stores** (`qdrant` / `milvus` / `pgvector`): Store vectors.
+- **Local** (`stdout` / `drop`): Print or discard results.
 
 <!-- README_COMPONENTS:output END -->
 
-Example:
-
-```yaml
-output:
-  type: kafka
-  brokers:
-    - localhost:9092
-  topic:
-    type: value
-    value: test-topic
-  client_id: arkflow-producer
-```
-
-### Error Output Components
-
-The `error_output` accepts any of the [output components](#output-components)
-listed above and receives messages that failed processing. The most common
-choices are Kafka, HTTP, and Standard Output for debugging. With an
-[`on_error` policy](https://arkflow-rs.github.io/arkflow/docs/build/dead-letter-queues)
-the failed records are wrapped into one structured dead-letter envelope, and
-a consecutive-error circuit breaker bounds silent diversion.
-
-Example:
-
-```yaml
-error_output:
-  type: kafka
-  brokers:
-    - localhost:9092
-  topic:
-    type: value
-    value: error-topic
-  client_id: error-arkflow-producer
-``` 
-
-### Buffer Components
-
-ArkFlow provides buffer capabilities to handle backpressure and temporary storage of messages:
+**Buffers**
 
 <!-- README_COMPONENTS:buffer START -->
 
-- **Memory Buffer** (`memory`): Memory buffer, for high-throughput scenarios and window aggregation. Compiled Streams treat it
-  as a no-op pass-through; its capacity/timeout options are ignored.
-- **Session Window** (`session_window`): The Session Window buffer component provides a session-based message grouping mechanism where
-  messages are grouped based on activity gaps. It implements a session window that closes after a configurable period of
-  inactivity. Compiled into a processing-time window operator.
-- **Sliding Window (deprecated)** (`sliding_window`): Deprecated and unreachable in Stream configs — the stream compiler rejects the
-  sliding window buffer. Use an event-time sliding window operator in a Job DAG instead.
-- **Tumbling Window** (`tumbling_window`): The Tumbling Window buffer component provides a fixed-size, non-overlapping windowing mechanism
-  for processing message batches. It implements a tumbling window algorithm with configurable interval settings.
-  Compiled into a processing-time window operator.
+- **Memory** (`memory`): Pass-through in compiled Streams.
+- **Windows** (`session_window` / `tumbling_window`): Group records by session or interval.
+- **Legacy** (`sliding_window`): Rejected in Streams; use a Job window operator instead.
 
 <!-- README_COMPONENTS:buffer END -->
 
-Example:
-
-```yaml
-buffer:
-  type: memory
-```
-
-The legacy join buffer is also deprecated and unreachable in Stream configs — the stream
-compiler rejects it with a migration message pointing to Job DAG configuration; it is not
-a standalone buffer type.
-
-### Codec Components
-
-Codecs attach to inputs and outputs through the `codec` configuration to encode and decode
-message payloads:
+**Codecs**
 
 <!-- README_COMPONENTS:codec START -->
 
-- **JSON** (`json`): Encode/decode Arrow RecordBatches as JSON byte payloads
-- **Protobuf** (`protobuf`): Encode/decode Arrow RecordBatches using a Protobuf descriptor
-- **Debezium JSON** (`debezium_json`): Decode Debezium CDC envelope JSON from Kafka change-event topics
-- **Schema Registry** (`schema_registry`): Decode Confluent wire-format Protobuf and Avro messages by resolving schemas from a Schema Registry
+- **Payloads** (`json` / `protobuf`): Encode and decode messages.
+- **Wire formats** (`debezium_json` / `schema_registry`): Decode Debezium envelopes and Confluent Schema Registry messages.
 
 <!-- README_COMPONENTS:codec END -->
 
-### Temporary Components
-
-Temporary components provide external lookup state that processors can query at runtime:
+**Temporary storage**
 
 <!-- README_COMPONENTS:temporary START -->
 
-- **Redis** (`redis`): Redis-backed temporary lookup store (single node or cluster) read through a codec
+- **Redis** (`redis`): Store external lookup state.
 
 <!-- README_COMPONENTS:temporary END -->
 
-## Examples
+</details>
 
-### Kafka to Kafka Data Processing
+## Project
 
-```yaml
-streams:
-  - input:
-      type: kafka
-      brokers:
-        - localhost:9092
-      topics:
-        - test-topic
-      consumer_group: test-group
+[Contribute](https://arkflow-rs.com/docs/contribute/) · [CNCF Landscape listing](https://landscape.cncf.io/?item=app-definition-and-development--streaming-messaging--arkflow) · [Apache License 2.0](LICENSE)
 
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: json_to_arrow
-        - type: sql
-          query: "SELECT * FROM flow WHERE value > 100"
-
-    output:
-      type: kafka
-      brokers:
-        - localhost:9092
-      topic:
-        type: value
-        value: test-topic
-```
-
-### Generate Test Data and Process
-
-```yaml
-streams:
-  - input:
-      type: "generate"
-      context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
-      interval: 1ms
-      batch_size: 10000
-
-    pipeline:
-      thread_num: 4
-      processors:
-        - type: "json_to_arrow"
-        - type: "sql"
-          query: "SELECT count(*) FROM flow WHERE value >= 10 group by sensor"
-
-    output:
-      type: "stdout"
-```
-
-## Users
-
-- Conalog(Country: South Korea)
-
-Using ArkFlow? Tell us by commenting on [issue #252, "Who's using ArkFlow?"](https://github.com/arkflow-rs/arkflow/issues/252) with the
-template below. Posting that comment opts in to being listed in this section.
-
-```text
-Organization/Company:
-Country:
-Usage scenario:
-Usage environment: testing / production
-```
-
-## ArkFlow Plugin
-
-[ArkFlow Plugin Examples](https://github.com/arkflow-rs/arkflow-plugin-examples)
-
-## License
-
-ArkFlow is licensed under the [Apache License 2.0](LICENSE).
-
-## Community
-
-Discord: https://discord.gg/CwKhzb8pux
-
-If you like or are using this project to learn or start your solution, please give it a star⭐. Thanks!
+**Users:** Conalog (South Korea). To be listed, share your use case in [Who's using ArkFlow?](https://github.com/arkflow-rs/arkflow/issues/252).
