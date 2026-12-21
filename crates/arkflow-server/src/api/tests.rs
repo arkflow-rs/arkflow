@@ -1136,6 +1136,7 @@ async fn hub_http_contract_registers_and_routes_a_targeted_command() {
     assert_eq!(response.status(), StatusCode::ACCEPTED);
 
     let response = app
+        .clone()
         .oneshot(
             axum::http::Request::get(format!(
                 "/api/v1/agent/commands?node_id=node-a&session_token={}",
@@ -1153,6 +1154,32 @@ async fn hub_http_contract_registers_and_routes_a_targeted_command() {
     let commands: Vec<hub::AgentCommand> = serde_json::from_slice(&body).unwrap();
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].resource_id, "orders");
+
+    // Polling moved the real operation to a Hub-only state. The list must
+    // accept the same state value it reports, and filter before counting.
+    for (state, expected) in [
+        ("dispatched", 1),
+        ("acknowledged", 0),
+        ("node_unavailable", 0),
+        ("superseded", 0),
+        ("queued", 0),
+    ] {
+        let (status, page) = get_json(
+            &app,
+            &format!("/api/v1/operations?state={state}"),
+            "operator",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{state}: {page}");
+        assert_eq!(page["total"], expected, "{state}: {page}");
+        assert_eq!(page["items"].as_array().unwrap().len(), expected as usize);
+        if expected == 1 {
+            assert_eq!(page["items"][0]["id"], commands[0].operation_id);
+            assert_eq!(page["items"][0]["state"], state);
+        }
+    }
+    let (status, _) = get_json(&app, "/api/v1/operations?state=unknown", "operator").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
