@@ -603,7 +603,7 @@ pub(super) async fn hub_job_detail(
         .operations(None)
         .await
         .into_iter()
-        .filter(|operation| operation.resource_id == job_id)
+        .filter(|operation| operation.resource_id == job_id && operation.operation.is_job())
         .collect::<Vec<_>>();
     let checkpoints = match hub.job_checkpoints(&job_id).await {
         Ok(checkpoints) => checkpoints,
