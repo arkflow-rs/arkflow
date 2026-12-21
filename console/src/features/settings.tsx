@@ -195,6 +195,7 @@ function WebhooksPanel({ canMutate = true }: { canMutate?: boolean }) {
         <WebhookForm
           form={form}
           canMutate={canMutateNow}
+          listLoaded={webhooks.isSuccess}
           hasSecret={subscriptions.some((entry) => entry.id === form.id && entry.has_secret)}
           onChange={setForm}
           onCancel={() => setForm(null)}
@@ -284,6 +285,7 @@ function WebhookRow({
 function WebhookForm({
   form,
   canMutate,
+  listLoaded,
   hasSecret,
   onChange,
   onCancel,
@@ -291,12 +293,15 @@ function WebhookForm({
 }: {
   form: FormState
   canMutate: boolean
+  listLoaded: boolean
   hasSecret: boolean
   onChange: (next: FormState) => void
   onCancel: () => void
   onSubmit: () => void
 }) {
   const t = useT()
+  // Saving replaces every subscription. An unfinished first read is not an empty set.
+  const canSave = canMutate && listLoaded
   const pane = useReveal<HTMLFormElement>('webhook')
   return (
     <form
@@ -305,7 +310,7 @@ function WebhookForm({
       tabIndex={-1}
       onSubmit={(event) => {
         event.preventDefault()
-        onSubmit()
+        if (canSave) onSubmit()
       }}
     >
       <label>
@@ -353,8 +358,14 @@ function WebhookForm({
         <button
           className="primary-action"
           type="submit"
-          disabled={!canMutate}
-          title={!canMutate ? t('perm.requires', { action: 'manage_webhooks' }) : undefined}
+          disabled={!canSave}
+          title={
+            !canMutate
+              ? t('perm.requires', { action: 'manage_webhooks' })
+              : !listLoaded
+                ? t('common.loading')
+                : undefined
+          }
         >
           {t('settings.webhooks.save')}
         </button>
