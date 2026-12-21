@@ -26,15 +26,15 @@ export function encodeConfigHash(yaml: string): string {
 }
 
 export function decodeConfigHash(hash: string): string | null {
-  const match = /(?:^|&)config=([\w-]+)/.exec(hash.replace(/^#/, ''));
-  if (!match) {
+  const match = /(?:^|&)config=([^&]*)/.exec(hash.replace(/^#/, ''));
+  if (!match || /[^A-Za-z0-9_-]/.test(match[1])) {
     return null;
   }
   try {
     const base64 = match[1].replace(/-/g, '+').replace(/_/g, '/');
     const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
+    return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
   } catch {
     return null;
   }

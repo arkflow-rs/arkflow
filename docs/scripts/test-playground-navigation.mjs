@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/components/playground/configHash.ts'
 const {outputText} = ts.transpileModule(source, {
   compilerOptions: {module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022},
 });
-const {encodeConfigHash, resolveConfigNavigation} = await import(
+const {encodeConfigHash, decodeConfigHash, resolveConfigNavigation} = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 );
 
@@ -25,4 +25,21 @@ test('ordinary anchors and malformed hashes do not reset the editor', () => {
   assert.equal(resolveConfigNavigation(hash, '#main-content', 'fallback'), null);
   assert.equal(resolveConfigNavigation('#main-content', '', 'fallback'), null);
   assert.equal(resolveConfigNavigation(hash, '#config=A', 'fallback'), null);
+});
+
+test('an explicitly empty shared editor survives reload and Back/Forward', () => {
+  const empty = '#config=' + encodeConfigHash('');
+  assert.equal(decodeConfigHash(empty), '');
+  assert.equal(resolveConfigNavigation('', empty, 'default example'), '');
+  assert.equal(resolveConfigNavigation(empty, '', 'default example'), 'default example');
+  assert.equal(decodeConfigHash(''), null);
+});
+
+test('a damaged config fragment does not replace the editor with partial YAML', () => {
+  const yaml = 'streams: []';
+  const value = encodeConfigHash(yaml);
+  const active = '#config=' + encodeConfigHash('other: config');
+  assert.equal(resolveConfigNavigation(active, '#config=' + value + '%21', 'default'), null);
+  assert.equal(resolveConfigNavigation(active, '#config=_w', 'default'), null); // 0xff is not UTF-8
+  assert.equal(decodeConfigHash('#x=1&config=' + value + '&y=2'), yaml);
 });
