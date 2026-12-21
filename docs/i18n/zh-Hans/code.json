@@ -2047,7 +2047,7 @@
     "message": "显示前 {shown} 行，共 {total} 行——可在表内滚动查看更多。"
   },
   "af.playground.dagstat": {
-    "message": "运行完成——捕获 {rows} 行，死信 {dlq} 条。"
+    "message": "运行完成：输出端处理 {rows} 行，保留 {captured} 条样本，死信 {dlq} 条。"
   },
   "af.playground.dagRows": {
     "message": "输出 {rows} 行"

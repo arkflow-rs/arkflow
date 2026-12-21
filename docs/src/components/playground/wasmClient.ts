@@ -114,6 +114,17 @@ export interface WasmOutputSample {
   sample?: Record<string, unknown>[];
 }
 
+/** The engine may count rows without retaining a sample (drop or capped output). */
+export function replayTotals(outputs: Record<string, WasmOutputSample>) {
+  let rows = 0;
+  let captured = 0;
+  for (const output of Object.values(outputs)) {
+    rows += output.rows;
+    captured += output.sample?.length ?? 0;
+  }
+  return {rows, captured};
+}
+
 export interface WasmDlqEntry {
   ts: number;
   stage: string;
