@@ -677,6 +677,58 @@ fn validate_manifest_task_compatibility(
     Ok(())
 }
 
+enum LocalManifestScan {
+    Restore,
+    Retention,
+}
+
+/// A cut becomes recoverable when its manifest is published. Files added next
+/// to an old manifest must not promote that cut on restart or at retention.
+fn local_manifest_candidates(
+    entries: impl IntoIterator<Item = std::io::Result<PathBuf>>,
+    scan: LocalManifestScan,
+) -> std::io::Result<Vec<(std::time::SystemTime, PathBuf)>> {
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let path = match entry {
+            Ok(path) => path.join("manifest.json"),
+            // A partial list is useful for retention, but must never drive
+            // restore: a failed entry could have held the newest checkpoint.
+            Err(_) if matches!(scan, LocalManifestScan::Retention) => continue,
+            Err(error) => return Err(error),
+        };
+        let Ok(metadata) = path.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            let modified = metadata
+                .modified()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            candidates.push((modified, path));
+        }
+    }
+    // A coarse filesystem may give several cuts the same timestamp. Locally
+    // generated IDs end in numeric timestamp/sequence; compare them numerically
+    // (10 follows 9). Other IDs still receive a deterministic path tie-break.
+    fn local_id_order(path: &std::path::Path) -> Option<(u128, u64)> {
+        let id = path
+            .parent()?
+            .file_name()?
+            .to_str()?
+            .strip_prefix("local-")?;
+        let (prefix, sequence) = id.rsplit_once('-')?;
+        let (_, timestamp) = prefix.rsplit_once('-')?;
+        Some((timestamp.parse().ok()?, sequence.parse().ok()?))
+    }
+    candidates.sort_by(|(time_a, path_a), (time_b, path_b)| {
+        time_a
+            .cmp(time_b)
+            .then_with(|| local_id_order(path_a).cmp(&local_id_order(path_b)))
+            .then_with(|| path_a.cmp(path_b))
+    });
+    Ok(candidates)
+}
+
 fn latest_local_checkpoint(
     root: &std::path::Path,
     plan: &JobPlan,
@@ -703,21 +755,16 @@ fn latest_local_checkpoint(
             )))
         }
     };
-    let mut candidates = Vec::new();
-    for entry in entries {
-        let entry = entry
-            .map_err(|error| Error::Process(format!("scan local recovery directory: {error}")))?;
-        let path = entry.path().join("manifest.json");
-        if !path.is_file() {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        candidates.push((modified, path));
-    }
-    candidates.sort_by_key(|(modified, _)| *modified);
+    let candidates = local_manifest_candidates(
+        entries.map(|entry| entry.map(|entry| entry.path())),
+        LocalManifestScan::Restore,
+    )
+    .map_err(|error| {
+        Error::Process(format!(
+            "scan local recovery directory '{}': {error}",
+            directory.display()
+        ))
+    })?;
     let repository = crate::checkpoint::CheckpointRepository::new(
         crate::checkpoint::FileCheckpointStore::new(root)?,
     );
@@ -1201,7 +1248,12 @@ fn local_checkpoint_catalog(
 ) -> crate::checkpoint::CheckpointCatalog {
     let mut catalog = crate::checkpoint::CheckpointCatalog::default();
     let directory = root.join("checkpoints");
-    let Ok(entries) = std::fs::read_dir(directory) else {
+    let Ok(candidates) = std::fs::read_dir(directory).and_then(|entries| {
+        local_manifest_candidates(
+            entries.map(|entry| entry.map(|entry| entry.path())),
+            LocalManifestScan::Retention,
+        )
+    }) else {
         return catalog;
     };
     let repository = crate::checkpoint::CheckpointRepository::new(store.clone());
@@ -1211,29 +1263,23 @@ fn local_checkpoint_catalog(
         .as_ref()
         .map(|state| state.format_version)
         .unwrap_or(1);
-    for entry in entries.flatten() {
-        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+    for (modified, path) in candidates {
+        let Some(id) = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|name| name.to_str())
+        else {
             continue;
         };
-        let path = entry.path().join("manifest.json");
-        if !path.is_file() {
-            continue;
-        }
         let artifact = crate::checkpoint::RecoveryArtifact {
-            id: id.clone(),
+            id: id.to_owned(),
             kind: crate::checkpoint::RecoveryArtifactKind::Checkpoint,
             manifest_key: format!("checkpoints/{id}/manifest.json"),
             job_version: plan.spec.version,
             format_version,
-            created_at_ms: entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
+            created_at_ms: modified
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
                 .ok()
-                .and_then(|modified| {
-                    modified
-                        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                        .ok()
-                })
                 .map(|duration| duration.as_millis() as u64)
                 .unwrap_or_default(),
             status: crate::checkpoint::CheckpointStatus::Completed,
