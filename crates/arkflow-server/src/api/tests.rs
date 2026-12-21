@@ -3063,6 +3063,40 @@ async fn hub_configuration_validate_and_diff_round_trip_through_commands() {
 }
 
 #[tokio::test]
+async fn job_detail_operations_do_not_mix_same_named_stream_commands() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    create_job(&app, "orders").await;
+    let session = register_hub_node(&app, "node-a").await;
+    let mut report = agent_report_body(&session);
+    report["capabilities"] =
+        serde_json::json!(["stream_lifecycle", "job_runtime", "state_backend"]);
+    report_node_raw(&app, report).await;
+
+    let (status, job) = request_without_body(
+        &app,
+        "POST",
+        "/api/v1/jobs/orders/actions/start",
+        Some("operator"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    let (status, stream) = post_json(
+        &app,
+        "/api/v1/nodes/node-a/streams/orders/actions/restart",
+        "operator",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{stream}");
+
+    let (status, detail) = get_json(&app, "/api/v1/jobs/orders/detail", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let operations = detail["operations"].as_array().unwrap();
+    assert!(operations.iter().any(|op| op["operation"] == "job_start"));
+    assert!(!operations.iter().any(|op| op["operation"] == "restart"));
+}
+
+#[tokio::test]
 async fn job_detail_reports_scoped_metrics_and_observed_tasks() {
     let hub = hub::Hub::new(hub::HubConfig {
         operator_token: Some("operator-secret".into()),
