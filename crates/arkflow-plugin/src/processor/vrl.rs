@@ -500,6 +500,11 @@ fn message_batch_to_vrl_values(message_batch: &MessageBatch) -> Result<Vec<VrlVa
             DataType::Timestamp(unit, _tz) => {
                 // D3: honor the Arrow time unit instead of only Nanosecond.
                 for i in 0..rows {
+                    // value_as_datetime reads the physical slot, not the validity bitmap.
+                    if column.is_null(i) {
+                        insert(i, &mut vrl_values, name, VrlValue::Null);
+                        continue;
+                    }
                     let dt = match unit {
                         TimeUnit::Second => column
                             .as_any()
@@ -977,6 +982,47 @@ mod tests {
                 );
             }
             _ => panic!("expected single result"),
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn nullable_timestamps_remain_distinct_from_epoch_in_vrl() -> Result<(), Error> {
+        let processor = build_processor(".")?;
+        let values = vec![Some(0_i64), None, Some(1)];
+        let cases: [(ArrayRef, i64); 4] = [
+            (
+                Arc::new(TimestampSecondArray::from(values.clone())),
+                1_000_000_000,
+            ),
+            (
+                Arc::new(TimestampMillisecondArray::from(values.clone())),
+                1_000_000,
+            ),
+            (
+                Arc::new(TimestampMicrosecondArray::from(values.clone())),
+                1_000,
+            ),
+            (Arc::new(TimestampNanosecondArray::from(values)), 1),
+        ];
+        for (column, nanos_per_tick) in cases {
+            let rb = RecordBatch::try_from_iter([("ts", column)])
+                .map_err(|e| Error::Process(e.to_string()))?;
+            let ProcessResult::Single(out) = processor
+                .process(Arc::new(MessageBatch::new_arrow(rb)))
+                .await?
+            else {
+                panic!("expected one output batch");
+            };
+            let times = out
+                .column(0)
+                .as_any()
+                .downcast_ref::<TimestampNanosecondArray>()
+                .expect("VRL emits nanosecond timestamps");
+            assert_eq!(
+                times.iter().collect::<Vec<_>>(),
+                [Some(0), None, Some(nanos_per_tick)]
+            );
         }
         Ok(())
     }
