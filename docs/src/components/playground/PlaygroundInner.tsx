@@ -32,12 +32,11 @@ import {defaultKeymap, history, historyKeymap, indentWithTab} from '@codemirror/
 import {HighlightStyle, syntaxHighlighting} from '@codemirror/language';
 import {tags as hlTags} from '@lezer/highlight';
 import {yaml} from '@codemirror/lang-yaml';
-import {runInWorker} from './wasmClient';
+import {replayTotals, runInWorker} from './wasmClient';
 import type {
   WasmCapabilities,
   WasmDag,
   WasmDlqEntry,
-  WasmOutputSample,
   WasmRunError,
   WasmRunResponse,
 } from './wasmClient';
@@ -930,13 +929,11 @@ export default function PlaygroundInner({
                     {translate(
                       {
                         id: 'af.playground.dagstat',
-                        message: 'Run complete — {rows} rows captured, {dlq} dead letters.',
+                        message: 'Run complete — {rows} rows processed by outputs, {captured} samples, {dlq} dead letters.',
                         description: 'Playground DAG tab: honest run summary line under the topology',
                       },
                       {
-                        rows: Object.values(
-                          runResponse.outputs as Record<string, WasmOutputSample>,
-                        ).reduce((sum, output) => sum + output.rows, 0),
+                        ...replayTotals(runResponse.outputs),
                         dlq: runResponse.dlq?.length ?? 0,
                       },
                     )}
