@@ -3088,12 +3088,24 @@ async fn job_detail_operations_do_not_mix_same_named_stream_commands() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{stream}");
+    let stream_operation_id = stream["operation_id"].as_str().unwrap();
+
+    // The stored restart intent appears as a reconcile operation before
+    // dispatch. Verify it is present in the Hub's list, then exclude that ID
+    // from the Job detail rather than looking for a literal `restart` row.
+    let (status, all) = get_json(&app, "/api/v1/operations?resource_id=orders", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert!(all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|op| op["id"] == stream_operation_id && op["operation"] == "reconcile"));
 
     let (status, detail) = get_json(&app, "/api/v1/jobs/orders/detail", "operator").await;
     assert_eq!(status, StatusCode::OK, "{detail}");
     let operations = detail["operations"].as_array().unwrap();
     assert!(operations.iter().any(|op| op["operation"] == "job_start"));
-    assert!(!operations.iter().any(|op| op["operation"] == "restart"));
+    assert!(!operations.iter().any(|op| op["id"] == stream_operation_id));
 }
 
 #[tokio::test]
