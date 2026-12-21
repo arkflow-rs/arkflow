@@ -118,6 +118,20 @@ impl InfluxDBOutput {
                 "InfluxDB batch_size must be greater than zero".to_string(),
             ));
         }
+        // These names are written into a single line-protocol point.
+        // Source Arrow column names are only used for lookup.
+        validate_identifier(&config.measurement, "measurement")?;
+        if let Some(tags) = &config.tags {
+            for (index, tag) in tags.iter().enumerate() {
+                validate_identifier(&tag.tag_name, format_args!("tags[{index}].tag_name"))?;
+            }
+        }
+        for (index, field) in config.fields.iter().enumerate() {
+            validate_identifier(
+                &field.field_name,
+                format_args!("fields[{index}].field_name"),
+            )?;
+        }
         Ok(Self {
             config,
             client: Arc::new(Mutex::new(None)),
@@ -149,32 +163,8 @@ impl InfluxDBOutput {
         let num_rows = msg.len();
 
         for row_idx in 0..num_rows {
-            let mut line_parts = Vec::new();
-
-            // 1. Add measurement
-            line_parts.push(measurement.clone());
-
-            // 2. Add tags
-            let mut tag_pairs = Vec::new();
-            if let Some(ref tags) = self.config.tags {
-                for tag_mapping in tags {
-                    if let Some(col_idx) = Self::get_column_index(msg, &tag_mapping.field) {
-                        let column = msg.column(col_idx);
-                        if let Some(value) = Self::get_string_value(column, row_idx) {
-                            let escaped_key = escape_identifier(&tag_mapping.tag_name);
-                            let escaped_value = escape_tag_value(&value);
-                            tag_pairs.push(format!("{}={}", escaped_key, escaped_value));
-                        }
-                    }
-                }
-            }
-
-            if !tag_pairs.is_empty() {
-                line_parts[0].push(',');
-                line_parts[0].push_str(&tag_pairs.join(","));
-            }
-
-            // 3. Add fields
+            // 1. Find the point's fields before validating its tags.
+            // A row with no emitted fields is not a point.
             let mut field_pairs = Vec::new();
             for field_mapping in &self.config.fields {
                 if let Some(col_idx) = Self::get_column_index(msg, &field_mapping.field) {
@@ -201,6 +191,7 @@ impl InfluxDBOutput {
                         }
                         Some(FieldType::String) | None => {
                             if let Some(value) = Self::get_string_value(column, row_idx) {
+                                validate_text_value(&value, &field_mapping.field, row_idx)?;
                                 let escaped_key = escape_identifier(&field_mapping.field_name);
                                 let escaped_value = escape_field_value(&value);
                                 field_pairs.push(format!("{}=\"{}\"", escaped_key, escaped_value));
@@ -212,6 +203,37 @@ impl InfluxDBOutput {
 
             if field_pairs.is_empty() {
                 continue; // Skip rows with no fields
+            }
+
+            let mut line_parts = Vec::new();
+
+            // 2. Add measurement
+            line_parts.push(measurement.clone());
+
+            // 3. Add tags
+            let mut tag_pairs = Vec::new();
+            if let Some(ref tags) = self.config.tags {
+                for tag_mapping in tags {
+                    if let Some(col_idx) = Self::get_column_index(msg, &tag_mapping.field) {
+                        let column = msg.column(col_idx);
+                        if let Some(value) = Self::get_string_value(column, row_idx) {
+                            // An empty tag value is invalid in line protocol;
+                            // omit the optional tag, not its point.
+                            if value.is_empty() {
+                                continue;
+                            }
+                            validate_text_value(&value, &tag_mapping.field, row_idx)?;
+                            let escaped_key = escape_identifier(&tag_mapping.tag_name);
+                            let escaped_value = escape_tag_value(&value);
+                            tag_pairs.push(format!("{}={}", escaped_key, escaped_value));
+                        }
+                    }
+                }
+            }
+
+            if !tag_pairs.is_empty() {
+                line_parts[0].push(',');
+                line_parts[0].push_str(&tag_pairs.join(","));
             }
 
             line_parts.push(field_pairs.join(","));
@@ -273,6 +295,7 @@ impl InfluxDBOutput {
                     .unwrap();
                 (!array.is_null(row_index)).then(|| array.value(row_index).to_string())
             }
+            DataType::Utf8View => primitive_string!(datafusion::arrow::array::StringViewArray),
             DataType::Int8 => primitive_string!(Int8Array),
             DataType::Int16 => primitive_string!(Int16Array),
             DataType::Int32 => primitive_string!(Int32Array),
@@ -541,6 +564,27 @@ impl Output for InfluxDBOutput {
         self.connected.store(false, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// Line protocol does not preserve raw line breaks in a point's text
+/// values. Fail conversion before any lines enter the HTTP write buffer.
+fn validate_text_value(value: &str, column: &str, index: usize) -> Result<(), Error> {
+    if value.contains(['\r', '\n']) {
+        return Err(Error::Process(format!(
+            "InfluxDB row {} column {column:?}: line breaks are not supported in tag or string field values",
+            index + 1
+        )));
+    }
+    Ok(())
+}
+
+fn validate_identifier(name: &str, setting: impl std::fmt::Display) -> Result<(), Error> {
+    if name.contains(['\r', '\n']) {
+        return Err(Error::Config(format!(
+            "InfluxDB {setting} must not contain line breaks"
+        )));
+    }
+    Ok(())
 }
 
 /// Escape measurement/tag/field keys
@@ -872,6 +916,35 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_in_destination_identifiers_are_rejected_at_construction() {
+        for label in ["sensor\nroom", "sensor\rroom", "sensor\r\nroom"] {
+            let valid = typed_config("http://127.0.0.1:1".into(), 10);
+            let mut bad_measurement = valid.clone();
+            bad_measurement.measurement = label.into();
+            let mut bad_tag = valid.clone();
+            bad_tag.tags.as_mut().unwrap()[0].tag_name = label.into();
+            let mut bad_field = valid;
+            bad_field.fields[0].field_name = label.into();
+
+            for (setting, config) in [
+                ("measurement", bad_measurement),
+                ("tags[0].tag_name", bad_tag),
+                ("fields[0].field_name", bad_field),
+            ] {
+                let result = InfluxDBOutput::new(config);
+                assert!(
+                    matches!(
+                        result,
+                        Err(Error::Config(ref msg)) if msg.contains(setting)
+                            && msg.contains("line breaks") && !msg.contains(label)
+                    ),
+                    "{setting} should reject a line break without echoing the name"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn test_zero_batch_size_rejected() {
         let error = match InfluxDBOutput::new(typed_config("http://127.0.0.1:1".into(), 0)) {
             Ok(_) => panic!("zero batch_size must be rejected"),
@@ -1109,6 +1182,132 @@ mod tests {
             output.convert_to_line_protocol(&msg).unwrap(),
             vec!["m,host=a value=1 10", "m,host=b value=2 20"]
         );
+    }
+
+    #[test]
+    fn string_view_fields_and_tags_are_emitted_in_line_protocol() {
+        use datafusion::arrow::array::StringViewArray;
+
+        let msg = column_batch(vec![
+            (
+                "host",
+                Arc::new(StringViewArray::from(vec![
+                    Some("lab 1"),
+                    Some(""),
+                    Some("a"),
+                ])),
+            ),
+            (
+                "note",
+                Arc::new(StringViewArray::from(vec![
+                    Some("a longer status message"),
+                    Some(""),
+                    None,
+                ])),
+            ),
+            ("ts", Arc::new(Int64Array::from(vec![10, 20, 30]))),
+        ]);
+        let output = InfluxDBOutput::new(flexible_config(
+            vec![FieldMapping {
+                field: "note".into(),
+                field_name: "note".into(),
+                field_type: Some(FieldType::String),
+            }],
+            Some(vec![TagMapping {
+                field: "host".into(),
+                tag_name: "host".into(),
+            }]),
+            Some("ts".into()),
+        ))
+        .unwrap();
+        assert_eq!(
+            output.convert_to_line_protocol(&msg).unwrap(),
+            [
+                r#"m,host=lab\ 1 note="a longer status message" 10"#,
+                r#"m note="" 20"#
+            ],
+        );
+    }
+
+    fn string_value_output() -> InfluxDBOutput {
+        InfluxDBOutput::new(flexible_config(
+            vec![FieldMapping {
+                field: "note".into(),
+                field_name: "note".into(),
+                field_type: None,
+            }],
+            Some(vec![TagMapping {
+                field: "host".into(),
+                tag_name: "host".into(),
+            }]),
+            Some("ts".into()),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn line_breaks_in_tags_and_fields_are_conversion_errors() {
+        use datafusion::arrow::array::StringViewArray;
+
+        let output = string_value_output();
+        for invalid in ["north\nbay", "north\rbay", "north\r\nbay"] {
+            for (host, note, column) in [(invalid, "ready", "host"), ("station", invalid, "note")] {
+                let msg = column_batch(vec![
+                    ("host", Arc::new(StringViewArray::from(vec![host]))),
+                    ("note", Arc::new(StringArray::from(vec![note]))),
+                    ("ts", Arc::new(Int64Array::from(vec![10]))),
+                ]);
+                let error = output.convert_to_line_protocol(&msg).unwrap_err();
+                assert!(matches!(&error, Error::Process(_)));
+                let message = error.to_string();
+                assert!(message.contains(column) && message.contains("line breaks"));
+                assert!(!message.contains(invalid));
+            }
+        }
+    }
+
+    #[test]
+    fn fieldless_rows_do_not_validate_tags_or_block_other_points() {
+        let msg = column_batch(vec![
+            (
+                "host",
+                Arc::new(StringArray::from(vec!["north\nbay", "station"])),
+            ),
+            (
+                "note",
+                Arc::new(StringArray::from(vec![None, Some("ready")])),
+            ),
+            ("ts", Arc::new(Int64Array::from(vec![10, 20]))),
+        ]);
+
+        assert_eq!(
+            string_value_output()
+                .convert_to_line_protocol(&msg)
+                .unwrap(),
+            [r#"m,host=station note="ready" 20"#],
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_text_does_not_poison_pending_writes() {
+        let output = string_value_output();
+        // Leave the HTTP client absent deliberately: this test never sends
+        // anything, and observes the conversion failure before network I/O.
+        output.connected.store(true, Ordering::SeqCst);
+        let make = |note| {
+            Arc::new(column_batch(vec![
+                ("host", Arc::new(StringArray::from(vec!["station"]))),
+                ("note", Arc::new(StringArray::from(vec![note]))),
+                ("ts", Arc::new(Int64Array::from(vec![10]))),
+            ]))
+        };
+
+        let error = output
+            .write_batch(&[make("ready"), make("shift\nchange")])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::Process(_)));
+        assert!(output.batch_buffer.lock().await.is_empty());
     }
 
     #[test]
