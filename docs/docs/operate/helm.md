@@ -11,13 +11,34 @@ replica, `Recreate` updates, wired probes, and pass-through configuration.
 
 ## Install
 
+For a standalone v0.6.0 installation, use the chart from the release tag.
+This path does not require access to the chart registry. The chart in this
+tag defaults to an older engine image, so pin `image.tag` explicitly.
+
 ```bash
-helm install my-arkflow oci://ghcr.io/arkflow-rs/charts/arkflow \
-  --values my-values.yaml
+git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
+git -C arkflow-v0.6.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.6.0/deploy/charts/arkflow
+helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 ```
 
-The chart `version` bumps independently; `appVersion` tracks the engine
-release tag, so `helm upgrade` picks the engine version through the image tag.
+Rendering does not contact a cluster. Check that the Deployment image is
+`ghcr.io/arkflow-rs/arkflow:v0.6.0`. To install in your current Kubernetes
+context, run the following command. For your own pipeline, append
+`--values my-values.yaml` to **both** commands and render again first.
+
+```bash
+helm install my-arkflow "$chart" --set-string image.tag=v0.6.0
+```
+
+For a published OCI chart, first verify that your client can read the
+specific **chart** version (separate from the engine image tag):
+`helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0`.
+If the registry denies access or cannot find the chart, use the source-tag
+instructions above; an accessible engine image does not imply an accessible chart.
+If the check succeeds, use that OCI reference and the same chart version with
+`helm install`. The pinned v0.6.0 chart does not support the
+`control-plane` mode described below.
 
 ## Modes
 

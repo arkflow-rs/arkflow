@@ -10,13 +10,29 @@ description: 使用官方 Helm Chart 安装 ArkFlow。
 
 ## 安装
 
+安装 v0.6.0 单机模式时，可直接使用发布标签中的 Chart，无需访问 Chart 仓库。
+该标签里的 Chart 默认引用较旧的引擎镜像，因此要显式指定 `image.tag`。
+
 ```bash
-helm install my-arkflow oci://ghcr.io/arkflow-rs/charts/arkflow \
-  --values my-values.yaml
+git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
+git -C arkflow-v0.6.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.6.0/deploy/charts/arkflow
+helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 ```
 
-Chart 的 `version` 独立演进；`appVersion` 跟随引擎发布标签，因此
-`helm upgrade` 通过镜像标签决定引擎版本。
+渲染不会连接集群。确认 Deployment 中的镜像为 `ghcr.io/arkflow-rs/arkflow:v0.6.0`。
+要安装到当前 Kubernetes 上下文，运行下面的命令。如需运行自己的流水线，
+请在渲染和安装命令中**都**加上 `--values my-values.yaml`，先重新渲染再安装。
+
+```bash
+helm install my-arkflow "$chart" --set-string image.tag=v0.6.0
+```
+
+如需使用已发布的 OCI Chart，先确认客户端能读取指定的 **Chart 版本**（不同于引擎镜像标签）：
+`helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0`。
+如果仓库拒绝访问或找不到 Chart，请使用上面的源码标签方式；能拉取引擎镜像不等于能拉取 Chart。
+如果检查成功，`helm install` 使用同一 OCI 地址和 Chart 版本。上面固定的 v0.6.0 Chart
+不支持下文的 `control-plane` 模式。
 
 ## 模式
 
