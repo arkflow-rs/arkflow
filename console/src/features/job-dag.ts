@@ -25,7 +25,16 @@ export function jobSpecToDag(spec: JobSpec): { nodes: DagNode[]; edges: Edge[] }
     const source = sources.find((item: any) => item.operator_id === operator.id)
     const sink = sinks.find((item: any) => item.operator_id === operator.id)
     const kind: DagNodeData['kind'] = source ? 'source' : sink ? 'sink' : 'processor'
-    const component = source?.input_type ?? sink?.output_type ?? operator.kind ?? 'processor'
+    // Registry-backed processors are selected by config.type, not by their DAG
+    // kind (usually "map"). Join and window are native operators instead.
+    const processorType =
+      kind === 'processor' &&
+      operator.kind !== 'join' &&
+      operator.kind !== 'window' &&
+      typeof operator.config?.type === 'string'
+        ? operator.config.type
+        : undefined
+    const component = source?.input_type ?? sink?.output_type ?? processorType ?? operator.kind ?? 'processor'
     const config = clone(source?.config ?? sink?.config ?? operator.config ?? {})
     return {
       id: operator.id,

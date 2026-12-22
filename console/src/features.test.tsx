@@ -1236,6 +1236,49 @@ describe('job editor determinism', () => {
     expect(cleared.resources).toBeUndefined()
   })
 
+  it('opens the registered processor schema for a persisted map operator', async () => {
+    const processor = {
+      kind: 'processor',
+      name: 'arrow_to_json',
+      schema: { type: 'object', properties: { value_field: { type: 'string' } } },
+    }
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => [processor],
+    })) as unknown as typeof fetch
+    const job = {
+      ...upgradeJob,
+      spec_json: JSON.stringify({
+        id: 'orders',
+        version: 3,
+        operators: [
+          { id: 'to-json', kind: 'map', config: { type: 'arrow_to_json', value_field: 'payload' } },
+        ],
+      }),
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="atomic"
+        job={job as unknown as Job}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(view.getByRole('tab', { name: 'processor' }))
+    await view.findByRole('button', { name: /arrow_to_json/ })
+    fireEvent.click(view.getByText('to-json'))
+    expect(view.getByLabelText('Component')).toHaveValue('arrow_to_json')
+    expect(view.getByLabelText('Operator kind')).toHaveValue('map')
+    expect(view.getByLabelText('value_field')).toHaveValue('payload')
+  })
+
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
     const fetchMock = editorFetchMock()
     globalThis.fetch = fetchMock as unknown as typeof fetch
