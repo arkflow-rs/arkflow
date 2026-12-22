@@ -4,16 +4,29 @@ description: Install ArkFlow with the official Helm chart.
 
 # Helm Chart
 
-The official chart installs the ArkFlow engine from the images CI publishes
-to ghcr.io. It renders the raw manifests described in
-[Kubernetes](./kubernetes.md) with the safety defaults baked in: single
-replica, `Recreate` updates, wired probes, and pass-through configuration.
+The official chart renders Kubernetes resources for ArkFlow images published
+to ghcr.io. See [Kubernetes](./kubernetes.md) for the underlying resources.
+The chart defaults to a single replica and uses the `Recreate` update strategy.
 
 ## Install
 
-For a standalone v0.6.0 installation, use the chart from the release tag.
-This path does not require access to the chart registry. The chart in this
-tag defaults to an older engine image, so pin `image.tag` explicitly.
+For a published OCI chart, check whether the registry serves the specific
+**chart version** you plan to use. This example checks chart version 0.1.0;
+chart versions are separate from engine image tags.
+
+```bash
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0
+```
+
+Registry access only confirms that you can read the chart. Before installing,
+verify that the selected chart and image start together and pass both probes
+with your configuration.
+
+### Preview the v0.6.0 manifests without OCI access
+
+If the OCI lookup fails, you can still render manifests from the v0.6.0
+source tag. The tagged chart defaults to an older engine image, so specify
+`image.tag` explicitly to preview v0.6.0.
 
 ```bash
 git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
@@ -22,23 +35,11 @@ chart=./arkflow-v0.6.0/deploy/charts/arkflow
 helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 ```
 
-Rendering does not contact a cluster. Check that the Deployment image is
-`ghcr.io/arkflow-rs/arkflow:v0.6.0`. To install in your current Kubernetes
-context, run the following command. For your own pipeline, append
-`--values my-values.yaml` to **both** commands and render again first.
-
-```bash
-helm install my-arkflow "$chart" --set-string image.tag=v0.6.0
-```
-
-For a published OCI chart, first verify that your client can read the
-specific **chart** version (separate from the engine image tag):
-`helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0`.
-If the registry denies access or cannot find the chart, use the source-tag
-instructions above; an accessible engine image does not imply an accessible chart.
-If the check succeeds, use that OCI reference and the same chart version with
-`helm install`. The pinned v0.6.0 chart does not support the
-`control-plane` mode described below.
+This is a **render-only preview**, not an installation fallback. Rendering
+does not contact a cluster or start the image. Do not install this chart and
+image as rendered: the chart overrides the image's startup arguments without
+specifying the executable, and rendering does not check whether the engine
+will accept the configured health listener.
 
 ## Modes
 
@@ -65,11 +66,12 @@ config: |
     # ... full engine configuration document
 ```
 
-:::warning Bind a reachable address
+:::warning Check probe reachability and startup requirements
 
-The engine's `health_check.address` defaults to `127.0.0.1:8080`, which
-kubelet probes cannot reach. Always bind a pod-reachable address such as
-`0.0.0.0:8080` in the chart-supplied config.
+The engine's default loopback listener is not reachable by the kubelet.
+The configured listener must both be reachable by the probes and satisfy
+the selected release's startup and access-control requirements. Changing
+the bind address alone does not establish either; verify both after startup.
 
 :::
 

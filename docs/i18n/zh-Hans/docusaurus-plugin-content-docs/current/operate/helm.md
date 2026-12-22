@@ -4,14 +4,25 @@ description: 使用官方 Helm Chart 安装 ArkFlow。
 
 # Helm Chart
 
-官方 Chart 从 CI 发布到 ghcr.io 的镜像安装 ArkFlow 引擎。它渲染的是
-[Kubernetes](./kubernetes.md) 一章描述的原始清单，并把安全默认值直接内置：
-单副本、`Recreate` 更新策略、接好线的探针，以及透传式配置。
+官方 Chart 使用发布到 ghcr.io 的镜像渲染 ArkFlow 的 Kubernetes 资源。底层资源见
+[Kubernetes](./kubernetes.md) 指南。Chart 默认使用单副本和 `Recreate` 更新策略。
 
 ## 安装
 
-安装 v0.6.0 单机模式时，可直接使用发布标签中的 Chart，无需访问 Chart 仓库。
-该标签里的 Chart 默认引用较旧的引擎镜像，因此要显式指定 `image.tag`。
+如需使用已发布的 OCI Chart，先检查仓库是否提供计划使用的 **Chart 版本**。
+以下命令检查 0.1.0；Chart 版本与引擎镜像标签是两回事。
+
+```bash
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0
+```
+
+能读取 Chart 不代表能启动。安装前，请结合自己的配置，确认选定的 Chart
+与镜像能够一起启动，并通过存活和就绪探针。
+
+### 无需访问 OCI 仓库，预览 v0.6.0 清单
+
+如果无法读取 OCI Chart，仍可从 v0.6.0 源码标签渲染清单。该标签中的 Chart
+默认引用较旧的引擎镜像，因此要显式指定 `image.tag` 来预览 v0.6.0。
 
 ```bash
 git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
@@ -20,19 +31,9 @@ chart=./arkflow-v0.6.0/deploy/charts/arkflow
 helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 ```
 
-渲染不会连接集群。确认 Deployment 中的镜像为 `ghcr.io/arkflow-rs/arkflow:v0.6.0`。
-要安装到当前 Kubernetes 上下文，运行下面的命令。如需运行自己的流水线，
-请在渲染和安装命令中**都**加上 `--values my-values.yaml`，先重新渲染再安装。
-
-```bash
-helm install my-arkflow "$chart" --set-string image.tag=v0.6.0
-```
-
-如需使用已发布的 OCI Chart，先确认客户端能读取指定的 **Chart 版本**（不同于引擎镜像标签）：
-`helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0`。
-如果仓库拒绝访问或找不到 Chart，请使用上面的源码标签方式；能拉取引擎镜像不等于能拉取 Chart。
-如果检查成功，`helm install` 使用同一 OCI 地址和 Chart 版本。上面固定的 v0.6.0 Chart
-不支持下文的 `control-plane` 模式。
+此步骤**只渲染清单，不是替代安装方式**。渲染不会连接集群，也不会启动镜像。
+不要照着渲染结果直接安装这组 Chart 和镜像：Chart 覆盖了镜像的启动参数，
+却未指定可执行文件；渲染也不会检查引擎是否接受配置的健康检查监听地址。
 
 ## 模式
 
@@ -58,11 +59,11 @@ config: |
     # ... full engine configuration document
 ```
 
-:::warning 绑定可达地址
+:::warning 验证探针可达性和启动前提
 
-引擎的 `health_check.address` 默认为 `127.0.0.1:8080`,kubelet 探针无法
-访问。在 chart 提供的配置中务必绑定 Pod 内可达的地址，例如
-`0.0.0.0:8080`。
+kubelet 无法访问引擎默认的回环监听地址。配置的监听地址既要让探针能够访问，
+也要满足所选版本的启动和访问控制要求。只修改绑定地址并不能证明这两点，
+请在启动后验证。
 
 :::
 
