@@ -71,12 +71,10 @@ export function Runtime({
     page: operationPage,
     page_size: operationPageSize,
   })
-  // While a node-scoped refetch is pending, placeholder rows still belong to
-  // the previously selected node — hide them so commands can never be sent
-  // against the wrong node.
-  const staleScope = streamsQuery.isPlaceholderData || operationsQuery.isPlaceholderData
-  const streams = staleScope ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
-  const operations = staleScope ? [] : (operationsQuery.data?.items ?? [])
+  // A placeholder may belong to the previous node/filter. Hide it only
+  // in its own list: changing operation filters does not invalidate streams.
+  const streams = streamsQuery.isPlaceholderData ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
+  const operations = operationsQuery.isPlaceholderData ? [] : (operationsQuery.data?.items ?? [])
   const streamTotal = streamsQuery.data?.total
   const operationTotal = operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / operationPageSize))
@@ -129,7 +127,7 @@ export function Runtime({
         <div className="panel-title">
           <div className="stream-title">
             <h3>{t('runtime.title')}</h3>
-            {streamsQuery.data && !staleScope && (
+            {streamsQuery.data && !streamsQuery.isPlaceholderData && (
               <span>
                 {t('runtime.streamCount', { count: filtered.length })}
                 {streamTotal !== undefined && streamTotal > streams.length
@@ -166,7 +164,7 @@ export function Runtime({
             </select>
           </div>
         </div>
-        {streamsQuery.isPending || staleScope ? (
+        {streamsQuery.isPending || streamsQuery.isPlaceholderData ? (
           <SkeletonRows rows={4} />
         ) : !streamsQuery.data ? (
           <Blank icon="offline" text={t('shell.unavailable')} />

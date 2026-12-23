@@ -545,6 +545,54 @@ describe('server-side lists and role gating', () => {
     expect(calls.some((url) => url.includes('/operations?') && url.includes('resource_id=orders'))).toBe(true)
   })
 
+  it('keeps loaded streams available while a separate operation filter loads', async () => {
+    const pending: string[] = []
+    let release!: () => void
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const stream = { id: 'orders', state: 'running', metrics: { input_messages: 3, output_messages: 3 } }
+    const operation = {
+      id: 'op-1',
+      operation: 'stream.start',
+      resource_id: 'orders',
+      state: 'succeeded',
+      progress: 100,
+      created_at_ms: 1,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([stream]) }
+        if (pathname.endsWith('/events')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        const filter = searchParams.get('operation')
+        if (filter) {
+          pending.push(filter)
+          await delayed
+        }
+        return {
+          ok: true,
+          json: async () => pageOf(filter || searchParams.has('resource_id') ? [] : [operation]),
+        }
+      }),
+    )
+    window.history.replaceState({}, '', '/runtime')
+    renderWithQueries(<Runtime command={async () => {}} />)
+    expect(await screen.findByText('stream.start')).toBeInTheDocument()
+    expect(await screen.findByText('orders')).toBeInTheDocument()
+    try {
+      fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'stream.stop' } })
+      await waitFor(() => expect(pending).toContain('stream.stop'))
+      expect(screen.queryByText('stream.start')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /^orders/ }))
+      expect(screen.getByRole('heading', { name: 'orders', hidden: true })).toBeInTheDocument()
+    } finally {
+      await act(async () => release())
+    }
+  })
+
   it('disables operation cancellation without operate', () => {
     renderWithQueries(
       <OperationRow
