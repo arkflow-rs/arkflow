@@ -4565,6 +4565,45 @@ fn fired_counts_sums(fired: &crate::MessageBatch) -> (Vec<u64>, Vec<i64>) {
     (counts.values().to_vec(), sums.values().to_vec())
 }
 
+/// A representable unsigned value and a real null keep their usual semantics.
+/// An out-of-range UInt64 must not become another null and vanish from COUNT.
+#[tokio::test]
+async fn window_rejects_unrepresentable_unsigned_values_before_accumulating() {
+    let backend = Arc::new(crate::state::InMemoryStateBackend::new(1).unwrap());
+    let op = ColumnarWindowOperator::new(eviction_config(4), backend, "uint64-window");
+    let input = |values: Vec<Option<u64>>| {
+        let n = values.len();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("ts", DataType::Int64, false),
+            Field::new("key", DataType::Utf8, false),
+            Field::new("value", DataType::UInt64, true),
+        ]));
+        Arc::new(crate::MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(Int64Array::from(vec![10; n])),
+                    Arc::new(StringArray::from(vec!["a"; n])),
+                    Arc::new(UInt64Array::from(values)),
+                ],
+            )
+            .unwrap(),
+        ))
+    };
+    let result = op
+        .process(input(vec![Some(7), None, Some(i64::MAX as u64 + 1)]))
+        .await;
+    assert!(matches!(result, Err(Error::Process(ref msg)) if msg.contains("cast window value")));
+    assert!(op.buffers.lock().unwrap().is_empty());
+
+    op.process(input(vec![None, Some(i64::MAX as u64)]))
+        .await
+        .unwrap();
+    let buffers = op.buffers.lock().unwrap();
+    let result = buffers.values().next().unwrap();
+    assert_eq!((result.count, result.sum_i64), (1, i64::MAX));
+}
+
 /// Narrow-integer value columns normalize once per batch: aggregates match
 /// the Int64 path exactly (nulls skipped), and a large batch's cost stays
 /// linear — the per-row full-column cast made it quadratic.

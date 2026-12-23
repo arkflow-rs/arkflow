@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use datafusion::arrow::array::{
     new_null_array, Array, ArrayRef, BooleanArray, Int64Array, StringArray, UInt64Array,
 };
-use datafusion::arrow::compute::cast;
+use datafusion::arrow::compute::{cast, cast_with_options, CastOptions};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -862,8 +862,17 @@ impl ColumnarWindowOperator {
                 | DataType::UInt16
                 | DataType::UInt32
                 | DataType::UInt64 => {
-                    let casted = cast(column, &DataType::Int64)
-                        .map_err(|error| Error::Process(format!("cast window value: {error}")))?;
+                    // A UInt64 outside Int64's range is a real observation, not
+                    // a null. Reject it before the row loop can skip it.
+                    let casted = cast_with_options(
+                        column,
+                        &DataType::Int64,
+                        &CastOptions {
+                            safe: false,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|error| Error::Process(format!("cast window value: {error}")))?;
                     narrow_int_owned = Some(Int64Array::from(casted.to_data()));
                     BatchValueColumn::Int(narrow_int_owned.as_ref().unwrap())
                 }
