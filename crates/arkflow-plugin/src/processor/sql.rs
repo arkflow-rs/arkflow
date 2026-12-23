@@ -24,7 +24,7 @@ use arkflow_core::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource
 use async_trait::async_trait;
 use datafusion::arrow;
 use datafusion::arrow::array::AsArray;
-use datafusion::arrow::datatypes::{Schema, SchemaRef};
+use datafusion::arrow::datatypes::SchemaRef;
 use datafusion::arrow::record_batch::RecordBatch;
 use datafusion::catalog::{Session, TableProvider};
 use datafusion::common::{DataFusionError, Statistics};
@@ -535,7 +535,7 @@ impl SqlProcessor {
             .unwrap_or(DEFAULT_TABLE_NAME);
         let record: RecordBatch = batch.into();
 
-        let result_batches = if self.temporary.is_some() {
+        let (result_schema, result_batches) = if self.temporary.is_some() {
             // Temporary tables vary per batch, so every batch re-plans. The
             // guard deregisters the main table and every temporary table on
             // ALL paths — `?` early exits included — so a failed batch can
@@ -557,9 +557,12 @@ impl SqlProcessor {
                 .execute_query_with_statement(&ctx_arc)
                 .await
                 .map_err(|e| Error::Process(format!("Execution query error: {}", e)))?;
-            df.collect()
+            let schema = df.schema().inner().clone();
+            let batches = df
+                .collect()
                 .await
-                .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))?
+                .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))?;
+            (schema, batches)
         } else {
             self.execute_with_cached_plan(&ctx_arc, table_name, record)
                 .await?
@@ -569,7 +572,7 @@ impl SqlProcessor {
         // this function, on the success and every error path alike.
 
         if result_batches.is_empty() {
-            return Ok(RecordBatch::new_empty(Arc::new(Schema::empty())));
+            return Ok(RecordBatch::new_empty(result_schema));
         }
 
         if result_batches.len() == 1 {
@@ -600,7 +603,7 @@ impl SqlProcessor {
         ctx: &Arc<SessionContext>,
         table_name: &str,
         record: RecordBatch,
-    ) -> Result<Vec<RecordBatch>, Error> {
+    ) -> Result<(SchemaRef, Vec<RecordBatch>), Error> {
         let key = Arc::as_ptr(ctx) as usize;
         let table = {
             let mut caches = self.context_caches.lock().unwrap();
@@ -741,9 +744,11 @@ impl SqlProcessor {
                 physical
             }
         };
-        datafusion::physical_plan::collect(physical, ctx.task_ctx())
+        let schema = physical.schema();
+        let batches = datafusion::physical_plan::collect(physical, ctx.task_ctx())
             .await
-            .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))
+            .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))?;
+        Ok((schema, batches))
     }
 
     async fn get_temporary_message_batch(
@@ -882,7 +887,7 @@ pub fn init() -> Result<(), Error> {
 mod tests {
     use super::*;
     use datafusion::arrow::array::{Int64Array, StringArray};
-    use datafusion::arrow::datatypes::{DataType, Field};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
     use std::cell::RefCell;
 
     #[test]
@@ -1067,6 +1072,48 @@ mod tests {
             .unwrap();
 
         assert!(result.is_empty());
+    }
+
+    #[tokio::test]
+    async fn filtered_empty_batch_keeps_the_sql_output_schema() {
+        // Exercise both the cached plan and the per-batch planning path.
+        for temporary_list in [None, Some(vec![])] {
+            let processor = SqlProcessor::new(
+                SqlProcessorConfig {
+                    query: "SELECT id + 1 AS next_id FROM flow WHERE id >= 10".into(),
+                    table_name: None,
+                    temporary_list,
+                },
+                &empty_resource(),
+            )
+            .unwrap();
+            let result = |id| {
+                let batch = int_string_batch(vec![id], vec!["sensor"]);
+                let processor = &processor;
+                async move {
+                    let ProcessResult::Single(out) = processor.process(batch).await.unwrap() else {
+                        panic!("expected a SQL result batch");
+                    };
+                    out
+                }
+            };
+            let empty = result(7).await;
+            let matching = result(10).await;
+            assert_eq!(empty.num_rows(), 0);
+            assert_eq!(matching.num_rows(), 1);
+            assert_eq!(empty.schema(), matching.schema());
+            assert_eq!(empty.schema().field(0).name(), "next_id");
+            assert_eq!(empty.schema().field(0).data_type(), &DataType::Int64);
+            assert_eq!(
+                matching
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<Int64Array>()
+                    .unwrap()
+                    .value(0),
+                11,
+            );
+        }
     }
 
     #[tokio::test]
