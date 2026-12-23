@@ -1279,7 +1279,7 @@ describe('job editor determinism', () => {
     expect(view.getByLabelText('value_field')).toHaveValue('payload')
   })
 
-  it('submits and reopens the processor selected in the component field', async () => {
+  it('preserves the selected processor and stateless key field when submitting and reopening', async () => {
     const original = {
       id: 'to-json',
       kind: 'map',
@@ -1331,6 +1331,8 @@ describe('job editor determinism', () => {
     await view.findByRole('button', { name: /json_to_arrow/ })
     fireEvent.click(view.getByText(original.id))
     fireEvent.change(view.getByLabelText('Component'), { target: { value: 'json_to_arrow' } })
+    expect(view.getByLabelText('Stateful')).not.toBeChecked()
+    fireEvent.change(view.getByLabelText('Key field'), { target: { value: 'customer_id' } })
     fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
     const submit = view.getByRole('button', { name: 'Submit upgrade' })
     await waitFor(() => expect(submit).toBeEnabled())
@@ -1339,7 +1341,11 @@ describe('job editor determinism', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Submit upgrade' }),
     )
     await waitFor(() => expect(submittedSpec).toBeDefined())
-    const expected = { ...original, config: { ...original.config, type: 'json_to_arrow' } }
+    const expected = {
+      ...original,
+      key_field: 'customer_id',
+      config: { ...original.config, type: 'json_to_arrow' },
+    }
     expect(submittedSpec?.operators).toEqual([expected])
     expect(validatedSpec?.operators).toEqual([expected])
     view.unmount()
@@ -1351,6 +1357,8 @@ describe('job editor determinism', () => {
     expect(reopened.getByLabelText('Component')).toHaveValue('json_to_arrow')
     expect(reopened.getByLabelText('Operator kind')).toHaveValue('map')
     expect(reopened.getByLabelText('value_field')).toHaveValue('payload')
+    expect(reopened.getByLabelText('Key field')).toHaveValue('customer_id')
+    expect(reopened.getByLabelText('Stateful')).not.toBeChecked()
   })
 
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
