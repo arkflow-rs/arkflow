@@ -893,14 +893,16 @@ export function JobEditor({
                       onChange={(event) => updateNode(selected.id, { stateful: event.target.checked })}
                     />
                   </label>
-                  <label>
-                    {t('editor.keyFieldLabel')}
-                    <input
-                      value={selected.data.key_field ?? ''}
-                      onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
-                    />
-                  </label>
                 </>
+              )}
+              {selected.data.kind !== 'source' && (
+                <label>
+                  {t('editor.keyFieldLabel')}
+                  <input
+                    value={selected.data.key_field ?? ''}
+                    onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
+                  />
+                </label>
               )}
               {selected.data.kind === 'source' && (
                 <>

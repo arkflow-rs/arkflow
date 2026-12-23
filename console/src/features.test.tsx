@@ -10,6 +10,7 @@ import { ConfirmProvider } from './features/confirm'
 import { Audit } from './features/audit'
 import { Jobs } from './features/jobs'
 import { JobEditor } from './features/job-editor'
+import { defaultJobSpec } from './features/job-dag'
 import type { Job, JobCheckpoint } from './api'
 import { Rollouts } from './features/rollouts'
 import { Approvals } from './features/approvals'
@@ -1359,6 +1360,57 @@ describe('job editor determinism', () => {
     expect(reopened.getByLabelText('value_field')).toHaveValue('payload')
     expect(reopened.getByLabelText('Key field')).toHaveValue('customer_id')
     expect(reopened.getByLabelText('Stateful')).not.toBeChecked()
+  })
+
+  it('shows, edits, and clears the partition key of an existing sink', async () => {
+    const spec = {
+      ...defaultJobSpec('orders'),
+      version: 3,
+      parallelism: 2,
+      operators: [
+        { id: 'input-node', kind: 'source', config: {} },
+        { id: 'out-node', kind: 'sink', key_field: 'account_id', config: {} },
+      ],
+      sources: [
+        { operator_id: 'input-node', input_type: 'generate', config: {}, time: { mode: 'processing_time' } },
+      ],
+      sinks: [{ operator_id: 'out-node', output_type: 'drop', config: {} }],
+      edges: [{ id: 'to-out', from: 'input-node', to: 'out-node', partitioned: true }],
+    }
+    const fetchMock = editorFetchMock()
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const view = renderEditor(
+      <JobEditor
+        mode="atomic"
+        job={{ ...upgradeJob, spec_json: JSON.stringify(spec) } as unknown as Job}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(await view.findByText('input-node'))
+    expect(view.queryByLabelText('Key field')).not.toBeInTheDocument()
+    fireEvent.click(view.getByText('out-node'))
+    const field = view.getByLabelText('Key field')
+    expect(field).toHaveValue('account_id')
+    expect(view.queryByLabelText('Stateful')).not.toBeInTheDocument()
+    const validate = async (index: number) => {
+      fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
+      const requests = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/jobs/validate'))
+      await waitFor(() => expect(requests()).toHaveLength(index + 1))
+      const body = JSON.parse((requests()[index].at(1) as RequestInit).body as string)
+      return body.spec.operators.find((op: { id: string }) => op.id === 'out-node')
+    }
+    fireEvent.change(field, { target: { value: 'customer_id' } })
+    expect(await validate(0)).toMatchObject({ kind: 'sink', key_field: 'customer_id' })
+    fireEvent.change(field, { target: { value: '' } })
+    expect(await validate(1)).not.toHaveProperty('key_field')
   })
 
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
