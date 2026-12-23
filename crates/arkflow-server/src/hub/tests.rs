@@ -64,6 +64,38 @@ fn recovery_selection_requires_matching_job_and_state_versions() {
 }
 
 #[tokio::test]
+async fn memory_checkpoint_list_returns_newest_created_first() {
+    let hub = Hub::new(config());
+    let mut rows = Vec::new();
+    // Insert out of order; the oldest checkpoint completed last, and two
+    // checkpoints share a creation time.
+    for (id, created, updated) in [("cut-b", 20, 20), ("cut-z", 10, 40), ("cut-c", 20, 25)] {
+        rows.push(JobCheckpointRecord {
+            job_id: "orders".into(),
+            job_version: 1,
+            checkpoint_id: id.into(),
+            kind: "checkpoint".into(),
+            status: "completed".into(),
+            manifest_uri: None,
+            format_version: 1,
+            created_at_ms: created,
+            updated_at_ms: updated,
+        });
+    }
+    hub.job_checkpoints
+        .write()
+        .await
+        .insert("orders".into(), rows);
+
+    let listed = hub.job_checkpoints("orders").await.unwrap();
+    let ids: Vec<_> = listed
+        .iter()
+        .map(|row| row.checkpoint_id.as_str())
+        .collect();
+    assert_eq!(ids, ["cut-c", "cut-b", "cut-z"]);
+}
+
+#[tokio::test]
 async fn checkpoint_completion_after_hub_restart_preserves_metadata() {
     let store = crate::storage::ControlPlaneStore::contract(
         "checkpoint_completion_after_hub_restart_preserves_metadata",
