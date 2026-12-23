@@ -573,12 +573,18 @@ pub(super) async fn hub_job_detail(
     };
     let nodes = hub.nodes().await;
     let selected_nodes = if job.node_ids.is_empty() {
-        nodes.clone()
-    } else {
         nodes
+    } else {
+        // Placement is positional: preserve the caller's pin order, not the
+        // alphabetical order of the Hub's node inventory.
+        let mut by_id: std::collections::BTreeMap<_, _> = nodes
             .into_iter()
-            .filter(|node| job.node_ids.iter().any(|id| id == &node.id))
-            .collect::<Vec<_>>()
+            .map(|node| (node.id.clone(), node))
+            .collect();
+        job.node_ids
+            .iter()
+            .filter_map(|id| by_id.remove(id))
+            .collect()
     };
     // A placement that violates its own strategy (for example a split Job
     // whose side edges would cross nodes) must render as a detail-page error,
