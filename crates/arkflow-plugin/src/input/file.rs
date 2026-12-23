@@ -227,7 +227,11 @@ impl FileInput {
                 }
             }
             InputType::Json(ref c) => {
-                let options = JsonReadOptions::default();
+                let options = if c.path.ends_with(".jsonl") {
+                    JsonReadOptions::default().file_extension(".jsonl")
+                } else {
+                    JsonReadOptions::default()
+                };
                 if let Some(ref query) = self.config.query {
                     ctx.register_json(&query.table, &c.path, options)
                         .await
@@ -707,6 +711,51 @@ mod tests {
         input.connect().await?;
         let (batch, _) = input.read().await?;
         assert_eq!(batch.num_rows(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn explicit_jsonl_path_reads_all_rows_with_or_without_query() -> Result<(), Error> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readings.jsonl");
+        std::fs::write(
+            &path,
+            "{\"device\":\"水泵一号\",\"v\":0}\n{\"device\":\"水泵二号\",\"v\":17}\n",
+        )
+        .unwrap();
+        let cfg = serde_json::json!({"type": "json", "path": path.to_str().unwrap()});
+        for input in [
+            build(cfg.clone())?,
+            build_with_query(cfg, serde_json::json!({"query": "SELECT * FROM flow"}))?,
+        ] {
+            input.connect().await?;
+            let mut rows = Vec::new();
+            loop {
+                match input.read().await {
+                    Ok((batch, _)) => {
+                        let device = batch.column_by_name("device").unwrap();
+                        let value = batch.column_by_name("v").unwrap();
+                        for row in 0..batch.num_rows() {
+                            use datafusion::arrow::util::display::array_value_to_string;
+                            rows.push((
+                                array_value_to_string(device, row).unwrap(),
+                                array_value_to_string(value, row).unwrap(),
+                            ));
+                        }
+                    }
+                    Err(Error::EOF) => break,
+                    Err(e) => return Err(e),
+                }
+            }
+            assert_eq!(
+                rows,
+                [
+                    ("水泵一号".into(), "0".into()),
+                    ("水泵二号".into(), "17".into())
+                ]
+            );
+            input.close().await?;
+        }
         Ok(())
     }
 
