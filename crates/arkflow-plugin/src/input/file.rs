@@ -227,7 +227,12 @@ impl FileInput {
                 }
             }
             InputType::Json(ref c) => {
-                let options = if c.path.ends_with(".jsonl") {
+                // A local directory need not have a trailing slash. Resolve the
+                // path the same way as DataFusion before changing its file filter.
+                let options = if c.path.ends_with(".jsonl")
+                    && datafusion::datasource::listing::ListingTableUrl::parse(&c.path)
+                        .is_ok_and(|url| !url.is_collection())
+                {
                     JsonReadOptions::default().file_extension(".jsonl")
                 } else {
                     JsonReadOptions::default()
@@ -715,7 +720,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_jsonl_path_reads_all_rows_with_or_without_query() -> Result<(), Error> {
+    async fn jsonl_file_and_jsonl_named_directory_read_with_or_without_query() -> Result<(), Error>
+    {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("readings.jsonl");
         std::fs::write(
@@ -723,10 +729,22 @@ mod tests {
             "{\"device\":\"水泵一号\",\"v\":0}\n{\"device\":\"水泵二号\",\"v\":17}\n",
         )
         .unwrap();
-        let cfg = serde_json::json!({"type": "json", "path": path.to_str().unwrap()});
+        let collection = dir.path().join("archive.jsonl");
+        std::fs::create_dir(&collection).unwrap();
+        std::fs::copy(&path, collection.join("part.json")).unwrap();
+        std::fs::write(
+            collection.join("ignored.jsonl"),
+            r#"{"device":"ignored","v":99}"#,
+        )
+        .unwrap();
+        let file = serde_json::json!({"type": "json", "path": path.to_str().unwrap()});
+        let directory = serde_json::json!({"type": "json", "path": collection.to_str().unwrap()});
+        let query = serde_json::json!({"query": "SELECT * FROM flow"});
         for input in [
-            build(cfg.clone())?,
-            build_with_query(cfg, serde_json::json!({"query": "SELECT * FROM flow"}))?,
+            build(file.clone())?,
+            build_with_query(file, query.clone())?,
+            build(directory.clone())?,
+            build_with_query(directory, query)?,
         ] {
             input.connect().await?;
             let mut rows = Vec::new();
