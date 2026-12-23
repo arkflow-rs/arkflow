@@ -137,7 +137,7 @@ tower-http = { version = "0.7.0", features = ["cors", "trace"] }
 # S3/GCS/Azure/http object stores: their cloud features pull ring (vendored
 # C/asm). The wasm sandbox has no network, so the only users — the file
 # input's cloud schemes and the S3 WAL backend — are cfg-gated native-only.
-object_store = { version = "0.13", features = ["aws", "azure", "gcp", "http"] }
+object_store = { version = "0.14", features = ["aws", "azure", "gcp", "http"] }
 bytes = "1"
 # WAL segment compression codecs (zstd-sys is vendored C).
 zstd = "0.13"

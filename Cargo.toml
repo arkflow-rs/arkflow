@@ -106,7 +106,7 @@ rusqlite = "0.37"
 tempfile = "3.24.0"
 mockall = "0.15"
 redb = "5"
-object_store = { version = "0.13", features = ["aws", "azure", "gcp", "http"] }
+object_store = { version = "0.14", features = ["aws", "azure", "gcp", "http"] }
 bytes = "1"
 # Iceberg lakehouse sink (connectors-iceberg): core + REST catalog + OpenDAL-backed storage
 iceberg = { version = "0.11", default-features = false }
