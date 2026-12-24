@@ -4190,6 +4190,36 @@ async fn hub_desired_state_pause_rejection_is_audited_like_the_actions_route() {
 }
 
 #[tokio::test]
+async fn job_detail_preserves_explicit_placement_order() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    register_hub_node(&app, "node-b").await;
+    let mut spec = job_spec("pinned-order", 1);
+    spec["placement"] = serde_json::json!("split");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/jobs",
+        "operator",
+        serde_json::json!({
+            "spec": spec,
+            "desired_state": "stopped",
+            "node_ids": ["node-b", "node-a"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let (status, detail) = get_json(&app, "/api/v1/jobs/pinned-order/detail", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let tasks = detail["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["task_id"], "source-0");
+    assert_eq!(tasks[0]["node_id"], "node-b");
+    assert_eq!(tasks[1]["task_id"], "sink-0");
+    assert_eq!(tasks[1]["node_id"], "node-a");
+}
+
+#[tokio::test]
 async fn hub_job_detail_reports_split_placement_violations() {
     let hub = storage_hub();
     let app = hub_router(hub.clone(), &ServerConfig::default());
