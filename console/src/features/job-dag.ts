@@ -107,7 +107,9 @@ export function dagToJobSpec(nodes: DagNode[], edges: Edge[], base: JobSpec = {}
     return {
       id: node.id,
       kind: data.kind === 'processor' ? data.operatorKind || 'map' : data.kind,
-      ...(data.stateful ? { stateful: true, key_field: data.key_field || undefined } : {}),
+      ...(data.stateful ? { stateful: true } : {}),
+      // Partitioned edges use the downstream key even for a stateless operator.
+      ...(data.key_field ? { key_field: data.key_field } : {}),
       config,
     }
   })
