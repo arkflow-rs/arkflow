@@ -227,23 +227,16 @@ impl FileInput {
                 }
             }
             InputType::Json(ref c) => {
-                // A local directory need not have a trailing slash. Resolve the
-                // path the same way as DataFusion before changing its file filter.
-                let options = if c.path.ends_with(".jsonl")
-                    && datafusion::datasource::listing::ListingTableUrl::parse(&c.path)
-                        .is_ok_and(|url| !url.is_collection())
-                {
-                    JsonReadOptions::default().file_extension(".jsonl")
-                } else {
-                    JsonReadOptions::default()
-                };
+                let (path, options) = Self::json_source(ctx, &c.path)
+                    .await
+                    .map_err(|e| Error::Process(format!("Read input failed: {}", e)))?;
                 if let Some(ref query) = self.config.query {
-                    ctx.register_json(&query.table, &c.path, options)
+                    ctx.register_json(&query.table, path.as_ref(), options)
                         .await
                         .map_err(|e| Error::Process(format!("Read input failed: {}", e)))?;
                     ctx.sql_with_options(&query.query, sql_options).await
                 } else {
-                    ctx.read_json(&c.path, options).await
+                    ctx.read_json(path.as_ref(), options).await
                 }
             }
             InputType::Csv(ref c) => {
@@ -279,6 +272,39 @@ impl FileInput {
             }
         }
         .map_err(|e| Error::Process(format!("Read input failed: {}", e)))
+    }
+
+    // A slashless URL can denote either one object or a prefix. DataFusion
+    // tries HEAD first and lists on NotFound; mirror that choice before
+    // selecting the extension filter used for schema inference and scanning.
+    async fn json_source<'a>(
+        ctx: &SessionContext,
+        path: &'a str,
+    ) -> datafusion::common::Result<(std::borrow::Cow<'a, str>, JsonReadOptions<'static>)> {
+        use datafusion::datasource::listing::ListingTableUrl;
+        use datafusion::object_store::{Error as StoreError, ObjectStoreExt};
+        use std::borrow::Cow;
+
+        let options = JsonReadOptions::default();
+        if !path.ends_with(".jsonl") {
+            return Ok((Cow::Borrowed(path), options));
+        }
+        let url = ListingTableUrl::parse(path)?;
+        if url.is_collection() {
+            return Ok((Cow::Borrowed(path), options));
+        }
+        let store = ctx.runtime_env().object_store(url.object_store())?;
+        match store.head(url.prefix()).await {
+            Ok(_) => Ok((Cow::Borrowed(path), options.file_extension(".jsonl"))),
+            Err(StoreError::NotFound { .. }) => {
+                // Mark the prefix as a collection for DataFusion's extension
+                // check; keep the default .json filter for its children.
+                let mut collection = url.get_url().clone();
+                collection.set_path(&format!("{}/", collection.path()));
+                Ok((Cow::Owned(collection.to_string()), options))
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     /// Create an object store
@@ -774,6 +800,59 @@ mod tests {
             );
             input.close().await?;
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn jsonl_object_store_file_and_slashless_prefix() -> Result<(), Error> {
+        use datafusion::arrow::util::display::array_value_to_string;
+        use datafusion::object_store::{memory::InMemory, path::Path, ObjectStoreExt};
+
+        let origin = url::Url::parse("memory://fixtures/").unwrap();
+        let store = Arc::new(InMemory::new());
+        for (key, row) in [
+            ("single.jsonl", r#"{"v":7}"#),
+            ("archive.jsonl/part.json", r#"{"v":12}"#),
+            ("archive.jsonl/ignored.jsonl", r#"{"v":99}"#),
+        ] {
+            store.put(&Path::from(key), row.into()).await.unwrap();
+        }
+        let mut actual = Vec::new();
+        let mut wanted = Vec::new();
+        for with_query in [false, true] {
+            for (key, expected) in [
+                ("single.jsonl", "7"),
+                ("archive.jsonl/", "12"),
+                ("archive.jsonl", "12"),
+            ] {
+                let mut ctx = SessionContext::new();
+                ctx.register_object_store(&origin, store.clone());
+                let input = FileInput::new(
+                    None,
+                    FileInputConfig {
+                        input_type: InputType::Json(FileFormatConfig {
+                            path: origin.join(key).unwrap().to_string(),
+                            store: None,
+                        }),
+                        ballista: None,
+                        query: with_query.then(|| QueryConfig {
+                            table: "flow".into(),
+                            query: "SELECT v FROM flow".into(),
+                        }),
+                    },
+                )?;
+                let batches = input.read_df(&mut ctx).await?.collect().await.unwrap();
+                let mut values = Vec::new();
+                for batch in batches {
+                    for row in 0..batch.num_rows() {
+                        values.push(array_value_to_string(batch.column(0), row).unwrap());
+                    }
+                }
+                actual.push((key, with_query, values));
+                wanted.push((key, with_query, vec![expected.to_string()]));
+            }
+        }
+        assert_eq!(actual, wanted);
         Ok(())
     }
 
