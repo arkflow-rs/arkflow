@@ -36,6 +36,8 @@ use tokio::sync::{Notify, RwLock};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
+type BufferedBatch = (MessageBatchRef, Arc<dyn Ack>);
+
 /// Configuration for the memory buffer
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MemoryBufferConfig {
@@ -52,8 +54,7 @@ struct MemoryBuffer {
     /// Configuration parameters for the memory buffer
     config: MemoryBufferConfig,
     /// Thread-safe queue to store message batches and their acknowledgments
-    #[allow(clippy::type_complexity)]
-    queue: Arc<RwLock<VecDeque<(MessageBatchRef, Arc<dyn Ack>)>>>,
+    queue: Arc<RwLock<VecDeque<BufferedBatch>>>,
     /// Total retained rows, maintained incrementally at every queue mutation
     /// point while the queue's write lock is held (an O(1) capacity check in
     /// `write` instead of a whole-queue sum). Relaxed ordering suffices
@@ -120,12 +121,12 @@ impl MemoryBuffer {
     /// retained message and acknowledgement available for a later retry.
     ///
     /// # Returns
-    /// * `Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error>` - The merged message batch and combined acknowledgment,
+    /// * `Result<Option<BufferedBatch>, Error>` - The merged message batch and combined acknowledgment,
     ///   or None if the queue is empty
     fn process_messages(
         &self,
-        queue_lock: &mut VecDeque<(MessageBatchRef, Arc<dyn Ack>)>,
-    ) -> Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error> {
+        queue_lock: &mut VecDeque<BufferedBatch>,
+    ) -> Result<Option<BufferedBatch>, Error> {
         if queue_lock.is_empty() {
             return Ok(None);
         }
