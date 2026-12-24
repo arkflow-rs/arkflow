@@ -536,11 +536,8 @@ impl SqlProcessor {
         let record: RecordBatch = batch.into();
 
         let (result_schema, result_batches) = if self.temporary.is_some() {
-            // Temporary tables vary per batch, so every batch re-plans. The
-            // guard deregisters the main table and every temporary table on
-            // ALL paths — `?` early exits included — so a failed batch can
-            // never leave stale registrations that break the next batch's
-            // registration on this pooled context.
+            // Temporary tables vary per batch, so re-plan each batch and
+            // deregister all tables on every exit to avoid stale registrations.
             let mut temp_table_names = Vec::new();
             if let Some(temporary) = self.temporary.as_ref() {
                 for (_, config) in temporary.values() {
@@ -557,9 +554,13 @@ impl SqlProcessor {
                 .execute_query_with_statement(&ctx_arc)
                 .await
                 .map_err(|e| Error::Process(format!("Execution query error: {}", e)))?;
-            let schema = df.schema().inner().clone();
-            let batches = df
-                .collect()
+            let task_ctx = Arc::new(df.task_ctx());
+            let physical = df
+                .create_physical_plan()
+                .await
+                .map_err(|e| Error::Process(format!("Physical planning error: {}", e)))?;
+            let schema = physical.schema();
+            let batches = datafusion::physical_plan::collect(physical, task_ctx)
                 .await
                 .map_err(|e| Error::Process(format!("Collection query results error: {}", e)))?;
             (schema, batches)
