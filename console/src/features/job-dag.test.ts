@@ -61,7 +61,9 @@ describe('Job DAG model', () => {
     const saved = dagToJobSpec(nodes, edges, endpointJob)
     expect(saved.sources[0].config).toEqual({ ...endpointJob.sources[0].config, batch_size: 4 })
     expect(saved.sinks[0].config).toEqual({ append_newline: false })
-    expect(saved.operators.map((op: any) => op.config)).toEqual(endpointJob.operators.map((op) => op.config))
+    expect(saved.operators.map((op: { config: unknown }) => op.config)).toEqual(
+      endpointJob.operators.map((op) => op.config),
+    )
   })
   it('does not fill an empty connector binding from its operator settings', () => {
     const dropJob = {
