@@ -332,6 +332,63 @@ describe('server-side lists and role gating', () => {
     expect((reject as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('does not replace an unloaded webhook set when saving a new subscription', async () => {
+    const existing = {
+      id: 'old-hook',
+      url: 'https://example.com/old',
+      event_types: ['rollout.'],
+      enabled: false,
+    }
+    let finishRead!: () => void
+    const firstRead = new Promise<void>((resolve) => {
+      finishRead = resolve
+    })
+    const writes: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/status')) return { ok: true, json: async () => ({ version: 'v' }) }
+        if (!url.endsWith('/webhooks')) throw new Error(`unexpected fetch: ${url}`)
+        if (init?.method === 'PUT') writes.push(JSON.parse(String(init.body)))
+        else await firstRead
+        return { ok: true, json: async () => ({ subscriptions: [{ ...existing, has_secret: true }] }) }
+      }),
+    )
+    const { Settings } = await import('./features/settings')
+    renderWithQueries(<Settings hubMode={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add subscription' }))
+    fireEvent.change(screen.getByLabelText('ID'), { target: { value: 'new-hook' } })
+    fireEvent.change(screen.getByLabelText('Endpoint URL'), { target: { value: 'https://example.com/new' } })
+    fireEvent.change(screen.getByLabelText('Event type prefixes'), { target: { value: 'node.' } })
+    const save = screen.getByRole('button', { name: 'Save set' }) as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(save)
+    })
+    expect(writes).toEqual([])
+    expect(save.disabled).toBe(true)
+    await act(async () => {
+      finishRead()
+    })
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(writes).toEqual([
+        {
+          subscriptions: [
+            { ...existing, secret: null },
+            {
+              id: 'new-hook',
+              url: 'https://example.com/new',
+              event_types: ['node.'],
+              enabled: true,
+              secret: null,
+            },
+          ],
+        },
+      ]),
+    )
+  })
+
   it('keeps the webhook add button disabled without manage_webhooks', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.endsWith('/webhooks'))
