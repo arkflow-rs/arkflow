@@ -653,7 +653,7 @@ export const zh = {
   'jobs.versionGeneration': '版本 {version} · 第 {generation} 代',
   'jobs.desiredLabel': '期望：',
   'jobs.convergenceLabel': '收敛',
-  'jobs.nodesLabel': '节点：',
+  'jobs.placementLabel': '配置的执行节点：',
   'jobs.noneValue': '无',
   'jobs.nodeCompatibility': '节点兼容性',
   'jobs.noAssignedNodes': '暂无已分配节点。',

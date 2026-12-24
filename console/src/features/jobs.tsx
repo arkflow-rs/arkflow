@@ -836,10 +836,8 @@ function JobDetailPanel({
                 </>
               )}
               <p>
-                {t('jobs.nodesLabel')}{' '}
-                <strong>
-                  {detail.nodes.map((node) => node.id).join(', ') || t('jobs.automaticPlacement')}
-                </strong>
+                {t('jobs.placementLabel')}{' '}
+                <strong>{detail.job.node_ids.join(', ') || t('jobs.automaticPlacement')}</strong>
               </p>
               {detail.job.checkpoint_id && (
                 <p>
