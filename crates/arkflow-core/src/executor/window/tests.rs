@@ -3422,7 +3422,46 @@ mod coverage_gap_tests {
     }
 
     #[tokio::test]
-    async fn an_accumulate_failure_after_late_rows_compensates_the_delivery() {
+    async fn mixed_window_conversion_error_leaves_delivery_ack_for_error_output() {
+        for policy in [LateEventPolicy::Drop, LateEventPolicy::Route] {
+            let op = ColumnarWindowOperator::with_late_event_policy(
+                session_config(1_000, 0),
+                mem_backend(),
+                "mixed-error",
+                policy,
+                true,
+            );
+            op.on_watermark(5_000).await.unwrap();
+            let batch = flexible_batch(
+                Arc::new(Int64Array::from(vec![100_i64, 6_000])),
+                utf8(vec!["old", "new"]),
+                Some(Arc::new(UInt64Array::from(vec![0, i64::MAX as u64 + 1]))),
+                None,
+                Vec::new(),
+            );
+            let source = CountingSettlementAck::new();
+            let handles = crate::input::fanout_ack(source.clone(), 2);
+            for _ in 0..2 {
+                let result = op.process_with_ack(batch.clone(), handles[0].clone()).await;
+                assert!(
+                    matches!(result, Err(Error::Process(ref msg)) if msg.contains("cast window value"))
+                );
+            }
+
+            // A whole-delivery error output reuses the original handle after
+            // writing the batch; the other upstream branch must remain usable.
+            handles[0].ack().await.unwrap();
+            assert_eq!(source.acked(), 0);
+            handles[1].ack().await.unwrap();
+            assert_eq!(source.acked(), 1);
+            assert_eq!(source.aborted.load(Ordering::Relaxed), 0);
+            assert_eq!(op.late_event_row_counter().load(Ordering::Relaxed), 0);
+            assert!(op.buffers.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_accumulate_failure_after_late_rows_rejects_the_delivery() {
         let op = ColumnarWindowOperator::with_late_event_policy(
             session_config(1_000, 0),
             mem_backend(),
@@ -3437,8 +3476,8 @@ mod coverage_gap_tests {
             .await
             .unwrap();
 
-        // One late row (dropped) plus one accepted row whose value column is
-        // a string: the accumulate failure must compensate the whole split.
+        // A late candidate plus an unsupported accepted value rejects the
+        // delivery before the split takes ownership of the source ack.
         let bad = flexible_batch(
             Arc::new(Int64Array::from(vec![100_i64, 5_000_i64])),
             utf8(vec!["a", "b"]),
