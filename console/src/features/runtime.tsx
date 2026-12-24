@@ -12,6 +12,7 @@ import {
   StateBadge,
   EventRow,
   OperationRow,
+  LastPageRedirect,
   PAGE_SIZES,
   Pagination,
   SkeletonRows,
@@ -80,6 +81,10 @@ export function Runtime({
   const streamTotal = streamsQuery.data?.total
   const operationTotal = operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / operationPageSize))
+  // An old link can outlive its page. Wait for this query's fresh count:
+  // placeholder rows and cached counts during a refetch belong to an older view.
+  const operationPageOutOfRange = operationTotal !== undefined && operationPage > operationPages
+  const waitingForOperationCount = operationPageOutOfRange && operationsQuery.fetchStatus !== 'idle'
   const setOperationParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
     if (value) next.set(key, value)
@@ -338,10 +343,12 @@ export function Runtime({
             ))}
           </select>
         </div>
-        {operationsQuery.isPending || operationsQuery.isPlaceholderData ? (
+        {operationsQuery.isPending || operationsQuery.isPlaceholderData || waitingForOperationCount ? (
           <SkeletonRows rows={2} />
         ) : !operationsQuery.data ? (
           <p className="empty">{t('shell.unavailable')}</p>
+        ) : !operationsQuery.isError && operationPageOutOfRange ? (
+          <LastPageRedirect page={operationPages} />
         ) : operations.length ? (
           operations.map((operation) => (
             <OperationRow operation={operation} onError={onError} canMutate={canOperate} key={operation.id} />
@@ -350,7 +357,7 @@ export function Runtime({
           <p className="empty">{t('runtime.noOperations')}</p>
         )}
         <Pagination
-          page={operationPage}
+          page={Math.min(operationPage, operationPages)}
           pages={operationPages}
           onChange={(next) => setOperationParam('page', String(next))}
         />

@@ -17,6 +17,11 @@ export type DagNode = Node<DagNodeData>
 
 const clone = <T>(value: T): T => structuredClone(value)
 
+// Join and window execute natively, not through the processor registry.
+export function usesRegistryProcessor(kind: DagNodeData['kind'], operatorKind?: string): boolean {
+  return kind === 'processor' && operatorKind !== 'join' && operatorKind !== 'window'
+}
+
 export function jobSpecToDag(spec: JobSpec): { nodes: DagNode[]; edges: Edge[] } {
   const operators = Array.isArray(spec.operators) ? spec.operators : []
   const sources = Array.isArray(spec.sources) ? spec.sources : []
@@ -25,7 +30,12 @@ export function jobSpecToDag(spec: JobSpec): { nodes: DagNode[]; edges: Edge[] }
     const source = sources.find((item: any) => item.operator_id === operator.id)
     const sink = sinks.find((item: any) => item.operator_id === operator.id)
     const kind: DagNodeData['kind'] = source ? 'source' : sink ? 'sink' : 'processor'
-    const component = source?.input_type ?? sink?.output_type ?? operator.kind ?? 'processor'
+    // Registry-backed processors are selected by config.type, not by their DAG kind (usually "map").
+    const processorType =
+      usesRegistryProcessor(kind, operator.kind) && typeof operator.config?.type === 'string'
+        ? operator.config.type
+        : undefined
+    const component = source?.input_type ?? sink?.output_type ?? processorType ?? operator.kind ?? 'processor'
     const config = clone(source?.config ?? sink?.config ?? operator.config ?? {})
     return {
       id: operator.id,

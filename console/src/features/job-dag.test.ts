@@ -32,6 +32,26 @@ describe('Job DAG model', () => {
     expect(graph.nodes.map((node) => node.data.kind)).toEqual(['source', 'processor', 'sink'])
     expect(dagToJobSpec(graph.nodes, graph.edges, spec)).toMatchObject(spec)
   })
+  it('keeps bindings, native operators and untyped processors distinct from registry types', () => {
+    const { nodes } = jobSpecToDag({
+      operators: [
+        { id: 'in', kind: 'source', config: { type: 'not-the-input-binding' } },
+        { id: 'join', kind: 'join', config: { type: 'not-a-processor' } },
+        { id: 'window', kind: 'window', config: { type: 'not-a-processor' } },
+        { id: 'filter', kind: 'filter' },
+        { id: 'out', kind: 'sink', config: { type: 'not-the-output-binding' } },
+      ],
+      sources: spec.sources,
+      sinks: spec.sinks,
+    })
+    expect(nodes.map((node) => node.data.component)).toEqual([
+      'generate',
+      'join',
+      'window',
+      'filter',
+      'stdout',
+    ])
+  })
   it('rejects self loops, duplicate and invalid source/sink connections', () => {
     const graph = jobSpecToDag(spec)
     expect(edgeIssue(graph.nodes, graph.edges, { source: 'in', target: 'in' })).toMatch(/dag.edge.self/)

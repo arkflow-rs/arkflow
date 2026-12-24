@@ -1236,6 +1236,123 @@ describe('job editor determinism', () => {
     expect(cleared.resources).toBeUndefined()
   })
 
+  it('opens the registered processor schema for a persisted map operator', async () => {
+    const processor = {
+      kind: 'processor',
+      name: 'arrow_to_json',
+      schema: { type: 'object', properties: { value_field: { type: 'string' } } },
+    }
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => [processor],
+    })) as unknown as typeof fetch
+    const job = {
+      ...upgradeJob,
+      spec_json: JSON.stringify({
+        id: 'orders',
+        version: 3,
+        operators: [
+          { id: 'to-json', kind: 'map', config: { type: 'arrow_to_json', value_field: 'payload' } },
+        ],
+      }),
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="atomic"
+        job={job as unknown as Job}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(view.getByRole('tab', { name: 'processor' }))
+    await view.findByRole('button', { name: /arrow_to_json/ })
+    fireEvent.click(view.getByText('to-json'))
+    expect(view.getByLabelText('Component')).toHaveValue('arrow_to_json')
+    expect(view.getByLabelText('Operator kind')).toHaveValue('map')
+    expect(view.getByLabelText('value_field')).toHaveValue('payload')
+  })
+
+  it('submits and reopens the processor selected in the component field', async () => {
+    const original = {
+      id: 'to-json',
+      kind: 'map',
+      config: { type: 'arrow_to_json', name: 'convert', value_field: 'payload' },
+    }
+    const oldSpec = { id: 'orders', version: 3, operators: [original] }
+    const componentSchema = { type: 'object', properties: { value_field: { type: 'string' } } }
+    const components = ['arrow_to_json', 'json_to_arrow'].map((name) => ({
+      kind: 'processor',
+      name,
+      schema: componentSchema,
+    }))
+    let validatedSpec: typeof oldSpec | undefined
+    let submittedSpec: typeof oldSpec | undefined
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      if (url.endsWith('/components')) return { ok: true, json: async () => components }
+      if (url.endsWith('/jobs/validate')) {
+        validatedSpec = body.spec
+        return {
+          ok: true,
+          json: async () => ({ valid: true, warnings: [], required_capabilities: [], nodes: [] }),
+        }
+      }
+      if (url.endsWith('/jobs/orders/upgrades') && init?.method === 'POST') {
+        submittedSpec = body.spec
+        return { ok: true, json: async () => ({}) }
+      }
+      return { ok: true, json: async () => ({}) }
+    }) as unknown as typeof fetch
+    const open = (spec: typeof oldSpec) =>
+      renderWithQueries(
+        <JobEditor
+          mode="atomic"
+          job={{ ...upgradeJob, spec_json: JSON.stringify(spec) } as unknown as Job}
+          nodes={[]}
+          busy={false}
+          onClose={vi.fn()}
+          onError={vi.fn()}
+          onSaved={vi.fn()}
+          onRefresh={vi.fn()}
+          onAction={async (_label, fn) => {
+            await fn()
+          }}
+        />,
+      )
+    const view = open(oldSpec)
+    fireEvent.click(view.getByRole('tab', { name: 'processor' }))
+    await view.findByRole('button', { name: /json_to_arrow/ })
+    fireEvent.click(view.getByText(original.id))
+    fireEvent.change(view.getByLabelText('Component'), { target: { value: 'json_to_arrow' } })
+    fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
+    const submit = view.getByRole('button', { name: 'Submit upgrade' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    fireEvent.click(submit)
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Submit upgrade' }),
+    )
+    await waitFor(() => expect(submittedSpec).toBeDefined())
+    const expected = { ...original, config: { ...original.config, type: 'json_to_arrow' } }
+    expect(submittedSpec?.operators).toEqual([expected])
+    expect(validatedSpec?.operators).toEqual([expected])
+    view.unmount()
+
+    const reopened = open(submittedSpec!)
+    fireEvent.click(reopened.getByRole('tab', { name: 'processor' }))
+    await reopened.findByRole('button', { name: /json_to_arrow/ })
+    fireEvent.click(reopened.getByText(original.id))
+    expect(reopened.getByLabelText('Component')).toHaveValue('json_to_arrow')
+    expect(reopened.getByLabelText('Operator kind')).toHaveValue('map')
+    expect(reopened.getByLabelText('value_field')).toHaveValue('payload')
+  })
+
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
     const fetchMock = editorFetchMock()
     globalThis.fetch = fetchMock as unknown as typeof fetch

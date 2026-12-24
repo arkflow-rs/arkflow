@@ -242,8 +242,7 @@ impl InfluxDBOutput {
             if let Some(ref ts_field) = self.config.timestamp_field {
                 if let Some(col_idx) = Self::get_column_index(msg, ts_field) {
                     let column = msg.column(col_idx);
-                    if let Some(ts) = Self::get_int_value(column, row_idx)? {
-                        // Assume timestamp is in nanoseconds
+                    if let Some(ts) = Self::get_timestamp_nanos(column, row_idx)? {
                         line_parts.push(format!("{}", ts));
                     } else {
                         // Use current time
@@ -377,6 +376,47 @@ impl InfluxDBOutput {
         unsigned_int!(UInt32Array);
         unsigned_int!(UInt64Array);
         Ok(None)
+    }
+
+    /// The write API uses nanoseconds. Arrow timestamp values retain their
+    /// own unit; integer timestamp columns are already nanoseconds.
+    fn get_timestamp_nanos(column: &dyn Array, row: usize) -> Result<Option<i64>, Error> {
+        use datafusion::arrow::array::AsArray;
+        use datafusion::arrow::datatypes::{
+            TimeUnit, TimestampMicrosecondType, TimestampMillisecondType, TimestampNanosecondType,
+            TimestampSecondType,
+        };
+
+        let DataType::Timestamp(unit, _) = column.data_type() else {
+            return Self::get_int_value(column, row);
+        };
+        if column.is_null(row) {
+            return Ok(None);
+        }
+        let (value, multiplier) = match unit {
+            TimeUnit::Second => (
+                column.as_primitive::<TimestampSecondType>().value(row),
+                1_000_000_000,
+            ),
+            TimeUnit::Millisecond => (
+                column.as_primitive::<TimestampMillisecondType>().value(row),
+                1_000_000,
+            ),
+            TimeUnit::Microsecond => (
+                column.as_primitive::<TimestampMicrosecondType>().value(row),
+                1_000,
+            ),
+            TimeUnit::Nanosecond => (
+                column.as_primitive::<TimestampNanosecondType>().value(row),
+                1,
+            ),
+        };
+        value.checked_mul(multiplier).map(Some).ok_or_else(|| {
+            Error::Process(format!(
+                "InfluxDB row {}: timestamp exceeds the nanosecond range",
+                row + 1
+            ))
+        })
     }
 
     /// Get bool value from column
@@ -1127,6 +1167,49 @@ mod tests {
             "missing tag/timestamp columns must not add sections: {}",
             lines[0]
         );
+    }
+
+    #[test]
+    fn arrow_event_timestamps_keep_their_instant_in_line_protocol() {
+        use datafusion::arrow::array::{
+            TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+            TimestampSecondArray,
+        };
+        let output = InfluxDBOutput::new(typed_config(String::new(), 10)).unwrap();
+        let cases: Vec<(ArrayRef, i64)> = vec![
+            (Arc::new(TimestampSecondArray::from(vec![1])), 1_000_000_000),
+            (
+                Arc::new(TimestampMillisecondArray::from(vec![-3]).with_timezone("UTC")),
+                -3_000_000,
+            ),
+            (Arc::new(TimestampMicrosecondArray::from(vec![5])), 5_000),
+            (Arc::new(TimestampNanosecondArray::from(vec![7])), 7),
+        ];
+        for (timestamp, expected) in cases {
+            let msg = column_batch(vec![
+                ("value", Arc::new(Float64Array::from(vec![1.5]))),
+                ("timestamp", timestamp),
+            ]);
+            let lines = output.convert_to_line_protocol(&msg).unwrap();
+            assert_eq!(lines, vec![format!("sensor\\ data reading=1.5 {expected}")]);
+        }
+    }
+
+    #[test]
+    fn overflowing_arrow_event_time_is_not_written_as_now() {
+        use datafusion::arrow::array::TimestampSecondArray;
+        let output = InfluxDBOutput::new(typed_config(String::new(), 10)).unwrap();
+        let msg = column_batch(vec![
+            ("value", Arc::new(Float64Array::from(vec![1.5]))),
+            (
+                "timestamp",
+                Arc::new(TimestampSecondArray::from(vec![10_000_000_000])),
+            ),
+        ]);
+        assert!(matches!(
+            output.convert_to_line_protocol(&msg),
+            Err(Error::Process(message)) if message.contains("nanosecond range")
+        ));
     }
 
     #[test]
