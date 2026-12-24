@@ -393,6 +393,23 @@ pub(super) async fn hub_job_checkpoints(
     Path(job_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    list_job_artifacts(hub, job_id, headers, false).await
+}
+
+pub(super) async fn hub_job_savepoints(
+    State(hub): State<hub::Hub>,
+    Path(job_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    list_job_artifacts(hub, job_id, headers, true).await
+}
+
+async fn list_job_artifacts(
+    hub: hub::Hub,
+    job_id: String,
+    headers: HeaderMap,
+    savepoints_only: bool,
+) -> Response {
     if let Err(response) = require_operator_action(
         &hub,
         &headers,
@@ -405,7 +422,12 @@ pub(super) async fn hub_job_checkpoints(
         return response;
     }
     match hub.job_checkpoints(&job_id).await {
-        Ok(records) => Json(records).into_response(),
+        Ok(mut records) => {
+            if savepoints_only {
+                records.retain(|record| record.kind == "savepoint");
+            }
+            Json(records).into_response()
+        }
         Err(error) => hub_problem(error),
     }
 }
