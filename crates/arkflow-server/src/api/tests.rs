@@ -3063,6 +3063,52 @@ async fn hub_configuration_validate_and_diff_round_trip_through_commands() {
 }
 
 #[tokio::test]
+async fn job_detail_operations_do_not_mix_same_named_stream_commands() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    create_job(&app, "orders").await;
+    let session = register_hub_node(&app, "node-a").await;
+    let mut report = agent_report_body(&session);
+    report["capabilities"] =
+        serde_json::json!(["stream_lifecycle", "job_runtime", "state_backend"]);
+    report_node_raw(&app, report).await;
+
+    let (status, job) = request_without_body(
+        &app,
+        "POST",
+        "/api/v1/jobs/orders/actions/start",
+        Some("operator"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{job}");
+    let (status, stream) = post_json(
+        &app,
+        "/api/v1/nodes/node-a/streams/orders/actions/restart",
+        "operator",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{stream}");
+    let stream_operation_id = stream["operation_id"].as_str().unwrap();
+
+    // The stored restart intent appears as a reconcile operation before
+    // dispatch. Verify it is present in the Hub's list, then exclude that ID
+    // from the Job detail rather than looking for a literal `restart` row.
+    let (status, all) = get_json(&app, "/api/v1/operations?resource_id=orders", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert!(all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|op| op["id"] == stream_operation_id && op["operation"] == "reconcile"));
+
+    let (status, detail) = get_json(&app, "/api/v1/jobs/orders/detail", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let operations = detail["operations"].as_array().unwrap();
+    assert!(operations.iter().any(|op| op["operation"] == "job_start"));
+    assert!(!operations.iter().any(|op| op["id"] == stream_operation_id));
+}
+
+#[tokio::test]
 async fn job_detail_reports_scoped_metrics_and_observed_tasks() {
     let hub = hub::Hub::new(hub::HubConfig {
         operator_token: Some("operator-secret".into()),
@@ -4141,6 +4187,36 @@ async fn hub_desired_state_pause_rejection_is_audited_like_the_actions_route() {
         metrics.contains("arkflow_job_pause_total{outcome=\"rejected\"}"),
         "metrics missing rejection outcome: {metrics}"
     );
+}
+
+#[tokio::test]
+async fn job_detail_preserves_explicit_placement_order() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    register_hub_node(&app, "node-b").await;
+    let mut spec = job_spec("pinned-order", 1);
+    spec["placement"] = serde_json::json!("split");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/jobs",
+        "operator",
+        serde_json::json!({
+            "spec": spec,
+            "desired_state": "stopped",
+            "node_ids": ["node-b", "node-a"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let (status, detail) = get_json(&app, "/api/v1/jobs/pinned-order/detail", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let tasks = detail["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["task_id"], "source-0");
+    assert_eq!(tasks[0]["node_id"], "node-b");
+    assert_eq!(tasks[1]["task_id"], "sink-0");
+    assert_eq!(tasks[1]["node_id"], "node-a");
 }
 
 #[tokio::test]
