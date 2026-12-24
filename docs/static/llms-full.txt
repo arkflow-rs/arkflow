@@ -8897,8 +8897,9 @@ EOF
 {"sensor":"temp_1","value":10}
 ```
 
-The round trip is lossless for flat objects; what the middle stage did is the
-next section.
+`arrow_to_json` omits null-valued fields. For example, `{"id":1,"note":null}`
+round-trips as `{"id":1}`; an explicit null and an absent field are not
+distinguishable in the JSON output.
 
 ## The same data, four stages
 
@@ -8947,8 +8948,8 @@ when set.
 
 ## Production configuration
 
-The pair in a production-shaped stream — typed decode, keyed by the source,
-dead-letter policy on both decode and transform, TLS at both hops:
+Here the Kafka input’s JSON codec already produces Arrow columns. Pass them
+straight to SQL, then use `arrow_to_json` before the Kafka output:
 
 ```yaml validate=full
 streams:
@@ -8971,7 +8972,6 @@ streams:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
       processors:
-        - type: json_to_arrow
         - type: sql
           query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
           on_error: dlq
@@ -8996,10 +8996,9 @@ streams:
       sync: group_commit
 ```
 
-Note the codec-level `on_error: dlq` on the input: bytes that fail JSON
-parsing never reach `json_to_arrow` — they are routed at the door with their
-raw bytes preserved in the envelope. The processor-level policy covers
-failures after decoding.
+The input codec’s `on_error: dlq` covers JSON decoding; the SQL processor’s
+policy covers transformation. Use `json_to_arrow` only for a source that
+still delivers JSON bytes, not after the JSON codec.
 
 ## Three field incidents (and their fixes)
 
