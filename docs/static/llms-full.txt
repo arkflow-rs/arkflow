@@ -5469,7 +5469,7 @@ input:
     type: "csv"
     path: "/data/sensors.csv"
   query:
-    query: "SELECT sensor_id, AVG(temperature) as avg_temp FROM flow GROUP BY sensor_id"
+    query: "SELECT sensor_id, AVG(temperature) as avg_temp FROM sensor_data GROUP BY sensor_id"
     table: "sensor_data"
 ```
 
