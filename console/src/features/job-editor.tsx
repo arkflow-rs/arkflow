@@ -20,6 +20,7 @@ import {
   defaultJobSpec,
   edgeIssue,
   jobSpecToDag,
+  usesRegistryProcessor,
   type DagNode,
   type DagNodeData,
   type JobSpec,
@@ -854,7 +855,18 @@ export function JobEditor({
                 {t('editor.componentLabel')}
                 <input
                   value={selected.data.component}
-                  onChange={(event) => updateNode(selected.id, { component: event.target.value })}
+                  onChange={(event) => {
+                    const component = event.target.value
+                    const { kind, operatorKind, config } = selected.data
+                    // The runtime selects the processor by config.type. Keep
+                    // the rest of the config for validation with the new type.
+                    updateNode(selected.id, {
+                      component,
+                      ...(usesRegistryProcessor(kind, operatorKind)
+                        ? { config: { ...config, type: component } }
+                        : {}),
+                    })
+                  }}
                 />
               </label>
               {selected.data.kind === 'processor' && (
@@ -881,14 +893,16 @@ export function JobEditor({
                       onChange={(event) => updateNode(selected.id, { stateful: event.target.checked })}
                     />
                   </label>
-                  <label>
-                    {t('editor.keyFieldLabel')}
-                    <input
-                      value={selected.data.key_field ?? ''}
-                      onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
-                    />
-                  </label>
                 </>
+              )}
+              {selected.data.kind !== 'source' && (
+                <label>
+                  {t('editor.keyFieldLabel')}
+                  <input
+                    value={selected.data.key_field ?? ''}
+                    onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
+                  />
+                </label>
               )}
               {selected.data.kind === 'source' && (
                 <>

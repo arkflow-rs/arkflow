@@ -82,10 +82,20 @@ SELECT * FROM (
 
 // The display window must not replace or narrow the separate recovery
 // evidence query: a busy Job may have many recent terminal commands.
+// Break millisecond ties by the width of a generated decimal Hub counter
+// before its text: otherwise LIMIT drops hop-100 in favour of hop-9
+// before the timeline can sort them. Other IDs retain their text ordering.
 const JOB_OVERVIEW_COMMANDS_SQL: &str = "
 SELECT operation_id, operation_json FROM cp_operations
 WHERE resource_id = ?1 AND operation IN ('job_start','job_stop','job_restart')
-ORDER BY updated_at_ms DESC, operation_id DESC LIMIT ?2";
+ORDER BY updated_at_ms DESC,
+    CASE WHEN substr(operation_id, 1, 4) = 'hop-'
+              AND substr(operation_id, 5, 1) BETWEEN '1' AND '9'
+              AND ltrim(substr(operation_id, 5), '0123456789') = ''
+              AND (length(operation_id) < 24 OR (length(operation_id) = 24
+                   AND operation_id <= 'hop-18446744073709551615'))
+         THEN length(operation_id) ELSE 0 END DESC,
+    operation_id DESC LIMIT ?2";
 
 /// Prefer the unresolved current execution's failure evidence, then its
 /// placement roster, before the bounded scan of historical starts.
