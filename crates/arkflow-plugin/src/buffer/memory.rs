@@ -29,6 +29,7 @@ use datafusion::arrow::array::RecordBatch;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time;
 use tokio::sync::{Notify, RwLock};
@@ -60,6 +61,8 @@ struct MemoryBuffer {
     total_rows: std::sync::atomic::AtomicUsize,
     /// Notification mechanism for signaling between threads
     notify: Arc<Notify>,
+    /// Set by a timer tick or flush; reset when a new batch starts.
+    release_partial: Arc<AtomicBool>,
     /// Token for cancellation of background tasks
     close: CancellationToken,
 }
@@ -75,6 +78,8 @@ impl MemoryBuffer {
     fn new(config: MemoryBufferConfig) -> Result<Self, Error> {
         let notify = Arc::new(Notify::new());
         let notify_clone = Arc::clone(&notify);
+        let release_partial = Arc::new(AtomicBool::new(false));
+        let timer_release = Arc::clone(&release_partial);
         let duration = config.timeout;
         let close = CancellationToken::new();
         let close_clone = close.clone();
@@ -84,6 +89,7 @@ impl MemoryBuffer {
                 let timer = sleep(duration);
                 tokio::select! {
                     _ = timer => {
+                        timer_release.store(true, Ordering::Relaxed);
                         // notify read
                         notify_clone.notify_waiters();
                     }
@@ -100,6 +106,7 @@ impl MemoryBuffer {
         Ok(Self {
             close,
             notify,
+            release_partial,
             config,
             queue: Arc::new(Default::default()),
             total_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -115,9 +122,10 @@ impl MemoryBuffer {
     /// # Returns
     /// * `Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error>` - The merged message batch and combined acknowledgment,
     ///   or None if the queue is empty
-    async fn process_messages(&self) -> Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error> {
-        let mut queue_lock = self.queue.write().await;
-
+    fn process_messages(
+        &self,
+        queue_lock: &mut VecDeque<(MessageBatchRef, Arc<dyn Ack>)>,
+    ) -> Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error> {
         if queue_lock.is_empty() {
             return Ok(None);
         }
@@ -143,7 +151,6 @@ impl MemoryBuffer {
             .store(0, std::sync::atomic::Ordering::Relaxed);
         // Capacity released: wake writers that are waiting for room.
         self.notify.notify_waiters();
-        drop(queue_lock);
 
         let new_ack: Arc<dyn Ack> = Arc::new(VecAck(acks));
         Ok(Some((
@@ -186,6 +193,10 @@ impl Buffer for MemoryBuffer {
                 let cnt = self.total_rows.load(std::sync::atomic::Ordering::Relaxed);
 
                 if cnt < self.config.capacity as usize {
+                    if queue_lock.is_empty() {
+                        // A tick/flush before the first write doesn't release this batch.
+                        self.release_partial.store(false, Ordering::Relaxed);
+                    }
                     queue_lock.push_front((Arc::clone(&msg), Arc::clone(&arc)));
                     self.total_rows
                         .fetch_add(msg.len(), std::sync::atomic::Ordering::Relaxed);
@@ -222,14 +233,17 @@ impl Buffer for MemoryBuffer {
             let mut notified = std::pin::pin!(self.notify.notified());
             notified.as_mut().enable();
             {
-                let queue_arc = Arc::clone(&self.queue);
-                let queue_lock = queue_arc.read().await;
-                // If there are messages available, break the loop and process them
-                if !queue_lock.is_empty() {
-                    break;
+                // Check eligibility and drain under one lock: a competing reader
+                // must not consume a subsequent partial batch on the same wakeup.
+                let mut queue = self.queue.write().await;
+                if !queue.is_empty()
+                    && (self.close.is_cancelled()
+                        || self.total_rows.load(Ordering::Relaxed) >= self.config.capacity as usize
+                        || self.release_partial.load(Ordering::Relaxed))
+                {
+                    return self.process_messages(&mut queue);
                 }
-                // If the buffer is closed, return None
-                if self.close.is_cancelled() {
+                if queue.is_empty() && self.close.is_cancelled() {
                     return Ok(None);
                 }
             }
@@ -238,8 +252,6 @@ impl Buffer for MemoryBuffer {
                 _ = self.close.cancelled() => {}
             }
         }
-        // Process and return the accumulated messages
-        self.process_messages().await
     }
 
     /// Flushes the buffer by waking waiting readers
@@ -250,6 +262,7 @@ impl Buffer for MemoryBuffer {
     /// # Returns
     /// * `Result<(), Error>` - Success or an error
     async fn flush(&self) -> Result<(), Error> {
+        self.release_partial.store(true, Ordering::Relaxed);
         self.notify.notify_waiters();
         Ok(())
     }
@@ -361,6 +374,30 @@ mod tests {
 
     fn binary_msg(body: &str) -> MessageBatchRef {
         Arc::new(MessageBatch::new_binary(vec![body.as_bytes().to_vec()]).unwrap())
+    }
+
+    #[tokio::test]
+    async fn test_memory_buffer_partial_read_waits_for_batch() {
+        let buf = MemoryBuffer::new(MemoryBufferConfig {
+            capacity: 2,
+            timeout: time::Duration::from_secs(60),
+        })
+        .unwrap();
+        buf.write(binary_msg("a"), Arc::new(NoopAck)).await.unwrap();
+        // Poll the reader once, without advancing time. One row is not a full batch.
+        tokio::select! {
+            biased;
+            _ = buf.read() => panic!("partial batch was released before capacity or timeout"),
+            _ = std::future::ready(()) => {}
+        }
+        buf.write(binary_msg("b"), Arc::new(NoopAck)).await.unwrap();
+        let (batch, _) = buf.read().await.unwrap().expect("both rows are ready");
+        assert_eq!(
+            batch
+                .to_binary(arkflow_core::DEFAULT_BINARY_VALUE_FIELD)
+                .unwrap(),
+            vec![b"a".as_slice(), b"b".as_slice()]
+        );
     }
 
     #[tokio::test]
@@ -539,7 +576,7 @@ mod tests {
         use datafusion::arrow::datatypes::{DataType, Field, Schema};
 
         let buf = MemoryBuffer::new(MemoryBufferConfig {
-            capacity: 10,
+            capacity: 2,
             timeout: time::Duration::from_secs(10),
         })
         .unwrap();
@@ -572,7 +609,7 @@ mod tests {
         let ok_ack = RecordingAck::new(false);
         let fail_ack = RecordingAck::new(true);
         let buf = MemoryBuffer::new(MemoryBufferConfig {
-            capacity: 10,
+            capacity: 2,
             timeout: time::Duration::from_secs(10),
         })
         .unwrap();
