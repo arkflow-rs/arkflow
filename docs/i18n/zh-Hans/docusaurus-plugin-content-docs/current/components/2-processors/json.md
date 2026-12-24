@@ -137,8 +137,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -150,12 +150,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -166,6 +175,8 @@ streams:
       path: /var/lib/arkflow/wal
       sync: group_commit
 ```
+
+部署前，用环境变量或挂载文件的引用替换凭据占位符（例如 `${env:KAFKA_SINK_PASSWORD}`），并指定各集群的 CA 证书。正常输出与死信输出连接同一集群，因此复用同一份 `sink_security` 配置。
 
 输入编解码器的 `on_error: dlq` 处理 JSON 解码错误，SQL 处理器的策略处理转换错误。只有输入仍是 JSON 字节时才需要 `json_to_arrow`；不要在 JSON 编解码器后再次解码。
 

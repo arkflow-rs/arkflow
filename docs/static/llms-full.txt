@@ -8966,8 +8966,8 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
@@ -8979,12 +8979,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -8995,6 +9004,8 @@ streams:
       path: /var/lib/arkflow/wal
       sync: group_commit
 ```
+
+Before deploying, replace the credential placeholders with environment or mounted-file references (for example, `${env:KAFKA_SINK_PASSWORD}`) and supply the CA for each cluster. The clean and dead-letter outputs share `sink_security` because they write to the same cluster.
 
 The input codec’s `on_error: dlq` covers JSON decoding; the SQL processor’s
 policy covers transformation. Use `json_to_arrow` only for a source that
