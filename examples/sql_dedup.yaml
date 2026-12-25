@@ -9,6 +9,7 @@ streams:
           {"event_id":"e-1","user":"a","amount":10}
           {"event_id":"e-2","user":"a","amount":12}
           {"event_id":"e-1","user":"b","amount":15}
+          {"event_id":"e-1","user":"c","amount":null}
     pipeline:
       thread_num: 2
       processors:
@@ -18,7 +19,7 @@ streams:
             SELECT event_id, user, amount
             FROM (
               SELECT event_id, user, amount,
-                     row_number() OVER (PARTITION BY event_id ORDER BY amount DESC) AS rn
+                     row_number() OVER (PARTITION BY event_id ORDER BY amount DESC NULLS LAST) AS rn
               FROM flow
             ) ranked
             WHERE rn = 1

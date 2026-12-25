@@ -25,6 +25,7 @@ FROM (
   ) gapped
 ) sessionized
 GROUP BY user, session
+ORDER BY user, session
 ```
 
 How it works:
@@ -54,7 +55,8 @@ Output:
 ## Runnable example
 
 [`examples/sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml)
-(manifest name `sql-sessionization`).
+(manifest name `sql-sessionization`). The three JSONL rows are in a single
+memory input message so the query processes them together.
 
 ## Boundaries
 

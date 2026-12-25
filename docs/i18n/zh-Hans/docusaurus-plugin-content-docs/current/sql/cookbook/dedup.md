@@ -14,7 +14,7 @@ description: 用 row_number() 按键去重——SQL cookbook。
 SELECT event_id, user, amount
 FROM (
   SELECT event_id, user, amount,
-         row_number() OVER (PARTITION BY event_id ORDER BY amount DESC) AS rn
+         row_number() OVER (PARTITION BY event_id ORDER BY amount DESC NULLS LAST) AS rn
   FROM flow
 ) ranked
 WHERE rn = 1
@@ -22,17 +22,19 @@ ORDER BY event_id
 ```
 
 `PARTITION BY event_id` 是去重键；`ORDER BY` 决定哪个重复行存活
-（`amount DESC` 保留最大值——「先到先留」请用事件自己的顺序列）。
+（`amount DESC NULLS LAST` 优先保留最大非空金额——「先到先留」请用事件自己的顺序列）。
+如果金额全部为 `NULL`，仍会保留一行；请用次排序列确定保留哪行。
 
 ## 输入与输出
 
-输入（三行，`e-1` 重复）:
+输入（四行，`e-1` 重复，金额包含数值和空值）:
 
 | event_id | user | amount |
 | --- | --- | --- |
 | e-1 | a | 10 |
 | e-2 | a | 12 |
 | e-1 | b | 15 |
+| e-1 | c | NULL |
 
 输出（两行）:
 
