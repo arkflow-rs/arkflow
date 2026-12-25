@@ -82,7 +82,7 @@ EOF
 {"sensor":"temp_1","value":10}
 ```
 
-往返无损（对扁平对象而言）；中间那一步做了什么，是下一节的主题。
+`arrow_to_json` 会省略值为 null 的字段。例如 `{"id":1,"note":null}` 往返后是 `{"id":1}`；输出 JSON 无法区分显式 null 和原本不存在的字段。
 
 ## 同一份数据的四个阶段
 
@@ -120,7 +120,7 @@ curl -X POST -H 'Content-Type: application/json' \
 
 ## 生产配置
 
-生产形态的流里的这对组合——带类型的解码、按来源 key、解码与变换两处都挂死信策略、两跳都走 TLS：
+这里 Kafka 输入的 JSON 编解码器已经生成 Arrow 列。直接用 SQL 处理这些列，在写入 Kafka 前用 `arrow_to_json` 转回 JSON：
 
 ```yaml validate=full
 streams:
@@ -137,13 +137,12 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
       processors:
-        - type: json_to_arrow
         - type: sql
           query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
           on_error: dlq
@@ -151,12 +150,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -168,7 +176,9 @@ streams:
       sync: group_commit
 ```
 
-注意输入上的编解码器级 `on_error: dlq`：JSON 解析失败的字节根本到不了 `json_to_arrow`——在门口就被路由走，信封里保留原始字节。处理器级策略覆盖解码之后的失败。
+部署前，用环境变量或挂载文件的引用替换凭据占位符（例如 `${env:KAFKA_SINK_PASSWORD}`），并指定各集群的 CA 证书。正常输出与死信输出连接同一集群，因此复用同一份 `sink_security` 配置。
+
+输入编解码器的 `on_error: dlq` 处理 JSON 解码错误，SQL 处理器的策略处理转换错误。只有输入仍是 JSON 字节时才需要 `json_to_arrow`；不要在 JSON 编解码器后再次解码。
 
 ## 线上三个高频坑与修复
 
