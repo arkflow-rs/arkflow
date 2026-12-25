@@ -7,10 +7,9 @@ streams:
   - id: pgvector-rag-query
     input:
       type: memory
-      payload: |
-        [
+      messages:
+        - |
           {"text": "What is ArkFlow?"}
-        ]
 
     pipeline:
       thread_num: 4

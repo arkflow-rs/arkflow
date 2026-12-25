@@ -3063,6 +3063,39 @@ async fn hub_configuration_validate_and_diff_round_trip_through_commands() {
 }
 
 #[tokio::test]
+async fn job_savepoint_list_filters_kind_and_job_without_narrowing_checkpoints() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    for id in ["orders", "other"] {
+        create_job(&app, id).await;
+        for kind in ["checkpoints", "savepoints"] {
+            let (status, body) = request_without_body(
+                &app,
+                "POST",
+                &format!("/api/v1/jobs/{id}/{kind}"),
+                Some("operator"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        }
+    }
+
+    let (status, body) = get_json(&app, "/api/v1/jobs/orders/checkpoints", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let all = body.as_array().unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|row| row["job_id"] == "orders"));
+    assert!(all.iter().any(|row| row["kind"] == "checkpoint"));
+    let savepoint = all.iter().find(|row| row["kind"] == "savepoint").unwrap();
+
+    let (status, body) = get_json(&app, "/api/v1/jobs/orders/savepoints", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body.as_array().unwrap().as_slice(),
+        std::slice::from_ref(savepoint)
+    );
+}
+
+#[tokio::test]
 async fn job_detail_operations_do_not_mix_same_named_stream_commands() {
     let app = hub_router(storage_hub(), &ServerConfig::default());
     create_job(&app, "orders").await;
@@ -4187,6 +4220,36 @@ async fn hub_desired_state_pause_rejection_is_audited_like_the_actions_route() {
         metrics.contains("arkflow_job_pause_total{outcome=\"rejected\"}"),
         "metrics missing rejection outcome: {metrics}"
     );
+}
+
+#[tokio::test]
+async fn job_detail_preserves_explicit_placement_order() {
+    let app = hub_router(storage_hub(), &ServerConfig::default());
+    register_hub_node(&app, "node-a").await;
+    register_hub_node(&app, "node-b").await;
+    let mut spec = job_spec("pinned-order", 1);
+    spec["placement"] = serde_json::json!("split");
+    let (status, body) = post_json(
+        &app,
+        "/api/v1/jobs",
+        "operator",
+        serde_json::json!({
+            "spec": spec,
+            "desired_state": "stopped",
+            "node_ids": ["node-b", "node-a"]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let (status, detail) = get_json(&app, "/api/v1/jobs/pinned-order/detail", "operator").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let tasks = detail["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["task_id"], "source-0");
+    assert_eq!(tasks[0]["node_id"], "node-b");
+    assert_eq!(tasks[1]["task_id"], "sink-0");
+    assert_eq!(tasks[1]["node_id"], "node-a");
 }
 
 #[tokio::test]

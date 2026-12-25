@@ -417,16 +417,54 @@ async fn lost_split_source_restarts_survivor_from_one_committed_cut() {
         .checkpoint_id
         .unwrap();
     assert_ne!(next, checkpoint);
-    wait_until(|| async {
-        server
-            .hub
-            .job_checkpoints(JOB)
-            .await
-            .unwrap()
-            .iter()
-            .any(|record| record.checkpoint_id == next && record.status == "completed")
+    let completed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if server
+                .hub
+                .job_checkpoints(JOB)
+                .await
+                .unwrap()
+                .iter()
+                .any(|record| record.checkpoint_id == next && record.status == "completed")
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     })
     .await;
+    if completed.is_err() {
+        // Collect evidence after the existing deadline. Don't schedule a
+        // replacement cut or accept a checkpoint that completes while logging.
+        let diagnostic = tokio::time::timeout(Duration::from_secs(2), async {
+            let (catalog, operations) =
+                tokio::join!(server.hub.job_checkpoints(JOB), server.hub.operations(None),);
+            let status = catalog.map(|records| {
+                records
+                    .into_iter()
+                    .find(|record| record.checkpoint_id == next)
+                    .map(|record| record.status)
+            });
+            let mut commands = operations
+                .into_iter()
+                .filter(|op| {
+                    op.resource_id == JOB
+                        && op.generation == 2
+                        && op.checkpoint_id.as_deref() == Some(next.as_str())
+                        && matches!(
+                            op.operation.as_str(),
+                            "job_checkpoint" | "job_checkpoint_commit"
+                        )
+                })
+                .map(|op| (op.node_id, op.operation, op.state, op.failure_class))
+                .collect::<Vec<_>>();
+            commands.sort_by(|a, b| (&a.0, a.1.as_str()).cmp(&(&b.0, b.1.as_str())));
+            format!("checkpoint_status={status:?}; node_commands={commands:?}")
+        })
+        .await
+        .unwrap_or_else(|_| "checkpoint diagnostics timed out".into());
+        panic!("post-recovery checkpoint {next} did not complete: {diagnostic}");
+    }
     let key = recovery_manifest_key(RecoveryArtifactKind::Checkpoint, &next);
     let restored: CheckpointManifest =
         serde_json::from_slice(&std::fs::read(root.join(key)).unwrap()).unwrap();

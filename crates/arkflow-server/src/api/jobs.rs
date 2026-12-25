@@ -393,6 +393,23 @@ pub(super) async fn hub_job_checkpoints(
     Path(job_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    list_job_artifacts(hub, job_id, headers, false).await
+}
+
+pub(super) async fn hub_job_savepoints(
+    State(hub): State<hub::Hub>,
+    Path(job_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    list_job_artifacts(hub, job_id, headers, true).await
+}
+
+async fn list_job_artifacts(
+    hub: hub::Hub,
+    job_id: String,
+    headers: HeaderMap,
+    savepoints_only: bool,
+) -> Response {
     if let Err(response) = require_operator_action(
         &hub,
         &headers,
@@ -405,7 +422,12 @@ pub(super) async fn hub_job_checkpoints(
         return response;
     }
     match hub.job_checkpoints(&job_id).await {
-        Ok(records) => Json(records).into_response(),
+        Ok(mut records) => {
+            if savepoints_only {
+                records.retain(|record| record.kind == "savepoint");
+            }
+            Json(records).into_response()
+        }
         Err(error) => hub_problem(error),
     }
 }
@@ -573,12 +595,18 @@ pub(super) async fn hub_job_detail(
     };
     let nodes = hub.nodes().await;
     let selected_nodes = if job.node_ids.is_empty() {
-        nodes.clone()
-    } else {
         nodes
+    } else {
+        // Placement is positional: preserve the caller's pin order, not the
+        // alphabetical order of the Hub's node inventory.
+        let mut by_id: std::collections::BTreeMap<_, _> = nodes
             .into_iter()
-            .filter(|node| job.node_ids.iter().any(|id| id == &node.id))
-            .collect::<Vec<_>>()
+            .map(|node| (node.id.clone(), node))
+            .collect();
+        job.node_ids
+            .iter()
+            .filter_map(|id| by_id.remove(id))
+            .collect()
     };
     // A placement that violates its own strategy (for example a split Job
     // whose side edges would cross nodes) must render as a detail-page error,

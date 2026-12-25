@@ -279,3 +279,42 @@ fn new_binary_with_origin_preserves_input_name() {
         "new_binary_with_origin must preserve the origin input_name"
     );
 }
+
+#[test]
+fn filter_columns_preserves_schema_metadata_and_rows() {
+    use datafusion::arrow::array::Int64Array;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::arrow::record_batch::RecordBatch;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let schema = Arc::new(Schema::new_with_metadata(
+        vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+        ],
+        HashMap::from([("schema_version".into(), "v2".into())]),
+    ));
+    let input = crate::MessageBatch::new_arrow(
+        RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(Int64Array::from(vec![3, 4])),
+            ],
+        )
+        .unwrap(),
+    );
+    for indices in [vec![0, 1], vec![1], vec![]] {
+        let names = indices
+            .iter()
+            .map(|&i| schema.field(i).name().clone())
+            .collect();
+        let actual = input.filter_columns(&names).unwrap();
+        assert_eq!(actual.schema().as_ref(), &schema.project(&indices).unwrap());
+        assert_eq!(actual.num_rows(), 2);
+        for (i, source) in indices.iter().enumerate() {
+            assert_eq!(actual.column(i), input.column(*source));
+        }
+    }
+}

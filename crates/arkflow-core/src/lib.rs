@@ -29,7 +29,7 @@
 
 use crate::temporary::Temporary;
 use datafusion::arrow::array::{Array, ArrayRef, BinaryArray, MapArray};
-use datafusion::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use serde::Serialize;
 use std::cell::RefCell;
@@ -402,33 +402,19 @@ impl MessageBatch {
         &self,
         field_names_to_include: &HashSet<String>,
     ) -> Result<MessageBatch, Error> {
-        let schema = self.schema();
-
-        let cap = field_names_to_include.len();
-        let mut new_columns = Vec::with_capacity(cap);
-        let mut fields = Vec::with_capacity(cap);
-
-        for (i, col) in self.columns().iter().enumerate() {
-            let field = schema.field(i);
-            let name = field.name();
-
-            if field_names_to_include.contains(name.as_str()) {
-                new_columns.push(col.clone());
-                fields.push(field.clone());
-            }
-        }
-
-        let new_schema: SchemaRef = SchemaRef::new(Schema::new(fields));
-        // Zero selected columns is a valid projection (e.g. a dynamic batch
-        // with none of the whitelisted fields): Arrow needs an explicit row
-        // count when there are no columns to infer it from.
-        let batch = RecordBatch::try_new_with_options(
-            new_schema,
-            new_columns,
-            &datafusion::arrow::record_batch::RecordBatchOptions::new()
-                .with_row_count(Some(self.num_rows())),
-        )
-        .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
+        // Arrow's projection preserves schema metadata and the row count, even
+        // when none of the requested columns are present.
+        let indices = self
+            .schema_ref()
+            .fields()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, field)| field_names_to_include.contains(field.name()).then_some(i))
+            .collect::<Vec<_>>();
+        let batch = self
+            .record_batch
+            .project(&indices)
+            .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
         // Preserve the origin: a column filter is a transformation of THIS
         // batch, and the input_name is the cross-component contract (the
         // join buffer registers data by it) — dropping it silently empties

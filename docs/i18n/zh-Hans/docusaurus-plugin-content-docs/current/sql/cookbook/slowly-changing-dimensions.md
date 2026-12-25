@@ -14,11 +14,11 @@ description: 用 lead() 把变更事件变成 SCD-2 行（valid-from / valid-to�
 SELECT user, tier, effective_ts,
        lead(effective_ts) OVER (PARTITION BY user ORDER BY effective_ts) AS next_effective_ts
 FROM flow
+ORDER BY user, effective_ts
 ```
 
-`lead()` 按 key 排列版本；最后一个版本的 `next_effective_ts` 为 `NULL`,
-表示「仍然生效」。把输出写到以 `(user, effective_ts)` 为键的 UPSERT sink,
-可以在至少一次重投下保持维度表幂等。
+`lead()` 返回**本批次内**该键下个版本的时间戳。`NULL` 只表示本批次内没有
+更新的版本，不代表完整历史里也没有。
 
 ## 输入与输出
 
@@ -35,6 +35,8 @@ FROM flow
 | --- | --- | --- | --- |
 | a | silver | 1000 | 2000 |
 | a | gold | 2000 | NULL |
+
+示例的 JSON 输出会省略最后一行中值为 NULL 的字段。
 
 ## 时间点查询
 
@@ -56,9 +58,10 @@ FROM orders o JOIN tiers d
 
 ## 边界
 
-- **批次内有效：** `lead()` 只看到一个批次；同一 key 跨批次的版本需要在下游
-  合并（UPSERT sink 方案即可：每行有键且幂等）。
-- 迟到的旧版本会插入新区间；消费者应把同一 key 的重叠区间视为数据质量信号。
+- **跨批次：** 按 `(user, effective_ts)` 做 UPSERT 可以避免重复写入相同结果，
+  但不会更新上一版本的结束时间。如果 `silver` 和 `gold` 分属两个批次，
+  两行的结束时间都是 `NULL`。需保留各键历史，在 UPSERT 前重算受影响的区间，
+  包括上一版本的结束时间。
 
 ## 相关页面
 

@@ -84,7 +84,7 @@ export function Components({ onError }: { onError: (message: string) => void }) 
                 <span>{t(`work.${kind}`)}</span>
               </div>
               <p>{current.description ?? t('components.noDescription')}</p>
-              {current.example !== undefined && (
+              {current.example != null && (
                 <details open>
                   <summary>{t('components.example')}</summary>
                   <pre className="schema">{JSON.stringify(current.example, null, 2)}</pre>

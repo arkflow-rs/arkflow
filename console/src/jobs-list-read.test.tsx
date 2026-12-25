@@ -390,3 +390,45 @@ it('retains the last failed-read marker on cancellation and clears it on a fresh
   expect(screen.queryByText(/Last known rows/)).toBeNull()
   expect(m.writes).toEqual([])
 })
+
+it('switches a Kafka output topic from a literal to an expression and validates the new value', async () => {
+  // Match the tagged ValueProvider branches published by the Kafka output registry.
+  const topicOption = (tag: string) => ({
+    type: 'object',
+    properties: { type: { const: tag }, [tag]: { type: 'string' } },
+    required: ['type', tag],
+    additionalProperties: false,
+  })
+  const m = mount([], 200, false, [
+    {
+      kind: 'output',
+      name: 'kafka',
+      schema: {
+        type: 'object',
+        properties: { topic: { oneOf: [topicOption('value'), topicOption('expr')] } },
+      },
+      example: { topic: { type: 'value', value: 'events' } },
+    },
+  ])
+  await screen.findByText('No jobs registered.')
+  fireEvent.click(screen.getByRole('button', { name: 'Create Job' }))
+  fireEvent.click(screen.getByRole('tab', { name: /output/i }))
+  fireEvent.click(await screen.findByRole('button', { name: /kafka output/i }))
+  const fields = within(document.querySelector('.node-properties .schema-fields') as HTMLElement)
+  const variant = fields.getByRole('combobox')
+  expect(variant).toHaveValue('0')
+  fireEvent.change(variant, { target: { value: '1' } })
+  expect(variant).toHaveValue('1')
+  expect(within(variant).getByRole('option', { name: 'expr' })).toBeVisible()
+  fireEvent.change(fields.getByRole('textbox', { name: 'expr' }), { target: { value: 'topic_name' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Validate Plan' }))
+  await vi.waitFor(() => expect(m.writes).toContain('/api/v1/jobs/validate'))
+  const request = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/jobs/validate'))!
+  const { spec } = JSON.parse(String(request[1]?.body))
+  expect(
+    spec.sinks.find((sink: { output_type: string }) => sink.output_type === 'kafka').config.topic,
+  ).toEqual({
+    type: 'expr',
+    expr: 'topic_name',
+  })
+})

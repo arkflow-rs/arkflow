@@ -24,6 +24,7 @@ FROM (
   ) gapped
 ) sessionized
 GROUP BY user, session
+ORDER BY user, session
 ```
 
 工作原理：
@@ -52,7 +53,8 @@ GROUP BY user, session
 ## 可运行示例
 
 [`examples/sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml)
-(manifest 名称 `sql-sessionization`)。
+(manifest 名称 `sql-sessionization`)。三条 JSONL 记录位于同一条 memory 输入消息中，
+因此查询会在同一批次处理它们。
 
 ## 边界
 

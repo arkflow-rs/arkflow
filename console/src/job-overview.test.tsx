@@ -112,8 +112,8 @@ function setup(
     }
     if (path.endsWith('/versions'))
       return ok([
-        { version: 2, created_at_ms: 1900, plan_json: '{}' },
-        { version: 1, created_at_ms: 1000, plan_json: '{}' },
+        { version: 2, created_at_ms: 1900, plan_json: '{"version":2}' },
+        { version: 1, created_at_ms: 1000, plan_json: '{"version":1}' },
       ])
     if (path.endsWith('/overview')) return read()
     throw new Error(`Unexpected request: ${url}`)
@@ -141,6 +141,77 @@ afterEach(() => {
 })
 
 describe('Hub job overview', () => {
+  it('labels each saved plan with the selected version, not the current job version', async () => {
+    setup(() => ok(ready), { url: '/jobs?job_id=orders&job_tab=versions' })
+    for (const version of [1, 2]) {
+      const label = await screen.findByText(`v${version}`, { selector: '.version strong' })
+      const row = label.closest<HTMLElement>('.version')!
+      fireEvent.click(within(row).getByRole('button', { name: 'View plan' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(`{"version":${version}}`)).toBeVisible()
+      expect(dialog).toHaveAccessibleName(`Plan · orders v${version}`)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    }
+  })
+
+  it('keeps configured job placement separate from the live node inventory', async () => {
+    const paused: Job = {
+      ...job,
+      desired_state: 'paused',
+      observed_state: 'stopped',
+      pause_phase: 'paused',
+      pause_artifact_id: 'pause-5',
+      paused_at_ms: 2000,
+      node_ids: ['edge-b', 'edge-a'],
+    }
+    setup(
+      () =>
+        ok({
+          ...snapshot,
+          desired_state: 'paused',
+          status: 'paused',
+          reason: 'pause_confirmed',
+          expected_tasks: 0,
+          observed_tasks: 0,
+          confirmed_tasks: [],
+          pending_tasks: [],
+        }),
+      { jobs: [paused], current: { ...detail, job: paused, nodes: [], tasks: [] } },
+    )
+    await screen.findByText('Paused', { selector: '.health-verdict' })
+    const overview = document.querySelector('.job-inspect .detail-grid')!
+    expect(overview).toHaveTextContent('edge-b, edge-a')
+    expect(overview).not.toHaveTextContent('automatic placement')
+    expect(screen.getByText('No assigned nodes.')).toBeVisible()
+  })
+
+  it('shows automatic placement without hiding the available execution node', async () => {
+    const automatic = { ...job, node_ids: [] }
+    const node = {
+      id: 'edge-a',
+      state: 'online',
+      version: '1',
+      capabilities: [],
+      streams_total: 0,
+      streams_running: 0,
+      streams_failed: 0,
+    }
+    setup(() => ok({ ...ready, confirmed_tasks: tasks.map((task) => ({ ...task, node_id: node.id })) }), {
+      jobs: [automatic],
+      current: {
+        ...detail,
+        job: automatic,
+        nodes: [node],
+        tasks: detail.tasks.map((task) => ({ ...task, node_id: node.id })),
+      },
+    })
+    await screen.findByText('Tasks ready')
+    const overview = document.querySelector('.job-inspect .detail-grid')!
+    expect(overview).toHaveTextContent('automatic placement')
+    expect(overview).not.toHaveTextContent(node.id)
+    expect(document.querySelector('.job-inspect .version')).toHaveTextContent(node.id)
+  })
+
   it('shows original unavailable nodes separately from the current stop receipts', async () => {
     const stoppingJob = { ...job, generation: 6, desired_state: 'stopped', convergence: 'reconciling' }
     setup(

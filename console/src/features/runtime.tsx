@@ -12,6 +12,7 @@ import {
   StateBadge,
   EventRow,
   OperationRow,
+  LastPageRedirect,
   PAGE_SIZES,
   Pagination,
   SkeletonRows,
@@ -71,15 +72,17 @@ export function Runtime({
     page: operationPage,
     page_size: operationPageSize,
   })
-  // While a node-scoped refetch is pending, placeholder rows still belong to
-  // the previously selected node — hide them so commands can never be sent
-  // against the wrong node.
-  const staleScope = streamsQuery.isPlaceholderData || operationsQuery.isPlaceholderData
-  const streams = staleScope ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
-  const operations = staleScope ? [] : (operationsQuery.data?.items ?? [])
+  // A placeholder may belong to the previous node/filter. Hide it only
+  // in its own list: changing operation filters does not invalidate streams.
+  const streams = streamsQuery.isPlaceholderData ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
+  const operations = operationsQuery.isPlaceholderData ? [] : (operationsQuery.data?.items ?? [])
   const streamTotal = streamsQuery.data?.total
-  const operationTotal = operationsQuery.data?.total
+  const operationTotal = operationsQuery.isPlaceholderData ? undefined : operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / operationPageSize))
+  // An old link can outlive its page. Wait for this query's fresh count:
+  // placeholder rows and cached counts during a refetch belong to an older view.
+  const operationPageOutOfRange = operationTotal !== undefined && operationPage > operationPages
+  const waitingForOperationCount = operationPageOutOfRange && operationsQuery.fetchStatus !== 'idle'
   const setOperationParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams)
     if (value) next.set(key, value)
@@ -129,7 +132,7 @@ export function Runtime({
         <div className="panel-title">
           <div className="stream-title">
             <h3>{t('runtime.title')}</h3>
-            {streamsQuery.data && !staleScope && (
+            {streamsQuery.data && !streamsQuery.isPlaceholderData && (
               <span>
                 {t('runtime.streamCount', { count: filtered.length })}
                 {streamTotal !== undefined && streamTotal > streams.length
@@ -166,7 +169,7 @@ export function Runtime({
             </select>
           </div>
         </div>
-        {streamsQuery.isPending || staleScope ? (
+        {streamsQuery.isPending || streamsQuery.isPlaceholderData ? (
           <SkeletonRows rows={4} />
         ) : !streamsQuery.data ? (
           <Blank icon="offline" text={t('shell.unavailable')} />
@@ -338,10 +341,12 @@ export function Runtime({
             ))}
           </select>
         </div>
-        {operationsQuery.isPending || operationsQuery.isPlaceholderData ? (
+        {operationsQuery.isPending || operationsQuery.isPlaceholderData || waitingForOperationCount ? (
           <SkeletonRows rows={2} />
         ) : !operationsQuery.data ? (
           <p className="empty">{t('shell.unavailable')}</p>
+        ) : !operationsQuery.isError && operationPageOutOfRange ? (
+          <LastPageRedirect page={operationPages} />
         ) : operations.length ? (
           operations.map((operation) => (
             <OperationRow operation={operation} onError={onError} canMutate={canOperate} key={operation.id} />
@@ -350,7 +355,7 @@ export function Runtime({
           <p className="empty">{t('runtime.noOperations')}</p>
         )}
         <Pagination
-          page={operationPage}
+          page={Math.min(operationPage, operationPages)}
           pages={operationPages}
           onChange={(next) => setOperationParam('page', String(next))}
         />
