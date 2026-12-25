@@ -67,7 +67,7 @@ pipeline:
 
 | order_id | user | ts | tier |
 | --- | --- | --- | --- |
-| o-1 | a | 1500 | gold |
+| o-1 | a | 1500 | silver |
 
 ## 可运行示例
 
