@@ -796,7 +796,13 @@ describe('component catalogue', () => {
         schema: { type: 'object' },
         example: { batch_size: 1 },
       },
-      { kind: 'processor', name: 'json_to_arrow', description: 'Decode JSON', schema: { type: 'object' } },
+      {
+        kind: 'processor',
+        name: 'json_to_arrow',
+        description: 'Decode JSON',
+        schema: { type: 'object' },
+        example: null,
+      },
     ]
     globalThis.fetch = vi.fn((url: string) =>
       Promise.resolve({ ok: true, json: async () => (url.endsWith('/components') ? components : {}) }),
@@ -805,9 +811,11 @@ describe('component catalogue', () => {
     const local = within(view.container)
     expect(await local.findByText('generate')).toBeInTheDocument()
     expect(local.getAllByText('Generate records')).toHaveLength(2)
+    expect(local.getByText('Example', { selector: 'summary' })).toBeVisible()
     fireEvent.click(local.getByRole('tab', { name: 'processor' }))
     expect(local.getAllByText('json_to_arrow')).toHaveLength(2)
     expect(local.queryByText('Generate records')).not.toBeInTheDocument()
+    expect(local.queryByText('Example', { selector: 'summary' })).not.toBeInTheDocument()
   })
 })
 
