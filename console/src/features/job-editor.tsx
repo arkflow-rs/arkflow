@@ -166,17 +166,26 @@ function SchemaForm({
       </div>
     )
   }
-  if (schema.enum)
+  if (schema.enum) {
+    // DOM option values are strings; store the original registry value instead.
+    const selected = schema.enum.indexOf(value)
     return (
-      <select value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
+      <select
+        value={selected < 0 ? '' : selected}
+        onChange={(event) => {
+          const index = event.target.value
+          onChange(index === '' ? undefined : schema.enum[Number(index)])
+        }}
+      >
         <option value="">{t('editor.selectPlaceholder')}</option>
-        {schema.enum.map((item: any) => (
-          <option key={String(item)} value={item}>
+        {schema.enum.map((item: any, index: number) => (
+          <option key={index} value={index}>
             {String(item)}
           </option>
         ))}
       </select>
     )
+  }
   const type = schema.type ?? typeof value
   return (
     <input
