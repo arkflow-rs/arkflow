@@ -134,7 +134,8 @@ function SchemaForm({
             {child.description && <small>{child.description}</small>}
             <SchemaForm
               schema={child}
-              value={value?.[key] ?? child.default ?? ''}
+              // Enum fields must distinguish an omitted value from an explicit choice.
+              value={child.enum ? value?.[key] : (value?.[key] ?? child.default ?? '')}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
               path={`${path}/${JSON.stringify(key)}`}
             />
@@ -169,15 +170,21 @@ function SchemaForm({
   if (schema.enum) {
     // DOM option values are strings; store the original registry value instead.
     const selected = schema.enum.indexOf(value)
+    const invalid = value !== undefined && selected < 0
     return (
       <select
-        value={selected < 0 ? '' : selected}
+        value={invalid ? 'invalid' : selected < 0 ? '' : selected}
         onChange={(event) => {
           const index = event.target.value
-          onChange(index === '' ? undefined : schema.enum[Number(index)])
+          if (index !== 'invalid') onChange(index === '' ? undefined : schema.enum[Number(index)])
         }}
       >
-        <option value="">{t('editor.selectPlaceholder')}</option>
+        <option value="">{t('editor.enumUnset')}</option>
+        {invalid && (
+          <option value="invalid" disabled>
+            {t('editor.enumInvalidValue', { value: JSON.stringify(value) ?? String(value) })}
+          </option>
+        )}
         {schema.enum.map((item: any, index: number) => (
           <option key={index} value={index}>
             {String(item)}

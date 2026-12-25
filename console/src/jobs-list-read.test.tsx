@@ -447,6 +447,7 @@ it.each([
     fireEvent.click(screen.getByRole('tab', { name: /output/i }))
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(component + ' output', 'i') }))
     const select = screen.getByRole('combobox', { name: field })
+    const initialDisplay = (select as HTMLSelectElement).selectedOptions[0].textContent
     const option = within(select).getByRole('option', { name: String(choice) }) as HTMLOptionElement
     const validateConfig = async () => {
       const requests = () =>
@@ -459,9 +460,15 @@ it.each([
       const { spec } = JSON.parse(String(requests().at(-1)![1]?.body))
       return spec.sinks.find((sink: { output_type: string }) => sink.output_type === component).config
     }
+    expect(await validateConfig()).not.toHaveProperty(field)
     fireEvent.change(select, { target: { value: option.value } })
     expect((await validateConfig())[field]).toBe(choice)
     fireEvent.change(select, { target: { value: '' } })
     expect(await validateConfig()).not.toHaveProperty(field)
+    expect(select).toHaveDisplayValue('Not set')
+    expect(initialDisplay).toBe('Not set')
+    fireEvent.change(select, { target: { value: option.value } })
+    expect(select).toHaveDisplayValue(String(choice))
+    expect((await validateConfig())[field]).toBe(choice)
   },
 )
