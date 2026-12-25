@@ -112,8 +112,8 @@ function setup(
     }
     if (path.endsWith('/versions'))
       return ok([
-        { version: 2, created_at_ms: 1900, plan_json: '{}' },
-        { version: 1, created_at_ms: 1000, plan_json: '{}' },
+        { version: 2, created_at_ms: 1900, plan_json: '{"version":2}' },
+        { version: 1, created_at_ms: 1000, plan_json: '{"version":1}' },
       ])
     if (path.endsWith('/overview')) return read()
     throw new Error(`Unexpected request: ${url}`)
@@ -141,6 +141,19 @@ afterEach(() => {
 })
 
 describe('Hub job overview', () => {
+  it('labels each saved plan with the selected version, not the current job version', async () => {
+    setup(() => ok(ready), { url: '/jobs?job_id=orders&job_tab=versions' })
+    for (const version of [1, 2]) {
+      const label = await screen.findByText(`v${version}`, { selector: '.version strong' })
+      const row = label.closest<HTMLElement>('.version')!
+      fireEvent.click(within(row).getByRole('button', { name: 'View plan' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(within(dialog).getByText(`{"version":${version}}`)).toBeVisible()
+      expect(dialog).toHaveAccessibleName(`Plan · orders v${version}`)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    }
+  })
+
   it('keeps configured job placement separate from the live node inventory', async () => {
     const paused: Job = {
       ...job,
