@@ -22349,6 +22349,7 @@ FROM (
   FROM flow
 ) ranked
 WHERE rn <= 2
+ORDER BY user, amount DESC
 ```
 
 Swap `DESC` for `ASC` for bottom-N, or replace `row_number()` with `rank()` /
@@ -22374,6 +22375,7 @@ Output (top 2 per user):
 | a | 25 |
 | a | 10 |
 | b | 30 |
+| b | 3 |
 
 ## Runnable example
 
@@ -22386,8 +22388,9 @@ Output (top 2 per user):
   top-N across batches, aggregate into windows with a Job (see
   [windowed aggregation recipe](/docs/build/recipes/windowed-aggregation)) and
   apply this pattern on the window output.
-- Tie handling and stable output order come from the `ORDER BY` inside
-  `OVER`; add a tiebreaker column for deterministic results.
+- The `ORDER BY` inside `OVER` ranks each user’s rows; add a unique
+  tiebreaker there to select consistently among equal amounts. The outer
+  `ORDER BY` sorts the displayed result.
 
 ## Related pages
 
