@@ -576,6 +576,13 @@ impl JoinOperator {
     /// stable schema, so a single `interleave` per column gathers the output
     /// from the original batches.
     fn gather(rows: &[MatchedRow], schema: &Schema) -> Result<RecordBatch, Error> {
+        // Each array below belongs to its corresponding matched row,
+        // potentially from a different input batch.
+        let indices: Vec<(usize, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(array_index, matched)| (array_index, matched.row.row))
+            .collect();
         let mut columns: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len() + 1);
         for index in 0..schema.fields().len() {
             if schema.field(index).name() == META_INPUT_INDEX {
@@ -587,10 +594,6 @@ impl JoinOperator {
                     matched.row.batch.record_batch().column(index)
                         as &dyn datafusion::arrow::array::Array
                 })
-                .collect();
-            let indices: Vec<(usize, usize)> = rows
-                .iter()
-                .map(|matched| (0usize, matched.row.row))
                 .collect();
             let array = interleave(&arrays, &indices)
                 .map_err(|error| Error::Process(format!("join gather failed: {error}")))?;
@@ -1283,6 +1286,24 @@ mod tests {
             panic!("expected a joined batch");
         };
         assert_eq!(batch.record_batch().num_rows(), 2);
+        let left_ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        let right_ts = batch.record_batch().column_by_name("r_ts").unwrap();
+        assert_eq!(
+            left_ts
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .values(),
+            &[100, 150]
+        );
+        assert_eq!(
+            right_ts
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .values(),
+            &[120, 120]
+        );
     }
 
     #[test]
@@ -1383,6 +1404,38 @@ mod tests {
             join.on_watermark(6_000).await.unwrap(),
             ProcessResult::None
         ));
+    }
+
+    #[tokio::test]
+    async fn out_of_order_outer_rows_preserve_values_across_source_batches() {
+        let join = JoinOperator::new(outer_config(JoinType::LeftOuter)).unwrap();
+        join.process(side_batch(1, &["b"], &[800])).await.unwrap();
+        // The expired rows are from distinct batches at different row offsets.
+        // The live row at the front of the first batch must be retained.
+        join.process(side_batch(0, &["a", "a"], &[800, 100]))
+            .await
+            .unwrap();
+        join.process(side_batch(0, &["a"], &[200])).await.unwrap();
+        let ProcessResult::Single(batch) = join.on_watermark(5_201).await.unwrap() else {
+            panic!("expected both expired unmatched rows");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 2);
+        let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        assert_eq!(
+            ts.as_any().downcast_ref::<Int64Array>().unwrap().values(),
+            &[100, 200]
+        );
+        assert!(string_column(&batch, "r_key").is_null(0));
+        assert!(string_column(&batch, "r_key").is_null(1));
+        let ProcessResult::Single(batch) = join.on_watermark(5_801).await.unwrap() else {
+            panic!("expected the previously retained unmatched row");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 1);
+        let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        assert_eq!(
+            ts.as_any().downcast_ref::<Int64Array>().unwrap().values(),
+            &[800]
+        );
     }
 
     #[tokio::test]
