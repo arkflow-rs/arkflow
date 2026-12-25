@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LOCALE_STORAGE_KEY, LocaleProvider } from './i18n'
 import { RolloutAuditHistory } from './features/rollout-audit-history'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  window.localStorage.removeItem(LOCALE_STORAGE_KEY)
 })
 const event = (i: number) => ({
   event_id: i,
@@ -38,7 +40,9 @@ function setup(reply: (page: number, resource: string) => Response | Promise<Res
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const at = (id: string) => (
     <QueryClientProvider client={client}>
-      <RolloutAuditHistory rolloutId={id} />
+      <LocaleProvider>
+        <RolloutAuditHistory rolloutId={id} />
+      </LocaleProvider>
     </QueryClientProvider>
   )
   const result = render(at('r-1'))
@@ -46,6 +50,20 @@ function setup(reply: (page: number, resource: string) => Response | Promise<Res
 }
 
 describe('rollout audit history', () => {
+  it('translates a recorded audit outcome in the Chinese rollout detail without changing the action or actor', async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'zh')
+    setup(() =>
+      Response.json({
+        items: [{ ...event(1), action: 'rollout.created', actor: 'operator-a' }],
+        page: 1,
+        page_size: 20,
+        total: 1,
+      }),
+    )
+    expect(await screen.findByText('rollout.created')).toBeVisible()
+    expect(screen.getByText('已受理 · operator-a')).toBeVisible()
+  })
+
   it('shows the initial 20 of 21, retains them after a next-page error and retries only that read', async () => {
     let retry = false
     const { requests } = setup((n) => (n === 1 ? page(first, 1, 21) : retry ? page([1], 2, 21) : fail()))
