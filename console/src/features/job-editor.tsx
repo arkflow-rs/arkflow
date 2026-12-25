@@ -71,23 +71,48 @@ function SchemaForm({
   if (schema.oneOf || schema.anyOf) {
     const options = schema.oneOf ?? schema.anyOf
     const valueKeys = typeof value === 'object' && value !== null ? Object.keys(value) : []
+    const tags = (item: any): [string, any][] =>
+      Object.entries(item.properties ?? {}).filter(
+        ([, field]: [string, any]) => typeof field?.const === 'string',
+      )
+    const matchingTags = options.filter((item: any) => {
+      const fixed = tags(item)
+      return (
+        fixed.length > 0 &&
+        fixed.every(([key, field]) => valueKeys.includes(key) && value[key] === field.const)
+      )
+    })
     const matches = (item: any) =>
-      item &&
-      typeof item === 'object' &&
-      item.properties &&
-      Object.keys(item.properties).length > 0 &&
+      Object.keys(item.properties ?? {}).length > 0 &&
       Object.keys(item.properties).every((key: string) => valueKeys.includes(key))
     let selected = options.findIndex((item: any) => item.const !== undefined && item.const === value)
-    if (selected < 0) selected = options.findIndex(matches)
+    // A newly selected tagged branch need not have its other fields filled in yet.
+    if (selected < 0 && matchingTags.length === 1) selected = options.indexOf(matchingTags[0])
+    if (selected < 0)
+      selected = options.findIndex(
+        (item: any) => (!matchingTags.length || matchingTags.includes(item)) && matches(item),
+      )
     return (
       <>
         <select
           value={selected < 0 ? 0 : selected}
-          onChange={(event) => onChange(copy(options[Number(event.target.value)].default ?? {}))}
+          onChange={(event) => {
+            const branch = options[Number(event.target.value)]
+            const initial =
+              branch.const !== undefined
+                ? branch.const
+                : (branch.default ??
+                  Object.fromEntries(tags(branch).map(([key, field]) => [key, field.const])))
+            onChange(copy(initial))
+          }}
         >
           {options.map((item: any, i: number) => (
             <option key={i} value={i}>
-              {item.title ?? item.const ?? item.type ?? t('editor.optionLabel', { index: i + 1 })}
+              {item.title ??
+                item.const ??
+                tags(item)[0]?.[1].const ??
+                item.type ??
+                t('editor.optionLabel', { index: i + 1 })}
             </option>
           ))}
         </select>
