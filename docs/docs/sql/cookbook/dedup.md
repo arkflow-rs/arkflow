@@ -12,13 +12,14 @@ batches, pair it with an idempotent sink or a keyed job operator.
 ## The query
 
 ```sql
-SELECT event_id, first_value(user) AS user, first_value(amount) AS amount
+SELECT event_id, user, amount
 FROM (
   SELECT event_id, user, amount,
          row_number() OVER (PARTITION BY event_id ORDER BY amount DESC) AS rn
   FROM flow
 ) ranked
 WHERE rn = 1
+ORDER BY event_id
 ```
 
 `PARTITION BY event_id` is the dedup key; `ORDER BY` picks which duplicate
@@ -33,14 +34,14 @@ Input (three rows, `e-1` duplicated):
 | --- | --- | --- |
 | e-1 | a | 10 |
 | e-2 | a | 12 |
-| e-1 | a | 10 |
+| e-1 | b | 15 |
 
 Output (two rows):
 
 | event_id | user | amount |
 | --- | --- | --- |
+| e-1 | b | 15 |
 | e-2 | a | 12 |
-| e-1 | a | 10 |
 
 ## Runnable example
 
@@ -54,9 +55,8 @@ Output (two rows):
   Duplicates spread across batches are not removed here — for cross-batch
   exactly-once dedup use an idempotent sink (UPSERT, point id) or a stateful
   Job operator.
-- **Column pruning.** `first_value(col)` per carried column keeps the row's
-  other values consistent with the winner; selecting raw columns directly is
-  only valid when they are functionally dependent on the key.
+- **Tied values.** If rows can share the largest amount, add a stable
+  tie-breaker to the window's `ORDER BY` to pick a repeatable winner.
 
 ## Related pages
 
