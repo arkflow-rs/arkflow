@@ -8,11 +8,10 @@ streams:
   - id: semantic-search
     input:
       type: memory
-      payload: |
-        [
-          {"query": "how does ArkFlow persist data?"},
+      messages:
+        - |
+          {"query": "how does ArkFlow persist data?"}
           {"query": "stream processing without a cluster"}
-        ]
 
     pipeline:
       thread_num: 4
