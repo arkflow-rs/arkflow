@@ -4,12 +4,11 @@ streams:
   - id: sql-sessionize
     input:
       type: memory
-      payload: |
-        [
-          {"user": "a", "action": "view", "ts": 1000},
-          {"user": "a", "action": "click", "ts": 1100},
-          {"user": "a", "action": "buy", "ts": 5100}
-        ]
+      messages:
+        - |
+          {"user":"a","action":"view","ts":1000}
+          {"user":"a","action":"click","ts":1100}
+          {"user":"a","action":"buy","ts":5100}
     pipeline:
       thread_num: 2
       processors:
@@ -27,6 +26,8 @@ streams:
               ) gapped
             ) sessionized
             GROUP BY user, session
+            ORDER BY user, session
         - type: arrow_to_json
     output:
       type: stdout
+      append_newline: true

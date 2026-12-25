@@ -678,7 +678,7 @@ export const en = {
   'jobs.versionGeneration': 'version {version} · generation {generation}',
   'jobs.desiredLabel': 'Desired:',
   'jobs.convergenceLabel': 'convergence',
-  'jobs.nodesLabel': 'Nodes:',
+  'jobs.placementLabel': 'Configured placement:',
   'jobs.noneValue': 'none',
   'jobs.nodeCompatibility': 'Node compatibility',
   'jobs.noAssignedNodes': 'No assigned nodes.',

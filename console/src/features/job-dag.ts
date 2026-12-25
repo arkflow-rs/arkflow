@@ -7,6 +7,8 @@ export type DagNodeData = {
   component: string
   operatorKind?: string
   config: Record<string, any>
+  // For endpoints the editable config belongs to the connector binding, not the operator.
+  operatorConfig?: unknown
   stateful?: boolean
   key_field?: string
   description?: string
@@ -36,7 +38,7 @@ export function jobSpecToDag(spec: JobSpec): { nodes: DagNode[]; edges: Edge[] }
         ? operator.config.type
         : undefined
     const component = source?.input_type ?? sink?.output_type ?? processorType ?? operator.kind ?? 'processor'
-    const config = clone(source?.config ?? sink?.config ?? operator.config ?? {})
+    const config = clone((source ? source.config : sink ? sink.config : operator.config) ?? {})
     return {
       id: operator.id,
       type: 'jobNode',
@@ -47,6 +49,7 @@ export function jobSpecToDag(spec: JobSpec): { nodes: DagNode[]; edges: Edge[] }
         component,
         operatorKind: operator.kind,
         config,
+        ...(kind !== 'processor' ? { operatorConfig: clone(operator.config) } : {}),
         stateful: operator.stateful,
         key_field: operator.key_field,
       },
@@ -93,12 +96,20 @@ export function dagToJobSpec(nodes: DagNode[], edges: Edge[], base: JobSpec = {}
         config: clone(data.config ?? {}),
       })
     }
-    const config = clone(data.config ?? {})
-    if (data.kind === 'processor' && !config.type) config.type = data.component
+    let config: unknown
+    if (data.kind === 'processor') {
+      const processor = clone(data.config ?? {})
+      if (!processor.type) processor.type = data.component
+      config = processor
+    } else {
+      config = clone(data.operatorConfig === undefined ? {} : data.operatorConfig)
+    }
     return {
       id: node.id,
       kind: data.kind === 'processor' ? data.operatorKind || 'map' : data.kind,
-      ...(data.stateful ? { stateful: true, key_field: data.key_field || undefined } : {}),
+      ...(data.stateful ? { stateful: true } : {}),
+      // Partitioned edges use the downstream key even for a stateless operator.
+      ...(data.key_field ? { key_field: data.key_field } : {}),
       config,
     }
   })

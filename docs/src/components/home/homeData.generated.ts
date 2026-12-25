@@ -976,11 +976,10 @@ streams:
   - id: rag-ingestion
     input:
       type: memory
-      payload: |
-        [
-          {"doc_id": 1, "text": "ArkFlow is a stream processing engine."},
+      messages:
+        - |
+          {"doc_id": 1, "text": "ArkFlow is a stream processing engine."}
           {"doc_id": 2, "text": "Vectors enable semantic search."}
-        ]
 
     pipeline:
       thread_num: 4
