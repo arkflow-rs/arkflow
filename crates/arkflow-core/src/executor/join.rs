@@ -159,10 +159,17 @@ struct BufferedRow {
 }
 
 #[derive(Default)]
+struct KeyRows {
+    // Retain insertion order for capacity eviction and match output ordering.
+    rows: VecDeque<BufferedRow>,
+    out_of_order: bool,
+}
+
+#[derive(Default)]
 struct SideBuffer {
     // BTreeMap keeps eviction (and therefore unmatched emission) in key
     // order, so replay rebuilds byte-identical output.
-    by_key: BTreeMap<String, VecDeque<BufferedRow>>,
+    by_key: BTreeMap<String, KeyRows>,
     /// Schema of the batches seen so far on this side; per-side stability is
     /// required so gathered output columns stay well-typed.
     schema: Option<SchemaRef>,
@@ -182,7 +189,14 @@ impl SideBuffer {
         matched: bool,
         max_per_key: usize,
     ) -> Option<BufferedRow> {
-        let queue = self.by_key.entry(key).or_default();
+        let entry = self.by_key.entry(key).or_default();
+        let queue = &mut entry.rows;
+        if queue
+            .back()
+            .is_some_and(|row| row.timestamp_ms > timestamp_ms)
+        {
+            entry.out_of_order = true;
+        }
         queue.push_back(BufferedRow {
             timestamp_ms,
             batch,
@@ -206,7 +220,31 @@ impl SideBuffer {
             .saturating_sub(window_ms)
             .saturating_sub(ttl_ms);
         let mut evicted = Vec::new();
-        for (key, queue) in self.by_key.iter_mut() {
+        for (key, entry) in self.by_key.iter_mut() {
+            let queue = &mut entry.rows;
+            if entry.out_of_order {
+                // A live front row does not imply every later arrival is live.
+                // Keep survivors in FIFO order and restore the ordered fast path
+                // as soon as their timestamps are monotonic again.
+                entry.out_of_order = false;
+                let mut previous = None;
+                queue.retain(|row| {
+                    if row.timestamp_ms < bound {
+                        self.total -= 1;
+                        evicted.push(MatchedRow {
+                            row: row.clone(),
+                            key: key.clone(),
+                        });
+                        return false;
+                    }
+                    if previous.is_some_and(|ts| ts > row.timestamp_ms) {
+                        entry.out_of_order = true;
+                    }
+                    previous = Some(row.timestamp_ms);
+                    true
+                });
+                continue;
+            }
             while queue.front().is_some_and(|row| row.timestamp_ms < bound) {
                 if let Some(row) = queue.pop_front() {
                     self.total -= 1;
@@ -217,7 +255,7 @@ impl SideBuffer {
                 }
             }
         }
-        self.by_key.retain(|_, queue| !queue.is_empty());
+        self.by_key.retain(|_, entry| !entry.rows.is_empty());
         evicted
     }
 }
@@ -759,7 +797,7 @@ impl JoinOperator {
         for (key, timestamp, row) in extracted {
             let mut matched_here = false;
             if let Some(candidates) = other_side.by_key.get_mut(&key) {
-                for candidate in candidates.iter_mut() {
+                for candidate in candidates.rows.iter_mut() {
                     if (candidate.timestamp_ms - timestamp).abs() <= self.config.window_ms {
                         candidate.matched = true;
                         matched_here = true;
@@ -1318,6 +1356,33 @@ mod tests {
         let schema = batch.record_batch().schema();
         assert!(!schema.field_with_name("l_key").unwrap().is_nullable());
         assert!(schema.field_with_name("r_key").unwrap().is_nullable());
+    }
+
+    #[tokio::test]
+    async fn out_of_order_outer_rows_expire_individually_at_the_watermark() {
+        let join = JoinOperator::new(outer_config(JoinType::LeftOuter)).unwrap();
+        join.process(side_batch(1, &["b"], &[200])).await.unwrap();
+        // Arrival order is not event-time order; both "a" rows arrive before
+        // the first watermark. The later-arriving 100ms row expires first.
+        join.process(side_batch(0, &["a", "a"], &[200, 100]))
+            .await
+            .unwrap();
+        for (watermark, expected_ts) in [(5_101, 100), (5_201, 200)] {
+            let ProcessResult::Single(batch) = join.on_watermark(watermark).await.unwrap() else {
+                panic!("expected one unmatched row at watermark {watermark}");
+            };
+            assert_eq!(batch.record_batch().num_rows(), 1);
+            let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+            assert_eq!(
+                ts.as_any().downcast_ref::<Int64Array>().unwrap().value(0),
+                expected_ts
+            );
+            assert!(string_column(&batch, "r_key").is_null(0));
+        }
+        assert!(matches!(
+            join.on_watermark(6_000).await.unwrap(),
+            ProcessResult::None
+        ));
     }
 
     #[tokio::test]
