@@ -77,7 +77,7 @@ export function Runtime({
   const streams = streamsQuery.isPlaceholderData ? EMPTY_STREAMS : (streamsQuery.data?.items ?? EMPTY_STREAMS)
   const operations = operationsQuery.isPlaceholderData ? [] : (operationsQuery.data?.items ?? [])
   const streamTotal = streamsQuery.data?.total
-  const operationTotal = operationsQuery.data?.total
+  const operationTotal = operationsQuery.isPlaceholderData ? undefined : operationsQuery.data?.total
   const operationPages = Math.max(1, Math.ceil((operationTotal ?? 0) / operationPageSize))
   // An old link can outlive its page. Wait for this query's fresh count:
   // placeholder rows and cached counts during a refetch belong to an older view.

@@ -696,7 +696,8 @@ describe('server-side lists and role gating', () => {
         }
         return {
           ok: true,
-          json: async () => pageOf(filter || searchParams.has('resource_id') ? [] : [operation]),
+          json: async () =>
+            filter || searchParams.has('resource_id') ? pageOf([]) : { ...pageOf([operation]), total: 101 },
         }
       }),
     )
@@ -704,10 +705,14 @@ describe('server-side lists and role gating', () => {
     renderWithQueries(<Runtime command={async () => {}} />)
     expect(await screen.findByText('stream.start')).toBeInTheDocument()
     expect(await screen.findByText('orders')).toBeInTheDocument()
+    expect(screen.getByText(/101 recorded server-side/)).toBeInTheDocument()
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
     try {
       fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'stream.stop' } })
       await waitFor(() => expect(pending).toContain('stream.stop'))
       expect(screen.queryByText('stream.start')).not.toBeInTheDocument()
+      expect(screen.queryByText(/101 recorded server-side/)).not.toBeInTheDocument()
+      expect(screen.queryByText('Page 1 of 3')).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: /^orders/ }))
       expect(screen.getByRole('heading', { name: 'orders', hidden: true })).toBeInTheDocument()
     } finally {
