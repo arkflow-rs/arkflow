@@ -335,9 +335,21 @@ describe('console application', () => {
         },
       }),
     )
-    render(<App />)
+    const { LocaleProvider } = await import('./i18n')
+    render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    )
     expect(await screen.findByText(/HA: leader · epoch 3/)).toBeInTheDocument()
     expect(await screen.findByText('input batches')).toBeInTheDocument()
+    const language = screen.getByRole('combobox', { name: 'Language' })
+    fireEvent.change(language, { target: { value: 'zh' } })
+    try {
+      expect(await screen.findByText('高可用：主 Hub · 纪元 3')).toBeInTheDocument()
+    } finally {
+      fireEvent.change(language, { target: { value: 'en' } })
+    }
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringMatching(/\/metrics/),

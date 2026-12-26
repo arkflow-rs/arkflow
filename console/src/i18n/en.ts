@@ -127,6 +127,8 @@ export const en = {
   'runtime.eventError': 'Events unavailable',
   'runtime.nodeScope': 'Stream and node',
   'console.unknown': 'Unknown',
+  'console.leader': 'leader',
+  'console.standby': 'standby',
   'console.online': 'Online',
   'console.offline': 'Offline',
   'console.stale': 'Stale',
