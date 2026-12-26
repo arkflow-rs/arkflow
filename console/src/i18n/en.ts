@@ -806,6 +806,8 @@ export const en = {
   'editor.remove': 'Remove',
   'editor.addItem': 'Add item',
   'editor.selectPlaceholder': 'Select…',
+  'editor.enumUnset': 'Not set',
+  'editor.enumInvalidValue': 'Invalid current value: {value}',
   'editor.keyAriaLabel': 'Key {key}',
   'editor.valueAriaLabel': 'Value {key}',
   'editor.addProperty': 'Add property',

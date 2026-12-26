@@ -778,6 +778,8 @@ export const zh = {
   'editor.remove': '删除',
   'editor.addItem': '添加条目',
   'editor.selectPlaceholder': '请选择…',
+  'editor.enumUnset': '未设置',
+  'editor.enumInvalidValue': '当前值无效：{value}',
   'editor.keyAriaLabel': '键 {key}',
   'editor.valueAriaLabel': '值 {key}',
   'editor.addProperty': '添加属性',
