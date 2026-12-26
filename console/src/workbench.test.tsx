@@ -54,6 +54,51 @@ describe('Console menu workspaces', () => {
     expect(window.location.search).not.toContain('page=2')
   })
 
+  it('does not offer pages from the previous event filter while the new result loads', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const requests: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const query = new URL(url, window.location.origin).searchParams
+        const stream = query.get('stream_id')
+        const page = Number(query.get('page'))
+        requests.push(`${stream ?? 'all'}:${page}`)
+        if (stream) await pending
+        return ok({
+          page,
+          page_size: 25,
+          total: stream ? 1 : 51,
+          items: [
+            {
+              event_type: stream ? 'matched event' : 'previous event',
+              stream_id: stream ?? 'orders',
+              outcome: 'succeeded',
+              occurred_at_ms: 100,
+            },
+          ],
+        })
+      }),
+    )
+    renderPage(<Events />, '/events?page=2&page_size=25')
+    expect(await screen.findByText('Page 2 of 3')).toBeVisible()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Stream ID' }), {
+      target: { value: 'orders' },
+    })
+    try {
+      await waitFor(() => expect(requests).toContain('orders:1'))
+      expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument()
+    } finally {
+      finish()
+    }
+    expect(await screen.findByText('matched event')).toBeVisible()
+    expect(requests).toEqual(['all:2', 'orders:1'])
+    expect(screen.queryByText(/Page .* of/)).not.toBeInTheDocument()
+  })
+
   it('clears all audit filters, including date bounds from shared links, without changing the node', async () => {
     vi.stubGlobal(
       'fetch',
