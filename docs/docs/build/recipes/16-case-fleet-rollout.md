@@ -15,7 +15,9 @@ multi-host deployment configuration.
 
 - For a first run on one isolated machine, use the
   [fleet tutorial](/docs/get-started/control-plane-fleet). Its local demo is
-  not a template for connecting separate hosts.
+  not a template for connecting separate hosts. Return here after step 4 and
+  leave the console, Agent, and Hub running. Do step 5 (Stop the demo) only
+  after finishing this recipe.
 - For separate hosts, start with a fleet already configured according to the
   deployment guide: [TLS](/docs/operate/control-plane/deploy#tls) and
   [per-node credentials](/docs/operate/control-plane/deploy#node-identity-and-per-node-credentials).

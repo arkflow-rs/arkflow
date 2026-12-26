@@ -13,7 +13,8 @@ description: 案例——跨 Hub 管理舰队的 selector 定向发布。
 ## 前置条件
 
 - 第一次在单机隔离环境中试用，请先看[舰队教程](/zh-Hans/docs/get-started/control-plane-fleet)。
-  不要把单机演示当作不同主机之间的连接方案。
+  不要把单机演示当作不同主机之间的连接方案。完成教程第 4 步后回到这里，保持控制台、Agent 和 Hub 运行。
+  做完本例再执行教程第 5 步（关闭演示环境）。
 - 如果节点分布在多台主机上，请先按控制面部署指南配置
   [TLS](/zh-Hans/docs/operate/control-plane/deploy#tls) 和[逐节点凭据](/zh-Hans/docs/operate/control-plane/deploy#节点身份与逐节点凭据)。
   在控制台确认目标 Agent 均已注册且正在上报，再继续。本文不包含网络配置或节点注册步骤。
