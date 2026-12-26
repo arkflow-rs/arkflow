@@ -34,7 +34,8 @@ export function Events() {
     page_size: pageSize,
   })
   const events = eventsQuery.data?.items ?? []
-  const total = eventsQuery.data?.total
+  // A placeholder is the previous query, not a page count for the current filters.
+  const total = eventsQuery.isPlaceholderData ? undefined : eventsQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
   const waitingForPageCount = page > pages && eventsQuery.fetchStatus !== 'idle'
   const hasFilter = Boolean(eventType || streamId || correlationId)
@@ -58,11 +59,7 @@ export function Events() {
     <section className="panel work-pane event-log">
       <PaneTitle
         title={t('work.events')}
-        count={
-          total !== undefined && !eventsQuery.isPlaceholderData
-            ? t('list.total', { count: total })
-            : undefined
-        }
+        count={total !== undefined ? t('list.total', { count: total }) : undefined}
       >
         <small>{t('work.exact')}</small>
       </PaneTitle>
