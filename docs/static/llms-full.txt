@@ -10113,6 +10113,7 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 1
+      count: 1
 
     pipeline:
       thread_num: 4
@@ -10129,27 +10130,28 @@ streams:
 
 ## The same data, four stages
 
-One reading through the VRL program above (HTTP source, real run):
+Save the configuration above as `vrl-demo.yaml`. Run it with the native
+engine (with the VRL processor enabled). It generates one reading; after
+the row appears, press Ctrl+C to stop the engine.
 
 ```bash
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+./target/release/arkflow --config vrl-demo.yaml
 ```
 
 | Stage | Position | State of the data |
 | --- | --- | --- |
-| 1. Ingest | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 1. Ingest | `generate` | `{"timestamp":1625000000000,"value":10,"sensor":"temp_1"}` |
 | 2. Decode | `json_to_arrow` | Columns `sensor`, `value`, `timestamp` |
 | 3. Transform | `vrl` | Each row runs the program; `.v2 = value * 2`; the statement yields the whole object (`.`) as the output row |
 | 4. Deliver | `arrow_to_json` → `stdout` | One object per row, fields in first-seen order |
 
 ```text title="stdout — real output"
-{"sensor":"temp_1","v2":43.0,"value":21.5}
+{"sensor":"temp_1","timestamp":1625000000000,"v2":20,"value":10}
 ```
 
 Note the field order: the output schema is the **union of the fields emitted
-across the batch**, in first-seen order — `v2` lands between `sensor` and
-`value` because that is where the program first produced it.
+across the batch**, in first-seen order. Here the
+result preserves the original fields and adds `v2`.
 
 ## Production configuration
 

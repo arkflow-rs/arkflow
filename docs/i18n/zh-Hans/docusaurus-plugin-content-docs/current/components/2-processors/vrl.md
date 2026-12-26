@@ -56,6 +56,7 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 1
+      count: 1
 
     pipeline:
       thread_num: 4
@@ -72,25 +73,24 @@ streams:
 
 ## 同一份数据的四个阶段
 
-一条读数穿过上面的 VRL 程序（HTTP 源，真实运行）：
+将上面的配置保存为 `vrl-demo.yaml`，用启用了 VRL 处理器的原生引擎运行。示例只生成一条读数；看到输出后按 Ctrl+C 退出。
 
 ```bash
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+./target/release/arkflow --config vrl-demo.yaml
 ```
 
 | 阶段 | 位置 | 数据的状态 |
 | --- | --- | --- |
-| 一、接入 | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 一、接入 | `generate` | `{"timestamp":1625000000000,"value":10,"sensor":"temp_1"}` |
 | 二、解码 | `json_to_arrow` | 列 `sensor`、`value`、`timestamp` |
 | 三、变换 | `vrl` | 每行跑一遍程序；`.v2 = value * 2`；语句产出整个对象（`.`）作为输出行 |
 | 四、投递 | `arrow_to_json` → `stdout` | 每行一个对象，字段按首次出现顺序 |
 
 ```text title="stdout — real output"
-{"sensor":"temp_1","v2":43.0,"value":21.5}
+{"sensor":"temp_1","timestamp":1625000000000,"v2":20,"value":10}
 ```
 
-注意字段顺序：输出 schema 是**整批产出字段的并集**、按首次出现排序——`v2` 落在 `sensor` 和 `value` 之间，因为程序第一次产出它就在那个位置。
+注意字段顺序：输出 schema 是**整批产出字段的并集**、按首次出现排序。本例保留原字段，并新增 `v2`。
 
 ## 生产配置
 
