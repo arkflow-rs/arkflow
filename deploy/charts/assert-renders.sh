@@ -74,6 +74,13 @@ assert console, "cp: missing console Deployment"
 assert 'key: "ca.crt"' in console and "hub.key" not in console, "cp: console must mount only ca.crt"
 EOF
 
+# The official image supplies the executable in CMD, not ENTRYPOINT.
+# Overriding only args would try to execute "--config" as the process.
+for mode in std agent cp; do
+  assert_contains "$TMP/$mode.yaml" 'command: ["/app/arkflow"]' "$mode: engine executable"
+  assert_contains "$TMP/$mode.yaml" 'args: ["--config", "/app/etc/config.yaml"]' "$mode: engine config"
+done
+
 echo "== pinned agent.nodeId requires persistent storage =="
 if helm template my-agent "$CHART" -f "$CHART/values-agent.yaml" --set agent.nodeId=fixed-edge-01 >"$TMP/pinfail.yaml" 2>"$TMP/pinfail.err"; then
   fail "pinned-agent: expected render failure when persistence.enabled=false"
