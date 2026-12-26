@@ -208,24 +208,17 @@ fn message_batch_to_vrl_values(message_batch: &MessageBatch) -> Result<Vec<VrlVa
                 let col = column
                     .as_any()
                     .downcast_ref::<StringArray>()
+                    .ok_or_else(|| downcast_failure(name, column.data_type(), "StringArray"))?;
+                insert_strings(col.iter(), &mut vrl_values, name);
+            }
+            DataType::LargeUtf8 => {
+                let col = column
+                    .as_any()
+                    .downcast_ref::<LargeStringArray>()
                     .ok_or_else(|| {
-                        downcast_failure(name, column.data_type(), stringify!(StringArray))
+                        downcast_failure(name, column.data_type(), "LargeStringArray")
                     })?;
-                for i in 0..rows {
-                    // NULL → VrlValue::Null (see the note on the integer
-                    // branches): `value(i)` on a null slot returns "".
-                    let vrl_value = if col.is_null(i) {
-                        VrlValue::Null
-                    } else {
-                        let value = col.value(i);
-                        // Explicit Bytes, not `VrlValue::from(String)`: vrl
-                        // 0.37 maps `String` to the new guaranteed-UTF-8
-                        // `Value::String` variant, and the conversion
-                        // pipeline keys on `Value::Bytes`.
-                        VrlValue::Bytes(value.to_owned().into())
-                    };
-                    insert(i, &mut vrl_values, name, vrl_value)
-                }
+                insert_strings(col.iter(), &mut vrl_values, name);
             }
             DataType::Binary => {
                 let col = column
@@ -754,6 +747,19 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
     Ok(MessageBatch::new_arrow(result))
 }
 
+// Both Arrow offset widths represent the same VRL string. Read via the
+// validity-aware iterator so an empty string remains distinct from null.
+fn insert_strings<'a>(
+    values: impl Iterator<Item = Option<&'a str>>,
+    rows: &mut [ObjectMap],
+    name: &str,
+) {
+    for (row, value) in values.enumerate() {
+        let value = value.map_or(VrlValue::Null, |s| VrlValue::Bytes(s.to_owned().into()));
+        insert(row, rows, name, value);
+    }
+}
+
 fn insert(i: usize, vrl_values: &mut [ObjectMap], name: &str, val: VrlValue) {
     if let Some(obj) = vrl_values.get_mut(i) {
         obj.insert(name.to_string().into(), val);
@@ -854,6 +860,30 @@ mod tests {
             }
             _ => panic!("expected single result"),
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_large_utf8_roundtrip_preserves_text_and_nulls() -> Result<(), Error> {
+        let processor = build_processor(".")?;
+        let values = vec![Some("成都"), None, Some("")];
+        let rb = RecordBatch::try_from_iter(vec![(
+            "name",
+            Arc::new(LargeStringArray::from(values.clone())) as ArrayRef,
+        )])
+        .map_err(|e| Error::Process(format!("arrow: {e}")))?;
+        let ProcessResult::Single(batch) = processor
+            .process(Arc::new(MessageBatch::new_arrow(rb)))
+            .await?
+        else {
+            panic!("expected one output batch");
+        };
+        let col = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .expect("Utf8 output");
+        assert_eq!(col.iter().collect::<Vec<_>>(), values);
         Ok(())
     }
 
