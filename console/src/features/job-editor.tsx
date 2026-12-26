@@ -454,10 +454,16 @@ export function JobEditor({
       setIssues([issue])
       return
     }
+    // Distinct pairs of hyphenated operator names can have the same base ID.
+    // Imported edge IDs are arbitrary too; keep existing IDs stable.
+    const baseId = `${connection.source}-${connection.target}`
+    const occupied = new Set(edges.map((edge) => edge.id))
+    let id = baseId
+    for (let suffix = 2; occupied.has(id); suffix++) id = `${baseId}-${suffix}`
     const next = addEdge(
       {
         ...connection,
-        id: `${connection.source}-${connection.target}`,
+        id,
         data: { partitioned: true },
         label: 'partitioned',
       },
