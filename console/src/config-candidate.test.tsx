@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Configuration } from './features/configuration'
+import { parse as parseYaml } from 'yaml'
+import { Configuration, convertConfiguration } from './features/configuration'
 import { ConfirmProvider } from './features/confirm'
 
 const node = '/nodes/edge-a/configuration'
@@ -322,6 +323,52 @@ describe('manual Hub configuration without Copilot', () => {
 })
 
 describe('configuration editor JSON conversion', () => {
+  it('preserves signed zero and exact integers when switching JSON to YAML', () => {
+    const input = '{"values":[-0,-0.0,-0e2,0,"-0",9007199254740993]}'
+    const converted = convertConfiguration(input, 'json', 'yaml')
+    const values = parseYaml(converted).values
+    expect(values.slice(0, 3).map((n: number) => Object.is(n, -0))).toEqual([true, true, true])
+    expect(Object.is(values[3], 0)).toBe(true)
+    expect(values[4]).toBe('-0')
+    expect(parseYaml(converted, { intAsBigInt: true }).values[5]).toBe(9007199254740993n)
+  })
+
+  it.each([
+    ['equivalent numeric keys', 'nested:\n  1: first\n  1.0: second\n'],
+    ['numeric and string keys', 'nested:\n  1: first\n  "1": second\n'],
+    ['a signed zero value', 'nested: [0, -0]\n'],
+  ])('keeps the original candidate when JSON conversion would lose %s', async (_name, original) => {
+    const { applied, validate } = mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    fireEvent.change(editor, { target: { value: original } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(selector).toHaveValue('yaml')
+    expect(editor).toHaveValue(original)
+    expect(screen.getByText(/Cannot convert configuration/)).toBeVisible()
+    expect(validate).not.toHaveBeenCalled()
+    expect(applied).toHaveLength(0)
+  })
+
+  it('converts distinct numeric keys without losing either value', () => {
+    expect(JSON.parse(convertConfiguration('1: first\n1.5: second', 'yaml', 'json'))).toEqual({
+      '1': 'first',
+      '1.5': 'second',
+    })
+  })
+
+  it('checks aliases and nested maps without treating keys from different maps as duplicates', () => {
+    expect(() => convertConfiguration('name: &n 1\nmap: {*n : first, "1": second}', 'yaml', 'json')).toThrow(
+      /These mapping keys/,
+    )
+    expect(() => convertConfiguration('? [left, right]\n: first', 'yaml', 'json')).toThrow()
+    expect(JSON.parse(convertConfiguration('a: {1: x}\nb: {1.0: y}', 'yaml', 'json'))).toEqual({
+      a: { '1': 'x' },
+      b: { '1': 'y' },
+    })
+  })
+
   it('converts finite numbers without altering literal null or quoted labels', async () => {
     mount()
     const editor = await screen.findByDisplayValue(/\*{6}/)

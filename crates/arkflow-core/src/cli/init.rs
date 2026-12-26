@@ -107,6 +107,23 @@ pub fn template_names() -> Vec<&'static str> {
     TEMPLATES.iter().map(|template| template.name).collect()
 }
 
+/// Display one path argument for the suggested shell command. Preserve the
+/// familiar unquoted form for simple paths; use POSIX shell quoting on Unix
+/// and PowerShell quoting on Windows for paths such as "sample plans".
+fn command_path(path: &str) -> String {
+    if path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+    {
+        return path.to_owned();
+    }
+    #[cfg(windows)]
+    let quoted = path.replace('\'', "''");
+    #[cfg(not(windows))]
+    let quoted = path.replace('\'', "'\\''");
+    format!("'{quoted}'")
+}
+
 /// The clap-facing handler: runs [`scaffold`] and prints the human result.
 pub(crate) fn handle_init(matches: &ArgMatches) -> Result<i32, Box<dyn std::error::Error>> {
     let dir = matches
@@ -134,6 +151,7 @@ pub(crate) fn handle_init(matches: &ArgMatches) -> Result<i32, Box<dyn std::erro
         }
         ScaffoldOutcome::Created { path, requires } => {
             println!("Created {path}");
+            let path = command_path(&path);
             println!("Next steps:");
             println!("  arkflow --config {path} --validate");
             match requires {
@@ -148,6 +166,19 @@ pub(crate) fn handle_init(matches: &ArgMatches) -> Result<i32, Box<dyn std::erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggested_commands_keep_the_config_path_in_one_argument() {
+        assert_eq!(command_path("demo/quickstart.yaml"), "demo/quickstart.yaml");
+        assert_eq!(
+            command_path("sample plans/quickstart.yaml"),
+            "'sample plans/quickstart.yaml'"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(command_path("O'Brien/demo.yaml"), "'O'\\''Brien/demo.yaml'");
+        #[cfg(windows)]
+        assert_eq!(command_path("O'Brien/demo.yaml"), "'O''Brien/demo.yaml'");
+    }
 
     #[test]
     fn scaffold_writes_the_template_and_refuses_to_overwrite() {

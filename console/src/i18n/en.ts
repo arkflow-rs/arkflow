@@ -14,6 +14,9 @@ export const en = {
   'work.input': 'input',
   'work.processor': 'processor',
   'work.output': 'output',
+  'work.buffer': 'buffer',
+  'work.codec': 'codec',
+  'work.temporary': 'temporary',
   'work.fields': 'Fields',
   'work.type': 'Type',
   'work.required': 'Required',
@@ -352,6 +355,10 @@ export const en = {
   'config.contentDiffers': 'Content differs.',
   'config.noContentChanges': 'No content changes.',
   'config.formats': 'Formats: {from} → {to}',
+  'config.invalidJsonKey':
+    'These mapping keys cannot be converted to distinct JSON property names. The original text has been kept.',
+  'config.negativeZero':
+    'Converting to JSON would lose the minus sign on zero. The original text has been kept.',
   'config.nonFiniteNumber': 'JSON cannot represent non-finite numbers. The original text has been kept.',
   'config.unsafeInteger':
     'An integer is outside the safe range for JSON conversion. The original text has been kept.',
@@ -809,6 +816,8 @@ export const en = {
   'editor.remove': 'Remove',
   'editor.addItem': 'Add item',
   'editor.selectPlaceholder': 'Select…',
+  'editor.enumUnset': 'Not set',
+  'editor.enumInvalidValue': 'Invalid current value: {value}',
   'editor.keyAriaLabel': 'Key {key}',
   'editor.valueAriaLabel': 'Value {key}',
   'editor.addProperty': 'Add property',

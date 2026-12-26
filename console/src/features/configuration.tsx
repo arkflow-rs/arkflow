@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { isAlias, isScalar, parseDocument, stringify as stringifyYaml, visit } from 'yaml'
 import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForConfigChange } from '../api'
 import type { ApiError, ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
 import { Glyph } from './console-icons'
@@ -24,11 +24,33 @@ export function convertConfiguration(
   if (from !== 'yaml' && from !== 'json')
     throw new Error(`${from.toUpperCase()} conversion is not available in the console`)
   // Keep integer scalars exact until their destination format is known.
-  const value = parseYaml(content, { intAsBigInt: true })
+  const document = parseDocument(content, { intAsBigInt: true })
+  if (document.errors.length) throw document.errors[0]
+  visit(document, {
+    Scalar(_key, scalar) {
+      // BigInt has no signed zero. Recover it from the original integer token.
+      if (scalar.value === 0n && scalar.source?.startsWith('-')) scalar.value = -0
+    },
+    Map(_key, map) {
+      if (to !== 'json') return
+      const keys = new Set<string>()
+      for (const pair of map.items) {
+        const key = isAlias(pair.key) ? pair.key.resolve(document) : pair.key
+        // Check before toJS() can coerce two different YAML keys to one property.
+        if (key !== null && !isScalar(key))
+          throw new Error(translate(currentLocale(), 'config.invalidJsonKey'))
+        const name = String(key?.value ?? '')
+        if (keys.has(name)) throw new Error(translate(currentLocale(), 'config.invalidJsonKey'))
+        keys.add(name)
+      }
+    },
+  })
+  const value = document.toJS()
   if (to === 'json') {
     return JSON.stringify(
       value,
       (_key, item: unknown) => {
+        if (Object.is(item, -0)) throw new Error(translate(currentLocale(), 'config.negativeZero'))
         if (typeof item === 'number' && !Number.isFinite(item))
           throw new Error(translate(currentLocale(), 'config.nonFiniteNumber'))
         if (typeof item !== 'bigint') return item
