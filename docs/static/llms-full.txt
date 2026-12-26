@@ -19621,8 +19621,8 @@ the configuration shape. The three end-to-end cases walk a whole flow:
   retrieve, and answer (recipes `vector-rag-pipeline` / `semantic-search`).
 - **[CDC to warehouse](/docs/build/recipes/case-cdc-warehouse)** — Debezium CDC into
   an upserting warehouse table (recipe `cdc-warehouse`).
-- **[Fleet rollout](/docs/get-started/control-plane-fleet)** — Hub + Agents,
-  submit and roll out a distributed job (tutorial).
+- **[Fleet rollout](/docs/build/recipes/case-fleet-rollout)** — use node labels
+  to roll out a configuration to selected agents and verify the result.
 
 <!-- EXAMPLES_GALLERY:START -->
 
