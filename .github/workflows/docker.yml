@@ -11,9 +11,7 @@ on:
     # Publish semver tags as releases.
     tags: [ 'v*.*.*' ]
 
-# Each image builds a native fat-LTO release per platform — long jobs that
-# also write to a shared per-image ghcr buildcache tag. Keep only the
-# latest run per ref so back-to-back pushes don't pile up or race on it.
+# Only keep the latest build per ref so back-to-back pushes don't pile up.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -151,8 +149,10 @@ jobs:
           # the Rust and coverage target caches (cold rebuilds everywhere).
           # On main/tags the layer cache lives in GHCR instead; PRs keep the
           # PR-scoped gha backend since fork PRs cannot push to the registry.
-          cache-from: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache', env.IMAGE_NAME) || 'type=gha' }}
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache,mode=max', env.IMAGE_NAME) || 'type=gha,mode=max' }}
+          # Native matrix jobs export independently; share layers across runs,
+          # not a writable cache tag across architectures.
+          cache-from: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache-{1}', env.IMAGE_NAME, matrix.platform.arch) || 'type=gha' }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=registry,ref=ghcr.io/{0}:buildcache-{1},mode=max', env.IMAGE_NAME, matrix.platform.arch) || 'type=gha,mode=max' }}
 
       # Hand the pushed digest to the merge job as a 1-day artifact.
       - name: Export digest
