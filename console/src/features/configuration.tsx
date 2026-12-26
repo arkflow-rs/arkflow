@@ -29,6 +29,8 @@ export function convertConfiguration(
     return JSON.stringify(
       value,
       (_key, item: unknown) => {
+        if (typeof item === 'number' && !Number.isFinite(item))
+          throw new Error(translate(currentLocale(), 'config.nonFiniteNumber'))
         if (typeof item !== 'bigint') return item
         const number = Number(item)
         if (!Number.isSafeInteger(number)) throw new Error(translate(currentLocale(), 'config.unsafeInteger'))

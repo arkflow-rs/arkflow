@@ -320,3 +320,36 @@ describe('manual Hub configuration without Copilot', () => {
     expect(requests.some((path) => path.endsWith('/apply'))).toBe(false)
   })
 })
+
+describe('configuration editor JSON conversion', () => {
+  it('converts finite numbers without altering literal null or quoted labels', async () => {
+    mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    fireEvent.change(editor, { target: { value: 'values: [0, -2, 0.5, 1e-3, null, ".nan", ".inf"]' } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(selector).toHaveValue('json')
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({
+      values: [0, -2, 0.5, 0.001, null, '.nan', '.inf'],
+    })
+  })
+
+  it.each(['.inf', '-.inf', '.nan'])(
+    'keeps YAML when JSON would silently replace %s with null',
+    async (scalar) => {
+      const { applied, validate } = mount()
+      const editor = await screen.findByDisplayValue(/\*{6}/)
+      fireEvent.click(button('New blank YAML'))
+      const original = `limits:\n  values: [0.5, ${scalar}]\n`
+      fireEvent.change(editor, { target: { value: original } })
+      const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+      fireEvent.change(selector, { target: { value: 'json' } })
+      expect(editor).toHaveValue(original)
+      expect(selector).toHaveValue('yaml')
+      expect(screen.getByText(/JSON cannot represent non-finite numbers/)).toBeVisible()
+      expect(validate).not.toHaveBeenCalled()
+      expect(applied).toHaveLength(0)
+    },
+  )
+})

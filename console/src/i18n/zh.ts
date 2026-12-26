@@ -342,6 +342,7 @@ export const zh = {
   'config.contentDiffers': '内容存在差异。',
   'config.noContentChanges': '内容无变化。',
   'config.formats': '格式：{from} → {to}',
+  'config.nonFiniteNumber': 'JSON 不支持无穷大或 NaN，已保留原文。',
   'config.unsafeInteger': '整数超出可安全转换为 JSON 的范围，已保留原文。',
   'config.cannotConvert': '无法转换配置：{message}',
 
