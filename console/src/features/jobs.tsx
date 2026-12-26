@@ -12,6 +12,7 @@ import {
   Job,
   JobCheckpoint,
   JobDetail,
+  type JobVersion,
 } from '../api'
 import { currentLocale, intlLocale, useT } from '../i18n'
 import { useConfirm } from './confirm'
@@ -520,8 +521,8 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           onAction={(label, fn) => actionFromJob(selected.job.job_id, label, fn)}
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
-          onViewPlan={(planJson) =>
-            setPlan({ jobId: selected.job.job_id, version: selected.job.version, planJson })
+          onViewPlan={({ version, plan_json }) =>
+            setPlan({ jobId: selected.job.job_id, version, planJson: plan_json })
           }
         />
       )}
@@ -676,7 +677,7 @@ function JobDetailPanel({
   onAction: (label: string, fn: () => Promise<unknown>) => Promise<void>
   onUpgrade: (savepoint: JobCheckpoint) => void
   onAtomicUpgrade: () => void
-  onViewPlan: (planJson: string) => void
+  onViewPlan: (version: JobVersion) => void
 }) {
   const t = useT()
   const confirm = useConfirm()
@@ -836,10 +837,8 @@ function JobDetailPanel({
                 </>
               )}
               <p>
-                {t('jobs.nodesLabel')}{' '}
-                <strong>
-                  {detail.nodes.map((node) => node.id).join(', ') || t('jobs.automaticPlacement')}
-                </strong>
+                {t('jobs.placementLabel')}{' '}
+                <strong>{detail.job.node_ids.join(', ') || t('jobs.automaticPlacement')}</strong>
               </p>
               {detail.job.checkpoint_id && (
                 <p>
@@ -1004,7 +1003,7 @@ function JobVersions({
   onError: (message: string) => void
   onRefresh: () => void
   onAction: (label: string, fn: () => Promise<unknown>) => Promise<void>
-  onViewPlan: (planJson: string) => void
+  onViewPlan: (version: JobVersion) => void
 }) {
   const t = useT()
   const versionsQuery = useJobVersions(jobId)
@@ -1030,7 +1029,7 @@ function JobVersions({
               </small>
             </span>
             <div className="actions">
-              <button onClick={() => onViewPlan(version.plan_json)}>{t('jobs.viewPlan')}</button>
+              <button onClick={() => onViewPlan(version)}>{t('jobs.viewPlan')}</button>
               {version.version < currentVersion && (
                 <button
                   disabled={!canMutate || busy || stopPending}

@@ -1,5 +1,5 @@
 ---
-description: 使用官方 Helm Chart 安装 ArkFlow。
+description: 检查 Helm Chart 访问权限，预览 Kubernetes 清单并了解 ArkFlow Chart 配置。
 ---
 
 # Helm Chart
@@ -7,7 +7,7 @@ description: 使用官方 Helm Chart 安装 ArkFlow。
 官方 Chart 使用发布到 ghcr.io 的镜像渲染 ArkFlow 的 Kubernetes 资源。底层资源见
 [Kubernetes](./kubernetes.md) 指南。Chart 默认使用单副本和 `Recreate` 更新策略。
 
-## 安装
+## 检查 Chart 访问权限
 
 如需使用已发布的 OCI Chart，先检查仓库是否提供计划使用的 **Chart 版本**。
 以下命令检查 0.1.0；Chart 版本与引擎镜像标签是两回事。
@@ -33,7 +33,10 @@ helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 
 此步骤**只渲染清单，不是替代安装方式**。渲染不会连接集群，也不会启动镜像。
 不要照着渲染结果直接安装这组 Chart 和镜像：Chart 覆盖了镜像的启动参数，
-却未指定可执行文件；渲染也不会检查引擎是否接受配置的健康检查监听地址。
+却未指定可执行文件。镜像需要以 `/app/arkflow` 为启动命令。该标签的 Chart
+还会将健康检查监听地址设为 `0.0.0.0:8080` 而不提供令牌；v0.6.0 引擎默认
+要求此地址配置凭据。[密钥](#密钥)一节给出注入令牌的示例，但它不会修复
+缺少启动命令的问题，也不能证明安装后服务可用。
 
 ## 模式
 
@@ -76,16 +79,14 @@ Chart 永远不接收密钥值。在 `config` 中用引擎的 `${env:VAR}` 展�
 config: |
   health_check:
     address: "0.0.0.0:8080"
-  outputs:
-    - type: kafka
-      brokers: ["${env:KAFKA_BROKERS}"]
+    api_token: "${env:ARKFLOW_HEALTH_API_TOKEN}"
 
 env:
-  - name: KAFKA_BROKERS
+  - name: ARKFLOW_HEALTH_API_TOKEN
     valueFrom:
       secretKeyRef:
         name: my-release-secrets
-        key: brokers
+        key: api-token
 ```
 
 ## 单副本语义

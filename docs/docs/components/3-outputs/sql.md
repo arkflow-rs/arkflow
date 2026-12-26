@@ -121,8 +121,9 @@ Conflict detection relies on the primary key / unique index of the target table 
 
 ## Notes
 
-- Supported column types: Utf8, Boolean; `Int8`/`Int16`/`Int32`/`Int64` (bound as i64); `UInt8`/`UInt16`/`UInt32`/`UInt64` (bound as u64); `Float32`/`Float64` (bound as f64); `Date32`/`Date64` (ISO date strings) and `Timestamp` of any unit (RFC3339 strings). Other Arrow types are rejected with an error naming the column and its type.
-- A `codec` is rejected at build time: SQL writes map typed columns to bound parameters and cannot consume encoded bytes. (PostgreSQL has no unsigned integers; `UInt64` values are passed through the driver's signed path as before.)
+- Supported column types: Utf8, Boolean; `Int8`/`Int16`/`Int32`/`Int64` (bound as i64); `UInt8`/`UInt16`/`UInt32`/`UInt64` (widened to u64 internally; see dialect-specific handling below); `Float32`/`Float64` (bound as f64); `Date32`/`Date64` (ISO date strings) and `Timestamp` of any unit (RFC3339 strings). Other Arrow types are rejected with an error naming the column and its type.
+- A `codec` is rejected at build time: SQL writes map typed columns to bound parameters and cannot consume encoded bytes.
+- Unsigned integers: MySQL binds them as u64. PostgreSQL binds values up to and including `i64::MAX` as i64 and emits larger values as exact `numeric` literals, without wrapping them to negative numbers. Values above `i64::MAX` do not fit in a PostgreSQL `BIGINT` column; use a `NUMERIC` column with sufficient precision, such as `NUMERIC(20,0)` for the full `UInt64` range.
 - `close()` explicitly closes the database connection instead of leaving it to object teardown.
 - Identifier quoting follows each dialect and escapes embedded quotes; see the Identifier quoting section above.
 - `upsert: true` requires a non-empty `upsert_keys` list without duplicates; violations are rejected at configuration load, before the stream starts.

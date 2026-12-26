@@ -5469,7 +5469,7 @@ input:
     type: "csv"
     path: "/data/sensors.csv"
   query:
-    query: "SELECT sensor_id, AVG(temperature) as avg_temp FROM flow GROUP BY sensor_id"
+    query: "SELECT sensor_id, AVG(temperature) as avg_temp FROM sensor_data GROUP BY sensor_id"
     table: "sensor_data"
 ```
 
@@ -8636,8 +8636,9 @@ Conflict detection relies on the primary key / unique index of the target table 
 
 ## Notes
 
-- Supported column types: Utf8, Boolean; `Int8`/`Int16`/`Int32`/`Int64` (bound as i64); `UInt8`/`UInt16`/`UInt32`/`UInt64` (bound as u64); `Float32`/`Float64` (bound as f64); `Date32`/`Date64` (ISO date strings) and `Timestamp` of any unit (RFC3339 strings). Other Arrow types are rejected with an error naming the column and its type.
-- A `codec` is rejected at build time: SQL writes map typed columns to bound parameters and cannot consume encoded bytes. (PostgreSQL has no unsigned integers; `UInt64` values are passed through the driver's signed path as before.)
+- Supported column types: Utf8, Boolean; `Int8`/`Int16`/`Int32`/`Int64` (bound as i64); `UInt8`/`UInt16`/`UInt32`/`UInt64` (widened to u64 internally; see dialect-specific handling below); `Float32`/`Float64` (bound as f64); `Date32`/`Date64` (ISO date strings) and `Timestamp` of any unit (RFC3339 strings). Other Arrow types are rejected with an error naming the column and its type.
+- A `codec` is rejected at build time: SQL writes map typed columns to bound parameters and cannot consume encoded bytes.
+- Unsigned integers: MySQL binds them as u64. PostgreSQL binds values up to and including `i64::MAX` as i64 and emits larger values as exact `numeric` literals, without wrapping them to negative numbers. Values above `i64::MAX` do not fit in a PostgreSQL `BIGINT` column; use a `NUMERIC` column with sufficient precision, such as `NUMERIC(20,0)` for the full `UInt64` range.
 - `close()` explicitly closes the database connection instead of leaving it to object teardown.
 - Identifier quoting follows each dialect and escapes embedded quotes; see the Identifier quoting section above.
 - `upsert: true` requires a non-empty `upsert_keys` list without duplicates; violations are rejected at configuration load, before the stream starts.
@@ -8897,8 +8898,9 @@ EOF
 {"sensor":"temp_1","value":10}
 ```
 
-The round trip is lossless for flat objects; what the middle stage did is the
-next section.
+`arrow_to_json` omits null-valued fields. For example, `{"id":1,"note":null}`
+round-trips as `{"id":1}`; an explicit null and an absent field are not
+distinguishable in the JSON output.
 
 ## The same data, four stages
 
@@ -8947,8 +8949,8 @@ when set.
 
 ## Production configuration
 
-The pair in a production-shaped stream — typed decode, keyed by the source,
-dead-letter policy on both decode and transform, TLS at both hops:
+Here the Kafka input’s JSON codec already produces Arrow columns. Pass them
+straight to SQL, then use `arrow_to_json` before the Kafka output:
 
 ```yaml validate=full
 streams:
@@ -8965,13 +8967,12 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
       processors:
-        - type: json_to_arrow
         - type: sql
           query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
           on_error: dlq
@@ -8979,12 +8980,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -8996,10 +9006,11 @@ streams:
       sync: group_commit
 ```
 
-Note the codec-level `on_error: dlq` on the input: bytes that fail JSON
-parsing never reach `json_to_arrow` — they are routed at the door with their
-raw bytes preserved in the envelope. The processor-level policy covers
-failures after decoding.
+Before deploying, replace the credential placeholders with environment or mounted-file references (for example, `${env:KAFKA_SINK_PASSWORD}`) and supply the CA for each cluster. The clean and dead-letter outputs share `sink_security` because they write to the same cluster.
+
+The input codec’s `on_error: dlq` covers JSON decoding; the SQL processor’s
+policy covers transformation. Use `json_to_arrow` only for a source that
+still delivers JSON bytes, not after the JSON codec.
 
 ## Three field incidents (and their fixes)
 
@@ -15822,7 +15833,7 @@ The official chart renders Kubernetes resources for ArkFlow images published
 to ghcr.io. See [Kubernetes](./kubernetes.md) for the underlying resources.
 The chart defaults to a single replica and uses the `Recreate` update strategy.
 
-## Install
+## Check chart access
 
 For a published OCI chart, check whether the registry serves the specific
 **chart version** you plan to use. This example checks chart version 0.1.0;
@@ -15852,8 +15863,11 @@ helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 This is a **render-only preview**, not an installation fallback. Rendering
 does not contact a cluster or start the image. Do not install this chart and
 image as rendered: the chart overrides the image's startup arguments without
-specifying the executable, and rendering does not check whether the engine
-will accept the configured health listener.
+specifying the executable. The image needs `/app/arkflow` as its command.
+The tagged chart also binds the health listener to `0.0.0.0:8080` without
+a token; the v0.6.0 engine requires credentials for that address by default.
+The [Secrets](#secrets) example shows how to supply a token. It does not
+fix the missing command or establish that an installation is healthy.
 
 ## Modes
 
@@ -15899,16 +15913,14 @@ Secrets:
 config: |
   health_check:
     address: "0.0.0.0:8080"
-  outputs:
-    - type: kafka
-      brokers: ["${env:KAFKA_BROKERS}"]
+    api_token: "${env:ARKFLOW_HEALTH_API_TOKEN}"
 
 env:
-  - name: KAFKA_BROKERS
+  - name: ARKFLOW_HEALTH_API_TOKEN
     valueFrom:
       secretKeyRef:
         name: my-release-secrets
-        key: brokers
+        key: api-token
 ```
 
 ## Single-replica semantics
@@ -21975,35 +21987,38 @@ batches, pair it with an idempotent sink or a keyed job operator.
 ## The query
 
 ```sql
-SELECT event_id, first_value(user) AS user, first_value(amount) AS amount
+SELECT event_id, user, amount
 FROM (
   SELECT event_id, user, amount,
-         row_number() OVER (PARTITION BY event_id ORDER BY amount DESC) AS rn
+         row_number() OVER (PARTITION BY event_id ORDER BY amount DESC NULLS LAST) AS rn
   FROM flow
 ) ranked
 WHERE rn = 1
+ORDER BY event_id
 ```
 
 `PARTITION BY event_id` is the dedup key; `ORDER BY` picks which duplicate
-survives (`amount DESC` keeps the largest — use the event's own ordering
-column for "first wins").
+survives (`amount DESC NULLS LAST` keeps the largest non-null amount; use the
+event's own ordering column for "first wins"). If every amount is null, one
+row still survives; add a tie-breaker for a deterministic choice.
 
 ## Input and output
 
-Input (three rows, `e-1` duplicated):
+Input (four rows, `e-1` repeated with numeric and null amounts):
 
 | event_id | user | amount |
 | --- | --- | --- |
 | e-1 | a | 10 |
 | e-2 | a | 12 |
-| e-1 | a | 10 |
+| e-1 | b | 15 |
+| e-1 | c | NULL |
 
 Output (two rows):
 
 | event_id | user | amount |
 | --- | --- | --- |
+| e-1 | b | 15 |
 | e-2 | a | 12 |
-| e-1 | a | 10 |
 
 ## Runnable example
 
@@ -22017,9 +22032,8 @@ Output (two rows):
   Duplicates spread across batches are not removed here — for cross-batch
   exactly-once dedup use an idempotent sink (UPSERT, point id) or a stateful
   Job operator.
-- **Column pruning.** `first_value(col)` per carried column keeps the row's
-  other values consistent with the winner; selecting raw columns directly is
-  only valid when they are functionally dependent on the key.
+- **Tied values.** If rows can share the largest amount, add a stable
+  tie-breaker to the window's `ORDER BY` to pick a repeatable winner.
 
 ## Related pages
 
@@ -22129,6 +22143,7 @@ FROM (
   ) gapped
 ) sessionized
 GROUP BY user, session
+ORDER BY user, session
 ```
 
 How it works:
@@ -22158,7 +22173,8 @@ Output:
 ## Runnable example
 
 [`examples/sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml)
-(manifest name `sql-sessionization`).
+(manifest name `sql-sessionization`). The three JSONL rows are in a single
+memory input message so the query processes them together.
 
 ## Boundaries
 
@@ -22193,12 +22209,12 @@ joins.
 SELECT user, tier, effective_ts,
        lead(effective_ts) OVER (PARTITION BY user ORDER BY effective_ts) AS next_effective_ts
 FROM flow
+ORDER BY user, effective_ts
 ```
 
-`lead()` over the key orders the versions; the last version keeps `NULL` as
-`next_effective_ts`, meaning "still current". Persisting the output to an
-UPSERT sink keyed on `(user, effective_ts)` keeps the dimension table
-idempotent under at-least-once redelivery.
+`lead()` returns the next version's timestamp **in this batch**. `NULL`
+means there is no later version of this key in the batch, not necessarily
+in the complete history.
 
 ## Input and output
 
@@ -22215,6 +22231,8 @@ Output (SCD-2 rows):
 | --- | --- | --- | --- |
 | a | silver | 1000 | 2000 |
 | a | gold | 2000 | NULL |
+
+The JSON output omits the null field on the final row.
 
 ## Point-in-time lookup
 
@@ -22237,11 +22255,11 @@ FROM orders o JOIN tiers d
 
 ## Boundaries
 
-- **Per-batch scope:** `lead()` sees one batch; versions of one key spread
-  across batches must be merged downstream (the UPSERT sink approach handles
-  this: each row is keyed and idempotent).
-- Late-arriving older versions insert a new range; consumers should treat
-  overlapping ranges for the same key as a data-quality signal.
+- **Across batches:** an UPSERT keyed on `(user, effective_ts)` makes
+  replaying the same result idempotent; it does not close the previous
+  version's range. If `silver` and `gold` arrive in separate batches, both
+  rows have a `NULL` end. Keep per-key history and recompute the affected
+  ranges (including the predecessor) before upserting them.
 
 ## Related pages
 
@@ -22319,7 +22337,7 @@ Output:
 
 | order_id | user | ts | tier |
 | --- | --- | --- | --- |
-| o-1 | a | 1500 | gold |
+| o-1 | a | 1500 | silver |
 
 ## Runnable example
 
@@ -22362,6 +22380,7 @@ FROM (
   FROM flow
 ) ranked
 WHERE rn <= 2
+ORDER BY user, amount DESC
 ```
 
 Swap `DESC` for `ASC` for bottom-N, or replace `row_number()` with `rank()` /
@@ -22387,6 +22406,7 @@ Output (top 2 per user):
 | a | 25 |
 | a | 10 |
 | b | 30 |
+| b | 3 |
 
 ## Runnable example
 
@@ -22399,8 +22419,9 @@ Output (top 2 per user):
   top-N across batches, aggregate into windows with a Job (see
   [windowed aggregation recipe](/docs/build/recipes/windowed-aggregation)) and
   apply this pattern on the window output.
-- Tie handling and stable output order come from the `ORDER BY` inside
-  `OVER`; add a tiebreaker column for deterministic results.
+- The `ORDER BY` inside `OVER` ranks each user’s rows; add a unique
+  tiebreaker there to select consistently among equal amounts. The outer
+  `ORDER BY` sorts the displayed result.
 
 ## Related pages
 

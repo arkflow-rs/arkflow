@@ -1,5 +1,5 @@
 ---
-description: Install ArkFlow with the official Helm chart.
+description: Check Helm chart access, preview Kubernetes manifests, and inspect ArkFlow chart values.
 ---
 
 # Helm Chart
@@ -8,7 +8,7 @@ The official chart renders Kubernetes resources for ArkFlow images published
 to ghcr.io. See [Kubernetes](./kubernetes.md) for the underlying resources.
 The chart defaults to a single replica and uses the `Recreate` update strategy.
 
-## Install
+## Check chart access
 
 For a published OCI chart, check whether the registry serves the specific
 **chart version** you plan to use. This example checks chart version 0.1.0;
@@ -38,8 +38,11 @@ helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
 This is a **render-only preview**, not an installation fallback. Rendering
 does not contact a cluster or start the image. Do not install this chart and
 image as rendered: the chart overrides the image's startup arguments without
-specifying the executable, and rendering does not check whether the engine
-will accept the configured health listener.
+specifying the executable. The image needs `/app/arkflow` as its command.
+The tagged chart also binds the health listener to `0.0.0.0:8080` without
+a token; the v0.6.0 engine requires credentials for that address by default.
+The [Secrets](#secrets) example shows how to supply a token. It does not
+fix the missing command or establish that an installation is healthy.
 
 ## Modes
 
@@ -85,16 +88,14 @@ Secrets:
 config: |
   health_check:
     address: "0.0.0.0:8080"
-  outputs:
-    - type: kafka
-      brokers: ["${env:KAFKA_BROKERS}"]
+    api_token: "${env:ARKFLOW_HEALTH_API_TOKEN}"
 
 env:
-  - name: KAFKA_BROKERS
+  - name: ARKFLOW_HEALTH_API_TOKEN
     valueFrom:
       secretKeyRef:
         name: my-release-secrets
-        key: brokers
+        key: api-token
 ```
 
 ## Single-replica semantics

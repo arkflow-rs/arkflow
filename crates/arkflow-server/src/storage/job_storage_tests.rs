@@ -284,6 +284,39 @@ async fn config_and_version_writers_do_not_replace_a_pending_stop() {
 }
 
 #[tokio::test]
+async fn overview_retains_newest_tied_command_counters_before_limiting() {
+    let store = ControlPlaneStore::contract("overview_tied_commands").await;
+    for n in 1..=105 {
+        store
+            .upsert_operation(PersistedOperation {
+                operation_id: format!("hop-{n}"),
+                node_id: "node-a".into(),
+                resource_id: "orders".into(),
+                operation: "job_stop".into(),
+                state: "succeeded".into(),
+                created_at_ms: 400,
+                updated_at_ms: 400,
+                operation_json: "{}".into(),
+            })
+            .await
+            .unwrap();
+    }
+    let ids: Vec<_> = store
+        .job_overview_commands("orders")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let expected: Vec<_> = (1..=105)
+        .rev()
+        .take(JOB_OVERVIEW_LIMIT + 1)
+        .map(|n| format!("hop-{n}"))
+        .collect();
+    assert_eq!(ids, expected);
+}
+
+#[tokio::test]
 async fn operation_pruning_preserves_the_latest_job_start_recovery_fact() {
     let store = ControlPlaneStore::contract(
         "operation_pruning_preserves_the_latest_job_start_recovery_fact",

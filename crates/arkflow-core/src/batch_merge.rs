@@ -65,7 +65,9 @@ pub fn normalize_to_union(
             return Ok((Arc::clone(schema), batches.to_vec()));
         }
     }
-    let mut fields: Vec<Field> = Vec::new();
+    // Count presence as well as tracking declared nullability: only missing
+    // fields need widening for null-filled projections.
+    let mut fields: Vec<(Field, usize)> = Vec::new();
     let mut positions: HashMap<String, usize> = HashMap::new();
     for batch in batches {
         ensure_unique_column_names(batch.schema_ref())?;
@@ -73,10 +75,10 @@ pub fn normalize_to_union(
             match positions.get(field.name()) {
                 None => {
                     positions.insert(field.name().to_string(), fields.len());
-                    fields.push(field.as_ref().clone().with_nullable(true));
+                    fields.push((field.as_ref().clone(), 1));
                 }
                 Some(&i) => {
-                    let existing = &fields[i];
+                    let (existing, present) = &mut fields[i];
                     if existing.data_type() != field.data_type() {
                         return Err(Error::Process(format!(
                             "batch merge: column `{}` has conflicting types: {} vs {}",
@@ -86,14 +88,25 @@ pub fn normalize_to_union(
                         )));
                     }
                     // A column nullable in some batches must stay nullable in the union.
-                    if !existing.is_nullable() {
-                        fields[i] = existing.clone().with_nullable(true);
+                    if field.is_nullable() && !existing.is_nullable() {
+                        *existing = existing.clone().with_nullable(true);
                     }
+                    *present += 1;
                 }
             }
         }
     }
 
+    let fields = fields
+        .into_iter()
+        .map(|(field, present)| {
+            if present < batches.len() {
+                field.with_nullable(true)
+            } else {
+                field
+            }
+        })
+        .collect::<Vec<_>>();
     let schema = Arc::new(Schema::new(fields));
     let mut projected: Vec<RecordBatch> = Vec::with_capacity(batches.len());
     for batch in batches {
@@ -144,6 +157,38 @@ mod tests {
         let merged = normalize_and_concat(&[batch(1_i64), batch(2_i64)]).unwrap();
         assert_eq!(merged.schema(), schema);
         assert_eq!(merged.num_rows(), 2);
+    }
+
+    #[test]
+    fn schema_union_only_widens_fields_that_can_be_missing_or_null() {
+        let batch = |fields: &[(&str, bool)]| {
+            let schema = Arc::new(Schema::new(
+                fields
+                    .iter()
+                    .map(|(name, nullable)| Field::new(*name, DataType::Int64, *nullable))
+                    .collect::<Vec<_>>(),
+            ));
+            let columns = fields
+                .iter()
+                .map(|_| Arc::new(Int64Array::from(vec![7])) as ArrayRef)
+                .collect();
+            RecordBatch::try_new(schema, columns).unwrap()
+        };
+        // Differences in order or optional fields must not weaken the ID contract.
+        let a = batch(&[("id", false), ("score", false), ("old", false)]);
+        let b = batch(&[("new", false), ("score", true), ("id", false)]);
+        for batches in [[a.clone(), b.clone()], [b, a]] {
+            let merged = normalize_and_concat(&batches).unwrap();
+            assert_eq!(merged.num_rows(), 2);
+            let schema = merged.schema();
+            assert!(!schema.field_with_name("id").unwrap().is_nullable());
+            for optional in ["score", "old", "new"] {
+                assert!(
+                    schema.field_with_name(optional).unwrap().is_nullable(),
+                    "{optional}"
+                );
+            }
+        }
     }
 
     #[test]
