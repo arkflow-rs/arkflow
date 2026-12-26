@@ -59,6 +59,7 @@ function mount(
   components: unknown[] = [],
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } })
+  let detailJob: unknown = job
   let items = initialItems
   let status = initialStatus
   const reads: string[] = []
@@ -71,7 +72,7 @@ function mount(
       reads.push(path)
       if (path === `/api/v1/jobs/${job.job_id}/detail`)
         return Response.json({
-          job,
+          job: detailJob,
           plan: {},
           tasks: [],
           nodes: [],
@@ -103,6 +104,13 @@ function mount(
     client,
     writes,
     reads,
+    setDetail: (value: unknown) => {
+      detailJob = value
+    },
+    refreshDetail: () =>
+      act(async () => {
+        await client.invalidateQueries({ queryKey: ['live', 'job-detail', job.job_id] })
+      }),
     reply: (code: number, next = items) => {
       status = code
       items = next
@@ -462,5 +470,85 @@ it.each(['row', 'detail'])(
     expect(within(current).getByText(/clears the pause state/)).toBeVisible()
     fireEvent.click(within(current).getByRole('button', { name: 'Stop' }))
     await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/desired-state']))
+  },
+)
+
+const pausedJob = {
+  ...job,
+  generation: 2,
+  desired_state: 'paused',
+  observed_state: 'stopped',
+  pause_phase: 'paused',
+}
+
+it.each(['row', 'detail'])(
+  'rechecks the active detail before a %s Stop when only the detail has refreshed',
+  async (source) => {
+    const m = mount([job])
+    const name = await screen.findByText(job.job_id)
+    fireEvent.click(name)
+    const detail = await screen.findByRole('region', { name: 'JOB DETAIL' })
+    const row = name.closest('.work-row') as HTMLElement
+    fireEvent.click(within(source === 'detail' ? detail : row).getByRole('button', { name: 'Stop' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).queryByText(/clears the pause state/)).toBeNull()
+    m.setDetail(pausedJob)
+    await m.refreshDetail()
+    await vi.waitFor(() => expect(within(detail).getByText('Resume', { selector: 'button' })).toBeEnabled())
+    expect(within(row).getByText('Pause', { selector: 'button' })).toBeEnabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(m.writes).toEqual([])
+    // The fresh detail can be acted on immediately, even before the list catches up.
+    fireEvent.click(within(detail).getByRole('button', { name: 'Stop' }))
+    const fresh = await screen.findByRole('alertdialog')
+    expect(within(fresh).getByText(/clears the pause state/)).toBeVisible()
+    fireEvent.click(within(fresh).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/desired-state']))
+  },
+)
+
+it.each(['row', 'detail'])('allows fresh %s confirmations for Pause, Resume and Stop', async (source) => {
+  const m = mount([job])
+  const name = await screen.findByText(job.job_id)
+  fireEvent.click(name)
+  const detail = await screen.findByRole('region', { name: 'JOB DETAIL' })
+  const row = name.closest('.work-row') as HTMLElement
+  const scope = within(source === 'detail' ? detail : row)
+  const confirmAction = async (name: string) => {
+    await vi.waitFor(() => expect(scope.getByRole('button', { name })).toBeEnabled())
+    fireEvent.click(scope.getByRole('button', { name }))
+    const dlg = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dlg).getByRole('button', { name }))
+    await vi.waitFor(() => expect(dlg).not.toBeInTheDocument())
+  }
+  await confirmAction('Pause')
+  await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/actions/pause']))
+  m.setDetail(pausedJob)
+  m.reply(200, [pausedJob])
+  await m.refresh()
+  await m.refreshDetail()
+  await vi.waitFor(() => expect(scope.getByRole('button', { name: 'Resume' })).toBeEnabled())
+  await confirmAction('Resume')
+  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/actions/resume'))
+  await confirmAction('Stop')
+  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/desired-state'))
+})
+
+it.each([true, false])(
+  'requires a fresh Stop when same-generation detail has progressed (same timestamp: %s)',
+  async (sameTime) => {
+    const baseline = { ...job, updated_at_ms: 100 }
+    const m = mount([baseline])
+    m.setDetail(baseline)
+    fireEvent.click(await screen.findByText(job.job_id))
+    const detail = await screen.findByRole('region', { name: 'JOB DETAIL' })
+    fireEvent.click(within(detail).getByRole('button', { name: 'Stop' }))
+    const dlg = await screen.findByRole('alertdialog')
+    m.setDetail({ ...baseline, pause_phase: 'capturing', updated_at_ms: sameTime ? 100 : 101 })
+    await m.refreshDetail()
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(dlg).not.toBeInTheDocument())
+    expect(m.writes).toEqual([])
   },
 )

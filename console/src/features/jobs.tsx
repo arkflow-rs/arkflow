@@ -57,6 +57,28 @@ const canPauseJob = (job: Job) =>
   job.observed_state === 'running' &&
   job.convergence === 'converged'
 
+function sameLifecycle(a: Job, b: Job) {
+  return (
+    a.generation === b.generation &&
+    a.version === b.version &&
+    a.desired_state === b.desired_state &&
+    a.observed_state === b.observed_state &&
+    a.convergence === b.convergence &&
+    a.pause_phase === b.pause_phase
+  )
+}
+
+// Detail and list poll independently. Compare server revisions, not arrival order;
+// a slow response can describe an older generation. On an ambiguous tie both
+// sources must agree with what the operator confirmed.
+function confirmationStillCurrent(confirmed: Job, listed: Job, detail?: Job) {
+  if (!detail || detail.job_id !== listed.job_id) return sameLifecycle(confirmed, listed)
+  const order = detail.generation - listed.generation || detail.updated_at_ms - listed.updated_at_ms || 0
+  if (order > 0) return sameLifecycle(confirmed, detail)
+  if (order < 0) return sameLifecycle(confirmed, listed)
+  return sameLifecycle(confirmed, listed) && sameLifecycle(confirmed, detail)
+}
+
 /** Keep the same stopped-generation fence as Hub. A newly saved Job that
  * has never run may start normally; no older execution can still be live. */
 const stopNeedsConfirmation = (job: Job) =>
@@ -261,17 +283,22 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
     }
     // A successful refresh may retain the ID but change the lifecycle action
     // or its consequences, e.g. ordinary Stop versus settling a paused Job.
-    if (
-      typeof target !== 'string' &&
-      (current.generation !== target.generation ||
-        current.version !== target.version ||
-        current.desired_state !== target.desired_state ||
-        current.observed_state !== target.observed_state ||
-        current.convergence !== target.convergence ||
-        current.pause_phase !== target.pause_phase)
-    ) {
-      toast.warning(t('jobs.changedBeforeAction'))
-      return
+    if (typeof target !== 'string') {
+      const detail = queryClient.getQueryCache().find<JobDetail>({
+        queryKey: ['live', 'job-detail', current.job_id],
+        exact: true,
+        type: 'active',
+      })?.state
+      if (
+        !confirmationStillCurrent(
+          target,
+          current,
+          detail?.status === 'success' ? detail.data?.job : undefined,
+        )
+      ) {
+        toast.warning(t('jobs.changedBeforeAction'))
+        return
+      }
     }
     await action(label, fn)
   }
