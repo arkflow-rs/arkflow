@@ -295,14 +295,16 @@ export function Runtime({
       <section className="panel operations-panel">
         <div className="panel-title">
           <h3>{t('runtime.adminOperations')}</h3>
-          <span>
-            {t('runtime.activeCount', {
-              count: operations.filter((operation) => active(operation.state)).length,
-            })}
-            {operationTotal !== undefined && operationTotal > operations.length
-              ? t('runtime.recordedServerSide', { count: operationTotal })
-              : ''}
-          </span>
+          {operationsQuery.data && !operationsQuery.isPlaceholderData && (
+            <span>
+              {t('runtime.activeCount', {
+                count: operations.filter((operation) => active(operation.state)).length,
+              })}
+              {operationTotal !== undefined && operationTotal > operations.length
+                ? t('runtime.recordedServerSide', { count: operationTotal })
+                : ''}
+            </span>
+          )}
         </div>
         <div className="toolbar">
           <input
