@@ -561,6 +561,7 @@ export const en = {
   'jobs.listLoadFailed': 'The job list could not be loaded.',
   'jobs.listRefreshFailed':
     'The job list could not be refreshed. Last known rows are read-only until the list is available again.',
+  'jobs.changedBeforeAction': 'The job changed. Review its current state before confirming again.',
   'jobs.refreshBeforeAction': 'Refresh the job list before confirming an action.',
   'jobs.upgradeDraftPaused':
     'Upgrade draft paused. The draft is kept until its job appears in the list again.',

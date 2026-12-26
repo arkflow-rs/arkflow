@@ -539,6 +539,7 @@ export const zh = {
   'jobs.title': '有状态作业',
   'jobs.listLoadFailed': '无法加载作业列表。',
   'jobs.listRefreshFailed': '作业列表刷新失败。当前显示上次读取的结果，列表恢复前仅供查看。',
+  'jobs.changedBeforeAction': '作业状态已变更，请查看最新状态后重新确认。',
   'jobs.refreshBeforeAction': '请重新读取作业列表后，再确认操作。',
   'jobs.upgradeDraftPaused': '升级草稿已暂停，编辑内容已保留。目标作业重新出现在列表中后可继续。',
   'jobs.upgradeTargetUnavailable': '未打开升级提案：必须先在最新的作业列表中找到目标作业。',

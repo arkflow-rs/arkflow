@@ -432,3 +432,35 @@ it('switches a Kafka output topic from a literal to an expression and validates 
     expr: 'topic_name',
   })
 })
+
+it.each(['row', 'detail'])(
+  'requires a new %s Stop confirmation when the same job becomes paused',
+  async (source) => {
+    const m = mount([job])
+    const name = await screen.findByText(job.job_id)
+    let controls = name.closest('.work-row') as HTMLElement
+    if (source === 'detail') {
+      fireEvent.click(name)
+      controls = await screen.findByRole('region', { name: 'JOB DETAIL' })
+    }
+    fireEvent.click(within(controls).getByRole('button', { name: 'Stop' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).queryByText(/clears the pause state/)).toBeNull()
+
+    m.reply(200, [
+      { ...job, generation: 2, desired_state: 'paused', observed_state: 'stopped', pause_phase: 'paused' },
+    ])
+    await m.refresh()
+    const row = within(name.closest('.work-row') as HTMLElement)
+    expect(await row.findByText('Paused')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(m.writes).toEqual([])
+
+    fireEvent.click(row.getByRole('button', { name: 'Stop' }))
+    const current = await screen.findByRole('alertdialog')
+    expect(within(current).getByText(/clears the pause state/)).toBeVisible()
+    fireEvent.click(within(current).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/desired-state']))
+  },
+)

@@ -244,16 +244,33 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   }
   // A confirmation dialog may outlive the last successful list read.
   // Recheck the query at submission rather than trusting that render's row.
-  const actionFromJob = async (targetId: string, label: string, fn: () => Promise<unknown>) => {
+  const actionFromJob = async (target: string | Job, label: string, fn: () => Promise<unknown>) => {
     const snapshot = queryClient.getQueryState<JobsSnapshot>(JOBS_KEY)
+    const current = snapshot?.data?.items.find(
+      (item) => item.job_id === (typeof target === 'string' ? target : target.job_id),
+    )
     if (
       snapshot?.status !== 'success' ||
       snapshot.fetchFailureCount > 0 ||
       !snapshot.data ||
       snapshot.data.readFailed ||
-      !snapshot.data.items.some((item) => item.job_id === targetId)
+      !current
     ) {
       toast.warning(t('jobs.refreshBeforeAction'))
+      return
+    }
+    // A successful refresh may retain the ID but change the lifecycle action
+    // or its consequences, e.g. ordinary Stop versus settling a paused Job.
+    if (
+      typeof target !== 'string' &&
+      (current.generation !== target.generation ||
+        current.version !== target.version ||
+        current.desired_state !== target.desired_state ||
+        current.observed_state !== target.observed_state ||
+        current.convergence !== target.convergence ||
+        current.pause_phase !== target.pause_phase)
+    ) {
+      toast.warning(t('jobs.changedBeforeAction'))
       return
     }
     await action(label, fn)
@@ -268,7 +285,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
+    void actionFromJob(job, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
       await api.setJobState(job.job_id, stopping ? 'stopped' : 'running')
       toast.success(t('toast.accepted'))
     })
@@ -282,7 +299,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.pausing'), async () => {
+    void actionFromJob(job, t('jobs.pausing'), async () => {
       await api.pauseJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -296,7 +313,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.resuming'), async () => {
+    void actionFromJob(job, t('jobs.resuming'), async () => {
       await api.resumeJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -310,7 +327,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.stopping'), async () => {
+    void actionFromJob(job, t('jobs.stopping'), async () => {
       await api.setJobState(job.job_id, 'stopped')
       toast.success(t('toast.accepted'))
     })
@@ -518,7 +535,9 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
           onRefresh={invalidateJobs}
-          onAction={(label, fn) => actionFromJob(selected.job.job_id, label, fn)}
+          onAction={(label, fn, confirmedJob) =>
+            actionFromJob(confirmedJob ?? selected.job.job_id, label, fn)
+          }
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
           onViewPlan={({ version, plan_json }) =>
@@ -674,7 +693,7 @@ function JobDetailPanel({
   onClose: () => void
   onError: (message: string) => void
   onRefresh: () => void
-  onAction: (label: string, fn: () => Promise<unknown>) => Promise<void>
+  onAction: (label: string, fn: () => Promise<unknown>, confirmedJob?: Job) => Promise<void>
   onUpgrade: (savepoint: JobCheckpoint) => void
   onAtomicUpgrade: () => void
   onViewPlan: (version: JobVersion) => void
@@ -709,10 +728,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.pausing'), async () => {
-      await api.pauseJob(detail.job.job_id)
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.pausing'),
+      async () => {
+        await api.pauseJob(detail.job.job_id)
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const resumeJob = async () => {
     if (
@@ -723,10 +746,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.resuming'), async () => {
-      await api.resumeJob(detail.job.job_id)
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.resuming'),
+      async () => {
+        await api.resumeJob(detail.job.job_id)
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const stopJob = async () => {
     if (
@@ -737,10 +764,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.stopping'), async () => {
-      await api.setJobState(detail.job.job_id, 'stopped')
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.stopping'),
+      async () => {
+        await api.setJobState(detail.job.job_id, 'stopped')
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const tabLabels = {
     overview: t('jobs.tabOverview'),
