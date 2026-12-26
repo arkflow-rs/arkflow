@@ -352,6 +352,8 @@ export const en = {
   'config.contentDiffers': 'Content differs.',
   'config.noContentChanges': 'No content changes.',
   'config.formats': 'Formats: {from} → {to}',
+  'config.unsafeInteger':
+    'An integer is outside the safe range for JSON conversion. The original text has been kept.',
   'config.cannotConvert': 'Cannot convert configuration: {message}',
 
   // Components

@@ -66,6 +66,21 @@ afterEach(() => {
 })
 
 describe('manual Hub configuration without Copilot', () => {
+  it('never silently rounds a large integer when switching the candidate format', async () => {
+    const { applied, validate } = mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    const original = 'streams:\n  - input:\n      count: 9007199254740993\n'
+    fireEvent.change(editor, { target: { value: original } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(editor).toHaveValue(original)
+    expect(selector).toHaveValue('yaml')
+    expect(screen.getByText(/Cannot convert configuration/)).toBeVisible()
+    expect(validate).not.toHaveBeenCalled()
+    expect(applied).toHaveLength(0)
+  })
+
   it('never copies the redacted snapshot into a blank candidate and publishes only confirmed, validated content', async () => {
     const { requests, applied, validate, read } = mount()
     const editor = await screen.findByDisplayValue(/\*{6}/)

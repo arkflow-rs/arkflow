@@ -7,7 +7,7 @@ import type { ApiError, ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } 
 import { Glyph } from './console-icons'
 import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Note, PaneTitle, SearchBox } from './workbench'
-import { useT } from '../i18n'
+import { currentLocale, translate, useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
 import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
@@ -23,8 +23,20 @@ export function convertConfiguration(
   if (from === to) return content
   if (from !== 'yaml' && from !== 'json')
     throw new Error(`${from.toUpperCase()} conversion is not available in the console`)
-  const value = parseYaml(content)
-  if (to === 'json') return JSON.stringify(value, null, 2)
+  // Keep integer scalars exact until their destination format is known.
+  const value = parseYaml(content, { intAsBigInt: true })
+  if (to === 'json') {
+    return JSON.stringify(
+      value,
+      (_key, item: unknown) => {
+        if (typeof item !== 'bigint') return item
+        const number = Number(item)
+        if (!Number.isSafeInteger(number)) throw new Error(translate(currentLocale(), 'config.unsafeInteger'))
+        return number
+      },
+      2,
+    )
+  }
   return stringifyYaml(value)
 }
 
