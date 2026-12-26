@@ -539,7 +539,7 @@
           "name": "qos",
           "type": "integer",
           "required": false,
-          "default": 0,
+          "default": 1,
           "desc": "Quality of Service level."
         },
         {
@@ -1585,7 +1585,7 @@
           "name": "qos",
           "type": "integer",
           "required": false,
-          "default": 0,
+          "default": 1,
           "desc": "Quality of Service."
         },
         {
