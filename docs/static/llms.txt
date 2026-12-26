@@ -153,7 +153,7 @@
 - [Webhook alerting](https://arkflow-rs.com/docs/operate/control-plane/webhook-alerting)
 - [Docker](https://arkflow-rs.com/docs/operate/docker): Run ArkFlow as a Docker container.
 - [FAQ](https://arkflow-rs.com/docs/operate/faq): Frequently asked questions about installation, versions, performance, and the control plane.
-- [Helm Chart](https://arkflow-rs.com/docs/operate/helm): Install ArkFlow with the official Helm chart.
+- [Helm Chart](https://arkflow-rs.com/docs/operate/helm): Check Helm chart access, preview Kubernetes manifests, and inspect ArkFlow chart values.
 - [Kubernetes Deployment Guide](https://arkflow-rs.com/docs/operate/kubernetes): ArkFlow documentation page.
 - [Observability](https://arkflow-rs.com/docs/operate/observability): Metrics, events, logging, and dashboards for running ArkFlow in production.
 - [Operate ArkFlow](https://arkflow-rs.com/docs/operate/overview): Deploy, observe, troubleshoot, and operate ArkFlow.

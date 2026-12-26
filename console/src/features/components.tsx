@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, errorMessage } from '../api'
 import type { Component } from '../api'
 import { useT } from '../i18n'
-import { ComponentBrowserControls, ComponentKind, filterComponents } from './component-browser'
+import { RegistryBrowserControls, RegistryKind, filterComponents } from './component-browser'
 import { ComponentFieldGuide } from './component-field-guide'
 import { Glyph } from './console-icons'
 import { PaneTitle } from './workbench'
@@ -19,7 +19,7 @@ export function Components({ onError }: { onError: (message: string) => void }) 
     staleTime: Infinity,
   })
   const items = componentsQuery.data ?? emptyCatalog
-  const [kind, setKind] = useState<ComponentKind>('input')
+  const [kind, setKind] = useState<RegistryKind>('input')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<string>()
   useEffect(() => {
@@ -41,7 +41,8 @@ export function Components({ onError }: { onError: (message: string) => void }) 
         title={t('components.title')}
         count={componentsQuery.data ? t('common.registered', { count: items.length }) : undefined}
       />
-      <ComponentBrowserControls
+      <RegistryBrowserControls
+        items={items}
         kind={kind}
         query={query}
         onKindChange={setKind}
@@ -68,7 +69,9 @@ export function Components({ onError }: { onError: (message: string) => void }) 
                 aria-pressed={current === item}
                 onClick={() => setSelected(`${item.kind}:${item.name}`)}
               >
-                <Glyph name={kind} />
+                <Glyph
+                  name={kind === 'input' || kind === 'processor' || kind === 'output' ? kind : 'components'}
+                />
                 <span>
                   <strong>{item.name}</strong>
                   <small>{item.description ?? t('components.noDescription')}</small>

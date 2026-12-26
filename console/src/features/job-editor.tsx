@@ -134,7 +134,8 @@ function SchemaForm({
             {child.description && <small>{child.description}</small>}
             <SchemaForm
               schema={child}
-              value={value?.[key] ?? child.default ?? ''}
+              // Enum fields must distinguish an omitted value from an explicit choice.
+              value={child.enum ? value?.[key] : (value?.[key] ?? child.default ?? '')}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
               path={`${path}/${JSON.stringify(key)}`}
             />
@@ -166,17 +167,32 @@ function SchemaForm({
       </div>
     )
   }
-  if (schema.enum)
+  if (schema.enum) {
+    // DOM option values are strings; store the original registry value instead.
+    const selected = schema.enum.indexOf(value)
+    const invalid = value !== undefined && selected < 0
     return (
-      <select value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
-        <option value="">{t('editor.selectPlaceholder')}</option>
-        {schema.enum.map((item: any) => (
-          <option key={String(item)} value={item}>
+      <select
+        value={invalid ? 'invalid' : selected < 0 ? '' : selected}
+        onChange={(event) => {
+          const index = event.target.value
+          if (index !== 'invalid') onChange(index === '' ? undefined : schema.enum[Number(index)])
+        }}
+      >
+        <option value="">{t('editor.enumUnset')}</option>
+        {invalid && (
+          <option value="invalid" disabled>
+            {t('editor.enumInvalidValue', { value: JSON.stringify(value) ?? String(value) })}
+          </option>
+        )}
+        {schema.enum.map((item: any, index: number) => (
+          <option key={index} value={index}>
             {String(item)}
           </option>
         ))}
       </select>
     )
+  }
   const type = schema.type ?? typeof value
   return (
     <input
@@ -454,10 +470,16 @@ export function JobEditor({
       setIssues([issue])
       return
     }
+    // Distinct pairs of hyphenated operator names can have the same base ID.
+    // Imported edge IDs are arbitrary too; keep existing IDs stable.
+    const baseId = `${connection.source}-${connection.target}`
+    const occupied = new Set(edges.map((edge) => edge.id))
+    let id = baseId
+    for (let suffix = 2; occupied.has(id); suffix++) id = `${baseId}-${suffix}`
     const next = addEdge(
       {
         ...connection,
-        id: `${connection.source}-${connection.target}`,
+        id,
         data: { partitioned: true },
         label: 'partitioned',
       },

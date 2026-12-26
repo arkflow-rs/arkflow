@@ -315,6 +315,7 @@
   max-width: 360px;
 }
 .component-catalogue .component-kind-tabs {
+  flex-wrap: wrap;
   order: -1;
   border-radius: 8px;
   background: var(--surface-2);

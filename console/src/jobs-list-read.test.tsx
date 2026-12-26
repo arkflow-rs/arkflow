@@ -441,6 +441,46 @@ it('switches a Kafka output topic from a literal to an expression and validates 
   })
 })
 
+it.each([
+  { component: 'mqtt', field: 'qos', schema: { type: 'integer', enum: [0, 1, 2], default: 0 }, choice: 1 },
+  { component: 'kafka', field: 'acks', schema: { type: 'string', enum: ['0', '1', 'all'] }, choice: '1' },
+])(
+  'preserves the registry enum type when editing $component ($field)',
+  async ({ component, field, schema, choice }) => {
+    mount([], 200, false, [
+      { kind: 'output', name: component, schema: { type: 'object', properties: { [field]: schema } } },
+    ])
+    await screen.findByText('No jobs registered.')
+    fireEvent.click(screen.getByRole('button', { name: 'Create Job' }))
+    fireEvent.click(screen.getByRole('tab', { name: /output/i }))
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(component + ' output', 'i') }))
+    const select = screen.getByRole('combobox', { name: field })
+    const initialDisplay = (select as HTMLSelectElement).selectedOptions[0].textContent
+    const option = within(select).getByRole('option', { name: String(choice) }) as HTMLOptionElement
+    const validateConfig = async () => {
+      const requests = () =>
+        vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/jobs/validate'))
+      const before = requests().length
+      const validate = screen.getByRole('button', { name: 'Validate Plan' })
+      await vi.waitFor(() => expect(validate).toBeEnabled())
+      fireEvent.click(validate)
+      await vi.waitFor(() => expect(requests()).toHaveLength(before + 1))
+      const { spec } = JSON.parse(String(requests().at(-1)![1]?.body))
+      return spec.sinks.find((sink: { output_type: string }) => sink.output_type === component).config
+    }
+    expect(await validateConfig()).not.toHaveProperty(field)
+    fireEvent.change(select, { target: { value: option.value } })
+    expect((await validateConfig())[field]).toBe(choice)
+    fireEvent.change(select, { target: { value: '' } })
+    expect(await validateConfig()).not.toHaveProperty(field)
+    expect(select).toHaveDisplayValue('Not set')
+    expect(initialDisplay).toBe('Not set')
+    fireEvent.change(select, { target: { value: option.value } })
+    expect(select).toHaveDisplayValue(String(choice))
+    expect((await validateConfig())[field]).toBe(choice)
+  },
+)
+
 it.each(['row', 'detail'])(
   'requires a new %s Stop confirmation when the same job becomes paused',
   async (source) => {

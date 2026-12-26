@@ -1421,6 +1421,110 @@ describe('job editor determinism', () => {
     expect(await validate(1)).not.toHaveProperty('key_field')
   })
 
+  it('shows an old string-valued integer enum until explicitly corrected or cleared', async () => {
+    const spec = {
+      ...defaultJobSpec('orders'),
+      version: 3,
+      operators: [{ id: 'out-node', kind: 'sink', config: {} }],
+      sinks: [{ operator_id: 'out-node', output_type: 'mqtt', config: { qos: '1', client_id: 'kept' } }],
+    }
+    // Mirror the actual registry's schema and the legacy config saved by the old select.
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/components'))
+        return {
+          ok: true,
+          json: async () => [
+            {
+              kind: 'output',
+              name: 'mqtt',
+              schema: {
+                type: 'object',
+                properties: { qos: { type: 'integer', enum: [0, 1, 2], default: 0 } },
+              },
+            },
+          ],
+        }
+      if (url.endsWith('/jobs/validate')) {
+        const config = JSON.parse(String(init?.body)).spec.sinks[0].config
+        return {
+          ok: true,
+          json: async () => ({
+            valid: config.qos === undefined || typeof config.qos === 'number',
+            warnings: [],
+            required_capabilities: [],
+            nodes: [],
+          }),
+        }
+      }
+      return { ok: true, json: async () => [] }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const open = (config: { qos?: string | number; client_id: string }) =>
+      renderEditor(
+        <JobEditor
+          mode="atomic"
+          job={
+            {
+              ...upgradeJob,
+              spec_json: JSON.stringify({ ...spec, sinks: [{ ...spec.sinks[0], config }] }),
+            } as unknown as Job
+          }
+          nodes={[]}
+          busy={false}
+          onError={vi.fn()}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onRefresh={vi.fn()}
+          onAction={async (_label, fn) => {
+            await fn()
+          }}
+        />,
+      )
+    const view = open(spec.sinks[0].config)
+    fireEvent.click(view.getByRole('tab', { name: /output/i }))
+    await view.findByRole('button', { name: /mqtt output/i })
+    fireEvent.click(view.getByText('out-node'))
+    const select = view.getByRole('combobox', { name: 'qos' })
+    const choose = (label: string) => {
+      const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement
+      fireEvent.change(select, { target: { value: option.value } })
+    }
+    const readConfig = async () => {
+      const requests = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/jobs/validate'))
+      const before = requests().length
+      const validate = view.getByRole('button', { name: 'Validate Plan' })
+      await waitFor(() => expect(validate).toBeEnabled())
+      fireEvent.click(validate)
+      await waitFor(() => expect(requests()).toHaveLength(before + 1))
+      return JSON.parse(String(requests().at(-1)![1]?.body)).spec.sinks[0].config
+    }
+
+    const legacy = within(select).getByRole('option', { name: 'Invalid current value: "1"' })
+    expect(legacy).toBeDisabled()
+    expect(select).toHaveDisplayValue('Invalid current value: "1"')
+    expect(await readConfig()).toEqual({ qos: '1', client_id: 'kept' })
+    expect(await view.findByText('Plan needs attention')).toBeVisible()
+    expect(view.getByRole('button', { name: 'Submit upgrade' })).toBeDisabled()
+    choose('1')
+    expect(select).toHaveDisplayValue('1')
+    expect(await readConfig()).toEqual({ qos: 1, client_id: 'kept' })
+    expect(await view.findByText('Plan is valid')).toBeVisible()
+    choose('0')
+    expect(select).toHaveDisplayValue('0')
+    expect(await readConfig()).toEqual({ qos: 0, client_id: 'kept' })
+    choose('Not set')
+    expect(select).toHaveDisplayValue('Not set')
+    const cleared = await readConfig()
+    expect(cleared).toEqual({ client_id: 'kept' })
+    view.unmount()
+
+    const reopened = open(cleared)
+    fireEvent.click(reopened.getByRole('tab', { name: /output/i }))
+    await reopened.findByRole('button', { name: /mqtt output/i })
+    fireEvent.click(reopened.getByText('out-node'))
+    expect(reopened.getByRole('combobox', { name: 'qos' })).toHaveDisplayValue('Not set')
+  })
+
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {
     const fetchMock = editorFetchMock()
     globalThis.fetch = fetchMock as unknown as typeof fetch
