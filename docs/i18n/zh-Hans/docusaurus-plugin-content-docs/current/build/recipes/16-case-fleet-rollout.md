@@ -5,51 +5,31 @@ description: 案例——跨 Hub 管理舰队的 selector 定向发布。
 
 # 舰队 rollout 案例：Hub 管理的节点 + selector 定向发布。
 
-端到端流程：启动 Hub、在每个计算节点上运行 Agent 配置、给节点打标签、创建
-selector rollout、观察收敛、并核对审计链。以下演练使用已登记的示例
+本例从已经注册的节点开始，按标签发布配置，并核对哪些节点实际应用了变更。
+已登记的示例
 [`examples/case_fleet_rollout.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_fleet_rollout.yaml)
-(manifest 名称 `case-fleet-rollout`)。
+（清单名称 `case-fleet-rollout`）用于说明场景，不是多主机部署配置。
 
 ## 前置条件
 
-- Hub 凭据：`ARKFLOW_HUB_STORAGE`、`ARKFLOW_OPERATOR_TOKEN`、
-  `ARKFLOW_NODE_TOKEN`（参见
-  [控制面部署](/zh-Hans/docs/operate/control-plane/deploy))。
-- 每个节点上有 `arkflow-server` 与 `arkflow` 二进制。
-- 约定好的标签规范（`env`、`tier`）。
+- 第一次在单机隔离环境中试用，请先看[舰队教程](/zh-Hans/docs/get-started/control-plane-fleet)。
+  不要把单机演示当作不同主机之间的连接方案。
+- 如果节点分布在多台主机上，请先按控制面部署指南配置
+  [TLS](/zh-Hans/docs/operate/control-plane/deploy#tls) 和[逐节点凭据](/zh-Hans/docs/operate/control-plane/deploy#节点身份与逐节点凭据)。
+  在控制台确认目标 Agent 均已注册且正在上报，再继续。本文不包含网络配置或节点注册步骤。
 
 ## 步骤
 
-1. **在 `hub-a` 启动 Hub**:
+1. **确认目标节点。** 在舰队概览中记下本次应接收配置的节点 ID，以及哪些节点应保持不变。
+2. **核对节点标签。** 参考[节点标签指南](/zh-Hans/docs/operate/control-plane/node-labels-and-targeting)，
+   给目标节点设置 `tier=edge`。创建发布前，将匹配的节点 ID 与目标清单逐一核对。
 
-   ```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-   ARKFLOW_HUB_STORAGE=/var/lib/arkflow/hub.sqlite \
-   ARKFLOW_OPERATOR_TOKEN=ark-op-... ARKFLOW_NODE_TOKEN=ark-node-... \
-   arkflow-server
-   ```
-
-2. **在每个计算节点上运行 Agent 配置**:
-
-   ```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-   ARKFLOW_NODE_TOKEN=ark-node-... arkflow --config examples/case_fleet_rollout.yaml
-   ```
-
-   节点会注册、上报，并针对 Hub 调和自己的流。
-
-3. **给节点打标签**以便定向：
-
-   ```bash validate=foreign reason="Control-plane API call, not an ArkFlow config"
-   curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"labels":{"env":"prod","tier":"edge"}}' \
-     http://hub-a:8080/api/v1/nodes/edge-node-a/labels
-   ```
-
-4. **为 edge 层创建 selector rollout**（控制台：Fleet → Rollouts → 标签
+3. **为 edge 层创建 selector rollout**（控制台：Fleet → Rollouts → 标签
    selector;API：带 selector 的 `POST /api/v1/rollouts`)。响应会固定解析出的
    节点集。
-5. **在 rollout 详情页观察收敛**；只有每个解析节点都上报目标版本，徽标才会
+4. **在 rollout 详情页观察收敛**；只有每个解析节点都上报目标版本，徽标才会
    变绿。
-6. **核对审计链**：标签替换与 rollout 创建都以 actor 归属记录出现。
+5. **核对审计链**：标签替换与 rollout 创建都以 actor 归属记录出现。
 
 ## 预期结果
 

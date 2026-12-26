@@ -5,52 +5,38 @@ description: Case — a selector-targeted rollout across a Hub-managed fleet.
 
 # Fleet rollout case: Hub-managed nodes with a selector-targeted rollout.
 
-End-to-end flow: start a Hub, run the Agent config on each compute node, label
-the nodes, create a selector rollout, watch it converge, and verify the audit
-trail. The walkthrough below uses the registered example
+Use an already registered fleet to target a rollout by label and verify which
+nodes applied it. The registered example
 [`examples/case_fleet_rollout.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_fleet_rollout.yaml)
-(manifest name `case-fleet-rollout`).
+(manifest name `case-fleet-rollout`) illustrates the case; it is not a
+multi-host deployment configuration.
 
 ## Prerequisites
 
-- Hub credentials: `ARKFLOW_HUB_STORAGE`, `ARKFLOW_OPERATOR_TOKEN`,
-  `ARKFLOW_NODE_TOKEN` (see
-  [control-plane deployment](/docs/operate/control-plane/deploy)).
-- `arkflow-server` and `arkflow` binaries on each node.
-- Label convention agreed (`env`, `tier`).
+- For a first run on one isolated machine, use the
+  [fleet tutorial](/docs/get-started/control-plane-fleet). Its local demo is
+  not a template for connecting separate hosts.
+- For separate hosts, start with a fleet already configured according to the
+  deployment guide: [TLS](/docs/operate/control-plane/deploy#tls) and
+  [per-node credentials](/docs/operate/control-plane/deploy#node-identity-and-per-node-credentials).
+  Confirm the intended Agents are registered and reporting in the console
+  before continuing. This recipe does not set up the network or enroll nodes.
 
 ## Steps
 
-1. **Start the Hub** on `hub-a`:
+1. **Identify the target nodes** in the fleet overview. Record which node IDs
+   should receive this rollout and which should remain unchanged.
+2. **Check the labels** on those nodes. Use the
+   [node-label guide](/docs/operate/control-plane/node-labels-and-targeting)
+   to apply `tier=edge` to the intended group. Compare the matching IDs with
+   your target list before creating the rollout.
 
-   ```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-   ARKFLOW_HUB_STORAGE=/var/lib/arkflow/hub.sqlite \
-   ARKFLOW_OPERATOR_TOKEN=ark-op-... ARKFLOW_NODE_TOKEN=ark-node-... \
-   arkflow-server
-   ```
-
-2. **Run the Agent config** on each compute node:
-
-   ```bash validate=foreign reason="Shell commands, not an ArkFlow config"
-   ARKFLOW_NODE_TOKEN=ark-node-... arkflow --config examples/case_fleet_rollout.yaml
-   ```
-
-   The node registers, reports, and reconciles its stream against the Hub.
-
-3. **Label the nodes** for targeting:
-
-   ```bash validate=foreign reason="Control-plane API call, not an ArkFlow config"
-   curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"labels":{"env":"prod","tier":"edge"}}' \
-     http://hub-a:8080/api/v1/nodes/edge-node-a/labels
-   ```
-
-4. **Create a selector rollout** for the edge tier (console: Fleet → Rollouts
+3. **Create a selector rollout** for the edge tier (console: Fleet → Rollouts
    → label selector; API: `POST /api/v1/rollouts` with the selector). The
    response pins the resolved node set.
-5. **Watch convergence** on the rollout detail; the badge turns green only
+4. **Watch convergence** on the rollout detail; the badge turns green only
    when every resolved node reports the target.
-6. **Verify the audit trail**: the label replacement and the rollout creation
+5. **Verify the audit trail**: the label replacement and the rollout creation
    appear as actor-attributed records.
 
 ## Expected result
