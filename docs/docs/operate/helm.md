@@ -44,6 +44,10 @@ a token; the v0.6.0 engine requires credentials for that address by default.
 The [Secrets](#secrets) example shows how to supply a token. It does not
 fix the missing command or establish that an installation is healthy.
 
+The following sections (including modes, control-plane and TLS guidance)
+describe the chart in the current source tree, not the tagged v0.6.0 preview;
+check those settings against the chart and engine version you intend to use.
+
 ## Modes
 
 | `mode` | Renders | Use for |
