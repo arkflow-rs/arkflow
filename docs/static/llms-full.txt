@@ -19070,7 +19070,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | input | `memory` | — | In-memory input queue seeded with an initial list of messages. Primarily for tests and demos. | [reference](../components/inputs/memory) |
 | input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
 | input | `mqtt` | `connectors-mqtt` | Subscribes to an MQTT broker and forwards messages from the configured topics. | [reference](../components/inputs/mqtt) |
-| input | `multiple_inputs` | — | Combines multiple input sources into a single stream. Each source is tagged with __meta_source. | [reference](../components/inputs/multiple_inputs) |
+| input | `multiple_inputs` | — | Combines multiple input sources into one stream without adding a source column. | [reference](../components/inputs/multiple_inputs) |
 | input | `nats` | `connectors-nats` | Consumes messages from NATS, supporting both regular subjects and JetStream consumers. | [reference](../components/inputs/nats) |
 | input | `pulsar` | `connectors-pulsar` | Subscribes to an Apache Pulsar topic with configurable subscription type and authentication. | [reference](../components/inputs/pulsar) |
 | input | `redis` | `connectors-redis` | Reads from Redis: blocking list pops or pub/sub subscriptions (channels or patterns). | [reference](../components/inputs/redis) |

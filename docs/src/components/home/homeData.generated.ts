@@ -179,7 +179,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
       {
         name: 'multiple_inputs',
         route: '/docs/components/inputs/multiple_inputs',
-        description: `Combines multiple input sources into a single stream. Each source is tagged with __meta_source.`,
+        description: `Combines multiple input sources into one stream without adding a source column.`,
         feature: null,
         capabilities: ['job_ok', 'stream_ok'],
         scenarios: ['stream'],

@@ -676,7 +676,7 @@
     {
       "kind": "input",
       "name": "multiple_inputs",
-      "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source.",
+      "description": "Combines multiple input sources into one stream without adding a source column.",
       "config_optional": false,
       "config_schema": {
         "type": "object",
