@@ -490,6 +490,36 @@ describe('server-side lists and role gating', () => {
     }
   })
 
+  it('does not report zero active operations before reading the selected scope', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        if (searchParams.get('node_id') === 'unavailable') throw new Error('offline')
+        await pending
+        return { ok: true, json: async () => pageOf([]) }
+      }),
+    )
+    renderWithQueries(
+      <>
+        <Link to="/runtime?node_id=unavailable">Change scope</Link>
+        <Runtime command={async () => {}} />
+      </>,
+    )
+    expect(screen.queryByText('0 active')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByText('0 active')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Change scope'))
+    expect(await screen.findByText('Data unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('0 active')).not.toBeInTheDocument()
+  })
+
   it.each([
     { total: 1, last: 1 },
     { total: 26, last: 2 },
