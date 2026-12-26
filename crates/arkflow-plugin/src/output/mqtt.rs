@@ -511,7 +511,7 @@ pub fn init() -> Result<(), Error> {
                 "password": {"type": "string", "description": "Optional password."},
                 "topic": {"oneOf": [ {"type": "object", "properties": {"type": {"const": "value"}, "value": {"type": "string"}}, "required": ["type", "value"], "additionalProperties": false}, {"type": "object", "properties": {"type": {"const": "expr"}, "expr": {"type": "string"}}, "required": ["type", "expr"], "additionalProperties": false}
                     ], "description": "Literal value or a SQL expression evaluated per batch."},
-                "qos": {"type": "integer", "enum": [0, 1, 2], "default": 0, "description": "Quality of Service."},
+                "qos": {"type": "integer", "enum": [0, 1, 2], "default": 1, "description": "Quality of Service."},
                 "clean_session": {"type": "boolean", "default": true},
                 "keep_alive": {"type": "integer", "minimum": 1, "description": "Keep-alive interval in seconds."},
                 "retain": {"type": "boolean", "default": false, "description": "Whether to retain the message on the broker."},

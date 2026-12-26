@@ -1,0 +1,122 @@
+name: Temporary MQTT QoS verification
+on:
+  push:
+    branches:
+      - verify/mqtt-qos-3d285db-20261226-a
+permissions:
+  contents: read
+concurrency:
+  group: verify-mqtt-qos-3d285db-20261226-a
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: always
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  CFLAGS: "-std=gnu17"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+jobs:
+  build-and-test:
+    if: github.repository == 'arkflow-rs/arkflow' && github.ref == 'refs/heads/verify/mqtt-qos-3d285db-20261226-a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout isolated verification commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact base and scope
+        run: |
+          test "$(git rev-parse HEAD^)" = 3d285db2d86ef1d29fe28f0533049910d2b7928f
+          test "$(git show -s --format=%P HEAD)" = 3d285db2d86ef1d29fe28f0533049910d2b7928f
+          diff -u <(printf '%s\n' \
+            '.github/workflows/verify-mqtt-qos-3d285db.yml' \
+            'crates/arkflow-plugin/src/input/mqtt.rs' \
+            'crates/arkflow-plugin/src/output/mqtt.rs' \
+            'crates/arkflow-plugin/tests/registry_consistency.rs' \
+            'docs/docs/components/3-outputs/mqtt.md' \
+            'docs/i18n/zh-Hans/docusaurus-plugin-content-docs/current/components/3-outputs/mqtt.md' \
+            'docs/static/llms-full.txt' | LC_ALL=C sort) \
+            <(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)
+          git diff --check HEAD^ HEAD
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Free space on disposable hosted runner
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/lib/jvm
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          df -h /
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - name: Restore Rust cache without saving
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: 'false'
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev mold clang
+          echo "PROTOC=$(command -v protoc)" >> "$GITHUB_ENV"
+      - name: Verify MQTT registry consistency
+        run: |
+          cargo test --locked -p arkflow-plugin --test registry_consistency mqtt_qos_default_matches_runtime -- --exact | tee "$RUNNER_TEMP/mqtt-registry.log"
+          grep -E 'test result: ok\. 1 passed;' "$RUNNER_TEMP/mqtt-registry.log"
+      - name: Regenerate native snapshots and verify both
+        run: |
+          ARKFLOW_REGENERATE_DOCS=1 cargo test --locked -p arkflow-plugin --test docs_inventory_snapshot
+          env -u ARKFLOW_REGENERATE_DOCS cargo test --locked -p arkflow-plugin --test docs_inventory_snapshot
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 10
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Regenerate derived documentation and verify
+        working-directory: docs
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm components:generate
+          pnpm explorer:generate
+          pnpm homepage:generate
+          pnpm search-index:generate
+          pnpm llms:generate
+          pnpm docs:check
+      - name: Capture exact generated-only artifact
+        run: |
+          git diff --check
+          git diff --cached --exit-code
+          test -z "$(git ls-files --others --exclude-standard)"
+          paths=(
+            docs/reference/component-inventory.json
+            docs/src/data/component-explorer.generated.json
+            docs/static/config-schema.json
+          )
+          diff -u <(printf '%s\n' "${paths[@]}" | LC_ALL=C sort) <(git diff --name-only | LC_ALL=C sort)
+          proof="$RUNNER_TEMP/mqtt-proof"
+          mkdir -p "$proof"
+          git diff --binary -- "${paths[@]}" > "$proof/generated.patch"
+          test -s "$proof/generated.patch"
+          test "$(stat -c %s "$proof/generated.patch")" -lt 30000000
+          printf '%s\n' "$GITHUB_SHA" > "$proof/commit.txt"
+          sha256sum "${paths[@]}" > "$proof/generated-files.sha256"
+          (cd "$proof"; sha256sum generated.patch commit.txt generated-files.sha256 > SHA256SUMS)
+          df -h /
+      - name: Upload generated-only artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mqtt-qos-generated
+          path: ${{ runner.temp }}/mqtt-proof/
+          if-no-files-found: error
+          retention-days: 1

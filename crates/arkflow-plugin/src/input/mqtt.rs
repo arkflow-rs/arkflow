@@ -406,7 +406,7 @@ pub fn init() -> Result<(), Error> {
                 "username": {"type": "string", "description": "Optional username."},
                 "password": {"type": "string", "description": "Optional password."},
                 "topics": {"type": "array", "items": {"type": "string"}, "description": "Topics to subscribe to (MQTT wildcards supported)."},
-                "qos": {"type": "integer", "enum": [0, 1, 2], "default": 0, "description": "Quality of Service level."},
+                "qos": {"type": "integer", "enum": [0, 1, 2], "default": 1, "description": "Quality of Service level."},
                 "clean_session": {"type": "boolean", "default": true, "description": "Whether to use a clean session."},
                 "keep_alive": {"type": "integer", "minimum": 1, "description": "Keep-alive interval in seconds."},
                 "tls": {"type": "object", "description": "TLS transport configuration.", "properties": {

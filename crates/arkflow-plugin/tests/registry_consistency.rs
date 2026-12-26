@@ -89,3 +89,22 @@ fn builder_and_metadata_registrations_are_aligned() {
         problems.join("\n")
     );
 }
+
+#[cfg(feature = "connectors-mqtt")]
+#[test]
+fn mqtt_qos_default_matches_runtime() {
+    use arkflow_core::component::get_component_metadata;
+
+    arkflow_plugin::initialize().expect("component catalogue registers");
+
+    // Both MQTT implementations select QoS::AtLeastOnce when qos is omitted.
+    for kind in [ComponentKind::Input, ComponentKind::Output] {
+        let metadata = get_component_metadata(kind, "mqtt").expect("MQTT metadata registers");
+        assert_eq!(
+            metadata.config_schema["properties"]["qos"]["default"].as_u64(),
+            Some(1),
+            "{} mqtt must advertise its effective QoS default",
+            kind.as_str()
+        );
+    }
+}
