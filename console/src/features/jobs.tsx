@@ -284,18 +284,10 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
     // A successful refresh may retain the ID but change the lifecycle action
     // or its consequences, e.g. ordinary Stop versus settling a paused Job.
     if (typeof target !== 'string') {
-      const detail = queryClient.getQueryCache().find<JobDetail>({
-        queryKey: ['live', 'job-detail', current.job_id],
-        exact: true,
-        type: 'active',
-      })?.state
-      if (
-        !confirmationStillCurrent(
-          target,
-          current,
-          detail?.status === 'success' ? detail.data?.job : undefined,
-        )
-      ) {
+      // Closing the panel or a failed refetch does not invalidate the last
+      // detail revision we observed. A newer list revision still wins.
+      const detail = queryClient.getQueryData<JobDetail>(['live', 'job-detail', current.job_id])
+      if (!confirmationStillCurrent(target, current, detail?.job)) {
         toast.warning(t('jobs.changedBeforeAction'))
         return
       }

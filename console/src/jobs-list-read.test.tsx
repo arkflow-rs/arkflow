@@ -60,6 +60,7 @@ function mount(
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry, retryDelay: 60_000 } } })
   let detailJob: unknown = job
+  let detailStatus = 200
   let items = initialItems
   let status = initialStatus
   const reads: string[] = []
@@ -70,7 +71,9 @@ function mount(
       const path = new URL(url, 'http://localhost').pathname
       if ((init?.method ?? 'GET') !== 'GET') writes.push(path)
       reads.push(path)
-      if (path === `/api/v1/jobs/${job.job_id}/detail`)
+      if (path === `/api/v1/jobs/${job.job_id}/detail`) {
+        if (detailStatus !== 200)
+          return Response.json({ message: 'Detail unavailable' }, { status: detailStatus })
         return Response.json({
           job: detailJob,
           plan: {},
@@ -80,6 +83,7 @@ function mount(
           checkpoints: [],
           metrics: {},
         })
+      }
       if (path.endsWith('/components')) return Response.json(components)
       if (path.endsWith('/jobs/validate'))
         return Response.json({ valid: true, required_capabilities: [], warnings: [], nodes: [] })
@@ -104,8 +108,9 @@ function mount(
     client,
     writes,
     reads,
-    setDetail: (value: unknown) => {
+    setDetail: (value: unknown, code = 200) => {
       detailJob = value
+      detailStatus = code
     },
     refreshDetail: () =>
       act(async () => {
@@ -592,3 +597,54 @@ it.each([true, false])(
     expect(m.writes).toEqual([])
   },
 )
+
+it.each(['closed', 'refresh failed'])(
+  'retains the last observed detail revision after the panel is %s',
+  async (state) => {
+    const m = mount([job])
+    m.setDetail(pausedJob)
+    const name = await screen.findByText(job.job_id)
+    const row = within(name.closest('.work-row') as HTMLElement)
+    fireEvent.click(name)
+    const panel = await screen.findByRole('region', { name: 'JOB DETAIL' })
+    expect(within(panel).getByRole('button', { name: 'Resume' })).toBeEnabled()
+    if (state === 'closed') {
+      fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+      await vi.waitFor(() => expect(panel).not.toBeInTheDocument())
+    } else {
+      m.setDetail(pausedJob, 503)
+      await m.refreshDetail()
+      expect(await within(panel).findByText(/Detail unavailable/)).toBeVisible()
+    }
+    fireEvent.click(row.getByRole('button', { name: 'Stop' }))
+    const dlg = await screen.findByRole('alertdialog')
+    expect(within(dlg).queryByText(/clears the pause state/)).toBeNull()
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(dlg).not.toBeInTheDocument())
+    expect(m.writes).toEqual([])
+
+    // A subsequent list revision supersedes the retained detail.
+    m.reply(200, [{ ...job, generation: 3 }])
+    await m.refresh()
+    expect(await row.findByText(/generation 3/)).toBeVisible()
+    fireEvent.click(row.getByRole('button', { name: 'Stop' }))
+    const current = await screen.findByRole('alertdialog')
+    fireEvent.click(within(current).getByRole('button', { name: 'Stop' }))
+    await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/desired-state']))
+  },
+)
+
+it('accepts the displayed detail confirmation when a refresh fails without changing its revision', async () => {
+  const m = mount([job])
+  m.setDetail(pausedJob)
+  fireEvent.click(await screen.findByText(job.job_id))
+  const panel = await screen.findByRole('region', { name: 'JOB DETAIL' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Stop' }))
+  const dlg = await screen.findByRole('alertdialog')
+  expect(within(dlg).getByText(/clears the pause state/)).toBeVisible()
+  m.setDetail(pausedJob, 503)
+  await m.refreshDetail()
+  expect(await within(panel).findByText(/Detail unavailable/)).toBeVisible()
+  fireEvent.click(within(dlg).getByRole('button', { name: 'Stop' }))
+  await vi.waitFor(() => expect(m.writes).toEqual(['/api/v1/jobs/meter-stream/desired-state']))
+})
