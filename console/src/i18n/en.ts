@@ -355,6 +355,13 @@ export const en = {
   'config.contentDiffers': 'Content differs.',
   'config.noContentChanges': 'No content changes.',
   'config.formats': 'Formats: {from} → {to}',
+  'config.invalidJsonKey':
+    'These mapping keys cannot be converted to distinct JSON property names. The original text has been kept.',
+  'config.negativeZero':
+    'Converting to JSON would lose the minus sign on zero. The original text has been kept.',
+  'config.nonFiniteNumber': 'JSON cannot represent non-finite numbers. The original text has been kept.',
+  'config.unsafeInteger':
+    'An integer is outside the safe range for JSON conversion. The original text has been kept.',
   'config.cannotConvert': 'Cannot convert configuration: {message}',
 
   // Components

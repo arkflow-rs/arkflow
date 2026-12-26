@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Configuration } from './features/configuration'
+import { parse as parseYaml } from 'yaml'
+import { Configuration, convertConfiguration } from './features/configuration'
 import { ConfirmProvider } from './features/confirm'
 
 const node = '/nodes/edge-a/configuration'
@@ -66,6 +67,21 @@ afterEach(() => {
 })
 
 describe('manual Hub configuration without Copilot', () => {
+  it('never silently rounds a large integer when switching the candidate format', async () => {
+    const { applied, validate } = mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    const original = 'streams:\n  - input:\n      count: 9007199254740993\n'
+    fireEvent.change(editor, { target: { value: original } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(editor).toHaveValue(original)
+    expect(selector).toHaveValue('yaml')
+    expect(screen.getByText(/Cannot convert configuration/)).toBeVisible()
+    expect(validate).not.toHaveBeenCalled()
+    expect(applied).toHaveLength(0)
+  })
+
   it('never copies the redacted snapshot into a blank candidate and publishes only confirmed, validated content', async () => {
     const { requests, applied, validate, read } = mount()
     const editor = await screen.findByDisplayValue(/\*{6}/)
@@ -304,4 +320,119 @@ describe('manual Hub configuration without Copilot', () => {
     expect(screen.getByLabelText('Configuration editor')).toHaveAttribute('readonly')
     expect(requests.some((path) => path.endsWith('/apply'))).toBe(false)
   })
+})
+
+describe('configuration editor JSON conversion', () => {
+  it('preserves signed zero and exact integers when switching JSON to YAML', () => {
+    const input = '{"values":[-0,-0.0,-0e2,0,"-0",9007199254740993]}'
+    const converted = convertConfiguration(input, 'json', 'yaml')
+    const values = parseYaml(converted).values
+    expect(values.slice(0, 3).map((n: number) => Object.is(n, -0))).toEqual([true, true, true])
+    expect(Object.is(values[3], 0)).toBe(true)
+    expect(values[4]).toBe('-0')
+    expect(parseYaml(converted, { intAsBigInt: true }).values[5]).toBe(9007199254740993n)
+  })
+
+  it.each([
+    ['equivalent numeric keys', 'nested:\n  1: first\n  1.0: second\n'],
+    ['numeric and string keys', 'nested:\n  1: first\n  "1": second\n'],
+    ['a signed zero value', 'nested: [0, -0]\n'],
+  ])('keeps the original candidate when JSON conversion would lose %s', async (_name, original) => {
+    const { applied, validate } = mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    fireEvent.change(editor, { target: { value: original } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(selector).toHaveValue('yaml')
+    expect(editor).toHaveValue(original)
+    expect(screen.getByText(/Cannot convert configuration/)).toBeVisible()
+    expect(validate).not.toHaveBeenCalled()
+    expect(applied).toHaveLength(0)
+  })
+
+  it('converts distinct numeric keys without losing either value', () => {
+    expect(JSON.parse(convertConfiguration('1: first\n1.5: second', 'yaml', 'json'))).toEqual({
+      '1': 'first',
+      '1.5': 'second',
+    })
+  })
+
+  it('checks aliases and nested maps without treating keys from different maps as duplicates', () => {
+    expect(() => convertConfiguration('name: &n 1\nmap: {*n : first, "1": second}', 'yaml', 'json')).toThrow(
+      /These mapping keys/,
+    )
+    expect(() => convertConfiguration('? [left, right]\n: first', 'yaml', 'json')).toThrow()
+    expect(JSON.parse(convertConfiguration('a: {1: x}\nb: {1.0: y}', 'yaml', 'json'))).toEqual({
+      a: { '1': 'x' },
+      b: { '1': 'y' },
+    })
+  })
+
+  it('keeps YAML 1.1 merge precedence and treats a quoted << as a real property', () => {
+    const source = [
+      '%YAML 1.1',
+      '---',
+      'left: &left {mode: fast, retries: 2}',
+      'right: &right {mode: slow, retries: 3, enabled: true}',
+      'config:',
+      '  <<: *left',
+      '  <<: *right',
+      '  retries: 5',
+      '  "<<": literal',
+    ].join('\n')
+    expect(JSON.parse(convertConfiguration(source, 'yaml', 'json')).config).toEqual({
+      mode: 'fast',
+      retries: 5,
+      enabled: true,
+      '<<': 'literal',
+    })
+  })
+
+  it('uses the most recent preceding scalar anchor when checking alias keys', () => {
+    const source = [
+      'first: &field alpha',
+      'before: {*field : 1, beta: 2}',
+      'second: &field beta',
+      'after: {*field : 3, alpha: 4}',
+    ].join('\n')
+    expect(JSON.parse(convertConfiguration(source, 'yaml', 'json'))).toMatchObject({
+      before: { alpha: 1, beta: 2 },
+      after: { beta: 3, alpha: 4 },
+    })
+    expect(() => convertConfiguration(source + '\ncollision: {*field : 1, beta: 2}', 'yaml', 'json')).toThrow(
+      /These mapping keys/,
+    )
+  })
+
+  it('converts finite numbers without altering literal null or quoted labels', async () => {
+    mount()
+    const editor = await screen.findByDisplayValue(/\*{6}/)
+    fireEvent.click(button('New blank YAML'))
+    fireEvent.change(editor, { target: { value: 'values: [0, -2, 0.5, 1e-3, null, ".nan", ".inf"]' } })
+    const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+    fireEvent.change(selector, { target: { value: 'json' } })
+    expect(selector).toHaveValue('json')
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual({
+      values: [0, -2, 0.5, 0.001, null, '.nan', '.inf'],
+    })
+  })
+
+  it.each(['.inf', '-.inf', '.nan'])(
+    'keeps YAML when JSON would silently replace %s with null',
+    async (scalar) => {
+      const { applied, validate } = mount()
+      const editor = await screen.findByDisplayValue(/\*{6}/)
+      fireEvent.click(button('New blank YAML'))
+      const original = `limits:\n  values: [0.5, ${scalar}]\n`
+      fireEvent.change(editor, { target: { value: original } })
+      const selector = screen.getByRole('combobox', { name: 'Configuration format' })
+      fireEvent.change(selector, { target: { value: 'json' } })
+      expect(editor).toHaveValue(original)
+      expect(selector).toHaveValue('yaml')
+      expect(screen.getByText(/JSON cannot represent non-finite numbers/)).toBeVisible()
+      expect(validate).not.toHaveBeenCalled()
+      expect(applied).toHaveLength(0)
+    },
+  )
 })

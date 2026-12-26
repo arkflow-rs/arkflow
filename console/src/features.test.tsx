@@ -126,6 +126,14 @@ describe('configuration workflow', () => {
     expect(convertConfiguration('{"streams":[]}', 'json', 'yaml')).toContain('streams: []')
   })
 
+  it('preserves integer text from JSON to YAML and ordinary numeric types from YAML to JSON', () => {
+    expect(convertConfiguration('{"count":9007199254740993}', 'json', 'yaml')).toBe(
+      'count: 9007199254740993\n',
+    )
+    const ordinary = { counts: [0, -4, 23], ratio: 0.5, label: '9007199254740993' }
+    expect(JSON.parse(convertConfiguration(JSON.stringify(ordinary), 'yaml', 'json'))).toEqual(ordinary)
+  })
+
   it('waits for a successful publish operation before reloading', async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url.endsWith('/configuration/draft'))

@@ -345,6 +345,10 @@ export const zh = {
   'config.contentDiffers': '内容存在差异。',
   'config.noContentChanges': '内容无变化。',
   'config.formats': '格式：{from} → {to}',
+  'config.invalidJsonKey': '映射键无法转换为互不重复的 JSON 属性名，已保留原文。',
+  'config.negativeZero': '转换为 JSON 会丢失零的负号，已保留原文。',
+  'config.nonFiniteNumber': 'JSON 不支持无穷大或 NaN，已保留原文。',
+  'config.unsafeInteger': '整数超出可安全转换为 JSON 的范围，已保留原文。',
   'config.cannotConvert': '无法转换配置：{message}',
 
   'components.title': '组件目录',

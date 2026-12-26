@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { isAlias, isMap, isScalar, parseDocument, stringify as stringifyYaml, visit } from 'yaml'
+import type { Node, YAMLMap } from 'yaml'
 import { api, errorMessage, formatTime, resolveDiff, resolveValidation, waitForConfigChange } from '../api'
 import type { ApiError, ConfigCandidate, ConfigDiff, ConfigIssue, ControlNode } from '../api'
 import { Glyph } from './console-icons'
 import { Blank, SkeletonRows, StateBadge, TimeStamp } from './shared'
 import { Note, PaneTitle, SearchBox } from './workbench'
-import { useT } from '../i18n'
+import { currentLocale, translate, useT } from '../i18n'
 import { useMutationFailure, useSystem } from '../queries'
 import { hubModeFor } from '../permissions'
 import { useConfirm } from './confirm'
@@ -23,8 +24,52 @@ export function convertConfiguration(
   if (from === to) return content
   if (from !== 'yaml' && from !== 'json')
     throw new Error(`${from.toUpperCase()} conversion is not available in the console`)
-  const value = parseYaml(content)
-  if (to === 'json') return JSON.stringify(value, null, 2)
+  // Keep integer scalars exact until their destination format is known.
+  const document = parseDocument(content, { intAsBigInt: true })
+  if (document.errors.length) throw document.errors[0]
+  const anchors = new Map<string, Node>()
+  const keysByMap = new WeakMap<YAMLMap, Set<string>>()
+  visit(document, {
+    Value(_key, node) {
+      // BigInt has no signed zero. Recover it from the original integer token.
+      if (isScalar(node) && node.value === 0n && node.source?.startsWith('-')) node.value = -0
+      // YAML aliases refer to the most recent preceding declaration of that name.
+      if (to === 'json' && node.anchor) anchors.set(node.anchor, node)
+    },
+    Pair(_key, pair, path) {
+      if (to !== 'json') return
+      const map = path[path.length - 1]
+      if (!isMap(map)) return
+      // YAML's merge directive inserts defaults, not a destination property.
+      // The parser sets this hook on the directive, but not on a quoted "<<".
+      if (isScalar(pair.key) && pair.key.addToJSMap) return
+      const key = isAlias(pair.key) ? anchors.get(pair.key.source) : pair.key
+      if (key !== null && !isScalar(key)) throw new Error(translate(currentLocale(), 'config.invalidJsonKey'))
+      const name = String(key?.value ?? '')
+      const keys = keysByMap.get(map)
+      if (!keys) keysByMap.set(map, new Set([name]))
+      else {
+        if (keys.has(name)) throw new Error(translate(currentLocale(), 'config.invalidJsonKey'))
+        keys.add(name)
+      }
+    },
+  })
+  const value = document.toJS()
+  if (to === 'json') {
+    return JSON.stringify(
+      value,
+      (_key, item: unknown) => {
+        if (Object.is(item, -0)) throw new Error(translate(currentLocale(), 'config.negativeZero'))
+        if (typeof item === 'number' && !Number.isFinite(item))
+          throw new Error(translate(currentLocale(), 'config.nonFiniteNumber'))
+        if (typeof item !== 'bigint') return item
+        const number = Number(item)
+        if (!Number.isSafeInteger(number)) throw new Error(translate(currentLocale(), 'config.unsafeInteger'))
+        return number
+      },
+      2,
+    )
+  }
   return stringifyYaml(value)
 }
 
