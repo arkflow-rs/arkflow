@@ -261,7 +261,8 @@ impl Column {
 
     fn finish(&mut self) -> ArrayRef {
         match self {
-            Column::Null(b) => Arc::new(b.finish()),
+            // Arrow 58 NullBuilder::finish does not clear its length.
+            Column::Null(b) => Arc::new(std::mem::take(b).finish()),
             Column::Boolean(b) => Arc::new(b.finish()),
             Column::Int32(b) => Arc::new(b.finish()),
             Column::Int64(b) => Arc::new(b.finish()),
@@ -807,6 +808,24 @@ mod tests {
         let merged = acc.finish().unwrap();
         assert_eq!(merged.num_rows(), 2);
         assert_eq!(merged.column(1).logical_null_count(), 2);
+    }
+
+    #[test]
+    fn finishing_a_standalone_null_column_drains_it_for_reuse() {
+        let schema =
+            parse(r#"{"type":"record","name":"R","fields":[{"name":"reserved","type":"null"}]}"#);
+        let row = Value::Record(vec![("reserved".into(), Value::Null)]);
+        let mut acc = AvroArrowAccumulator::new(&schema).unwrap();
+
+        for count in [2, 0, 1] {
+            for _ in 0..count {
+                acc.push(&row).unwrap();
+            }
+            let batch = acc.finish().unwrap();
+            assert_eq!(batch.num_rows(), count);
+            assert_eq!(batch.column(0).logical_null_count(), count);
+            assert!(acc.is_empty());
+        }
     }
 
     #[test]
