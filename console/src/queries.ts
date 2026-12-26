@@ -225,10 +225,11 @@ export function useEvents(query: EventListQuery = {}) {
   })
 }
 
-export function useMetrics(nodeId?: string) {
+export function useMetrics(nodeId?: string, enabled = true) {
   return useQuery({
     queryKey: ['live', 'metrics', nodeId ?? null],
     queryFn: () => api.metrics(nodeId).then((metrics) => metrics ?? null),
+    enabled,
     ...live,
   })
 }
