@@ -902,11 +902,16 @@ fn block_from_batch(
 ) -> (Vec<Field>, Vec<ArrayRef>) {
     let mut fields = Vec::with_capacity(batch.num_columns());
     let mut columns = Vec::with_capacity(batch.num_columns());
-    for (index, field) in batch.schema().fields().iter().enumerate() {
+    // gather removes the side tag and appends the synthetic join key last;
+    // an original column named join_key is still ordinary user data.
+    for (index, field) in batch
+        .schema()
+        .fields()
+        .iter()
+        .take(batch.num_columns() - 1)
+        .enumerate()
+    {
         let name = field.name();
-        if name == "join_key" || name == META_INPUT_INDEX {
-            continue;
-        }
         fields.push(Field::new(
             format!("{prefix}{name}"),
             field.data_type().clone(),
@@ -924,7 +929,7 @@ fn null_block(schema: &Schema, prefix: &str, rows: usize) -> (Vec<Field>, Vec<Ar
     let mut columns = Vec::with_capacity(schema.fields().len());
     for field in schema.fields().iter() {
         let name = field.name();
-        if name == "join_key" || name == META_INPUT_INDEX {
+        if name == META_INPUT_INDEX {
             continue;
         }
         let field = Field::new(format!("{prefix}{name}"), field.data_type().clone(), true);
@@ -2120,5 +2125,41 @@ mod tests {
             .any(|batch| !string_column(batch, "r_key").is_null(0));
         assert!(has_unmatched, "parked unmatched emission missing");
         assert!(has_pair, "matched pair missing");
+    }
+    #[tokio::test]
+    async fn source_columns_named_join_key_survive_matched_and_unmatched_rows() {
+        let join = JoinOperator::new(outer_config(JoinType::FullOuter)).unwrap();
+        let input = |side, keys: &[&str], values: &[&str]| {
+            let b = side_batch(side, keys, &vec![100; keys.len()]);
+            let r = b.record_batch();
+            let mut fields = r.schema().fields().to_vec();
+            fields.push(Arc::new(Field::new("join_key", DataType::Utf8, false)));
+            let mut cols = r.columns().to_vec();
+            cols.push(Arc::new(StringArray::from(values.to_vec())));
+            Arc::new(MessageBatch::new_arrow(
+                RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap(),
+            ))
+        };
+        join.process(input(0, &["a", "b"], &["left-a", "left-b"]))
+            .await
+            .unwrap();
+        let ProcessResult::Single(matched) =
+            join.process(input(1, &["a"], &["right-a"])).await.unwrap()
+        else {
+            panic!("expected matched output")
+        };
+        assert_eq!(string_column(&matched, "l_join_key").value(0), "left-a");
+        assert_eq!(string_column(&matched, "r_join_key").value(0), "right-a");
+        assert_eq!(string_column(&matched, "join_key").value(0), "a");
+        let ProcessResult::Single(unmatched) = join.on_watermark(100_000).await.unwrap() else {
+            panic!("expected unmatched output")
+        };
+        assert_eq!(
+            matched.record_batch().schema(),
+            unmatched.record_batch().schema()
+        );
+        assert_eq!(string_column(&unmatched, "l_join_key").value(0), "left-b");
+        assert!(string_column(&unmatched, "r_join_key").is_null(0));
+        assert_eq!(string_column(&unmatched, "join_key").value(0), "b");
     }
 }
