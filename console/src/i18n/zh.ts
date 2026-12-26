@@ -129,6 +129,8 @@ export const zh = {
   'runtime.eventError': '暂时无法获取相关事件',
   'runtime.nodeScope': '数据流 / 所属节点',
   'console.unknown': '未知',
+  'console.leader': '主 Hub',
+  'console.standby': '备用 Hub',
   'console.online': '在线',
   'console.offline': '离线',
   'console.stale': '失联',

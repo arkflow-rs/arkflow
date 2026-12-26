@@ -123,7 +123,10 @@ export function Overview({
               <span
                 title={t('overview.haHint', { transitions: system.ha.transitions, version: system.version })}
               >
-                {t('overview.haRole', { role: system.ha.role, epoch: system.ha.epoch })}
+                {t('overview.haRole', {
+                  role: displayName(t, 'console', system.ha.role),
+                  epoch: system.ha.epoch,
+                })}
               </span>
             ) : (
               system?.version
