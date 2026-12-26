@@ -2285,12 +2285,12 @@
         {
           "type": "object",
           "title": "multiple_inputs",
-          "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source.",
+          "description": "Combines multiple input sources into one stream without adding a source column.",
           "properties": {
             "type": {
               "type": "string",
               "const": "multiple_inputs",
-              "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source."
+              "description": "Combines multiple input sources into one stream without adding a source column."
             },
             "name": {
               "type": "string",
