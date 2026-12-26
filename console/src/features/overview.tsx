@@ -4,7 +4,8 @@ import { Link, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api } from '../api'
-import type { ControlNode, StreamStatus } from '../api'
+import type { ControlNode, Page, StreamMetrics, StreamStatus } from '../api'
+import { hubModeFor } from '../permissions'
 import { useT } from '../i18n'
 import {
   useEvents,
@@ -48,13 +49,17 @@ export function Overview({
   const streamsQuery = useStreams(nodeId)
   const operationsQuery = useOperations({ node_id: nodeId })
   const eventsQuery = useEvents({ node_id: nodeId })
-  const metricsQuery = useMetrics(nodeId)
+  const hubMode = hubModeFor(systemQuery.data)
+  const metricsQuery = useMetrics(nodeId, hubMode === true)
   const system = systemQuery.data ?? null
   const nodes = nodesQuery.data?.items ?? []
   const streams = streamsQuery.data?.items ?? []
   const operations = operationsQuery.data?.items ?? []
   const events = eventsQuery.data?.items ?? []
-  const metrics = metricsQuery.data?.aggregate ?? {}
+  // Only the Hub negotiates JSON on /metrics. Standalone exposes the same
+  // per-stream counters in the already-loaded, paginated stream snapshot.
+  const metricsSource = hubMode === undefined ? systemQuery : hubMode ? metricsQuery : streamsQuery
+  const metrics = hubMode === false ? localCounters(streamsQuery.data) : (metricsQuery.data?.aggregate ?? {})
   const setMaintenance = async (node: ControlNode, action: 'drain' | 'maintain' | 'resume') => {
     const confirmKey =
       action === 'drain'
@@ -252,7 +257,7 @@ export function Overview({
             <h3>{t('overview.aggregateMetrics')}</h3>
             <span>{t('overview.reported')}</span>
           </div>
-          {metricsQuery.isPending || metricsQuery.isPlaceholderData ? (
+          {metricsSource.isPending || metricsSource.isPlaceholderData ? (
             <SkeletonRows rows={3} />
           ) : metricEntries.length ? (
             <>
@@ -268,7 +273,9 @@ export function Overview({
             <Blank
               icon="metrics"
               text={
-                metricsQuery.isError && !metricsQuery.data ? t('shell.unavailable') : t('overview.noMetrics')
+                metricsSource.isError && !metricsSource.data
+                  ? t('shell.unavailable')
+                  : t('overview.noMetrics')
               }
             />
           )}
@@ -288,6 +295,31 @@ export function Overview({
       )}
     </>
   )
+}
+
+// Only these StreamMetrics fields are additive. An omitted measurement, or
+// a partial listing, must not be rendered as a reported zero/partial total.
+const counterKeys = [
+  'input_messages',
+  'output_messages',
+  'processing_errors',
+  'restarts',
+  'input_batches',
+  'output_batches',
+  'input_errors',
+  'input_reconnects',
+  'output_errors',
+] as const satisfies readonly (keyof StreamMetrics)[]
+
+function localCounters(page?: Page<StreamStatus>): Record<string, number> {
+  if (!page?.items.length || page.items.length !== page.total) return {}
+  const totals: Record<string, number> = {}
+  for (const key of counterKeys) {
+    if (page.items.every((stream) => Number.isFinite(stream.metrics?.[key]))) {
+      totals[key] = page.items.reduce((sum, stream) => sum + stream.metrics[key], 0)
+    }
+  }
+  return totals
 }
 
 const priority = new Map(
