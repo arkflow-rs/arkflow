@@ -4,10 +4,8 @@ streams:
   - id: sql-temporal
     input:
       type: memory
-      payload: |
-        [
-          {"order_id": "o-1", "user": "a", "ts": 1500}
-        ]
+      messages:
+        - '{"order_id": "o-1", "user": "a", "ts": 1500}'
     # The dimension table lives in Redis (loaded by an upstream job); the
     # per-batch SQL joins it with a time-range predicate so each order sees
     # the tier that was effective at its ts (see the temporal-join cookbook).
