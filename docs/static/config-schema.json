@@ -2228,7 +2228,7 @@
                 1,
                 2
               ],
-              "default": 0,
+              "default": 1,
               "description": "Quality of Service level."
             },
             "clean_session": {
@@ -6122,7 +6122,7 @@
                 1,
                 2
               ],
-              "default": 0,
+              "default": 1,
               "description": "Quality of Service."
             },
             "clean_session": {
