@@ -51,6 +51,31 @@ mod tests {
     }
 
     #[test]
+    fn replacing_binary_payload_preserves_schema_metadata() {
+        let schema = Arc::new(Schema::new_with_metadata(
+            vec![Field::new("id", DataType::Int64, false)],
+            [("schema_version".to_owned(), "v2".to_owned())].into(),
+        ));
+        let input = MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![Arc::new(Int64Array::from(vec![10, 20]))],
+            )
+            .unwrap(),
+        );
+        let result = input
+            .new_binary_with_origin(vec![b"ten".to_vec(), b"twenty".to_vec()])
+            .unwrap();
+
+        assert_eq!(result.schema().metadata(), schema.metadata());
+        assert_eq!(result.column(0), input.column(0));
+        assert_eq!(
+            result.to_binary(DEFAULT_BINARY_VALUE_FIELD).unwrap(),
+            vec![b"ten".as_slice(), b"twenty".as_slice()]
+        );
+    }
+
+    #[test]
     fn test_message_batch_new_arrow() {
         let schema = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
