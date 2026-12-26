@@ -57,6 +57,28 @@ const canPauseJob = (job: Job) =>
   job.observed_state === 'running' &&
   job.convergence === 'converged'
 
+function sameLifecycle(a: Job, b: Job) {
+  return (
+    a.generation === b.generation &&
+    a.version === b.version &&
+    a.desired_state === b.desired_state &&
+    a.observed_state === b.observed_state &&
+    a.convergence === b.convergence &&
+    a.pause_phase === b.pause_phase
+  )
+}
+
+// Detail and list poll independently. Compare server revisions, not arrival order;
+// a slow response can describe an older generation. On an ambiguous tie both
+// sources must agree with what the operator confirmed.
+function confirmationStillCurrent(confirmed: Job, listed: Job, detail?: Job) {
+  if (!detail || detail.job_id !== listed.job_id) return sameLifecycle(confirmed, listed)
+  const order = detail.generation - listed.generation || detail.updated_at_ms - listed.updated_at_ms || 0
+  if (order > 0) return sameLifecycle(confirmed, detail)
+  if (order < 0) return sameLifecycle(confirmed, listed)
+  return sameLifecycle(confirmed, listed) && sameLifecycle(confirmed, detail)
+}
+
 /** Keep the same stopped-generation fence as Hub. A newly saved Job that
  * has never run may start normally; no older execution can still be live. */
 const stopNeedsConfirmation = (job: Job) =>
@@ -244,17 +266,31 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
   }
   // A confirmation dialog may outlive the last successful list read.
   // Recheck the query at submission rather than trusting that render's row.
-  const actionFromJob = async (targetId: string, label: string, fn: () => Promise<unknown>) => {
+  const actionFromJob = async (target: string | Job, label: string, fn: () => Promise<unknown>) => {
     const snapshot = queryClient.getQueryState<JobsSnapshot>(JOBS_KEY)
+    const current = snapshot?.data?.items.find(
+      (item) => item.job_id === (typeof target === 'string' ? target : target.job_id),
+    )
     if (
       snapshot?.status !== 'success' ||
       snapshot.fetchFailureCount > 0 ||
       !snapshot.data ||
       snapshot.data.readFailed ||
-      !snapshot.data.items.some((item) => item.job_id === targetId)
+      !current
     ) {
       toast.warning(t('jobs.refreshBeforeAction'))
       return
+    }
+    // A successful refresh may retain the ID but change the lifecycle action
+    // or its consequences, e.g. ordinary Stop versus settling a paused Job.
+    if (typeof target !== 'string') {
+      // Closing the panel or a failed refetch does not invalidate the last
+      // detail revision we observed. A newer list revision still wins.
+      const detail = queryClient.getQueryData<JobDetail>(['live', 'job-detail', current.job_id])
+      if (!confirmationStillCurrent(target, current, detail?.job)) {
+        toast.warning(t('jobs.changedBeforeAction'))
+        return
+      }
     }
     await action(label, fn)
   }
@@ -268,7 +304,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
+    void actionFromJob(job, t(stopping ? 'jobs.stopping' : 'jobs.starting'), async () => {
       await api.setJobState(job.job_id, stopping ? 'stopped' : 'running')
       toast.success(t('toast.accepted'))
     })
@@ -282,7 +318,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.pausing'), async () => {
+    void actionFromJob(job, t('jobs.pausing'), async () => {
       await api.pauseJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -296,7 +332,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.resuming'), async () => {
+    void actionFromJob(job, t('jobs.resuming'), async () => {
       await api.resumeJob(job.job_id)
       toast.success(t('toast.accepted'))
     })
@@ -310,7 +346,7 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
       }))
     )
       return
-    void actionFromJob(job.job_id, t('jobs.stopping'), async () => {
+    void actionFromJob(job, t('jobs.stopping'), async () => {
       await api.setJobState(job.job_id, 'stopped')
       toast.success(t('toast.accepted'))
     })
@@ -518,7 +554,9 @@ export function Jobs({ onError, canMutate = true }: JobsProps) {
           onClose={() => setSelectedJobId(undefined)}
           onError={onError}
           onRefresh={invalidateJobs}
-          onAction={(label, fn) => actionFromJob(selected.job.job_id, label, fn)}
+          onAction={(label, fn, confirmedJob) =>
+            actionFromJob(confirmedJob ?? selected.job.job_id, label, fn)
+          }
           onUpgrade={(savepoint) => setEditor({ mode: 'upgrade', job: selected.job, savepoint })}
           onAtomicUpgrade={() => setEditor({ mode: 'atomic', job: selected.job })}
           onViewPlan={({ version, plan_json }) =>
@@ -674,7 +712,7 @@ function JobDetailPanel({
   onClose: () => void
   onError: (message: string) => void
   onRefresh: () => void
-  onAction: (label: string, fn: () => Promise<unknown>) => Promise<void>
+  onAction: (label: string, fn: () => Promise<unknown>, confirmedJob?: Job) => Promise<void>
   onUpgrade: (savepoint: JobCheckpoint) => void
   onAtomicUpgrade: () => void
   onViewPlan: (version: JobVersion) => void
@@ -709,10 +747,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.pausing'), async () => {
-      await api.pauseJob(detail.job.job_id)
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.pausing'),
+      async () => {
+        await api.pauseJob(detail.job.job_id)
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const resumeJob = async () => {
     if (
@@ -723,10 +765,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.resuming'), async () => {
-      await api.resumeJob(detail.job.job_id)
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.resuming'),
+      async () => {
+        await api.resumeJob(detail.job.job_id)
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const stopJob = async () => {
     if (
@@ -737,10 +783,14 @@ function JobDetailPanel({
       }))
     )
       return
-    void onAction(t('jobs.stopping'), async () => {
-      await api.setJobState(detail.job.job_id, 'stopped')
-      onRefresh()
-    })
+    void onAction(
+      t('jobs.stopping'),
+      async () => {
+        await api.setJobState(detail.job.job_id, 'stopped')
+        onRefresh()
+      },
+      detail.job,
+    )
   }
   const tabLabels = {
     overview: t('jobs.tabOverview'),
