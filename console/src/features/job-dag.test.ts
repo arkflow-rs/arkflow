@@ -100,6 +100,19 @@ describe('Job DAG model', () => {
       'stdout',
     ])
   })
+  it('does not write a registry type into native configs when saving a DAG', () => {
+    const operators = [
+      { id: 'merge', kind: 'join', config: { left_key: 'id', right_key: 'id', window_ms: 5000 } },
+      {
+        id: 'group',
+        kind: 'window',
+        config: { kind: 'tumbling', size_ms: 1000, timestamp_field: 'ts', key_field: 'id' },
+      },
+      { id: 'encode', kind: 'map', config: { type: 'arrow_to_json' } },
+    ]
+    const { nodes, edges } = jobSpecToDag({ operators })
+    expect(dagToJobSpec(nodes, edges, { operators }).operators).toEqual(operators)
+  })
   it('rejects self loops, duplicate and invalid source/sink connections', () => {
     const graph = jobSpecToDag(spec)
     expect(edgeIssue(graph.nodes, graph.edges, { source: 'in', target: 'in' })).toMatch(/dag.edge.self/)
