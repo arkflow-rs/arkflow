@@ -104,3 +104,34 @@ describe('component field guide', () => {
     expect(container).toBeEmptyDOMElement()
   })
 })
+
+it.each([
+  { locale: 'en', buffer: 'buffer', codec: 'codec', temporary: 'temporary' },
+  { locale: 'zh', buffer: '缓冲区', codec: '编解码器', temporary: '临时存储' },
+])('can browse every registered kind outside the Job palette in $locale', async (l) => {
+  localStorage.setItem(LOCALE_STORAGE_KEY, l.locale)
+  const rows = [
+    { kind: 'buffer', name: 'session_window' },
+    { kind: 'codec', name: 'debezium_json' },
+    { kind: 'temporary', name: 'redis' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, json: async () => rows })),
+  )
+  render(
+    <LocaleProvider>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Components onError={vi.fn()} />
+      </QueryClientProvider>
+    </LocaleProvider>,
+  )
+  for (const [label, entry] of [
+    [l.buffer, 'session_window'],
+    [l.codec, 'debezium_json'],
+    [l.temporary, 'redis'],
+  ]) {
+    fireEvent.click(await screen.findByRole('tab', { name: label }))
+    expect(await screen.findByRole('heading', { name: entry })).toBeVisible()
+  }
+})
