@@ -369,6 +369,42 @@ describe('configuration editor JSON conversion', () => {
     })
   })
 
+  it('keeps YAML 1.1 merge precedence and treats a quoted << as a real property', () => {
+    const source = [
+      '%YAML 1.1',
+      '---',
+      'left: &left {mode: fast, retries: 2}',
+      'right: &right {mode: slow, retries: 3, enabled: true}',
+      'config:',
+      '  <<: *left',
+      '  <<: *right',
+      '  retries: 5',
+      '  "<<": literal',
+    ].join('\n')
+    expect(JSON.parse(convertConfiguration(source, 'yaml', 'json')).config).toEqual({
+      mode: 'fast',
+      retries: 5,
+      enabled: true,
+      '<<': 'literal',
+    })
+  })
+
+  it('uses the most recent preceding scalar anchor when checking alias keys', () => {
+    const source = [
+      'first: &field alpha',
+      'before: {*field : 1, beta: 2}',
+      'second: &field beta',
+      'after: {*field : 3, alpha: 4}',
+    ].join('\n')
+    expect(JSON.parse(convertConfiguration(source, 'yaml', 'json'))).toMatchObject({
+      before: { alpha: 1, beta: 2 },
+      after: { beta: 3, alpha: 4 },
+    })
+    expect(() => convertConfiguration(source + '\ncollision: {*field : 1, beta: 2}', 'yaml', 'json')).toThrow(
+      /These mapping keys/,
+    )
+  })
+
   it('converts finite numbers without altering literal null or quoted labels', async () => {
     mount()
     const editor = await screen.findByDisplayValue(/\*{6}/)
