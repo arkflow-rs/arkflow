@@ -615,9 +615,9 @@ function ConfigurationPane({
         <div className="pane-name">
           <h3>{nodeId || t('work.document')}</h3>
           {activeSnapshot && (
-            <small className="read-only">
+            <small className="read-only" aria-live="polite">
               <Glyph name="lock" size={13} />
-              {t('config.activeRedacted')}
+              {t(configQuery.isRefetchError ? 'config.staleRedacted' : 'config.activeRedacted')}
             </small>
           )}
         </div>
