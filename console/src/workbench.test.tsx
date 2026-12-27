@@ -9,6 +9,7 @@ import { Components } from './features/components'
 import { Configuration } from './features/configuration'
 import { Events } from './features/events'
 import { Users } from './features/users'
+import { SearchBox } from './features/workbench'
 import type { ControlNode } from './api'
 
 const ok = (body: unknown) => Promise.resolve({ ok: true, json: async () => body })
@@ -189,6 +190,79 @@ describe('Console menu workspaces', () => {
     }
     expect(await screen.findByText('No matching audit records.')).toBeVisible()
     expect(requests).toEqual(['all:2', 'operator-b:1'])
+  })
+
+  it('keeps the next-page control focused while another audit page loads for the same filter', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const requests: number[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const params = new URL(url, window.location.origin).searchParams
+        const page = Number(params.get('page'))
+        requests.push(page)
+        if (page === 2) await pending
+        return ok({
+          page,
+          page_size: 25,
+          total: 76,
+          items: [
+            {
+              event_id: page,
+              actor: 'operator',
+              action: page === 2 ? 'job.resume' : 'job.pause',
+              resource_type: 'job',
+              occurred_at_ms: 91,
+              outcome: 'succeeded',
+            },
+          ],
+        })
+      }),
+    )
+    const { container } = renderPage(<Audit onError={vi.fn()} />, '/audit?actor=operator&page_size=25')
+    expect(await screen.findByText('Page 1 of 4')).toBeVisible()
+    const next = screen.getByRole('button', { name: 'Next' })
+    next.focus()
+    fireEvent.click(next)
+    try {
+      await waitFor(() => expect(requests).toContain(2))
+      expect(next).toBeInTheDocument()
+      expect(next).toHaveFocus()
+      expect(screen.getByText('Page 2 of 4')).toBeVisible()
+      expect(container.querySelector('.skeleton')).toBeInTheDocument()
+      expect(screen.queryByText('job.pause')).not.toBeInTheDocument()
+    } finally {
+      finish()
+    }
+    expect(await screen.findByText('job.resume')).toBeVisible()
+    expect(next).toHaveFocus()
+    expect(requests).toEqual([1, 2])
+  })
+
+  it('drops an unfinished separator when the committed filter changes away and back', () => {
+    const onChange = vi.fn()
+    const search = (value: string) => <SearchBox exact label="Actor" value={value} onChange={onChange} />
+    const { rerender } = render(search('A'))
+    const input = screen.getByRole('searchbox', { name: 'Actor' })
+    input.focus()
+    fireEvent.change(input, { target: { value: 'A ' } })
+    expect(input).toHaveValue('A ')
+    expect(onChange).not.toHaveBeenCalled()
+    rerender(search('B'))
+    expect(input).toHaveValue('B')
+    rerender(search('A'))
+    expect(input).toHaveValue('A')
+    expect(input).toHaveFocus()
+
+    fireEvent.change(input, { target: { value: ' B ' } })
+    expect(onChange).toHaveBeenLastCalledWith('B')
+    rerender(search('B'))
+    expect(input).toHaveValue(' B ')
+    fireEvent.blur(input)
+    expect(input).toHaveValue('B')
   })
 
   it('clears all audit filters, including date bounds from shared links, without changing the node', async () => {

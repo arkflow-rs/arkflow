@@ -38,6 +38,13 @@ export function SearchBox({
 }) {
   // Keep an unfinished word separator in the input, not in the exact query.
   const [draft, setDraft] = useState<string | null>(null)
+  const [previousValue, setPreviousValue] = useState(value)
+  if (value !== previousValue) {
+    setPreviousValue(value)
+    // Keep a draft when the parent acknowledges our trimmed edit, but discard
+    // it when navigation changes the committed value to something else.
+    if (draft !== null && draft.trim() !== value) setDraft(null)
+  }
   return (
     <label className="work-search">
       <Glyph name="search" size={16} />

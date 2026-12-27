@@ -38,8 +38,8 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
     page_size: pageSize,
   })
   const records = auditQuery.data?.items ?? []
-  // A previous filter's placeholder cannot tell us how many pages the new filter has.
-  const total = auditQuery.isPlaceholderData ? undefined : auditQuery.data?.total
+  // useAudit only provides a placeholder for pages in the same result set.
+  const total = auditQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
   const waitingForPageCount = page > pages && auditQuery.fetchStatus !== 'idle'
 
@@ -67,7 +67,9 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
     <section className="panel work-pane audit-log">
       <PaneTitle
         title={t('audit.title')}
-        count={total !== undefined ? t('list.total', { count: total }) : undefined}
+        count={
+          total !== undefined && !auditQuery.isPlaceholderData ? t('list.total', { count: total }) : undefined
+        }
       >
         <small>{t('work.exact')}</small>
       </PaneTitle>
