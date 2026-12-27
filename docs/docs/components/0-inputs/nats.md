@@ -31,7 +31,7 @@ The NATS input connects to a NATS server and supports two modes: regular subscri
 | type | string | yes | `"jet_stream"` |
 | stream | string | yes | Stream name |
 | consumer_name | string | yes | Consumer name |
-| durable_name | string | no | Durable consumer name |
+| durable_name | string | no | Durable consumer name. If set, it must match `consumer_name`. |
 
 ### auth
 
@@ -61,7 +61,7 @@ input:
     type: "jet_stream"
     stream: "my_stream"
     consumer_name: "my_consumer"
-    durable_name: "my_durable"
+    durable_name: "my_consumer"
   auth:
     token: "my_token"
 ```

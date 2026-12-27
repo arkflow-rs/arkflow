@@ -24,7 +24,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | input | `http` | — | Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream. | [reference](../components/inputs/http) |
 | input | `kafka` | `connectors-kafka` | Consumes messages from Apache Kafka topics with a consumer group. | [reference](../components/inputs/kafka) |
 | input | `memory` | — | In-memory input queue seeded with an initial list of messages. Primarily for tests and demos. | [reference](../components/inputs/memory) |
-| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
+| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
 | input | `mqtt` | `connectors-mqtt` | Subscribes to an MQTT broker and forwards messages from the configured topics. | [reference](../components/inputs/mqtt) |
 | input | `multiple_inputs` | — | Combines multiple input sources into one stream without adding a source column. | [reference](../components/inputs/multiple_inputs) |
 | input | `nats` | `connectors-nats` | Consumes messages from NATS, supporting both regular subjects and JetStream consumers. | [reference](../components/inputs/nats) |
