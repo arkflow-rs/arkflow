@@ -29,8 +29,8 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
   proto_inputs: ["./examples/message.proto"]
   message_type: "message.Message"
   fields_to_include:
-    - "field1"
-    - "field2"
+    - "sensor"
+    - "value"
 ```
 
 ### Protobuf 转 Arrow
@@ -39,8 +39,9 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
 - type: "protobuf_to_arrow"
   proto_inputs: ["./examples/message.proto"]
   message_type: "message.Message"
-  value_field: "data"
 ```
+
+以上两步可串联使用。这里只编码 `sensor` 和 `value`，未编码的 proto3 字段 `timestamp` 解码为 `0`。要保留全部三个字段，请省略 `fields_to_include`。
 
 ## 说明
 
