@@ -265,6 +265,45 @@ describe('console application', () => {
     expect(screen.queryByText(/last known state|no control plane snapshot/i)).not.toBeInTheDocument()
   })
 
+  it('keeps the visible fleet page when more nodes need attention after a refresh', async () => {
+    const fallback = fetchMock.getMockImplementation()!
+    let issues = 7
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.includes('/nodes?')) return fallback(url, init)
+      return Promise.resolve({
+        ok: true,
+        json: async () =>
+          page(
+            Array.from({ length: 7 }, (_, i) => ({
+              id: `node-${i + 1}`,
+              state: i < issues ? 'offline' : 'online',
+              streams_total: 0,
+              streams_running: 0,
+              streams_failed: 0,
+            })),
+          ),
+      })
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Needs attention 7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    const name = (id: string) => screen.queryByText(id, { selector: '.node-name' })
+    expect(name('node-7')).toBeVisible()
+
+    issues = 6
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('button', { name: 'Needs attention 6' })
+    expect(name('node-1')).toBeVisible()
+    expect(name('node-7')).toBeNull()
+
+    issues = 7
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('button', { name: 'Needs attention 7' })
+    expect(screen.getByText(/^Page \d+ of 2$/)).toHaveTextContent('Page 1 of 2')
+    expect(name('node-1')).toBeVisible()
+    expect(name('node-7')).toBeNull()
+  })
+
   it('counts a running standalone node as reachable and avoids Hub-only links', async () => {
     render(<App />)
     expect(await screen.findByText('All online')).toBeInTheDocument()
