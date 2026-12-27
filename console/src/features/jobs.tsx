@@ -751,7 +751,7 @@ function JobDetailPanel({
       t('jobs.pausing'),
       async () => {
         await api.pauseJob(detail.job.job_id)
-        onRefresh()
+        toast.success(t('toast.accepted'))
       },
       detail.job,
     )
@@ -769,7 +769,7 @@ function JobDetailPanel({
       t('jobs.resuming'),
       async () => {
         await api.resumeJob(detail.job.job_id)
-        onRefresh()
+        toast.success(t('toast.accepted'))
       },
       detail.job,
     )

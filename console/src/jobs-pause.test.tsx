@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { BrowserRouter } from 'react-router'
 import type { ReactElement } from 'react'
 import type { Job } from './api'
@@ -19,6 +20,7 @@ const pathOf = (url: string) => url.split('?')[0]
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.history.replaceState({}, '', '/')
 })
@@ -147,6 +149,48 @@ describe('Job pause/resume controls', () => {
       ),
     )
   })
+
+  it.each([
+    { action: 'Pause', initial: runningJob, settled: pausedJob, next: 'Resume' },
+    { action: 'Resume', initial: pausedJob, settled: runningJob, next: 'Pause' },
+  ])(
+    'acknowledges $action in job detail and refreshes the settled state once',
+    async ({ action, initial, settled, next }) => {
+      let job = initial
+      let listReads = 0
+      let detailReads = 0
+      const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+        if (url.endsWith(`/actions/${action.toLowerCase()}`) && init?.method === 'POST') {
+          job = settled
+          return ok(job, 202)
+        }
+        if (pathOf(url).endsWith('/jobs')) {
+          listReads++
+          return ok(pageOf([job]))
+        }
+        if (pathOf(url).endsWith('/jobs/orders/detail')) {
+          detailReads++
+          return ok(jobDetail(job))
+        }
+        return ok(page([]))
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const accepted = vi.spyOn(toast, 'success').mockImplementation(() => 0)
+
+      renderJobs()
+      fireEvent.click(await screen.findByRole('button', { name: /orders/ }))
+      const panel = await screen.findByRole('region', { name: 'JOB DETAIL' })
+      const before = { listReads, detailReads }
+      fireEvent.click(within(panel).getByRole('button', { name: action }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: action }))
+      await waitFor(() => expect(within(panel).getByRole('button', { name: next })).toBeEnabled())
+      expect({ list: listReads - before.listReads, detail: detailReads - before.detailReads }).toEqual({
+        list: 1,
+        detail: 1,
+      })
+      expect(accepted).toHaveBeenCalledWith('Operation accepted')
+    },
+  )
 
   it('disables pause/resume while a pause transition is in flight', async () => {
     const capturing: Job = {
