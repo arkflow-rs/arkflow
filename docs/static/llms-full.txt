@@ -18589,10 +18589,17 @@ for the component registry.
 arkflow [OPTIONS] [COMMAND]
 ```
 
-Errors go to **stderr** and results go to **stdout**, so `2>err.log` captures
-every failure while pipelines into `head`/`jq` behave like any other Unix CLI
-(piping into `head` exits quietly with 141 instead of panicking). Non-TTY
-output (pipes, redirects) automatically drops ANSI colors.
+For CLI commands such as `components list` and `--validate`, results go to
+**stdout** and diagnostics go to **stderr**. These commands can be piped into
+`head` or `jq`; if the reader closes early, the command exits quietly with
+141. Non-TTY output does not use ANSI colors.
+
+When running a pipeline with a `stdout` output, do not treat
+`arkflow --config stream.yaml > run.out` as a JSONL file sink. Engine logs
+share stdout by default. Set [`logging.file_path`](./configuration.md#logging)
+to a separate writable file to keep logs apart from records. The graceful
+shutdown summary still goes to stdout: even with JSON-encoded records, the
+last line of `run.out` is a summary, not a JSON record.
 
 ## Run the engine
 

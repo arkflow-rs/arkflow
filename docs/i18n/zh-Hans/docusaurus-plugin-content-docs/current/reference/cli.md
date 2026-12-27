@@ -175,7 +175,9 @@ arkflow completions fish > ~/.config/fish/completions/arkflow.fish
 
 ## 退出行为
 
-错误信息一律走 **stderr**，结果走 **stdout**——`2>err.log` 能捕获全部失败；管道进入 `head`/`jq` 时按 Unix 惯例安静退出（141），绝不 panic。非 TTY 输出（管道、重定向）自动去除 ANSI 色码。
+对于 `components list`、`--validate` 等 CLI 命令，结果写入 **stdout**，诊断信息写入 **stderr**。这些命令的输出可以通过管道交给 `head` 或 `jq`；下游提前关闭时，命令以 141 安静退出。非 TTY 输出不使用 ANSI 色码。
+
+运行带 `stdout` 输出的流水线时，`arkflow --config stream.yaml > run.out` 不等同于写入 JSONL 文件。引擎日志默认也写入 stdout。可以将 [`logging.file_path`](./configuration.md#logging) 设为另一个可写文件，将日志与记录分开。优雅停机的汇总仍写入 stdout：即使记录使用 JSON 编码，`run.out` 的最后一行也是汇总，不是 JSON 记录。
 
 | 调用方式 | 行为 |
 |------------|----------|
