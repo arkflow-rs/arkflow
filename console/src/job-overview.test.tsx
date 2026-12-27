@@ -141,6 +141,40 @@ afterEach(() => {
 })
 
 describe('Hub job overview', () => {
+  it.each([
+    { locale: 'zh', checkpoint: '检查点', savepoint: '保存点', completed: '已完成', pending: '等待中' },
+    { locale: 'en', checkpoint: 'Checkpoint', savepoint: 'Savepoint', completed: 'Completed', pending: 'Pending' },
+  ])('localizes recovery history labels in $locale without changing artifact IDs', async (labels) => {
+    const artifact = {
+      job_id: job.job_id,
+      job_version: 2,
+      format_version: 1,
+      created_at_ms: 1500,
+      updated_at_ms: 1600,
+    }
+    setup(() => ok(ready), {
+      url: '/jobs?job_id=orders&job_tab=recovery',
+      locale: labels.locale,
+      current: {
+        ...detail,
+        checkpoints: [
+          { ...artifact, checkpoint_id: 'cp-42', kind: 'checkpoint', status: 'completed' },
+          { ...artifact, checkpoint_id: 'sp-43', kind: 'savepoint', status: 'pending' },
+          { ...artifact, checkpoint_id: 'other-44', kind: 'future_kind', status: 'future_status' },
+        ],
+      },
+    })
+    for (const [id, kind, status] of [
+      ['cp-42', labels.checkpoint, labels.completed],
+      ['sp-43', labels.savepoint, labels.pending],
+      ['other-44', 'future_kind', 'future_status'],
+    ]) {
+      const row = (await screen.findByText(id)).closest<HTMLElement>('.version')!
+      expect(row).toHaveTextContent(kind)
+      expect(within(row).getByText(status)).toBeVisible()
+    }
+  })
+
   it('labels each saved plan with the selected version, not the current job version', async () => {
     setup(() => ok(ready), { url: '/jobs?job_id=orders&job_tab=versions' })
     for (const version of [1, 2]) {
