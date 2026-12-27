@@ -9025,9 +9025,9 @@ a later cast cannot recover integer precision lost during widening.
 For example, if the business rule intentionally discards the fractional
 part, send `{"value":21}` instead of `{"value":21.5}` and keep unavailable
 readings as `{"value":null}`, not zero. Those two normalized records in one
-batch infer an Int64 column with a null in the second row. An all-null
-batch still infers Null rather than Int64; use an explicit schema instead
-of inference if the type must be stable across every batch.
+batch infer an Int64 column with a null in the second row. If every record in a batch has
+`{"value":null}`, that column is inferred as Null, not Int64. Neither
+`json_to_arrow` nor the JSON codec lets you set a fixed type for it.
 
 Avoid an unconditional VRL integer conversion as a general schema fix:
 it can turn nulls into zero, and the VRL processor rejects decoded List
