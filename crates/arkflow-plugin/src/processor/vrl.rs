@@ -8,7 +8,7 @@ use arkflow_core::{
 };
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::FieldRef;
-use datafusion::arrow::datatypes::{Field, Schema, TimeUnit};
+use datafusion::arrow::datatypes::{ByteArrayType, Field, Schema, TimeUnit};
 use datafusion::arrow::{array::*, datatypes::DataType};
 use datafusion::parquet::data_type::AsBytes;
 use serde::{Deserialize, Serialize};
@@ -704,7 +704,7 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
                     };
                     if let Some(VrlValue::Bytes(bytes)) = value {
                         if let Ok(text) = std::str::from_utf8(bytes.as_bytes()) {
-                            append_utf8_value(&mut builder, text, field_name, i32::MAX as usize)?;
+                            append_byte_value(&mut builder, text, field_name, i32::MAX as usize)?;
                             continue;
                         }
                     }
@@ -714,20 +714,24 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
             }
 
             DataType::Binary => {
-                let mut cols = Vec::with_capacity(vrl_values.len());
-                for vrl_value in vrl_values.iter_mut() {
-                    match vrl_value {
-                        VrlValue::Object(obj) => {
-                            if let Some(VrlValue::Bytes(v)) = obj.get(field_name.as_str()) {
-                                cols.push(Some(v.as_bytes()));
-                            } else {
-                                cols.push(None)
-                            }
-                        }
-                        _ => cols.push(None),
+                let mut builder = BinaryBuilder::new();
+                for row in &mut vrl_values {
+                    let value = match row {
+                        VrlValue::Object(obj) => obj.remove(field_name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(VrlValue::Bytes(bytes)) = value {
+                        append_byte_value(
+                            &mut builder,
+                            bytes.as_bytes(),
+                            field_name,
+                            i32::MAX as usize,
+                        )?;
+                    } else {
+                        builder.append_null();
                     }
                 }
-                Arc::new(BinaryArray::from(cols))
+                Arc::new(builder.finish())
             }
 
             _ => {
@@ -745,22 +749,24 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
     Ok(MessageBatch::new_arrow(result))
 }
 
-// StringArray uses signed 32-bit offsets. Check the encoded byte count
+// Utf8 and Binary use signed 32-bit offsets. Check the encoded byte count
 // before appending so a column that cannot fit returns a processor error.
-fn append_utf8_value(
-    builder: &mut StringBuilder,
-    value: &str,
+fn append_byte_value<T: ByteArrayType<Offset = i32>>(
+    builder: &mut GenericByteBuilder<T>,
+    value: &T::Native,
     field: &str,
     byte_limit: usize,
 ) -> Result<(), Error> {
+    let bytes: &[u8] = value.as_ref();
     if builder
         .values_slice()
         .len()
-        .checked_add(value.len())
+        .checked_add(bytes.len())
         .is_none_or(|end| end > byte_limit)
     {
         return Err(Error::Process(format!(
-            "VRL processor: output field `{field}` exceeds the Utf8 byte offset limit"
+            "VRL processor: output field `{field}` exceeds the {} byte offset limit",
+            T::DATA_TYPE
         )));
     }
     builder.append_value(value);
@@ -886,18 +892,35 @@ mod tests {
     #[test]
     fn utf8_output_respects_byte_budget() -> Result<(), Error> {
         let mut builder = StringBuilder::new();
-        append_utf8_value(&mut builder, "中", "name", 4)?;
+        append_byte_value(&mut builder, "中", "name", 4)?;
         builder.append_null();
-        append_utf8_value(&mut builder, "a", "name", 4)?;
-        append_utf8_value(&mut builder, "", "name", 4)?;
+        append_byte_value(&mut builder, "a", "name", 4)?;
+        append_byte_value(&mut builder, "", "name", 4)?;
         assert!(matches!(
-            append_utf8_value(&mut builder, "b", "name", 4),
+            append_byte_value(&mut builder, "b", "name", 4),
             Err(Error::Process(message)) if message.contains("name")
         ));
         let col = builder.finish();
         assert_eq!(
             col.iter().collect::<Vec<_>>(),
             vec![Some("中"), None, Some("a"), Some("")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn binary_output_respects_byte_budget() -> Result<(), Error> {
+        let mut builder = BinaryBuilder::new();
+        append_byte_value(&mut builder, b"ab", "payload", 2)?;
+        builder.append_null();
+        append_byte_value(&mut builder, b"", "payload", 2)?;
+        assert!(matches!(
+            append_byte_value(&mut builder, b"c", "payload", 2),
+            Err(Error::Process(message)) if message.contains("payload") && message.contains("Binary")
+        ));
+        assert_eq!(
+            builder.finish().iter().collect::<Vec<_>>(),
+            vec![Some(b"ab".as_slice()), None, Some(b"".as_slice())]
         );
         Ok(())
     }
@@ -935,7 +958,8 @@ mod tests {
             DataType::Binary,
             true,
         )]));
-        let arr = Arc::new(BinaryArray::from(vec![Some(bad.as_slice())]));
+        let values = vec![Some(bad.as_slice()), None, Some(b"".as_slice())];
+        let arr = Arc::new(BinaryArray::from(values.clone()));
         let rb = RecordBatch::try_new(schema, vec![arr])
             .map_err(|e| Error::Process(format!("arrow: {e}")))?;
         let result = processor
@@ -948,6 +972,8 @@ mod tests {
                     &DataType::Binary,
                     "non-UTF-8 bytes must stay Binary"
                 );
+                let col = b.column(0).as_any().downcast_ref::<BinaryArray>().unwrap();
+                assert_eq!(col.iter().collect::<Vec<_>>(), values);
             }
             _ => panic!("expected single result"),
         }
