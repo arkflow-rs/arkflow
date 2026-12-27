@@ -38,6 +38,7 @@ export function Audit({ onError }: { onError: (message: string) => void }) {
     page_size: pageSize,
   })
   const records = auditQuery.data?.items ?? []
+  // useAudit only provides a placeholder for pages in the same result set.
   const total = auditQuery.data?.total
   const pages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
   const waitingForPageCount = page > pages && auditQuery.fetchStatus !== 'idle'

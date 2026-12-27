@@ -129,10 +129,12 @@ mapping, verified with `arrow_typeof` on the batch above:
 | array | `List(<element type>)` | Element type inferred from first non-null element; mixed int/float elements widen to `List(Float64)`; incompatible mixes coerce to Utf8 (JSON text) |
 | object | `Struct(<fields>)` | Fields inferred recursively |
 
-Ints and floats mixed **within one batch** widen the column to Float64 —
-values are never truncated. A field appearing in later messages still becomes
-a column, null-filled for earlier rows; every batch is independently inferred,
-so a single-row HTTP request infers exact types.
+Ints and floats mixed **within one batch** widen the column to Float64 rather
+than truncating fractional values. Float64 cannot represent every Int64
+exactly, so large integers can lose precision. A field appearing in later
+messages within the batch still becomes a column, null-filled for earlier
+rows. Each batch is inferred independently, so types can vary across
+batches.
 
 **Stage 3 — SQL sees a table.** The batch is registered as `flow`; columns
 are queryable, including the nested `List`/`Struct` shapes via DataFusion's
@@ -211,20 +213,20 @@ still delivers JSON bytes, not after the JSON codec.
 
 **1. "My integer column came back Float64."**
 One message in the batch carried `21.5` where the rest carry integers —
-batch-wide inference widens to Float64 rather than truncating. If the schema
-must stay Int64 and dropping the fractional part is intentional, convert
-the decoded column after `json_to_arrow`:
+batch-wide inference widens the column to Float64. If exact Int64 values
+are required, normalize the data at the producer before schema inference:
+a later cast cannot recover integer precision lost during widening.
 
-```diff
-     pipeline:
-       processors:
-         - type: json_to_arrow
-+        - type: vrl
-+          statement: ".value = to_int!(.value); ."
-```
+For example, if the business rule intentionally discards the fractional
+part, send `{"value":21}` instead of `{"value":21.5}` and keep unavailable
+readings as `{"value":null}`, not zero. Those two normalized records in one
+batch infer an Int64 column with a null in the second row. An all-null
+batch still infers Null rather than Int64; use an explicit schema instead
+of inference if the type must be stable across every batch.
 
-(Or fix the producer — a column that mixes ints and floats is a schema bug
-upstream.)
+Avoid an unconditional VRL integer conversion as a general schema fix:
+it can turn nulls into zero, and the VRL processor rejects decoded List
+or Struct columns.
 
 **2. `not found column` on a file-source stream.**
 The `file` input already yields Arrow columns; `json_to_arrow` looks for a
