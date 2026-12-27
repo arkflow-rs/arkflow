@@ -99,6 +99,98 @@ describe('Console menu workspaces', () => {
     expect(screen.queryByText(/Page .* of/)).not.toBeInTheDocument()
   })
 
+  it('keeps the space between words while typing an exact audit actor filter', async () => {
+    const requestedActors: Array<string | null> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        const actor = new URL(url, window.location.origin).searchParams.get('actor')
+        requestedActors.push(actor)
+        return ok(
+          page(
+            actor === 'Night Shift'
+              ? [
+                  {
+                    event_id: 7,
+                    actor,
+                    action: 'job.pause',
+                    outcome: 'succeeded',
+                    resource_type: 'job',
+                    resource_id: 'orders',
+                    occurred_at_ms: 91,
+                  },
+                ]
+              : [],
+          ),
+        )
+      }),
+    )
+    renderPage(<Audit onError={vi.fn()} />)
+    const input = await screen.findByRole<HTMLInputElement>('searchbox', { name: 'Actor' })
+    for (const key of 'Night Shift') {
+      fireEvent.change(input, { target: { value: input.value + key } })
+    }
+    expect(input).toHaveValue('Night Shift')
+    expect(await screen.findByText('job.pause')).toBeVisible()
+    expect(new URLSearchParams(window.location.search).get('actor')).toBe('Night Shift')
+    expect(requestedActors).not.toContain('Night ')
+
+    fireEvent.change(input, { target: { value: '  Night Shift  ' } })
+    fireEvent.blur(input)
+    expect(input).toHaveValue('Night Shift')
+    expect(requestedActors).not.toContain('  Night Shift  ')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(input).toHaveValue('')
+  })
+
+  it('does not offer pages from the previous audit filter while the new result loads', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const requests: string[] = []
+    const timestamp = Date.UTC(2025, 0, 2, 3)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const params = new URL(url, window.location.origin).searchParams
+        const actor = params.get('actor')
+        const page = Number(params.get('page'))
+        requests.push(`${actor ?? 'all'}:${page}`)
+        if (actor) await pending
+        return ok({
+          page,
+          page_size: 25,
+          total: actor ? 0 : 51,
+          items: actor
+            ? []
+            : [
+                {
+                  event_id: 35,
+                  actor: 'operator',
+                  action: 'job.pause',
+                  resource_type: 'job',
+                  occurred_at_ms: timestamp,
+                  outcome: 'succeeded',
+                },
+              ],
+        })
+      }),
+    )
+    renderPage(<Audit onError={vi.fn()} />, '/audit?page=2&page_size=25')
+    expect(await screen.findByText('Page 2 of 3')).toBeVisible()
+    expect(screen.getByRole('time')).toHaveAttribute('datetime', new Date(timestamp).toISOString())
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Actor' }), { target: { value: 'operator-b' } })
+    try {
+      await waitFor(() => expect(requests).toContain('operator-b:1'))
+      expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument()
+    } finally {
+      finish()
+    }
+    expect(await screen.findByText('No matching audit records.')).toBeVisible()
+    expect(requests).toEqual(['all:2', 'operator-b:1'])
+  })
+
   it('clears all audit filters, including date bounds from shared links, without changing the node', async () => {
     vi.stubGlobal(
       'fetch',
