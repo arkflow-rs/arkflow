@@ -212,14 +212,15 @@ still delivers JSON bytes, not after the JSON codec.
 **1. "My integer column came back Float64."**
 One message in the batch carried `21.5` where the rest carry integers —
 batch-wide inference widens to Float64 rather than truncating. If the schema
-must stay Int64, normalize before decoding:
+must stay Int64 and dropping the fractional part is intentional, convert
+the decoded column after `json_to_arrow`:
 
 ```diff
      pipeline:
        processors:
          - type: json_to_arrow
 +        - type: vrl
-+          statement: ".value = to_int(.value); ."
++          statement: ".value = to_int!(.value); ."
 ```
 
 (Or fix the producer — a column that mixes ints and floats is a schema bug
@@ -232,11 +233,13 @@ straight to SQL. (Same for parquet/csv sources.)
 
 **3. A field that appears in some messages is NULL for others — or a query
 fails on the missing column.**
-Every batch is inferred independently, so a field that first appears in a
-later batch still becomes a column (null-filled for earlier rows) — but a
-query written before the field existed may hit a batch whose schema lacks it.
-Guard with `WHERE my_field IS NOT NULL` semantics, or select explicit columns
-instead of `SELECT *` so the projection decides.
+If at least one row in a batch contains `my_field`, the other rows can have
+NULL in that column. If **no row in the batch** contains it, the inferred
+schema has no such column. `WHERE my_field IS NOT NULL` filters nulls in an
+existing column; it cannot make a missing column available. If SQL needs
+the field, supply it consistently before inference (for example, have the
+producer include it in every record) or query only fields present in every
+batch.
 
 ## Related
 

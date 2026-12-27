@@ -183,14 +183,14 @@ streams:
 ## 线上三个高频坑与修复
 
 **一、"我的整数列回来变成了 Float64。"**
-批次里有一条消息的值是 `21.5`，其余都是整数——整批推断宽化为 Float64 而不是截断。schema 必须保持 Int64 时，在解码后规整：
+批次里有一条消息的值是 `21.5`，其余都是整数——整批推断宽化为 Float64 而不是截断。若下游必须使用 Int64，且业务允许舍弃小数部分，请在 `json_to_arrow` 解码之后转换该列：
 
 ```diff
      pipeline:
        processors:
          - type: json_to_arrow
 +        - type: vrl
-+          statement: ".value = to_int(.value); ."
++          statement: ".value = to_int!(.value); ."
 ```
 
 （或者修生产者——一个整数浮点混排的列本来就是上游的 schema 缺陷。）
@@ -199,7 +199,7 @@ streams:
 `file` 输入已经产出 Arrow 列；`json_to_arrow` 找二进制载荷列，找不到，失败。去掉这个处理器——直通 SQL。（parquet/csv 源同理。）
 
 **三、某些消息里才有的字段，在别的消息上是 NULL——或者查询撞上缺列的批次。**
-每个批次独立推断，所以后面批次才首次出现的字段仍会成为列（前面的行 null 填充）——但在该字段出现之前写好的查询可能撞上一个没有它的 schema。用 `WHERE my_field IS NOT NULL` 语义设防，或者用显式列名代替 `SELECT *`，让投影说了算。
+同一批次中，只要有一行包含 `my_field`，其他行就可以在这一列取 NULL。如果**整批都没有这个字段**，推断出的表里就没有这一列。`WHERE my_field IS NOT NULL` 只能过滤已有列中的空值，不能补出缺列。如果 SQL 依赖这个字段，应在推断前统一输入结构（例如让生产者在每条记录中都提供它）；否则，只查询每批都有的列。
 
 ## 相关页面
 
