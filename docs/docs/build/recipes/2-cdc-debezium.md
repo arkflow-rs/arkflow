@@ -74,9 +74,13 @@ When Debezium is configured with the Confluent Protobuf converter, use the
 ./target/release/arkflow --config cdc.yaml
 ```
 
-Update a row in the source database. Expected result: an `op: u` (update)
-record with the new column values printed on stdout; a delete produces
-`op: d` with values from `before`.
+With the JSON pipeline shown above saved as `cdc.yaml`, updating a row prints
+`op: u` with its new values. Deleting the row prints `op: d` with its last
+values from `before`.
+
+If you run `examples/cdc_debezium.yaml` instead, its SQL filter
+`WHERE op IN ('c', 'u')` prints only creates and updates. To see deletes too,
+add `'d'` to that list or use the unfiltered query above.
 
 ## Delivery semantics
 
