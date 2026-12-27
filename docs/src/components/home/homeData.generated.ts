@@ -145,7 +145,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
       {
         name: 'modbus',
         route: '/docs/components/inputs/modbus',
-        description: `Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.`,
+        description: `Polls Modbus TCP devices, reading coils, discrete inputs, or registers.`,
         feature: 'connectors-modbus',
         capabilities: ['job_ok', 'stream_ok'],
         scenarios: ['stream', 'timeseries'],

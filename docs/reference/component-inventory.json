@@ -470,7 +470,7 @@
     {
       "kind": "input",
       "name": "modbus",
-      "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.",
+      "description": "Polls Modbus TCP devices, reading coils, discrete inputs, or registers.",
       "config_optional": false,
       "config_schema": {
         "type": "object",
@@ -520,7 +520,7 @@
           },
           "interval": {
             "type": "string",
-            "description": "Poll interval (humantime)."
+            "description": "Delay after a successful poll before the next one (humantime); the first poll does not wait for this interval."
           }
         },
         "required": [
@@ -605,7 +605,7 @@
               1,
               2
             ],
-            "default": 0,
+            "default": 1,
             "description": "Quality of Service level."
           },
           "clean_session": {
@@ -2131,7 +2131,7 @@
               1,
               2
             ],
-            "default": 0,
+            "default": 1,
             "description": "Quality of Service."
           },
           "clean_session": {
