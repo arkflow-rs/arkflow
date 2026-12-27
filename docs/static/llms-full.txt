@@ -9785,8 +9785,8 @@ Tagged union (`type` selects the variant):
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `expr` \| `value` |
-| expr | string | no | — | Expression evaluated per row against the batch (`type: expr`) |
-| value | string | no | — | Static string value (`type: value`) |
+| expr | string | yes when `type: expr` | — | Expression evaluated per row against the batch (`type: expr`) |
+| value | string | yes when `type: value` | — | Static string value (`type: value`) |
 
 ## Minimal runnable example
 
