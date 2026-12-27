@@ -6249,7 +6249,7 @@ URL: https://arkflow-rs.com/docs/components/inputs/modbus
 
 # Modbus
 
-The Modbus input polls a Modbus TCP device at a fixed interval and supports four register types: coils, discrete_inputs, holding_registers, and input_registers.
+The Modbus input polls a Modbus TCP device and supports four register types: coils, discrete_inputs, holding_registers, and input_registers.
 
 ## Configuration
 
@@ -6259,7 +6259,7 @@ The Modbus input polls a Modbus TCP device at a fixed interval and supports four
 | addr | string | yes | — | Modbus TCP server address in `ip:port` format — parsed as a socket address, so **DNS hostnames are not accepted** (e.g. `192.168.1.10:502`, not `mydevice.local:502`) |
 | slave_id | integer | yes | — | Modbus slave ID |
 | points | array&lt;object&gt; | yes | — | List of points read each poll, see table below |
-| interval | duration | yes | — | Polling interval, e.g. `1s`, `500ms` |
+| interval | duration | yes | — | Wait after a successful poll before starting the next one (e.g. `1s`, `500ms`). The first poll starts without waiting for this interval. |
 
 ### points[]
 
@@ -6268,7 +6268,7 @@ The Modbus input polls a Modbus TCP device at a fixed interval and supports four
 | type | string | yes | Register type: `coils` / `discrete_inputs` / `holding_registers` / `input_registers` |
 | name | string | yes | Data point name, used as the output field name |
 | address | integer | yes | Starting register address |
-| quantity | integer | yes | Number of registers to read |
+| quantity | integer | yes | Number of consecutive bits to read for coils or discrete inputs, or 16-bit registers for holding or input registers |
 
 ## Examples
 
@@ -6584,7 +6584,7 @@ The NATS input connects to a NATS server and supports two modes: regular subscri
 | type | string | yes | `"jet_stream"` |
 | stream | string | yes | Stream name |
 | consumer_name | string | yes | Consumer name |
-| durable_name | string | no | Durable consumer name |
+| durable_name | string | no | Durable consumer name. If set, it must match `consumer_name`. |
 
 ### auth
 
@@ -6614,7 +6614,7 @@ input:
     type: "jet_stream"
     stream: "my_stream"
     consumer_name: "my_consumer"
-    durable_name: "my_durable"
+    durable_name: "my_consumer"
   auth:
     token: "my_token"
 ```
@@ -9184,7 +9184,7 @@ Resolution goes through a bounded in-process cache: a key resolved within its TT
 
 - **Cache hit** — a record resolved within `ttl_ms` (or a miss within `negative_ttl_ms`) is served from the cache without a backend request.
 - **HTTP 404** — resolves the key to no record: a miss that participates in negative caching.
-- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)). With `on_backend_error: null`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
+- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)). With `on_backend_error: "null"`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
 - **Missing key** — by default the row is kept with null lookup columns; `on_missing: discard` drops it (a processing decision, not a failure — acknowledgement is unaffected).
 
 The cached value is the extracted column fragment, not the raw response, so a wide dimension record only costs the fields you map.
@@ -12571,7 +12571,7 @@ delivery semantics.
 | `KafkaSourceConnector` / Kafka sink | [Kafka input](/docs/components/inputs/kafka) / [Kafka output](/docs/components/outputs/kafka) |
 | JDBC source/sink | [SQL input](/docs/components/inputs/sql) / [SQL output](/docs/components/outputs/sql) (UPSERT) |
 | Debezium source | Kafka input + [debezium_json codec](/docs/components/codecs/debezium) — see the [CDC recipe](/docs/build/recipes/cdc-debezium) |
-| S3 / file sink | [Iceberg output](/docs/components/outputs/iceberg), SQL output, or a custom file path via the [file input](/docs/components/inputs/file) (read side) |
+| S3 / file sink | Use [Iceberg output](/docs/components/outputs/iceberg) to append to an existing Iceberg table on S3-compatible storage. There is no built-in sink for arbitrary S3 objects or local files; [file input](/docs/components/inputs/file) is read-only. |
 | Elasticsearch sink | [HTTP output](/docs/components/outputs/http) against the ES REST API |
 | HTTP source/sink | [HTTP input](/docs/components/inputs/http) / [HTTP output](/docs/components/outputs/http) |
 | MongoDB sink | [MongoDB output](/docs/components/outputs/mongodb) |
@@ -19075,7 +19075,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | input | `http` | — | Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream. | [reference](../components/inputs/http) |
 | input | `kafka` | `connectors-kafka` | Consumes messages from Apache Kafka topics with a consumer group. | [reference](../components/inputs/kafka) |
 | input | `memory` | — | In-memory input queue seeded with an initial list of messages. Primarily for tests and demos. | [reference](../components/inputs/memory) |
-| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
+| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
 | input | `mqtt` | `connectors-mqtt` | Subscribes to an MQTT broker and forwards messages from the configured topics. | [reference](../components/inputs/mqtt) |
 | input | `multiple_inputs` | — | Combines multiple input sources into one stream without adding a source column. | [reference](../components/inputs/multiple_inputs) |
 | input | `nats` | `connectors-nats` | Consumes messages from NATS, supporting both regular subjects and JetStream consumers. | [reference](../components/inputs/nats) |

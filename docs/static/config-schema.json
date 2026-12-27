@@ -1761,12 +1761,12 @@
         {
           "type": "object",
           "title": "modbus",
-          "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.",
+          "description": "Polls Modbus TCP devices, reading coils, discrete inputs, or registers.",
           "properties": {
             "type": {
               "type": "string",
               "const": "modbus",
-              "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers."
+              "description": "Polls Modbus TCP devices, reading coils, discrete inputs, or registers."
             },
             "name": {
               "type": "string",
@@ -1984,7 +1984,7 @@
             },
             "interval": {
               "type": "string",
-              "description": "Poll interval (humantime)."
+              "description": "Delay after a successful poll before the next one (humantime); the first poll does not wait for this interval."
             }
           },
           "required": [
