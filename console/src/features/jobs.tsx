@@ -1003,7 +1003,9 @@ function JobDetailPanel({
                 </span>
                 <div className="actions">
                   <span className={`state ${checkpoint.status}`}>
-                    {checkpoint.status === 'pending' || checkpoint.status === 'completed' || checkpoint.status === 'failed'
+                    {checkpoint.status === 'pending' ||
+                    checkpoint.status === 'completed' ||
+                    checkpoint.status === 'failed'
                       ? t(`console.${checkpoint.status}`)
                       : checkpoint.status}
                   </span>

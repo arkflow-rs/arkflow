@@ -143,7 +143,13 @@ afterEach(() => {
 describe('Hub job overview', () => {
   it.each([
     { locale: 'zh', checkpoint: '检查点', savepoint: '保存点', completed: '已完成', pending: '等待中' },
-    { locale: 'en', checkpoint: 'Checkpoint', savepoint: 'Savepoint', completed: 'Completed', pending: 'Pending' },
+    {
+      locale: 'en',
+      checkpoint: 'Checkpoint',
+      savepoint: 'Savepoint',
+      completed: 'Completed',
+      pending: 'Pending',
+    },
   ])('localizes recovery history labels in $locale without changing artifact IDs', async (labels) => {
     const artifact = {
       job_id: job.job_id,
