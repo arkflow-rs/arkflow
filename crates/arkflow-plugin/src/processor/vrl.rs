@@ -696,23 +696,21 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
 
             // D1: a string column stays a string column.
             DataType::Utf8 => {
-                let mut col_vals: Vec<Option<String>> = Vec::with_capacity(vrl_values.len());
-                for vrl_value in vrl_values.iter_mut() {
-                    match vrl_value {
-                        VrlValue::Object(obj) => {
-                            if let Some(VrlValue::Bytes(v)) = obj.remove(field_name.as_str()) {
-                                match std::str::from_utf8(v.as_bytes()) {
-                                    Ok(s) => col_vals.push(Some(s.to_owned())),
-                                    Err(_) => col_vals.push(None),
-                                }
-                            } else {
-                                col_vals.push(None);
-                            }
+                let mut builder = StringBuilder::new();
+                for row in &mut vrl_values {
+                    let value = match row {
+                        VrlValue::Object(obj) => obj.remove(field_name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(VrlValue::Bytes(bytes)) = value {
+                        if let Ok(text) = std::str::from_utf8(bytes.as_bytes()) {
+                            append_utf8_value(&mut builder, text, field_name, i32::MAX as usize)?;
+                            continue;
                         }
-                        _ => col_vals.push(None),
                     }
+                    builder.append_null();
                 }
-                Arc::new(StringArray::from(col_vals))
+                Arc::new(builder.finish())
             }
 
             DataType::Binary => {
@@ -745,6 +743,28 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
         .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
 
     Ok(MessageBatch::new_arrow(result))
+}
+
+// StringArray uses signed 32-bit offsets. Check the encoded byte count
+// before appending so a column that cannot fit returns a processor error.
+fn append_utf8_value(
+    builder: &mut StringBuilder,
+    value: &str,
+    field: &str,
+    byte_limit: usize,
+) -> Result<(), Error> {
+    if builder
+        .values_slice()
+        .len()
+        .checked_add(value.len())
+        .is_none_or(|end| end > byte_limit)
+    {
+        return Err(Error::Process(format!(
+            "VRL processor: output field `{field}` exceeds the Utf8 byte offset limit"
+        )));
+    }
+    builder.append_value(value);
+    Ok(())
 }
 
 // Both Arrow offset widths represent the same VRL string. Read via the
@@ -860,6 +880,25 @@ mod tests {
             }
             _ => panic!("expected single result"),
         }
+        Ok(())
+    }
+
+    #[test]
+    fn utf8_output_respects_byte_budget() -> Result<(), Error> {
+        let mut builder = StringBuilder::new();
+        append_utf8_value(&mut builder, "中", "name", 4)?;
+        builder.append_null();
+        append_utf8_value(&mut builder, "a", "name", 4)?;
+        append_utf8_value(&mut builder, "", "name", 4)?;
+        assert!(matches!(
+            append_utf8_value(&mut builder, "b", "name", 4),
+            Err(Error::Process(message)) if message.contains("name")
+        ));
+        let col = builder.finish();
+        assert_eq!(
+            col.iter().collect::<Vec<_>>(),
+            vec![Some("中"), None, Some("a"), Some("")]
+        );
         Ok(())
     }
 

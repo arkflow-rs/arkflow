@@ -289,6 +289,39 @@ describe('console application', () => {
     expect(screen.queryByText(/last known state/i)).toBeNull()
   })
 
+  it('shows standalone stream counters without treating the Prometheus scrape endpoint as JSON', async () => {
+    const response = (body: unknown) => Response.json(body)
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/system'))
+        return response({ id: 'arkflow-control-plane', state: 'running', capabilities: ['single_node'] })
+      if (url.includes('/metrics'))
+        return new Response('arkflow_control_plane_ready 1\n', {
+          headers: { 'Content-Type': 'text/plain; version=0.0.4' },
+        })
+      if (url.includes('/streams?'))
+        return response(
+          page([
+            {
+              id: 'orders',
+              state: 'running',
+              metrics: { input_messages: 3, output_messages: 0, restarts: 2 },
+            },
+            { id: 'returns', state: 'running', metrics: { input_messages: 4, output_messages: 0 } },
+          ]),
+        )
+      return response(page([]))
+    })
+    render(<App />)
+    const label = await screen.findByTitle('input_messages')
+    expect(label.parentElement?.querySelector('strong')).toHaveTextContent(/^7$/)
+    expect(screen.getByTitle('output_messages').parentElement?.querySelector('strong')).toHaveTextContent(
+      /^0$/,
+    )
+    expect(screen.queryByTitle('restarts')).toBeNull()
+    expect(screen.queryByText(/last known state/i)).toBeNull()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/metrics'))).toBe(false)
+  })
+
   it('renders HA leadership and JSON metrics in Hub mode', async () => {
     fetchMock.mockImplementation((url: string) =>
       Promise.resolve({

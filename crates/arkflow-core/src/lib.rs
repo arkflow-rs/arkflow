@@ -385,7 +385,7 @@ impl MessageBatch {
             DataType::Binary,
             false,
         )));
-        let new_schema = Arc::new(Schema::new(fields));
+        let new_schema = Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()));
 
         let binary_data: Vec<&[u8]> = content.iter().map(|v| v.as_slice()).collect();
         columns.push(Arc::new(BinaryArray::from(binary_data)));

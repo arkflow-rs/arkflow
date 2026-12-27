@@ -31,7 +31,7 @@ NATS 输入（Input）连接到 NATS 服务器，支持两种模式：常规订�
 | type | string | yes | `"jet_stream"` |
 | stream | string | yes | 流（Stream）名称 |
 | consumer_name | string | yes | 消费者名称 |
-| durable_name | string | no | 持久消费者（durable consumer）名称 |
+| durable_name | string | no | 持久消费者名称。设置时必须与 `consumer_name` 相同。 |
 
 ### auth
 
@@ -61,7 +61,7 @@ input:
     type: "jet_stream"
     stream: "my_stream"
     consumer_name: "my_consumer"
-    durable_name: "my_durable"
+    durable_name: "my_consumer"
   auth:
     token: "my_token"
 ```

@@ -6249,7 +6249,7 @@ URL: https://arkflow-rs.com/docs/components/inputs/modbus
 
 # Modbus
 
-The Modbus input polls a Modbus TCP device at a fixed interval and supports four register types: coils, discrete_inputs, holding_registers, and input_registers.
+The Modbus input polls a Modbus TCP device and supports four register types: coils, discrete_inputs, holding_registers, and input_registers.
 
 ## Configuration
 
@@ -6259,7 +6259,7 @@ The Modbus input polls a Modbus TCP device at a fixed interval and supports four
 | addr | string | yes | — | Modbus TCP server address in `ip:port` format — parsed as a socket address, so **DNS hostnames are not accepted** (e.g. `192.168.1.10:502`, not `mydevice.local:502`) |
 | slave_id | integer | yes | — | Modbus slave ID |
 | points | array&lt;object&gt; | yes | — | List of points read each poll, see table below |
-| interval | duration | yes | — | Polling interval, e.g. `1s`, `500ms` |
+| interval | duration | yes | — | Wait after a successful poll before starting the next one (e.g. `1s`, `500ms`). The first poll starts without waiting for this interval. |
 
 ### points[]
 
@@ -6268,7 +6268,7 @@ The Modbus input polls a Modbus TCP device at a fixed interval and supports four
 | type | string | yes | Register type: `coils` / `discrete_inputs` / `holding_registers` / `input_registers` |
 | name | string | yes | Data point name, used as the output field name |
 | address | integer | yes | Starting register address |
-| quantity | integer | yes | Number of registers to read |
+| quantity | integer | yes | Number of consecutive bits to read for coils or discrete inputs, or 16-bit registers for holding or input registers |
 
 ## Examples
 
@@ -6584,7 +6584,7 @@ The NATS input connects to a NATS server and supports two modes: regular subscri
 | type | string | yes | `"jet_stream"` |
 | stream | string | yes | Stream name |
 | consumer_name | string | yes | Consumer name |
-| durable_name | string | no | Durable consumer name |
+| durable_name | string | no | Durable consumer name. If set, it must match `consumer_name`. |
 
 ### auth
 
@@ -6614,7 +6614,7 @@ input:
     type: "jet_stream"
     stream: "my_stream"
     consumer_name: "my_consumer"
-    durable_name: "my_durable"
+    durable_name: "my_consumer"
   auth:
     token: "my_token"
 ```
@@ -7836,7 +7836,7 @@ exactly-once guarantee for the ArkFlow pipeline.
 | username | string | no | — | Username for authentication. |
 | password | string | no | — | Password for authentication. |
 | topic | object | yes | — | Destination topic (expression; see below). |
-| qos | integer | no | — | Quality of Service: `0`, `1`, or `2`. |
+| qos | integer | no | `1` | Quality of Service: `0`, `1`, or `2`. |
 | clean_session | boolean | no | — | Whether to use a clean session. |
 | keep_alive | integer | no | — | Keep-alive interval in seconds. |
 | retain | boolean | no | — | Whether to retain the message on the broker. |
@@ -8934,10 +8934,12 @@ mapping, verified with `arrow_typeof` on the batch above:
 | array | `List(<element type>)` | Element type inferred from first non-null element; mixed int/float elements widen to `List(Float64)`; incompatible mixes coerce to Utf8 (JSON text) |
 | object | `Struct(<fields>)` | Fields inferred recursively |
 
-Ints and floats mixed **within one batch** widen the column to Float64 —
-values are never truncated. A field appearing in later messages still becomes
-a column, null-filled for earlier rows; every batch is independently inferred,
-so a single-row HTTP request infers exact types.
+Ints and floats mixed **within one batch** widen the column to Float64 rather
+than truncating fractional values. Float64 cannot represent every Int64
+exactly, so large integers can lose precision. A field appearing in later
+messages within the batch still becomes a column, null-filled for earlier
+rows. Each batch is inferred independently, so types can vary across
+batches.
 
 **Stage 3 — SQL sees a table.** The batch is registered as `flow`; columns
 are queryable, including the nested `List`/`Struct` shapes via DataFusion's
@@ -9016,19 +9018,20 @@ still delivers JSON bytes, not after the JSON codec.
 
 **1. "My integer column came back Float64."**
 One message in the batch carried `21.5` where the rest carry integers —
-batch-wide inference widens to Float64 rather than truncating. If the schema
-must stay Int64, normalize before decoding:
+batch-wide inference widens the column to Float64. If exact Int64 values
+are required, normalize the data at the producer before schema inference:
+a later cast cannot recover integer precision lost during widening.
 
-```diff
-     pipeline:
-       processors:
-         - type: json_to_arrow
-+        - type: vrl
-+          statement: ".value = to_int(.value); ."
-```
+For example, if the business rule intentionally discards the fractional
+part, send `{"value":21}` instead of `{"value":21.5}` and keep unavailable
+readings as `{"value":null}`, not zero. Those two normalized records in one
+batch infer an Int64 column with a null in the second row. If every record in a batch has
+`{"value":null}`, that column is inferred as Null, not Int64. Neither
+`json_to_arrow` nor the JSON codec lets you set a fixed type for it.
 
-(Or fix the producer — a column that mixes ints and floats is a schema bug
-upstream.)
+Avoid an unconditional VRL integer conversion as a general schema fix:
+it can turn nulls into zero, and the VRL processor rejects decoded List
+or Struct columns.
 
 **2. `not found column` on a file-source stream.**
 The `file` input already yields Arrow columns; `json_to_arrow` looks for a
@@ -9037,11 +9040,13 @@ straight to SQL. (Same for parquet/csv sources.)
 
 **3. A field that appears in some messages is NULL for others — or a query
 fails on the missing column.**
-Every batch is inferred independently, so a field that first appears in a
-later batch still becomes a column (null-filled for earlier rows) — but a
-query written before the field existed may hit a batch whose schema lacks it.
-Guard with `WHERE my_field IS NOT NULL` semantics, or select explicit columns
-instead of `SELECT *` so the projection decides.
+If at least one row in a batch contains `my_field`, the other rows can have
+NULL in that column. If **no row in the batch** contains it, the inferred
+schema has no such column. `WHERE my_field IS NOT NULL` filters nulls in an
+existing column; it cannot make a missing column available. If SQL needs
+the field, supply it consistently before inference (for example, have the
+producer include it in every record) or query only fields present in every
+batch.
 
 ## Related
 
@@ -9179,7 +9184,7 @@ Resolution goes through a bounded in-process cache: a key resolved within its TT
 
 - **Cache hit** — a record resolved within `ttl_ms` (or a miss within `negative_ttl_ms`) is served from the cache without a backend request.
 - **HTTP 404** — resolves the key to no record: a miss that participates in negative caching.
-- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)). With `on_backend_error: null`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
+- **Other non-2xx, transport error, timeout** — a backend error: the batch fails by default (flowing to `error_output` when configured — see [Dead Letter Queues](/docs/build/dead-letter-queues)). With `on_backend_error: "null"`, the affected keys degrade to misses for that batch and the error is not cached, so a recovered backend serves the next occurrence.
 - **Missing key** — by default the row is kept with null lookup columns; `on_missing: discard` drops it (a processing decision, not a failure — acknowledgement is unaffected).
 
 The cached value is the extracted column fragment, not the raw response, so a wide dimension record only costs the fields you map.
@@ -10113,6 +10118,7 @@ streams:
       context: '{ "timestamp": 1625000000000, "value": 10, "sensor": "temp_1" }'
       interval: 1s
       batch_size: 1
+      count: 1
 
     pipeline:
       thread_num: 4
@@ -10129,27 +10135,28 @@ streams:
 
 ## The same data, four stages
 
-One reading through the VRL program above (HTTP source, real run):
+Save the configuration above as `vrl-demo.yaml`. Run it with the native
+engine (with the VRL processor enabled). It generates one reading; after
+the row appears, press Ctrl+C to stop the engine.
 
 ```bash
-curl -X POST -H 'Content-Type: application/json' \
-  -d '{"sensor": "temp_1", "value": 21.5}' http://127.0.0.1:8080/data
+./target/release/arkflow --config vrl-demo.yaml
 ```
 
 | Stage | Position | State of the data |
 | --- | --- | --- |
-| 1. Ingest | `http` | `{"sensor": "temp_1", "value": 21.5}` |
+| 1. Ingest | `generate` | `{"timestamp":1625000000000,"value":10,"sensor":"temp_1"}` |
 | 2. Decode | `json_to_arrow` | Columns `sensor`, `value`, `timestamp` |
 | 3. Transform | `vrl` | Each row runs the program; `.v2 = value * 2`; the statement yields the whole object (`.`) as the output row |
 | 4. Deliver | `arrow_to_json` → `stdout` | One object per row, fields in first-seen order |
 
 ```text title="stdout — real output"
-{"sensor":"temp_1","v2":43.0,"value":21.5}
+{"sensor":"temp_1","timestamp":1625000000000,"v2":20,"value":10}
 ```
 
 Note the field order: the output schema is the **union of the fields emitted
-across the batch**, in first-seen order — `v2` lands between `sensor` and
-`value` because that is where the program first produced it.
+across the batch**, in first-seen order. Here the
+result preserves the original fields and adds `v2`.
 
 ## Production configuration
 
@@ -12564,7 +12571,7 @@ delivery semantics.
 | `KafkaSourceConnector` / Kafka sink | [Kafka input](/docs/components/inputs/kafka) / [Kafka output](/docs/components/outputs/kafka) |
 | JDBC source/sink | [SQL input](/docs/components/inputs/sql) / [SQL output](/docs/components/outputs/sql) (UPSERT) |
 | Debezium source | Kafka input + [debezium_json codec](/docs/components/codecs/debezium) — see the [CDC recipe](/docs/build/recipes/cdc-debezium) |
-| S3 / file sink | [Iceberg output](/docs/components/outputs/iceberg), SQL output, or a custom file path via the [file input](/docs/components/inputs/file) (read side) |
+| S3 / file sink | Use [Iceberg output](/docs/components/outputs/iceberg) to append to an existing Iceberg table on S3-compatible storage. There is no built-in sink for arbitrary S3 objects or local files; [file input](/docs/components/inputs/file) is read-only. |
 | Elasticsearch sink | [HTTP output](/docs/components/outputs/http) against the ES REST API |
 | HTTP source/sink | [HTTP input](/docs/components/inputs/http) / [HTTP output](/docs/components/outputs/http) |
 | MongoDB sink | [MongoDB output](/docs/components/outputs/mongodb) |
@@ -19068,9 +19075,9 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | input | `http` | — | Receives data via HTTP: runs a server that accepts POST requests on `address` + `path` and forwards each request body into the stream. | [reference](../components/inputs/http) |
 | input | `kafka` | `connectors-kafka` | Consumes messages from Apache Kafka topics with a consumer group. | [reference](../components/inputs/kafka) |
 | input | `memory` | — | In-memory input queue seeded with an initial list of messages. Primarily for tests and demos. | [reference](../components/inputs/memory) |
-| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
+| input | `modbus` | `connectors-modbus` | Polls Modbus TCP devices, reading coils, discrete inputs, or registers. | [reference](../components/inputs/modbus) |
 | input | `mqtt` | `connectors-mqtt` | Subscribes to an MQTT broker and forwards messages from the configured topics. | [reference](../components/inputs/mqtt) |
-| input | `multiple_inputs` | — | Combines multiple input sources into a single stream. Each source is tagged with __meta_source. | [reference](../components/inputs/multiple_inputs) |
+| input | `multiple_inputs` | — | Combines multiple input sources into one stream without adding a source column. | [reference](../components/inputs/multiple_inputs) |
 | input | `nats` | `connectors-nats` | Consumes messages from NATS, supporting both regular subjects and JetStream consumers. | [reference](../components/inputs/nats) |
 | input | `pulsar` | `connectors-pulsar` | Subscribes to an Apache Pulsar topic with configurable subscription type and authentication. | [reference](../components/inputs/pulsar) |
 | input | `redis` | `connectors-redis` | Reads from Redis: blocking list pops or pub/sub subscriptions (channels or patterns). | [reference](../components/inputs/redis) |
