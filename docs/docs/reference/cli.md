@@ -14,10 +14,13 @@ for the component registry.
 arkflow [OPTIONS] [COMMAND]
 ```
 
-For CLI commands such as `components list` and `--validate`, results go to
-**stdout** and diagnostics go to **stderr**. These commands can be piped into
-`head` or `jq`; if the reader closes early, the command exits quietly with
-141. Non-TTY output does not use ANSI colors.
+CLI commands write results to **stdout** and diagnostics to **stderr**.
+To inspect the component list with `jq`, request JSON explicitly:
+`arkflow components list --format json | jq .`. The default list is text.
+For `arkflow --config stream.yaml --validate`, check the exit status (0 for
+success); its success message is plain text, not JSON. On Unix, a write to
+a closed pipe terminates the command quietly (status 141). Non-TTY output does not
+use ANSI colors.
 
 When running a pipeline with a `stdout` output, do not treat
 `arkflow --config stream.yaml > run.out` as a JSONL file sink. Engine logs
