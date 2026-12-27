@@ -51,8 +51,8 @@ Tagged union（`type` 选变体）：
 | 字段 | 类型 | 必填 | 默认 | 说明 |
 |-------|------|----------|---------|-------------|
 | type | string | 是 | — | `expr` \| `value` |
-| expr | string | 否 | — | 对批次逐行求值的表达式（`type: expr`） |
-| value | string | 否 | — | 静态字符串值（`type: value`） |
+| expr | string | `type: expr` 时必填 | — | 对批次逐行求值的表达式（`type: expr`） |
+| value | string | `type: value` 时必填 | — | 静态字符串值（`type: value`） |
 
 ## 最小可跑
 

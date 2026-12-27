@@ -75,6 +75,36 @@ describe('server-side lists and role gating', () => {
     expect(window.location.search).toContain('event_type=stream_changed')
   })
 
+  it('marks cached events stale on a failed refresh and clears the warning after recovery', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const event = {
+      event_type: 'stream.started',
+      stream_id: 'orders',
+      outcome: 'succeeded',
+      occurred_at_ms: 1735689600000,
+    }
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(pageOf([event]))))
+      .mockRejectedValueOnce(new Error('Event refresh unavailable'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(pageOf([{ ...event, event_type: 'stream.stopped' }]))),
+      )
+    vi.stubGlobal('fetch', fetch)
+    window.history.replaceState({}, '', '/events?stream_id=orders')
+    renderWithQueries(<Events />, client)
+
+    expect(await screen.findByText('stream.started')).toBeVisible()
+    const refresh = () => client.refetchQueries({ queryKey: ['live', 'events'] })
+    await act(refresh)
+    expect(await screen.findByText(/Showing the last known state/)).toBeVisible()
+    expect(screen.getByText('stream.started')).toBeVisible()
+    await act(refresh)
+    expect(await screen.findByText('stream.stopped')).toBeVisible()
+    expect(screen.queryByText(/Showing the last known state/)).not.toBeInTheDocument()
+    expect(window.location.search).toBe('?stream_id=orders')
+  })
+
   it.each([
     { view: 'events', filter: 'stream_id=s-2', total: 51, last: 2, label: 'stream_changed' },
     { view: 'audit', filter: 'resource_id=job-7', total: 1, last: 1, label: 'job.start' },

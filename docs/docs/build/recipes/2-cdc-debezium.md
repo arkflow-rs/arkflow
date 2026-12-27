@@ -49,11 +49,15 @@ streams:
 
     output:
       type: stdout
+      codec:
+        type: json
 ```
 
 The decoded batch contains the business columns (from `after`, or `before`
 on deletes) plus `op`, `ts_ms`, `source_db`, `source_table`, `before`, and
 `source`.
+The SQL projection produces columns rather than a raw `__value__` payload;
+configure the JSON output codec to print one JSON object per row.
 
 ## Protobuf envelopes via Schema Registry
 
@@ -75,7 +79,7 @@ When Debezium is configured with the Confluent Protobuf converter, use the
 ```
 
 With the JSON pipeline shown above saved as `cdc.yaml`, updating a row prints
-`op: u` with its new values. Deleting the row prints `op: d` with its last
+`"op":"u"` with its new values. Deleting the row prints `"op":"d"` with its last
 values from `before`.
 
 If you run `examples/cdc_debezium.yaml` instead, its SQL filter

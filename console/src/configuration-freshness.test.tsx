@@ -99,6 +99,36 @@ describe('configuration query scope', () => {
     await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 4\n}'))
   })
 
+  it('labels the last known configuration when only the snapshot refresh fails, and recovers on retry', async () => {
+    const { current, fetch } = hubFixture()
+    const ordinary = fetch.getMockImplementation()!
+    let offline = false
+    fetch.mockImplementation(async (url) =>
+      offline && url.endsWith('/nodes/A/configuration')
+        ? new Response('Snapshot temporarily unavailable', { status: 503 })
+        : ordinary(url),
+    )
+    render(<App />)
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 2\n}'))
+
+    const refresh = screen.getByRole('button', { name: /refresh/i })
+    current.A = 3
+    offline = true
+    await waitFor(() => expect(refresh).toBeEnabled())
+    fireEvent.click(refresh)
+    await screen.findByText('A3', { selector: 'strong' })
+    expect(await screen.findByText(/last known configuration/i)).toBeInTheDocument()
+    expect(editor()).toHaveValue('{\n  "value": 2\n}')
+    expect(screen.queryByText(/active configuration is redacted/i)).not.toBeInTheDocument()
+
+    offline = false
+    await waitFor(() => expect(refresh).toBeEnabled())
+    fireEvent.click(refresh)
+    await waitFor(() => expect(editor()).toHaveValue('{\n  "value": 3\n}'))
+    expect(screen.queryByText(/last known configuration/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/active configuration is redacted/i)).toBeInTheDocument()
+  })
+
   it('ignores late A results after A → B → A, and late B errors after leaving B', async () => {
     const { fetch } = hubFixture()
     const ordinary = fetch.getMockImplementation()!
