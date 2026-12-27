@@ -19,7 +19,7 @@
 //! normalized to strings and resolved through a bounded in-process cache
 //! (TTL, capacity bound, negative caching); cache misses fan out to the
 //! backend with bounded, order-preserving concurrency. Backend failures fail
-//! the batch by default (`on_backend_error: null` degrades them to misses
+//! the batch by default (`on_backend_error: "null"` degrades them to misses
 //! without caching); unresolved keys emit null lookup columns by default
 //! (`on_missing: discard` drops the rows instead).
 
