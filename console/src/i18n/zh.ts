@@ -360,6 +360,7 @@ export const zh = {
   'components.example': '示例',
   'components.schema': '配置模式',
   'components.allowedValues': '可选值',
+  'components.minimum': '最小值',
   'components.defaultValue': '默认值',
   'components.noDefault': '未声明默认值',
   'components.requiredInParent': '父对象内必填',

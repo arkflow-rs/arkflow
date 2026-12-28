@@ -95,6 +95,32 @@ describe('component field guide', () => {
   })
 
   it.each([
+    { locale: 'en', label: 'Minimum' },
+    { locale: 'zh', label: '最小值' },
+  ])('shows minimums from the registry in $locale without inventing one', ({ locale, label }) => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+    // batch.count and amqp09.prefetch_count have these inclusive bounds in the registry.
+    render(
+      <LocaleProvider>
+        <ComponentFieldGuide
+          schema={{
+            properties: {
+              count: { type: 'integer', minimum: 1 },
+              prefetch_count: { type: 'integer', minimum: 0 },
+              queue: { type: 'string' },
+            },
+          }}
+        />
+      </LocaleProvider>,
+    )
+    const metadata = (name: string) =>
+      screen.getByText(name, { selector: 'dt > code' }).closest('dt')!.nextElementSibling!
+    expect(metadata('count')).toHaveTextContent(label + ': 1')
+    expect(metadata('prefetch_count')).toHaveTextContent(label + ': 0')
+    expect(metadata('queue')).not.toHaveTextContent(label)
+  })
+
+  it.each([
     {},
     null,
     { oneOf: [{ type: 'object', properties: { option: { type: 'string' } } }] },
