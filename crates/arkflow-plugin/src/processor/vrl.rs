@@ -9,6 +9,7 @@ use arkflow_core::{
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::FieldRef;
 use datafusion::arrow::datatypes::{ByteArrayType, Field, Schema, TimeUnit};
+use datafusion::arrow::record_batch::RecordBatchOptions;
 use datafusion::arrow::{array::*, datatypes::DataType};
 use datafusion::parquet::data_type::AsBytes;
 use serde::{Deserialize, Serialize};
@@ -743,8 +744,13 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
         };
         cols.push(array);
     }
-    let result = RecordBatch::try_new(Arc::new(Schema::new(fields)), cols)
-        .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
+    // Empty result objects have rows but no columns to infer their count from.
+    let result = RecordBatch::try_new_with_options(
+        Arc::new(Schema::new(fields)),
+        cols,
+        &RecordBatchOptions::new().with_row_count(Some(vrl_values.len())),
+    )
+    .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
 
     Ok(MessageBatch::new_arrow(result))
 }
@@ -1404,6 +1410,29 @@ mod tests {
                 assert_eq!((v.value(0), v.value(1)), (1, 2), "input order preserved");
             }
             other => panic!("expected one merged batch, got {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_result_objects_preserve_emitted_rows() -> Result<(), Error> {
+        let input = RecordBatch::try_from_iter([(
+            "v",
+            Arc::new(Int64Array::from(vec![1, 2, 3])) as ArrayRef,
+        )])
+        .unwrap();
+        let input = Arc::new(MessageBatch::new_arrow(input));
+        for (statement, expected_rows) in [("{}", 3), ("[{}, {}]", 6)] {
+            let processor = build_processor(statement)?;
+            let ProcessResult::Single(batch) = processor.process(input.clone()).await? else {
+                panic!("expected a batch of empty objects");
+            };
+            assert_eq!((batch.num_rows(), batch.num_columns()), (expected_rows, 0));
+            let mut output = Vec::new();
+            let mut writer = datafusion::arrow::json::LineDelimitedWriter::new(&mut output);
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(output, "{}\n".repeat(expected_rows).as_bytes());
         }
         Ok(())
     }
