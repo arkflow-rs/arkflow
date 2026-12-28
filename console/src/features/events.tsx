@@ -73,6 +73,11 @@ export function Events() {
         onChange={setParam}
         onClear={hasFilter ? clear : undefined}
       />
+      {eventsQuery.isRefetchError && (
+        <div className="warning" role="status">
+          {t('warning.staleState')}
+        </div>
+      )}
       {eventsQuery.isPending || eventsQuery.isPlaceholderData || waitingForPageCount ? (
         <SkeletonRows rows={5} />
       ) : eventsQuery.isError && !eventsQuery.data ? (
