@@ -44,6 +44,8 @@ cargo build --locked --release -p arkflow
 
 以下构建特性只适用于 **Next**，`v0.6.0` 不提供这些特性。连接器家族由 Cargo 特性控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
 
+用 `-p arkflow` 只选 CLI 包。省略它，Cargo 还会构建 Python 包，并在共享插件中启用该包需要的 VRL 和向量功能。
+
 | 特性 | 组件 |
 | --- | --- |
 | `connectors-sql` | `sql` 输入/输出（DuckDB、Ballista、MySQL/PostgreSQL/SQLite 表提供者） |
@@ -65,15 +67,15 @@ cargo build --locked --release -p arkflow
 
 ```bash
 # 默认构建：全部家族启用（与不带特性层的构建行为一致）
-cargo build --release
+cargo build --release -p arkflow
 
 # 最小构建：只含核心引擎 + 轻量组件。
 # cargo 特性是叠加式的，engine-minimal 必须与 --no-default-features
 # 连用才会真正裁掉东西。
-cargo build --release --no-default-features --features engine-minimal
+cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 # 最小构建加一个家族
-cargo build --release --no-default-features --features engine-minimal,connectors-kafka
+cargo build --release -p arkflow --no-default-features --features engine-minimal,connectors-kafka
 ```
 
 无论特性如何设置都始终编译在内的组件：`file` / `generate` / `http` / `memory` / `multiple_inputs` 输入，`drop` / `http` / `influxdb` / `stdout` 输出，`lookup` / `batch` / `arrow_to_json` / `json_to_arrow` / `sql` 处理器，所有缓冲，以及 `json` / `debezium_json` 编解码器。在裁掉某家族的构建里，引用其类型的配置会在校验时报错并指名缺失的特性，例如 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。

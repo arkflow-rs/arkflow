@@ -12009,6 +12009,9 @@ Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
 
+Select the CLI package with `-p arkflow`. Without it, Cargo also builds the
+Python package and enables its VRL and vector features in the shared plugin.
+
 | Feature | Components |
 | --- | --- |
 | `connectors-sql` | `sql` input/output (DuckDB, Ballista, MySQL/PostgreSQL/SQLite table providers) |
@@ -12031,15 +12034,15 @@ component set — useful for custom images and edge deployments.
 ```bash
 # Default build: every family enabled (identical behavior to a build
 # without the feature layer)
-cargo build --release
+cargo build --release -p arkflow
 
 # Minimal build: core engine + light components only.
 # Cargo features are additive, so engine-minimal removes anything only
 # together with --no-default-features.
-cargo build --release --no-default-features --features engine-minimal
+cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 # Minimal build plus one family
-cargo build --release --no-default-features --features engine-minimal,connectors-kafka
+cargo build --release -p arkflow --no-default-features --features engine-minimal,connectors-kafka
 ```
 
 Always compiled regardless of features: `file` / `generate` / `http` /
