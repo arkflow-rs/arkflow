@@ -329,7 +329,7 @@
     "message": "每行一条消息，替换单一输入源的数据。留空则使用 YAML 中的输入。分享链接不含这里的数据。"
   },
   "af.playground.inputLimit": {
-    "message": " · 已达到输入限制"
+    "message": " · 输入行数已达到回放阈值"
   },
   "af.playground.invalid": {
     "message": "配置被引擎拒绝"
@@ -2044,7 +2044,7 @@
     "message": "运行流水线（{shortcut}）"
   },
   "af.playground.tableFoot": {
-    "message": "显示前 {shown} 行，共 {total} 行——可在表内滚动查看更多。"
+    "message": "共输出 {total} 行；此预览仅包含前 {shown} 行。"
   },
   "af.playground.dagstat": {
     "message": "运行完成：输出端处理 {rows} 行，保留 {captured} 条样本，死信 {dlq} 条。"
@@ -2053,7 +2053,7 @@
     "message": "输出 {rows} 行"
   },
   "af.playground.dagInputTruncated": {
-    "message": "重放输入已截断"
+    "message": "输入行数已达到回放阈值"
   },
   "af.playground.resultViews": {
     "message": "运行结果视图"
