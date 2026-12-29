@@ -137,8 +137,7 @@ function SchemaForm({
             <SchemaForm
               schema={child}
               optional={!schema.required?.includes(key)}
-              // Enum fields must distinguish an omitted value from an explicit choice.
-              value={child.enum ? value?.[key] : (value?.[key] ?? child.default ?? '')}
+              value={schemaFieldValue(schema, value, key)}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
               path={`${path}/${JSON.stringify(key)}`}
             />
@@ -212,6 +211,22 @@ function SchemaForm({
     />
   )
 }
+function schemaFieldValue(schema: any, value: any, key: string) {
+  const child = schema.properties[key]
+  const current = value?.[key]
+  // Preserve enum omission, and the explicit `undefined` set while clearing
+  // an optional number. Re-inserting its default here prefixes the next digit.
+  if (
+    child.enum ||
+    (current === undefined &&
+      Object.hasOwn(value ?? {}, key) &&
+      !schema.required?.includes(key) &&
+      (child.type === 'integer' || child.type === 'number'))
+  )
+    return current
+  return current ?? child.default ?? ''
+}
+
 function KeyValueForm({
   value,
   onChange,
