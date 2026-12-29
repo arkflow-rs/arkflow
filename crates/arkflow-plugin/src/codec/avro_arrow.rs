@@ -224,7 +224,17 @@ impl Column {
                     ))
                 })?;
                 match self {
-                    Column::Decimal128(builder, _, _) => builder.append_value(unscaled),
+                    Column::Decimal128(builder, precision, scale) => {
+                        use datafusion::arrow::datatypes::{Decimal128Type, DecimalType};
+                        Decimal128Type::validate_decimal_precision(unscaled, *precision, *scale)
+                            .map_err(|e| {
+                                Error::Process(format!(
+                                    "Avro decimal for field '{}' exceeds declared precision {}: {}",
+                                    name, precision, e
+                                ))
+                            })?;
+                        builder.append_value(unscaled);
+                    }
                     _ => unreachable!("decimal metadata construction guarantees the builder kind"),
                 }
             }
@@ -919,6 +929,30 @@ mod tests {
             let col = batch.column(0);
             assert_eq!(col.data_type(), &DataType::Decimal128(18, 2));
             assert_eq!(col.as_primitive::<Decimal128Type>().value(0), n);
+        }
+    }
+
+    #[test]
+    fn fixed_decimal_rejects_values_outside_declared_precision() {
+        for width in [8, 20] {
+            let schema = parse(&format!(
+                r#"{{"type":"record","name":"R","fields":[
+                {{"name":"amount","type":{{"type":"fixed","name":"Money","size":{width},
+                "logicalType":"decimal","precision":18,"scale":2}}}}]}}"#,
+            ));
+            // These values fit i128 and the fixed storage, but need 19 digits.
+            for n in [1_000_000_000_000_000_000_i64, -1_000_000_000_000_000_000] {
+                let value = Decimal::new(n.to_be_bytes()).unwrap();
+                let payload = encode(
+                    &schema,
+                    Value::Record(vec![("amount".into(), Value::Decimal(value))]),
+                );
+                let error = avro_to_arrow(&schema, &payload).unwrap_err().to_string();
+                assert!(
+                    error.contains("amount") && error.contains("precision 18"),
+                    "{error}"
+                );
+            }
         }
     }
 
