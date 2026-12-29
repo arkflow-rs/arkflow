@@ -1429,12 +1429,12 @@ describe('job editor determinism', () => {
     expect(await validate(1)).not.toHaveProperty('key_field')
   })
 
-  it('omits a cleared generate count without turning it into a zero', async () => {
+  it.each([{ type: 'integer', minimum: 1 }, {}])('retains numeric count edits (%j)', async (countSchema) => {
     const payloads: Record<string, unknown>[] = []
     const generate = {
       kind: 'input',
       name: 'generate',
-      schema: { type: 'object', properties: { count: { type: 'integer', minimum: 1 } } },
+      schema: { type: 'object', properties: { count: countSchema } },
     }
     globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/components')) return { ok: true, json: async () => [generate] }
@@ -1474,7 +1474,7 @@ describe('job editor determinism', () => {
     fireEvent.click(validate)
     await waitFor(() => expect(payloads).toHaveLength(1))
     expect(payloads[0]).toEqual({ context: 'sample', interval: '1s' })
-    expect(count).toHaveValue(null)
+    expect(view.getByRole('spinbutton', { name: 'count' })).toHaveValue(null)
     fireEvent.change(count, { target: { value: '0' } })
     fireEvent.click(validate)
     await waitFor(() => expect(payloads).toHaveLength(2))

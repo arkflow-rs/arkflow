@@ -195,7 +195,8 @@ function SchemaForm({
       </select>
     )
   }
-  const type = schema.type ?? typeof value
+  // An optional scalar receives undefined only after a numeric clear; absent fields use their default or ''.
+  const type = schema.type ?? (optional && value === undefined ? 'number' : typeof value)
   return (
     <input
       type={type === 'integer' || type === 'number' ? 'number' : type === 'boolean' ? 'checkbox' : 'text'}
@@ -221,7 +222,7 @@ function schemaFieldValue(schema: any, value: any, key: string) {
     (current === undefined &&
       Object.hasOwn(value ?? {}, key) &&
       !schema.required?.includes(key) &&
-      (child.type === 'integer' || child.type === 'number'))
+      (child.type == null || child.type === 'integer' || child.type === 'number'))
   )
     return current
   return current ?? child.default ?? ''
