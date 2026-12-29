@@ -95,7 +95,7 @@ Schema 解析被抽象在可插拔的 `SchemaResolver` trait 之后（生产环�
 | `date` | Date32 |
 | `time-millis` / `time-micros` | Time32(ms) / Time64(µs) |
 | `timestamp-millis` / `timestamp-micros` | Timestamp(ms/µs, UTC) |
-| `local-timestamp-*` | Timestamp (no timezone) |
+| `local-timestamp-millis` / `local-timestamp-micros` | Timestamp（毫秒/微秒，无时区）；不支持纳秒 |
 | `decimal` | Decimal128 (precision ≤ 38) |
 | `["null", T]` 联合类型 | nullable T |
 
