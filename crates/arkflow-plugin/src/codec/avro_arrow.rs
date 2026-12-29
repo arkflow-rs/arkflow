@@ -541,12 +541,17 @@ fn decimal_metadata(d: &apache_avro::schema::DecimalSchema, name: &str) -> Resul
     Ok((precision as u8, scale as i8))
 }
 
-/// Interprets minimal two's-complement big-endian bytes as i128.
+/// Interprets big-endian two's-complement bytes, including fixed-width sign extension.
 fn decode_decimal_i128(bytes: &[u8]) -> Option<i128> {
-    if bytes.is_empty() || bytes.len() > 16 {
+    let (padding, bytes) = bytes.split_at(bytes.len().saturating_sub(16));
+    let sign = if bytes.first()? & 0x80 != 0 {
+        0xFF
+    } else {
+        0x00
+    };
+    if !padding.iter().all(|&byte| byte == sign) {
         return None;
     }
-    let sign = if bytes[0] & 0x80 != 0 { 0xFF } else { 0x00 };
     let mut be = [sign; 16];
     be[16 - bytes.len()..].copy_from_slice(bytes);
     Some(i128::from_be_bytes(be))
@@ -886,6 +891,46 @@ mod tests {
                 .value(0),
             12345
         );
+    }
+
+    #[test]
+    fn wide_fixed_decimal_preserves_representable_signed_values() {
+        use datafusion::arrow::array::AsArray;
+        use datafusion::arrow::datatypes::Decimal128Type;
+        let schema = parse(
+            r#"{"type":"record","name":"R","fields":[
+            {"name":"amount","type":{"type":"fixed","name":"Padded","size":20,
+            "logicalType":"decimal","precision":18,"scale":2}}]}"#,
+        );
+        for n in [
+            12345_i128,
+            -12345,
+            0,
+            999_999_999_999_999_999,
+            -999_999_999_999_999_999,
+        ] {
+            let value = Decimal::new(n.to_be_bytes()).unwrap();
+            let payload = encode(
+                &schema,
+                Value::Record(vec![("amount".into(), Value::Decimal(value))]),
+            );
+            assert_eq!(payload.len(), 20);
+            let batch = avro_to_arrow(&schema, &payload).unwrap();
+            let col = batch.column(0);
+            assert_eq!(col.data_type(), &DataType::Decimal128(18, 2));
+            assert_eq!(col.as_primitive::<Decimal128Type>().value(0), n);
+        }
+    }
+
+    #[test]
+    fn padding_cannot_hide_overflow_of_the_integer_value() {
+        // Well-formed signed 17-byte integers just outside the i128 range.
+        let mut above = [0; 17];
+        above[1] = 0x80; // i128::MAX + 1
+        let mut below = [0xff; 17];
+        below[1] = 0x7f; // i128::MIN - 1
+        assert_eq!(decode_decimal_i128(&above), None);
+        assert_eq!(decode_decimal_i128(&below), None);
     }
 
     #[test]
