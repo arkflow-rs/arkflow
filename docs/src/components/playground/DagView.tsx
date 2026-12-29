@@ -108,7 +108,8 @@ export default function DagView({
   // Row counts the engine actually returned (single-stream sandbox: the
   // response's stream id IS the dag id).
   const sinkOutput = response?.outputs?.[dag.id];
-  const inputTruncated = response?.input_truncated === true;
+  // This flag also covers complete finite inputs above the soft row threshold.
+  const inputThresholdReached = response?.input_truncated === true;
   return (
     <div className="af-dagview">
       <div className="af-dagview__chain">
@@ -134,12 +135,12 @@ export default function DagView({
                     )}
                   </div>
                 )}
-                {isSource && inputTruncated && (
+                {isSource && inputThresholdReached && (
                   <div className="af-dagview__stat" data-kind="truncated">
                     {translate({
                       id: 'af.playground.dagInputTruncated',
-                      message: 'replay input truncated',
-                      description: 'Playground DAG source node hover stat when the replay input was capped',
+                      message: 'replay input threshold reached',
+                      description: 'Playground DAG source node hover stat when the replay input reached its row threshold',
                     })}
                   </div>
                 )}

@@ -546,7 +546,7 @@ impl JoinOperator {
                 )));
             }
             // `__meta_timestamp` carries nanoseconds; normalize to milliseconds.
-            return Ok(values.value(row) / 1_000_000);
+            return Ok(values.value(row).div_euclid(1_000_000));
         }
         Err(Error::Config(format!(
             "join timestamp column '{column}' must be an Int64 or Timestamp column"
@@ -1887,6 +1887,45 @@ mod tests {
                 .contains(&format!("'{META_INPUT_INDEX}' is null")),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn join_uses_containing_millisecond_for_pre_epoch_nanoseconds() {
+        use datafusion::arrow::array::TimestampNanosecondArray;
+        use datafusion::arrow::datatypes::TimeUnit;
+
+        // -1 ns belongs to 1969-12-31T23:59:59.999Z, not to the epoch.
+        for (ns, ms) in [
+            (-1_i64, -1_i64),
+            (-1_000_000, -1),
+            (1_999_999, 1),
+            (2_000_000, 2),
+        ] {
+            let join = JoinOperator::new(JoinOperatorConfig {
+                window_ms: 0,
+                ..config()
+            })
+            .unwrap();
+            join.process(typed_side_batch(
+                0,
+                Field::new("key", DataType::Utf8, false),
+                Arc::new(StringArray::from(vec!["a"])),
+                Field::new("ts", DataType::Timestamp(TimeUnit::Nanosecond, None), false),
+                Arc::new(TimestampNanosecondArray::from(vec![ns])),
+            ))
+            .await
+            .unwrap();
+            let output = join
+                .process(side_batch(1, &["a", "a", "a"], &[ms - 1, ms, ms + 1]))
+                .await
+                .unwrap();
+            let ProcessResult::Single(batch) = output else {
+                panic!("expected one matched pair for {ns} ns");
+            };
+            let right_ts = batch.record_batch().column_by_name("r_ts").unwrap();
+            let right_ts = right_ts.as_any().downcast_ref::<Int64Array>().unwrap();
+            assert_eq!(right_ts.values(), &[ms], "wrong millisecond for {ns} ns");
+        }
     }
 
     #[tokio::test]

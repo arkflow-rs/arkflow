@@ -48,4 +48,4 @@ codec:
 
 - 仅支持 proto3 标量字段：`bool`、`int32`/`sint32`/`sfixed32`、`int64`/`sint64`/`sfixed64`、`uint32`/`fixed32`、`uint64`/`fixed64`、`float`、`double`、`string`、`bytes` 以及 `enum`（映射为 Arrow `Int32`）。
 - 不支持嵌套消息、`repeated`、`map`、`oneof` 以及 proto3 的 `optional` 字段；在编码/解码时遇到它们会返回错误。
-- 解码使用 descriptor 的完整字段集对单个累积批次进行：每个解码出的字段都是 nullable，消息缺省某字段时该列直接取 `null`（不存在按消息的 schema 合并，也没有跨消息兼容性检查）。
+- 解码按描述符的全部字段构建一个批次，不逐条合并 schema，也不做跨消息兼容性检查。Arrow 列允许空值，但对采用隐式存在性的 proto3 标量，未发送的字段会解码为 Protobuf 默认值，而不是 `null`。例如，`message.Message` 只发送 `sensor` 时，解码后 `timestamp` 为 `0`，`value` 为 `0.0`。

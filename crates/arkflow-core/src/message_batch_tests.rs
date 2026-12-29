@@ -38,6 +38,21 @@ mod tests {
     }
 
     #[test]
+    fn binary_batch_column_storage_does_not_scale_with_row_count() {
+        let column_capacity = |rows: usize| {
+            let payloads = (0..rows).map(|i| vec![i as u8]).collect();
+            let batch =
+                MessageBatch::new_binary_with_field_name(payloads, Some("payload")).unwrap();
+            let (_, columns, row_count) = RecordBatch::from(batch).into_parts();
+            assert_eq!(row_count, rows);
+            assert_eq!(columns.len(), 1);
+            columns.capacity()
+        };
+        // More rows belong in the binary array, not additional column slots.
+        assert_eq!(column_capacity(64), column_capacity(1));
+    }
+
+    #[test]
     fn test_message_batch_new_binary_with_field_name() {
         let data = vec![b"test".to_vec()];
         let batch = MessageBatch::new_binary_with_field_name(data, Some("custom_field")).unwrap();
