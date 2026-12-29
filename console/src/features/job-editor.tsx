@@ -60,11 +60,13 @@ function SchemaForm({
   value,
   onChange,
   path = '',
+  optional = false,
 }: {
   schema: any
   value: any
   onChange: (value: any) => void
   path?: string
+  optional?: boolean
 }) {
   const t = useT()
   if (!schema) return <KeyValueForm value={value} onChange={onChange} path={path} />
@@ -134,6 +136,7 @@ function SchemaForm({
             {child.description && <small>{child.description}</small>}
             <SchemaForm
               schema={child}
+              optional={!schema.required?.includes(key)}
               // Enum fields must distinguish an omitted value from an explicit choice.
               value={child.enum ? value?.[key] : (value?.[key] ?? child.default ?? '')}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
@@ -199,15 +202,13 @@ function SchemaForm({
       type={type === 'integer' || type === 'number' ? 'number' : type === 'boolean' ? 'checkbox' : 'text'}
       checked={type === 'boolean' ? Boolean(value) : undefined}
       value={type === 'boolean' ? undefined : (value ?? '')}
-      onChange={(event) =>
-        onChange(
-          type === 'boolean'
-            ? event.target.checked
-            : type === 'number' || type === 'integer'
-              ? Number(event.target.value)
-              : event.target.value,
-        )
-      }
+      onChange={(event) => {
+        const text = event.target.value
+        if (type === 'boolean') onChange(event.target.checked)
+        else if (type === 'number' || type === 'integer')
+          onChange(optional && text === '' ? undefined : Number(text))
+        else onChange(text)
+      }}
     />
   )
 }

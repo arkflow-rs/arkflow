@@ -1429,6 +1429,58 @@ describe('job editor determinism', () => {
     expect(await validate(1)).not.toHaveProperty('key_field')
   })
 
+  it('omits a cleared generate count without turning it into a zero', async () => {
+    const payloads: Record<string, unknown>[] = []
+    const generate = {
+      kind: 'input',
+      name: 'generate',
+      schema: { type: 'object', properties: { count: { type: 'integer', minimum: 1 } } },
+    }
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/components')) return { ok: true, json: async () => [generate] }
+      if (url.endsWith('/jobs/validate')) payloads.push(JSON.parse(String(init?.body)).spec.sources[0].config)
+      return {
+        ok: true,
+        json: async () => ({ valid: true, warnings: [], required_capabilities: [], nodes: [] }),
+      }
+    }) as unknown as typeof fetch
+    const config = { context: 'sample', interval: '1s', count: 5 }
+    const spec = {
+      ...defaultJobSpec('orders'),
+      operators: [{ id: 'sample-source', kind: 'source' }],
+      sources: [{ operator_id: 'sample-source', input_type: 'generate', config }],
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="create"
+        proposalSpec={{ id: 1, spec }}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    await view.findByRole('button', { name: /generate input/i })
+    fireEvent.click(view.getByText('sample-source'))
+    const count = view.getByRole('spinbutton', { name: 'count' })
+    const validate = view.getByRole('button', { name: 'Validate Plan' })
+    expect(count).toHaveValue(5)
+    fireEvent.change(count, { target: { value: '' } })
+    fireEvent.click(validate)
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toEqual({ context: 'sample', interval: '1s' })
+    expect(count).toHaveValue(null)
+    fireEvent.change(count, { target: { value: '0' } })
+    fireEvent.click(validate)
+    await waitFor(() => expect(payloads).toHaveLength(2))
+    expect(payloads[1]).toEqual({ context: 'sample', interval: '1s', count: 0 })
+  })
+
   it('shows an old string-valued integer enum until explicitly corrected or cleared', async () => {
     const spec = {
       ...defaultJobSpec('orders'),
