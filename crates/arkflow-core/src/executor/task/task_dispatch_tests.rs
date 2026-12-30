@@ -181,6 +181,35 @@ fn tag_input_index_appends_the_marker() {
 }
 
 #[test]
+fn late_event_markers_preserve_batch_metadata() {
+    let schema = Arc::new(Schema::new_with_metadata(
+        vec![Field::new("id", DataType::Utf8, false)],
+        [("dataset".to_string(), "orders".to_string())].into(),
+    ));
+    let values = Arc::new(StringArray::from(vec!["A", "B"]));
+    let record = RecordBatch::try_new(schema.clone(), vec![values]).unwrap();
+    let mut source = crate::MessageBatch::new_arrow(record);
+    source.set_input_name(Some("orders-in".into()));
+    let source = Arc::new(source);
+    for marker in ["__arkflow_late_event_route", "__arkflow_late_event_update"] {
+        let marked = mark_event_batch(source.clone(), marker).unwrap();
+        assert_eq!(marked.schema().metadata(), schema.metadata(), "{marker}");
+        assert!(Arc::ptr_eq(marked.column(0), source.column(0)));
+        assert_eq!(marked.get_input_name(), source.get_input_name());
+        let flags = marked
+            .column_by_name(marker)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .unwrap();
+        assert_eq!(
+            flags.iter().collect::<Vec<_>>(),
+            vec![Some(true), Some(true)]
+        );
+    }
+}
+
+#[test]
 fn mark_event_batch_skips_an_existing_marker() {
     let batch = utf8_batch(vec![Some("a")]);
     let marked = mark_event_batch(batch.clone(), "__arkflow_late_event_route").unwrap();

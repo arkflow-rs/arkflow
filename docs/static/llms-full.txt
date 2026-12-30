@@ -5165,7 +5165,7 @@ codec:
 
 - Only proto3 scalar fields are supported: `bool`, `int32`/`sint32`/`sfixed32`, `int64`/`sint64`/`sfixed64`, `uint32`/`fixed32`, `uint64`/`fixed64`, `float`, `double`, `string`, `bytes`, and `enum` (mapped to Arrow `Int32`).
 - Nested messages, `repeated`, `map`, `oneof`, and proto3 `optional` fields are **not** supported; encountering them returns an error during encoding/decoding.
-- Decoding uses the descriptor's full field set against a single accumulated batch: every decoded field is nullable, and a message that omits a field simply yields `null` for that column (there is no per-message schema merge or cross-message compatibility check).
+- Decoding builds one batch from the descriptor's full field set, without per-message schema merging or cross-message compatibility checks. Arrow columns are nullable, but an omitted proto3 scalar with implicit presence decodes to its Protobuf default, not `null`. For example, sending only `sensor` in `message.Message` gives `timestamp: 0` and `value: 0.0`.
 
 ---
 
@@ -5264,7 +5264,7 @@ The flat mapping mirrors the Protobuf one: top-level record fields become column
 | `date` | Date32 |
 | `time-millis` / `time-micros` | Time32(ms) / Time64(µs) |
 | `timestamp-millis` / `timestamp-micros` | Timestamp(ms/µs, UTC) |
-| `local-timestamp-*` | Timestamp (no timezone) |
+| `local-timestamp-millis` / `local-timestamp-micros` | Timestamp (ms/µs, no timezone); nanoseconds are not supported |
 | `decimal` | Decimal128 (precision ≤ 38) |
 | `["null", T]` union | nullable T |
 
@@ -9441,7 +9441,7 @@ URL: https://arkflow-rs.com/docs/components/processors/protobuf
 
 # Protobuf
 
-The Protobuf processor converts between Apache Arrow batches and Protocol Buffers messages. It registers two processor types: `arrow_to_protobuf` serializes Arrow columns into Protobuf binary data, and `protobuf_to_arrow` decodes Protobuf binary data into an Arrow batch. Message descriptors are loaded from `.proto` source files (or prebuilt descriptor sets).
+The Protobuf processor converts between Apache Arrow batches and Protocol Buffers messages. It registers two processor types: `arrow_to_protobuf` serializes Arrow columns into Protobuf binary data, and `protobuf_to_arrow` decodes Protobuf binary data into an Arrow batch. The processors compile local `.proto` source files at startup; precompiled binary descriptor sets are not accepted.
 
 ## Configuration
 
@@ -9450,7 +9450,7 @@ Both types share `proto_inputs`, `proto_includes`, and `message_type`. Additiona
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `arrow_to_protobuf` \| `protobuf_to_arrow` |
-| proto_inputs | array&lt;string&gt; | yes | — | Paths to `.proto` files (or descriptor set binaries) describing the message type. |
+| proto_inputs | array&lt;string&gt; | yes | — | Paths to `.proto` source files or directories containing them. |
 | proto_includes | array&lt;string&gt; | no | — | Directories to search when resolving Protobuf imports. |
 | message_type | string | yes | — | Fully qualified Protobuf message type name (e.g. `example.MyMessage`). |
 | value_field | string | no | — | Name of the binary field holding Protobuf data. Applies to `protobuf_to_arrow` only; defaults to the engine default binary value field. |
@@ -12009,6 +12009,9 @@ Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
 
+Select the CLI package with `-p arkflow`. Without it, Cargo also builds the
+Python package and enables its VRL and vector features in the shared plugin.
+
 | Feature | Components |
 | --- | --- |
 | `connectors-sql` | `sql` input/output (DuckDB, Ballista, MySQL/PostgreSQL/SQLite table providers) |
@@ -12031,15 +12034,15 @@ component set — useful for custom images and edge deployments.
 ```bash
 # Default build: every family enabled (identical behavior to a build
 # without the feature layer)
-cargo build --release
+cargo build --release -p arkflow
 
 # Minimal build: core engine + light components only.
 # Cargo features are additive, so engine-minimal removes anything only
 # together with --no-default-features.
-cargo build --release --no-default-features --features engine-minimal
+cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 # Minimal build plus one family
-cargo build --release --no-default-features --features engine-minimal,connectors-kafka
+cargo build --release -p arkflow --no-default-features --features engine-minimal,connectors-kafka
 ```
 
 Always compiled regardless of features: `file` / `generate` / `http` /
