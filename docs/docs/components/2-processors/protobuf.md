@@ -5,7 +5,7 @@ description: ArkFlow documentation page.
 
 # Protobuf
 
-The Protobuf processor converts between Apache Arrow batches and Protocol Buffers messages. It registers two processor types: `arrow_to_protobuf` serializes Arrow columns into Protobuf binary data, and `protobuf_to_arrow` decodes Protobuf binary data into an Arrow batch. Message descriptors are loaded from `.proto` source files (or prebuilt descriptor sets).
+The Protobuf processor converts between Apache Arrow batches and Protocol Buffers messages. It registers two processor types: `arrow_to_protobuf` serializes Arrow columns into Protobuf binary data, and `protobuf_to_arrow` decodes Protobuf binary data into an Arrow batch. The processors compile local `.proto` source files at startup; precompiled binary descriptor sets are not accepted.
 
 ## Configuration
 
@@ -14,7 +14,7 @@ Both types share `proto_inputs`, `proto_includes`, and `message_type`. Additiona
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `arrow_to_protobuf` \| `protobuf_to_arrow` |
-| proto_inputs | array&lt;string&gt; | yes | — | Paths to `.proto` files (or descriptor set binaries) describing the message type. |
+| proto_inputs | array&lt;string&gt; | yes | — | Paths to `.proto` source files or directories containing them. |
 | proto_includes | array&lt;string&gt; | no | — | Directories to search when resolving Protobuf imports. |
 | message_type | string | yes | — | Fully qualified Protobuf message type name (e.g. `example.MyMessage`). |
 | value_field | string | no | — | Name of the binary field holding Protobuf data. Applies to `protobuf_to_arrow` only; defaults to the engine default binary value field. |

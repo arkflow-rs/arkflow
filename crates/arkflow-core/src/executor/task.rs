@@ -1428,7 +1428,8 @@ fn mark_event_batch(
     let mut columns = batch.columns().to_vec();
     fields.push(Arc::new(Field::new(marker, DataType::Boolean, false)));
     columns.push(Arc::new(BooleanArray::from(vec![true; batch.len()])) as ArrayRef);
-    let marked = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+    let marked_schema = Schema::new_with_metadata(fields, batch.schema().metadata().clone());
+    let marked = RecordBatch::try_new(Arc::new(marked_schema), columns)
         .map_err(|error| Error::Process(format!("mark late event batch: {error}")))?;
     let mut marked = crate::MessageBatch::new_arrow(marked);
     marked.set_input_name(batch.get_input_name());
