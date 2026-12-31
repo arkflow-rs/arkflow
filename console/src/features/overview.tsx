@@ -385,6 +385,8 @@ function FleetPanel({
   const pageSize = 6
   const pages = Math.max(1, Math.ceil(sorted.length / pageSize))
   const displayPage = Math.min(page, pages)
+  // Remember the fallback page so a later fleet refresh cannot jump the operator back.
+  if (page !== displayPage) setPage(displayPage)
   const visible = sorted.slice((displayPage - 1) * pageSize, displayPage * pageSize)
   return (
     <section className="panel overview-panel fleet">

@@ -624,6 +624,11 @@ async fn restart_backoff_responds_to_cancellation_immediately() {
         result.is_ok(),
         "cancel during backoff is a clean exit: {result:?}"
     );
+    assert_eq!(
+        statuses.snapshot()["bad-job"].state,
+        LocalJobState::Succeeded,
+        "a stopped Job must not stay Restarting after the engine exits"
+    );
 }
 
 #[tokio::test(start_paused = true)]

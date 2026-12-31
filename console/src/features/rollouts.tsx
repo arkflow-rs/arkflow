@@ -161,6 +161,8 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
       setSelectedId(rollout.rollout_id)
       setBusy(false)
       invalidate()
+      // The Hub records the action on the original rollout, even when rollback creates a new one.
+      void queryClient.invalidateQueries({ queryKey: ['rollout-audit-history', id], exact: true })
       toast.success(t('toast.accepted'))
     } catch (cause) {
       setBusy(false)
