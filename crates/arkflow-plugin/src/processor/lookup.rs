@@ -679,7 +679,8 @@ impl Processor for LookupProcessor {
             columns.push(build_column(&cells, column_config.column_type));
         }
 
-        let record_batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        let schema = Schema::new_with_metadata(fields, msg_batch.schema().metadata().clone());
+        let record_batch = RecordBatch::try_new(Arc::new(schema), columns)
             .map_err(|e| Error::Process(format!("lookup processor: batch rebuild failed: {e}")))?;
         Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
             record_batch,
@@ -1088,13 +1089,18 @@ mod tests {
     }
 
     fn users_batch_with_meta(values: Vec<Option<i64>>, with_meta: bool) -> MessageBatchRef {
-        let mut fields = vec![Field::new("user_id", DataType::Int64, true)];
+        let id = Field::new("user_id", DataType::Int64, true)
+            .with_metadata(HashMap::from([("unit".into(), "identifier".into())]));
+        let mut fields = vec![id];
         let mut columns: Vec<ArrayRef> = vec![Arc::new(Int64Array::from(values))];
         if with_meta {
             fields.push(Field::new("__meta_source", DataType::Utf8, true));
             columns.push(Arc::new(StringArray::from(vec!["kafka"; columns[0].len()])));
         }
-        let schema = Arc::new(Schema::new(fields));
+        let schema = Arc::new(Schema::new_with_metadata(
+            fields,
+            HashMap::from([("source".into(), "users".into())]),
+        ));
         Arc::new(MessageBatch::new_arrow(
             RecordBatch::try_new(schema, columns).unwrap(),
         ))
@@ -1128,8 +1134,10 @@ mod tests {
         });
         let processor = build_processor(base_config(mock.addr, serde_json::json!({})));
         let batch = users_batch_with_meta(vec![Some(1), Some(2), Some(1)], true);
+        let schema = batch.schema();
         let output = process_single(&processor, batch).await;
-
+        assert_eq!(output.schema().metadata(), schema.metadata());
+        assert_eq!(output.schema().field(0), schema.field(0));
         assert_eq!(output.num_rows(), 3);
         let meta = column_by_name(&output, "__meta_source")
             .as_any()
@@ -1557,7 +1565,11 @@ mod tests {
             mock.addr,
             serde_json::json!({"on_missing": "discard"}),
         ));
-        let output = process_single(&processor, users_batch(vec![Some(1), Some(2), Some(3)])).await;
+        let batch = users_batch(vec![Some(1), Some(2), Some(3)]);
+        let schema = batch.schema();
+        let output = process_single(&processor, batch).await;
+        assert_eq!(output.schema().metadata(), schema.metadata());
+        assert_eq!(output.schema().field(0), schema.field(0));
         assert_eq!(output.num_rows(), 2);
         let ids = column_by_name(&output, "user_id")
             .as_any()

@@ -288,7 +288,7 @@ function RunErrorView({error, rejectedLine}: {error: WasmRunError; rejectedLine?
   );
 }
 
-function RunOutputView({response, rejectedLine}: {
+export function RunOutputView({response, rejectedLine}: {
   response: WasmRunResponse;
   rejectedLine?: number;
 }): ReactNode {
@@ -334,7 +334,7 @@ function RunOutputView({response, rejectedLine}: {
                 {id: 'af.playground.outputBatches', message: ' · batches: {count}'},
                 {count: output.batches},
               )}
-              {response.input_truncated && translate({id: 'af.playground.inputLimit', message: ' · input limit reached'})}
+              {response.input_truncated && translate({id: 'af.playground.inputLimit', message: ' · replay input threshold reached'})}
               {output.sample == null
                 ? translate({
                     id: 'af.playground.outputCounted',
@@ -399,7 +399,7 @@ function RunOutputView({response, rejectedLine}: {
                       {
                         id: 'af.playground.tableFoot',
                         message:
-                          'Showing the first {shown} of {total} rows — scroll the table for more.',
+                          'This preview contains only the first {shown} of {total} output rows.',
                         description:
                           'Playground output tab: table footnote when the sample is truncated',
                       },
