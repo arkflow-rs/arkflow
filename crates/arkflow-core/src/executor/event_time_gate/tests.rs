@@ -199,6 +199,14 @@ fn processing_time_gate_passes_through() {
     assert_eq!(decision.ready[0].0.len(), 3);
 }
 
+fn annotated_batch(times: Vec<i64>) -> crate::MessageBatchRef {
+    let mut input = batch(times);
+    Arc::make_mut(&mut input)
+        .schema_metadata_mut()
+        .insert("dataset".into(), "orders".into());
+    input
+}
+
 #[test]
 fn sliding_release_excludes_memberships_that_closed_while_held() {
     let mut gate = EventTimeGate::new(
@@ -209,7 +217,7 @@ fn sliding_release_excludes_memberships_that_closed_while_held() {
         }],
     )
     .unwrap();
-    gate.observe(0, batch(vec![4])).unwrap();
+    gate.observe(0, annotated_batch(vec![4])).unwrap();
     assert!(gate.has_held());
 
     // The [0, 5) membership closes first, while [2, 7) and [4, 9)
@@ -220,6 +228,7 @@ fn sliding_release_excludes_memberships_that_closed_while_held() {
 
     let decision = gate.observe(0, batch(vec![9])).unwrap();
     assert_eq!(decision.ready.len(), 1);
+    assert_eq!(decision.ready[0].0.schema().metadata()["dataset"], "orders");
     let marker = decision.ready[0]
         .0
         .record_batch()
@@ -286,10 +295,11 @@ fn sliding_update_marks_only_closed_memberships() {
         }],
     )
     .unwrap();
-    gate.observe(0, batch(vec![4])).unwrap();
+    gate.observe(0, annotated_batch(vec![4])).unwrap();
 
     let decision = gate.observe(0, batch(vec![9])).unwrap();
     assert_eq!(decision.ready.len(), 1);
+    assert_eq!(decision.ready[0].0.schema().metadata()["dataset"], "orders");
     assert_eq!(decision.ready[0].1, WindowAction::Update);
     let updates = decision.ready[0]
         .0

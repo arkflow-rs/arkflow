@@ -1300,7 +1300,8 @@ fn mark_window_exclusions(
         fields.push(Arc::new(Field::new(marker, DataType::Utf8, true)));
         columns.push(Arc::new(StringArray::from(values)) as ArrayRef);
     }
-    let marked = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+    let schema = Schema::new_with_metadata(fields, batch.schema_ref().metadata().clone());
+    let marked = RecordBatch::try_new(Arc::new(schema), columns)
         .map_err(|error| Error::Process(format!("mark late window memberships: {error}")))?;
     let mut marked = crate::MessageBatch::new_arrow(marked);
     marked.set_input_name(batch.get_input_name());
@@ -1376,7 +1377,8 @@ fn mark_window_updates(
         fields.push(Arc::new(Field::new(marker, DataType::Utf8, true)));
         columns.push(Arc::new(StringArray::from(values)) as ArrayRef);
     }
-    let marked = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+    let schema = Schema::new_with_metadata(fields, batch.schema_ref().metadata().clone());
+    let marked = RecordBatch::try_new(Arc::new(schema), columns)
         .map_err(|error| Error::Process(format!("mark late window updates: {error}")))?;
     let mut marked = crate::MessageBatch::new_arrow(marked);
     marked.set_input_name(batch.get_input_name());

@@ -111,17 +111,19 @@ pub fn template_names() -> Vec<&'static str> {
 /// familiar unquoted form for simple paths; use POSIX shell quoting on Unix
 /// and PowerShell quoting on Windows for paths such as "sample plans".
 fn command_path(path: &str) -> String {
+    // A leading dash in a relative directory is a path, not a CLI option.
+    let prefix = if path.starts_with('-') { "./" } else { "" };
     if path
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
     {
-        return path.to_owned();
+        return format!("{prefix}{path}");
     }
     #[cfg(windows)]
     let quoted = path.replace('\'', "''");
     #[cfg(not(windows))]
     let quoted = path.replace('\'', "'\\''");
-    format!("'{quoted}'")
+    format!("'{prefix}{quoted}'")
 }
 
 /// The clap-facing handler: runs [`scaffold`] and prints the human result.
@@ -173,6 +175,14 @@ mod tests {
         assert_eq!(
             command_path("sample plans/quickstart.yaml"),
             "'sample plans/quickstart.yaml'"
+        );
+        assert_eq!(
+            command_path("-trial/quickstart.yaml"),
+            "./-trial/quickstart.yaml"
+        );
+        assert_eq!(
+            command_path("-sample plans/quickstart.yaml"),
+            "'./-sample plans/quickstart.yaml'"
         );
         #[cfg(not(windows))]
         assert_eq!(command_path("O'Brien/demo.yaml"), "'O'\\''Brien/demo.yaml'");
