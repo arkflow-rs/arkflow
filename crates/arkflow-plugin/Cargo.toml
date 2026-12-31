@@ -118,7 +118,7 @@ num_cpus = "1.17.0"
 arrow-select = { workspace = true }
 arrow-cast = { workspace = true }
 arrow-schema = "58.4"
-arrow-buffer = "58.4"
+arrow-buffer = "60.3"
 parquet = { version = "58.4", features = ["arrow"], optional = true }
 
 # --- WASM divergence (mirrors crates/arkflow-core/Cargo.toml): the native
