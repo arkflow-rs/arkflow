@@ -117,7 +117,7 @@ num_cpus = "1.17.0"
 
 arrow-select = { workspace = true }
 arrow-cast = { workspace = true }
-arrow-schema = "58.4"
+arrow-schema = "60.3"
 arrow-buffer = "58.4"
 parquet = { version = "58.4", features = ["arrow"], optional = true }
 
