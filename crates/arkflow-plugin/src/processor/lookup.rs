@@ -682,9 +682,9 @@ impl Processor for LookupProcessor {
         let schema = Schema::new_with_metadata(fields, msg_batch.schema().metadata().clone());
         let record_batch = RecordBatch::try_new(Arc::new(schema), columns)
             .map_err(|e| Error::Process(format!("lookup processor: batch rebuild failed: {e}")))?;
-        Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
-            record_batch,
-        ))))
+        let mut output = MessageBatch::new_arrow(record_batch);
+        output.set_input_name(msg_batch.get_input_name());
+        Ok(ProcessResult::Single(Arc::new(output)))
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -1159,6 +1159,22 @@ mod tests {
         assert_eq!(names.value(1), "name-2");
         assert_eq!(ages.value(1), 1);
         assert_eq!(names.value(2), "name-1", "duplicate key shares the record");
+    }
+
+    #[tokio::test]
+    async fn preserves_each_input_name_when_discarding_missing_rows() {
+        let mock = MockDimService::spawn(|_path| (200, record_body("a", 1)));
+        let processor = build_processor(base_config(
+            mock.addr,
+            serde_json::json!({"on_missing": "discard"}),
+        ));
+        for name in [Some("orders"), Some("returns"), None] {
+            let mut input = users_batch(vec![None, Some(1)]);
+            Arc::make_mut(&mut input).set_input_name(name.map(str::to_owned));
+            let output = process_single(&processor, input).await;
+            assert_eq!(output.num_rows(), 1);
+            assert_eq!(output.get_input_name().as_deref(), name);
+        }
     }
 
     #[tokio::test]
