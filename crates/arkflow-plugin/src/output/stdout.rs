@@ -72,20 +72,25 @@ impl Output for StdoutOutput {
         // Apply codec encoding if configured
         let payloads = crate::output::codec_helper::apply_codec_encode(&msg, &self.codec).await?;
 
-        // Write each payload to stdout; the buffer coalesces the batch's
-        // lines and the flush below is the single per-batch write.
-        let mut writer_std = self.writer.lock().await;
-        for payload in payloads {
-            // Write bytes verbatim: a binary codec's payload must survive
-            // redirection unchanged, not turn invalid UTF-8 into U+FFFD.
-            writer_std.write_all(&payload).map_err(Error::Io)?;
-            if self.config.append_newline.unwrap_or(true) {
-                writer_std.write_all(b"\n").map_err(Error::Io)?;
+        let mut writer = self.writer.lock().await;
+        let append_newline = self.config.append_newline.unwrap_or(true);
+        let result = (|| -> io::Result<()> {
+            for payload in payloads {
+                writer.write_all(&payload)?;
+                if append_newline {
+                    writer.write_all(b"\n")?;
+                }
             }
+            writer.flush()
+        })();
+        if result.is_err() {
+            // BufWriter retains unwritten bytes after an I/O error and retries on drop.
+            // A dropped or dead-lettered batch must not leak into the next write.
+            let empty: BufferedStdWriter = BufWriter::with_capacity(0, Box::new(io::sink()));
+            let (inner, _) = std::mem::replace(&mut *writer, empty).into_parts();
+            *writer = BufWriter::new(inner);
         }
-
-        writer_std.flush().map_err(Error::Io)?;
-        Ok(())
+        result.map_err(Error::Io)
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -285,5 +290,45 @@ mod tests {
         let expected: String = rows.concat();
         assert_eq!(observed, expected);
         assert_eq!(writes, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_batch_is_not_replayed_on_the_next_write() {
+        struct FailOnce {
+            fail: bool,
+            received: Arc<WriteTally>,
+        }
+        impl Write for FailOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if std::mem::take(&mut self.fail) {
+                    return Err(io::Error::other("first write failed"));
+                }
+                self.received.bytes.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let received = Arc::new(WriteTally::default());
+        let output = StdoutOutput::new(
+            StdoutOutputConfig {
+                append_newline: Some(true),
+            },
+            BufWriter::new(Box::new(FailOnce {
+                fail: true,
+                received: received.clone(),
+            })),
+            None,
+        )
+        .unwrap();
+
+        let first = Arc::new(MessageBatch::from_string("first").unwrap());
+        let second = Arc::new(MessageBatch::from_string("second").unwrap());
+        assert!(matches!(output.write(first).await, Err(Error::Io(_))));
+        output.write(second).await.unwrap();
+        assert_eq!(received.snapshot().1, b"second\n");
     }
 }
