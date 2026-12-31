@@ -183,7 +183,10 @@ impl InputBuilder for MemoryInputBuilder {
         codec: Option<Arc<dyn Codec>>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Input>, Error> {
-        let config: MemoryInputConfig = parse_config(config, "Memory input")?;
+        let config = match config {
+            None => MemoryInputConfig { messages: None },
+            Some(_) => parse_config(config, "Memory input")?,
+        };
         Ok(Arc::new(MemoryInput::new(name, config, codec)?))
     }
 }
@@ -209,6 +212,25 @@ pub fn init() -> Result<(), Error> {
 mod tests {
     use super::*;
     use arkflow_core::DEFAULT_BINARY_VALUE_FIELD;
+
+    #[tokio::test]
+    async fn builder_accepts_omitted_config_as_an_empty_queue() {
+        let resource = Resource {
+            temporary: Default::default(),
+            input_names: Default::default(),
+        };
+        let input = MemoryInputBuilder
+            .build(None, &None, None, &resource)
+            .unwrap();
+        input.connect().await.unwrap();
+        assert!(matches!(input.read().await, Err(Error::EOF)));
+
+        let invalid = Some(serde_json::json!({"messages": 7}));
+        assert!(matches!(
+            MemoryInputBuilder.build(None, &invalid, None, &resource),
+            Err(Error::Config(_))
+        ));
+    }
 
     #[tokio::test]
     async fn test_memory_input_connect() {
