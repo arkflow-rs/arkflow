@@ -758,6 +758,16 @@ impl JoinOperator {
                 Side::Right => "left",
             },
         );
+        // Validate before learning the side schema or consuming parked outer rows.
+        // A rejected batch must not change what the next successful call emits.
+        let rows = batch.record_batch().num_rows();
+        let mut extracted = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let key = Self::column_string(batch, &key_column, row)?;
+            let timestamp = Self::column_timestamp(batch, &timestamp_column, row)?;
+            extracted.push((key, timestamp, row));
+        }
+
         let mut this_side = match side {
             Side::Left => self.left.lock(),
             Side::Right => self.right.lock(),
@@ -783,16 +793,6 @@ impl JoinOperator {
                 self.config.join_type,
             )
         };
-
-        // Extract keys and timestamps before buffering so extraction errors
-        // do not leave partial state behind.
-        let rows = batch.record_batch().num_rows();
-        let mut extracted = Vec::with_capacity(rows);
-        for row in 0..rows {
-            let key = Self::column_string(batch, &key_column, row)?;
-            let timestamp = Self::column_timestamp(batch, &timestamp_column, row)?;
-            extracted.push((key, timestamp, row));
-        }
 
         let mut matched_this: Vec<MatchedRow> = Vec::new();
         let mut matched_other: Vec<MatchedRow> = Vec::new();
@@ -1570,6 +1570,31 @@ mod tests {
         };
         assert_eq!(string_column(&batch, "l_key").value(0), "a");
         assert!(string_column(&batch, "r_key").is_null(0));
+    }
+
+    #[tokio::test]
+    async fn rejected_batch_does_not_consume_parked_outer_rows() {
+        let mut cfg = outer_config(JoinType::LeftOuter);
+        cfg.max_per_key = 1;
+        let join = JoinOperator::new(cfg).unwrap();
+
+        // With no right-hand schema yet, the capacity-evicted first row is parked.
+        join.process(side_batch(0, &["a", "a"], &[10, 20]))
+            .await
+            .unwrap();
+        assert!(join.process(key_batch(1, None)).await.is_err());
+
+        let output = join.process(key_batch(1, Some("b"))).await.unwrap();
+        let ProcessResult::Single(batch) = output else {
+            panic!("the rejected batch must not discard the parked left row");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 1);
+        assert_eq!(string_column(&batch, "l_key").value(0), "a");
+        assert!(string_column(&batch, "r_key").is_null(0));
+        assert!(matches!(
+            join.process(key_batch(1, Some("c"))).await.unwrap(),
+            ProcessResult::None
+        ));
     }
 
     #[tokio::test]
