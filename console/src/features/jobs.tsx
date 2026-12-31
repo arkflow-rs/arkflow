@@ -994,11 +994,21 @@ function JobDetailPanel({
             checkpoints.map((checkpoint) => (
               <div className="version" key={checkpoint.checkpoint_id}>
                 <span>
-                  <strong>{checkpoint.checkpoint_id}</strong> · {checkpoint.kind} · v{checkpoint.job_version}
+                  <strong>{checkpoint.checkpoint_id}</strong> ·{' '}
+                  {checkpoint.kind === 'checkpoint' || checkpoint.kind === 'savepoint'
+                    ? t(`jobs.${checkpoint.kind}`)
+                    : checkpoint.kind}{' '}
+                  · v{checkpoint.job_version}
                   <small>{formatTime(checkpoint.updated_at_ms)}</small>
                 </span>
                 <div className="actions">
-                  <span className={`state ${checkpoint.status}`}>{checkpoint.status}</span>
+                  <span className={`state ${checkpoint.status}`}>
+                    {checkpoint.status === 'pending' ||
+                    checkpoint.status === 'completed' ||
+                    checkpoint.status === 'failed'
+                      ? t(`console.${checkpoint.status}`)
+                      : checkpoint.status}
+                  </span>
                   {checkpoint.kind === 'savepoint' && checkpoint.status === 'completed' && (
                     <button
                       disabled={!canMutate || busy || stopNeedsConfirmation(detail.job)}
