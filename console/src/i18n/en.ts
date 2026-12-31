@@ -375,6 +375,7 @@ export const en = {
   'components.schema': 'Configuration schema',
   'components.allowedValues': 'Allowed values',
   'components.minimum': 'Minimum',
+  'components.maximum': 'Maximum',
   'components.defaultValue': 'Default',
   'components.noDefault': 'No declared default',
   'components.requiredInParent': 'Required in parent',
