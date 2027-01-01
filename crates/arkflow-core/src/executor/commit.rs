@@ -19,7 +19,7 @@ use crate::Error;
 use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// Identity of one source partition inside a frontier.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -512,6 +512,10 @@ impl AckTracker {
 
 /// Source-side acknowledgement wrapper feeding an [`AckTracker`].
 pub(crate) struct TrackingAck {
+    // A compensation may outlive its awaiting caller. Use a weak self
+    // reference to transfer the settlement slot without a second heap
+    // allocation on the ordinary acknowledgement path.
+    owner: Weak<Self>,
     tracker: Arc<AckTracker>,
     inner: Arc<dyn Ack>,
     /// Outstanding hold claims on this delivery. A fan-out branch (or a
@@ -520,6 +524,9 @@ pub(crate) struct TrackingAck {
     /// transitions between zero and non-zero.
     held: std::sync::atomic::AtomicUsize,
     completed: std::sync::atomic::AtomicBool,
+    /// An unsuccessful compensation may have changed the source's local
+    /// state. Re-enter the inner ack instead of returning a cached success.
+    compensation_failed: std::sync::atomic::AtomicBool,
     /// Terminal marker set by a successful `abort`. A buffering operator's
     /// compensation chain can reach its `undo` one step late — after the
     /// error path already settled this delivery terminally — and that late
@@ -530,9 +537,10 @@ pub(crate) struct TrackingAck {
     /// is in flight. This replaces the old `tokio::sync::Mutex<()>` (one
     /// allocation per source batch): the inner calls still never overlap —
     /// contenders park on `settle_notify` until the holder's guard drops,
-    /// and a cancelled future drops its [`SettleGuard`], releasing the slot
-    /// exactly like a dropped async-mutex guard did. Because every
-    /// transition of `completed`/`aborted` happens while the slot is held,
+    /// ordinary ack cancellation releases its borrowed [`SettleGuard`].
+    /// Compensation transfers that guard to an owned task so its outcome
+    /// and tracker update cannot be separated by caller cancellation.
+    /// Because every transition of `completed`/`aborted` happens while the slot is held,
     /// no further mutex is needed for the flag transitions; plain
     /// `Acquire`/`Release` ordering suffices.
     settling: std::sync::atomic::AtomicBool,
@@ -546,27 +554,57 @@ pub(crate) struct TrackingAck {
 struct SettleGuard<'a> {
     slot: &'a std::sync::atomic::AtomicBool,
     notify: &'a tokio::sync::Notify,
+    armed: bool,
+}
+
+impl SettleGuard<'_> {
+    fn into_owned(mut self, ack: Arc<TrackingAck>) -> OwnedSettleGuard {
+        // Transfer the same already-held slot without unlocking it.
+        self.armed = false;
+        OwnedSettleGuard { ack }
+    }
 }
 
 impl Drop for SettleGuard<'_> {
     fn drop(&mut self) {
-        self.slot.store(false, std::sync::atomic::Ordering::Release);
-        self.notify.notify_waiters();
+        if self.armed {
+            self.slot.store(false, Ordering::Release);
+            self.notify.notify_waiters();
+        }
     }
 }
 
+struct OwnedSettleGuard {
+    ack: Arc<TrackingAck>,
+}
+
+impl Drop for OwnedSettleGuard {
+    fn drop(&mut self) {
+        self.ack.settling.store(false, Ordering::Release);
+        self.ack.settle_notify.notify_waiters();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Compensation {
+    Undo,
+    Abort,
+}
+
 impl TrackingAck {
-    pub fn new(tracker: Arc<AckTracker>, inner: Arc<dyn Ack>) -> Self {
+    pub fn new(tracker: Arc<AckTracker>, inner: Arc<dyn Ack>) -> Arc<Self> {
         tracker.dispatched.fetch_add(1, Ordering::AcqRel);
-        Self {
+        Arc::new_cyclic(|owner| Self {
+            owner: owner.clone(),
             tracker,
             inner,
             held: std::sync::atomic::AtomicUsize::new(0),
             completed: std::sync::atomic::AtomicBool::new(false),
+            compensation_failed: std::sync::atomic::AtomicBool::new(false),
             aborted: std::sync::atomic::AtomicBool::new(false),
             settling: std::sync::atomic::AtomicBool::new(false),
             settle_notify: tokio::sync::Notify::new(),
-        }
+        })
     }
 
     /// Acquire the settlement slot: exactly one of this delivery's
@@ -586,10 +624,57 @@ impl TrackingAck {
                 return SettleGuard {
                     slot: &self.settling,
                     notify: &self.settle_notify,
+                    armed: true,
                 };
             }
             notified.await;
         }
+    }
+
+    /// Once compensation begins, finish its inner operation and bookkeeping
+    /// together even if the original awaiting future is cancelled. Unlike
+    /// ordinary ack, the inner compensation may run on a blocking worker
+    /// that cannot be cancelled once started (Kafka's broker offset rewind).
+    async fn compensate(&self, operation: Compensation) -> Result<(), Error> {
+        let slot = self.settlement_slot().await;
+        if matches!(operation, Compensation::Undo) && self.aborted.load(Ordering::Acquire) {
+            // Abort is terminal: a late undo cannot resurrect this delivery.
+            return Ok(());
+        }
+        let ack = self
+            .owner
+            .upgrade()
+            .expect("live TrackingAck owns its slot");
+        let slot = slot.into_owned(ack);
+        tokio::spawn(async move {
+            let ack = &slot.ack;
+            let result = match operation {
+                Compensation::Undo => ack.inner.undo().await,
+                Compensation::Abort => ack.inner.abort().await,
+            };
+            if result.is_ok() {
+                ack.compensation_failed.store(false, Ordering::Release);
+                match operation {
+                    Compensation::Undo => ack.settle_tracker_after_undo(),
+                    Compensation::Abort => {
+                        ack.aborted.store(true, Ordering::Release);
+                        ack.settle_tracker_after_abort();
+                    }
+                }
+            } else if !ack.aborted.load(Ordering::Acquire) {
+                // Do not change the counters on a failed rollback; its next
+                // ack must nevertheless check the connector's real state.
+                ack.compensation_failed.store(true, Ordering::Release);
+            }
+            // Prevent precise closure capture from dropping the owned slot
+            // before the operation and all tracking transitions finish.
+            drop(slot);
+            result
+        })
+        .await
+        .map_err(|error| {
+            Error::Process(format!("acknowledgement compensation task failed: {error}"))
+        })?
     }
 
     /// Make a compensated acknowledgement retryable.  A successful `ack`
@@ -634,11 +719,16 @@ impl Ack for TrackingAck {
 
     async fn ack(&self) -> Result<(), Error> {
         let _slot = self.settlement_slot().await;
-        if self.completed.load(Ordering::Acquire) {
+        if self.completed.load(Ordering::Acquire)
+            && !self.compensation_failed.load(Ordering::Acquire)
+        {
             return Ok(());
         }
         let result = self.inner.ack().await;
         if result.is_ok() {
+            self.compensation_failed.store(false, Ordering::Release);
+        }
+        if result.is_ok() && !self.completed.load(Ordering::Acquire) {
             // Release the held claim BEFORE counting the completion: in the
             // window between the two counters, `dispatched - completed -
             // held` must never UNDERCOUNT (a barrier-drain sample in that
@@ -656,41 +746,11 @@ impl Ack for TrackingAck {
     }
 
     async fn undo(&self) -> Result<(), Error> {
-        // The settlement slot serializes compensation with ack.  Without it
-        // a late undo can clear `completed` after a concurrent retry has
-        // already committed the same delivery, corrupting the barrier
-        // counters.
-        let _slot = self.settlement_slot().await;
-        // Abort is terminal. A late `undo` from a buffering operator's
-        // compensation chain (a held release, a `ConcurrentAck` /
-        // `CommitGroupOnAck` undo chain) must not swap `completed` back to
-        // false and decrement `tracker.completed`: that would re-count a
-        // terminally settled delivery as barrier-blocking forever, so every
-        // later checkpoint round times out while data keeps flowing. The
-        // check sits at the entry — the inner acknowledgement's settlement
-        // was already given up with the abort and must not be disturbed
-        // either — matching `FanoutAckChild::undo`'s guard position.
-        if self.aborted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let result = self.inner.undo().await;
-        if result.is_ok() {
-            self.settle_tracker_after_undo();
-        }
-        result
+        self.compensate(Compensation::Undo).await
     }
 
     async fn abort(&self) -> Result<(), Error> {
-        let _slot = self.settlement_slot().await;
-        let result = self.inner.abort().await;
-        if result.is_ok() {
-            // The terminal marker is set exactly when the tracker settles:
-            // a failed inner abort leaves the delivery retryable, and a
-            // subsequent undo must keep its normal compensation semantics.
-            self.aborted.store(true, Ordering::Release);
-            self.settle_tracker_after_abort();
-        }
-        result
+        self.compensate(Compensation::Abort).await
     }
 
     fn mark_held(&self) {
@@ -1001,10 +1061,7 @@ mod tests {
     #[tokio::test]
     async fn released_held_ack_blocks_checkpoint_until_completion() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         ack.mark_held();
         assert_eq!(tracker.blocking(), 0);
 
@@ -1019,10 +1076,7 @@ mod tests {
     #[tokio::test]
     async fn aborted_ack_no_longer_blocks_checkpoint() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         assert_eq!(tracker.blocking(), 1);
         ack.abort().await.unwrap();
         assert_eq!(tracker.blocking(), 0);
@@ -1060,7 +1114,7 @@ mod tests {
             undone: std::sync::atomic::AtomicBool::new(false),
             aborted: std::sync::atomic::AtomicBool::new(false),
         });
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(tracker.clone(), inner.clone()));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), inner.clone());
         assert_eq!(tracker.blocking(), 1);
 
         // The error path settles the delivery terminally.
@@ -1169,10 +1223,7 @@ mod tests {
     async fn concurrent_ack_and_abort_settle_the_delivery_exactly_once() {
         let tracker = Arc::new(AckTracker::new());
         let inner = Arc::new(GatedSettlementInner::default());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            inner.clone() as Arc<dyn Ack>,
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), inner.clone() as Arc<dyn Ack>);
 
         // Park the acknowledgement inside its inner call.
         let mut pending_ack = std::pin::pin!(ack.ack());
@@ -1212,10 +1263,7 @@ mod tests {
     async fn ack_racing_an_in_flight_abort_never_reaches_the_inner_ack() {
         let tracker = Arc::new(AckTracker::new());
         let inner = Arc::new(GatedSettlementInner::default());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            inner.clone() as Arc<dyn Ack>,
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), inner.clone() as Arc<dyn Ack>);
 
         // Park the abort inside its inner call.
         let mut pending_abort = std::pin::pin!(ack.abort());
@@ -1245,10 +1293,7 @@ mod tests {
     async fn cancelled_settlement_releases_the_slot() {
         let tracker = Arc::new(AckTracker::new());
         let inner = Arc::new(GatedSettlementInner::default());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            inner.clone() as Arc<dyn Ack>,
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), inner.clone() as Arc<dyn Ack>);
 
         // Start an acknowledgement, park it inside the inner call, then drop
         // the future exactly like a lost select! branch.
@@ -1267,6 +1312,209 @@ mod tests {
             .expect("a fresh acknowledgement must not wait on the cancelled one")
             .expect("the fresh acknowledgement succeeds");
         assert_eq!(inner.ack_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tracker.blocking(), 0);
+    }
+
+    // Simulate a non-cancellable broker rewind with an actual blocking
+    // worker. Its gate is independent of TrackingAck's settlement slot.
+    #[derive(Default)]
+    struct RewindState {
+        offset: AtomicUsize,
+        ack_calls: AtomicUsize,
+        last_ack_start: AtomicUsize,
+        rewinds: AtomicUsize,
+        fail_next: std::sync::atomic::AtomicBool,
+        fenced: std::sync::atomic::AtomicBool,
+        entered: tokio::sync::Notify,
+        permits: Mutex<usize>,
+        release: std::sync::Condvar,
+    }
+
+    impl RewindState {
+        fn release_one(&self) {
+            *self.permits.lock().unwrap() += 1;
+            self.release.notify_one();
+        }
+
+        async fn wait_entered(&self) {
+            tokio::time::timeout(std::time::Duration::from_secs(3), self.entered.notified())
+                .await
+                .expect("rewind worker entered");
+        }
+    }
+
+    struct DetachedRewindInner(Arc<RewindState>);
+
+    #[async_trait]
+    impl Ack for DetachedRewindInner {
+        async fn ack(&self) -> Result<(), Error> {
+            self.0.ack_calls.fetch_add(1, Ordering::SeqCst);
+            if self.0.fenced.load(Ordering::SeqCst) {
+                return Err(Error::Process("synthetic broker rewind pending".into()));
+            }
+            self.0
+                .last_ack_start
+                .store(self.0.offset.swap(1, Ordering::SeqCst), Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn undo(&self) -> Result<(), Error> {
+            let state = self.0.clone();
+            tokio::task::spawn_blocking(move || {
+                state.entered.notify_one();
+                let (mut permits, _) = state
+                    .release
+                    .wait_timeout_while(
+                        state.permits.lock().unwrap(),
+                        std::time::Duration::from_secs(5),
+                        |permits| *permits == 0,
+                    )
+                    .unwrap();
+                assert!(*permits > 0, "test must release rewind worker");
+                *permits -= 1;
+                if state.fail_next.swap(false, Ordering::SeqCst) {
+                    state.fenced.store(true, Ordering::SeqCst);
+                    return Err(Error::Process("injected commit failure".into()));
+                }
+                state.offset.store(0, Ordering::SeqCst);
+                state.rewinds.fetch_add(1, Ordering::SeqCst);
+                state.fenced.store(false, Ordering::SeqCst);
+                Ok(())
+            })
+            .await
+            .expect("rewind worker")
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_tracked_undo_finishes_before_reacknowledgement() {
+        let tracker = Arc::new(AckTracker::new());
+        let state = Arc::new(RewindState::default());
+        let ack = TrackingAck::new(
+            tracker.clone(),
+            Arc::new(DetachedRewindInner(state.clone())),
+        );
+        ack.ack().await.unwrap();
+        let undo = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.undo().await }
+        });
+        state.wait_entered().await;
+        undo.abort();
+        assert!(undo.await.unwrap_err().is_cancelled());
+
+        let mut retry = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.ack().await }
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut retry)
+                .await
+                .is_err()
+        );
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 1);
+        state.release_one();
+        retry.await.unwrap().unwrap();
+
+        assert_eq!(state.rewinds.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            state.last_ack_start.load(Ordering::SeqCst),
+            0,
+            "retry reached rewound source"
+        );
+        assert_eq!(state.offset.load(Ordering::SeqCst), 1);
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
+        assert_eq!(tracker.blocking(), 0);
+    }
+
+    #[tokio::test]
+    async fn failed_cancelled_tracked_undo_checks_connector_without_double_counting() {
+        let tracker = Arc::new(AckTracker::new());
+        let state = Arc::new(RewindState::default());
+        let ack = TrackingAck::new(
+            tracker.clone(),
+            Arc::new(DetachedRewindInner(state.clone())),
+        );
+        ack.ack().await.unwrap();
+        state.fail_next.store(true, Ordering::SeqCst);
+        let undo = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.undo().await }
+        });
+        state.wait_entered().await;
+        undo.abort();
+        assert!(undo.await.unwrap_err().is_cancelled());
+        let mut retry = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.ack().await }
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut retry)
+                .await
+                .is_err()
+        );
+        state.release_one();
+        assert!(
+            retry.await.unwrap().is_err(),
+            "cannot return cached success while source is fenced"
+        );
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            tracker.completed.load(Ordering::SeqCst),
+            1,
+            "failed rewind does not change count"
+        );
+
+        let undo = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.undo().await }
+        });
+        state.wait_entered().await;
+        state.release_one();
+        undo.await.unwrap().unwrap();
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 0);
+        assert_eq!(tracker.blocking(), 1);
+        assert_eq!(state.offset.load(Ordering::SeqCst), 0);
+        ack.ack().await.unwrap();
+        ack.ack().await.unwrap();
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
+        assert_eq!(tracker.blocking(), 0);
+    }
+
+    #[tokio::test]
+    async fn cancelled_tracked_abort_remains_terminal_after_worker_finishes() {
+        let tracker = Arc::new(AckTracker::new());
+        let state = Arc::new(RewindState::default());
+        let ack = TrackingAck::new(
+            tracker.clone(),
+            Arc::new(DetachedRewindInner(state.clone())),
+        );
+        ack.ack().await.unwrap();
+        let abort = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.abort().await }
+        });
+        state.wait_entered().await;
+        abort.abort();
+        assert!(abort.await.unwrap_err().is_cancelled());
+        let mut retry = tokio::spawn({
+            let ack = ack.clone();
+            async move { ack.ack().await }
+        });
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut retry)
+                .await
+                .is_err()
+        );
+        state.release_one();
+        retry.await.unwrap().unwrap();
+        ack.undo().await.unwrap();
+        assert_eq!(state.rewinds.load(Ordering::SeqCst), 1);
+        assert_eq!(state.offset.load(Ordering::SeqCst), 0);
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
         assert_eq!(tracker.blocking(), 0);
     }
 
@@ -1444,10 +1692,7 @@ mod tests {
     #[tokio::test]
     async fn undo_reopens_a_completed_acknowledgement() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         assert_eq!(tracker.blocking(), 1);
         ack.ack().await.unwrap();
         assert_eq!(tracker.blocking(), 0);
@@ -1463,10 +1708,7 @@ mod tests {
     #[tokio::test]
     async fn undo_releases_held_claims() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         ack.mark_held();
         assert_eq!(tracker.blocking(), 0);
         ack.undo().await.unwrap();
@@ -1478,10 +1720,7 @@ mod tests {
     #[tokio::test]
     async fn abort_settles_held_claims() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         ack.mark_held();
         ack.mark_held();
         // Nested holds count once; the abort clears the whole claim stack.
@@ -1497,10 +1736,7 @@ mod tests {
     #[tokio::test]
     async fn undo_and_ack_are_idempotent() {
         let tracker = Arc::new(AckTracker::new());
-        let ack: Arc<dyn Ack> = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            Arc::new(crate::input::NoopAck),
-        ));
+        let ack: Arc<dyn Ack> = TrackingAck::new(tracker.clone(), Arc::new(crate::input::NoopAck));
         ack.ack().await.unwrap();
         ack.ack().await.unwrap();
         assert_eq!(tracker.blocking(), 0);

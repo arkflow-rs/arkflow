@@ -651,10 +651,7 @@ mod tests {
         let source = Arc::new(RecordingAck {
             acked: AtomicUsize::new(0),
         });
-        let tracking = Arc::new(TrackingAck::new(
-            tracker.clone(),
-            source.clone() as Arc<dyn Ack>,
-        ));
+        let tracking = TrackingAck::new(tracker.clone(), source.clone() as Arc<dyn Ack>);
         let children = fanout_ack(tracking.clone() as Arc<dyn Ack>, 2);
 
         // Branch 0 is held by an open window; branch 1 is ready immediately.

@@ -204,7 +204,7 @@ fn header_metadata_handles_duplicates_and_binary() {
 fn assignment_wait_starts_before_the_acknowledgement_lock() {
     let source = include_str!("../kafka.rs");
     let ack_start = source
-        .find("impl Ack for KafkaAck")
+        .find("async fn ack_with_compensation_wait(")
         .expect("the Kafka acknowledgement exists");
     // Bound the scanned body at the test module: the assertion literals
     // below would otherwise match their own text embedded by
@@ -2409,6 +2409,136 @@ async fn undo_rewinds_broker_offset_to_segment_start() {
     drop(input);
     let offset = first_redelivered_offset(&bootstrap, "undo-broker", "events").await;
     assert_eq!(offset, 0, "compensation must redeliver the whole segment");
+}
+
+/// A detached tombstone must survive a rewind fence longer than the entire
+/// normal retry budget, then settle once the earlier record is replayed.
+#[tokio::test]
+async fn tombstone_waits_through_failed_compensation_and_settles_after_replay() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    producer
+        .send(
+            BaseRecord::to("events")
+                .partition(0)
+                .key("k")
+                .payload("data"),
+        )
+        .unwrap();
+    producer
+        .send(BaseRecord::<str, str>::to("events").partition(0).key("k"))
+        .unwrap();
+    producer.flush(Duration::from_secs(10)).unwrap();
+    let group = "tombstone-compensation-fence";
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [], "topics": ["events"], "consumer_group": group,
+            "batch_max_rows": 1,
+        }),
+        &bootstrap,
+    )
+    .await;
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(mock_batch_offset(&batch), 0);
+    ack.ack().await.unwrap();
+    wait_committed(group, &bootstrap, "events", 0, 1).await;
+    let first = ack_of(&input, "events", 0, 0);
+    assert!(first
+        .undo_with(|ack, consumer| {
+            store_next_offset(
+                consumer.unwrap(),
+                &ack.topic,
+                ack.partition,
+                ack.segment_start,
+            )
+            .map_err(|error| Error::Process(error.to_string()))?;
+            Err(Error::Process("injected broker commit failure".into()))
+        })
+        .await
+        .is_err());
+
+    {
+        let guard = input.consumer.read().await;
+        let consumer = guard.as_ref().unwrap();
+        let message = tokio::time::timeout(Duration::from_secs(30), consumer.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            KafkaInput::claim_message(&message),
+            Claim::Tombstone(TombstoneSite { offset: 1, .. })
+        ));
+    }
+    input.frontier.anchor_delivery(&SourcePosition {
+        topic: Some("events".into()),
+        partition: 0,
+        offset: 1,
+    });
+    let marker = ack_of(&input, "events", 0, 1);
+    let mut detached = tokio::spawn(async move { marker.settle_tombstone_with_retry().await });
+    // Old retry loop exhausted all four attempts (200 + 400 + 800 ms)
+    // before this timeout; the new worker parks while the fence is active.
+    assert!(tokio::time::timeout(Duration::from_secs(2), &mut detached)
+        .await
+        .is_err());
+    first.undo().await.unwrap();
+    assert_eq!(input.current_positions().await.unwrap()[0].offset, 0);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut detached)
+            .await
+            .is_err()
+    );
+    first.ack().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(5), detached)
+        .await
+        .unwrap()
+        .unwrap());
+    wait_committed(group, &bootstrap, "events", 0, 2).await;
+    input.close().await.unwrap();
+}
+
+/// Closing wakes a detached marker parked on a still-pending rewind, rather
+/// than waiting for the retry backoff or clearing the compensation fence.
+#[tokio::test]
+async fn closing_wakes_tombstone_waiting_on_compensation_fence() {
+    let input = input_with(base_config());
+    input.assign_partition(0).unwrap();
+    input.connect().await.unwrap();
+    input.frontier.anchor_delivery(&SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 0,
+    });
+    input.frontier.acknowledge(&SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 1,
+    });
+    input.frontier.anchor_delivery(&SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 1,
+    });
+    let first = ack_of(&input, "orders", 0, 0);
+    assert!(first
+        .undo_with(|_, _| Err(Error::Process("fixture failure".into())))
+        .await
+        .is_err());
+    let marker = ack_of(&input, "orders", 0, 1);
+    let mut task = tokio::spawn(async move { marker.settle_tombstone_with_retry().await });
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut task)
+        .await
+        .is_err());
+    input.close().await.unwrap();
+    assert!(!tokio::time::timeout(Duration::from_secs(1), task)
+        .await
+        .unwrap()
+        .unwrap());
+    assert!(
+        !input.ack_lock.lock().await.is_empty(),
+        "close is not a successful compensation"
+    );
 }
 
 /// A first batch containing data, a tombstone and data must not let the

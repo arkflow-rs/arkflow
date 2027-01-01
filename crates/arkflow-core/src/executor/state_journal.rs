@@ -2864,14 +2864,14 @@ mod coverage_tests {
         journal
             .put(tracked_txn, "ns", b"k2", b"v".to_vec(), None)
             .unwrap();
-        let tracked: Arc<dyn Ack> = Arc::new(TrackingAck::new(
+        let tracked: Arc<dyn Ack> = TrackingAck::new(
             tracker.clone(),
             Arc::new(CommitOnAck::new(
                 journal.clone(),
                 tracked_txn,
                 tracked_inner.clone(),
             )),
-        ));
+        );
         assert_eq!(tracker.blocking(), 1);
         tracked.abort().await.unwrap();
         assert_eq!(tracker.blocking(), 0);

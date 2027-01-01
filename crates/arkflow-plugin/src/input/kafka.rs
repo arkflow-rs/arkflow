@@ -287,58 +287,14 @@ impl KafkaInput {
         // worker has ever been polled. No suspension in the claim path.
         let marker = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
             .then(|| owner.tombstones.begin(partition));
-        let close_for_retry = self.close.clone();
-        // Retry inside the task: a settlement that leaves the frontier
-        // short of this offset blocks every later acknowledgement of the
-        // partition behind a gap that can no longer close, and no
-        // redelivery retries it (the tombstone is not forwarded).
+        // Settle on the independent worker so a held tombstone never blocks
+        // the source from delivering the data that closes its earlier gap.
         tokio::spawn(async move {
-            // Shared backoff schedule (connector-resilience contract),
-            // pulsar-style: the loop shape and the pre-sleep cancellation
-            // check stay (a detached task must not sleep past close) while
-            // the delay math comes from the shared implementation —
-            // exponential 200ms→5s cap replaces the old linear
-            // 200/400/600/800.
-            let retry_config = crate::retry::RetryConfig {
-                max_attempts: 4,
-                initial_delay_ms: 200,
-                max_delay_ms: 5000,
-                backoff_multiplier: 2.0,
-                jitter: 0.0,
-            };
-            let mut backoff_base_ms = retry_config.initial_delay_ms as f64;
-            for attempt in 1..=retry_config.max_attempts {
-                if let Ok(()) = ack.ack().await {
-                    if let Some(marker) = marker {
-                        marker.settled();
-                    }
-                    return;
+            if ack.settle_tombstone_with_retry().await {
+                if let Some(marker) = marker {
+                    marker.settled();
                 }
-                if close_for_retry.is_cancelled() {
-                    return;
-                }
-                // Sleep only BETWEEN attempts: after the final failure the
-                // task is done — lingering in a backoff tail delay would
-                // just postpone the exhaustion warning.
-                if attempt == retry_config.max_attempts {
-                    break;
-                }
-                tokio::time::sleep(crate::retry::sleep_duration(
-                    backoff_base_ms,
-                    &retry_config,
-                    || rand::RngExt::random(&mut rand::rng()),
-                ))
-                .await;
-                // Close may have fired during the backoff: do not start
-                // another acknowledgement past shutdown.
-                if close_for_retry.is_cancelled() {
-                    return;
-                }
-                backoff_base_ms = crate::retry::advance_backoff(backoff_base_ms, &retry_config);
             }
-            tracing::warn!(
-                "Kafka tombstone settlement failed after retries; the frontier fence reports it to the next acknowledgement"
-            );
         });
     }
 
@@ -1603,9 +1559,51 @@ impl KafkaAck {
     }
 }
 
-#[async_trait]
-impl Ack for KafkaAck {
-    async fn ack(&self) -> Result<(), Error> {
+impl KafkaAck {
+    async fn settle_tombstone_with_retry(&self) -> bool {
+        // The failure budget applies to actual settlement errors, not to a
+        // pending compensation: ack_with_compensation_wait parks at that
+        // fence until the matching undo clears it or the source closes.
+        let retry_config = crate::retry::RetryConfig {
+            max_attempts: 4,
+            initial_delay_ms: 200,
+            max_delay_ms: 5000,
+            backoff_multiplier: 2.0,
+            jitter: 0.0,
+        };
+        let mut backoff_base_ms = retry_config.initial_delay_ms as f64;
+        for attempt in 1..=retry_config.max_attempts {
+            let result = tokio::select! {
+                biased;
+                _ = self.close.cancelled() => return false,
+                result = self.ack_with_compensation_wait(true) => result,
+            };
+            if result.is_ok() {
+                return true;
+            }
+            if attempt == retry_config.max_attempts {
+                break;
+            }
+            let delay = crate::retry::sleep_duration(backoff_base_ms, &retry_config, || {
+                rand::RngExt::random(&mut rand::rng())
+            });
+            tokio::select! {
+                biased;
+                _ = self.close.cancelled() => return false,
+                _ = tokio::time::sleep(delay) => {}
+            }
+            backoff_base_ms = crate::retry::advance_backoff(backoff_base_ms, &retry_config);
+        }
+        tracing::warn!(
+            "Kafka tombstone settlement failed after retries; the frontier fence reports it to the next acknowledgement"
+        );
+        false
+    }
+
+    /// Ordinary callers see a pending compensation as an explicit failure.
+    /// A detached tombstone, which has no other owner to retry it, instead
+    /// waits for that fence to clear without spending the failure budget.
+    async fn ack_with_compensation_wait(&self, wait_for_compensation: bool) -> Result<(), Error> {
         let position = SourcePosition {
             topic: Some(self.topic.clone()),
             partition: self.partition.max(0) as u32,
@@ -1616,7 +1614,8 @@ impl Ack for KafkaAck {
             // Register the notification before inspecting the frontier. If
             // the gap-closing ack completes between these two operations, the
             // Notify permit is retained and this wait still wakes.
-            let notified = self.ack_notify.notified();
+            let mut notified = std::pin::pin!(self.ack_notify.notified());
+            notified.as_mut().enable();
             // A reconnect or rebalance can leave this in-flight acknowledgement
             // racing the partition (re)assignment. `store_offsets` for an
             // unassigned partition fails and the failure fence would fail the
@@ -1672,6 +1671,19 @@ impl Ack for KafkaAck {
                 if let Some(rewind) = ack_guard.iter().find_map(|((topic, partition), rewind)| {
                     (topic == &self.topic && *partition == self.partition).then_some(rewind)
                 }) {
+                    if wait_for_compensation {
+                        // The notification was registered before inspecting
+                        // the fence. Drop the shared lock before waiting,
+                        // so the pending undo can complete and wake us.
+                        drop(ack_guard);
+                        tokio::select! {
+                            biased;
+                            _ = self.close.cancelled() => {
+                                return Err(Error::Process("Kafka tombstone settlement cancelled during compensation".into()));
+                            }
+                            _ = notified => continue,
+                        }
+                    }
                     return Err(Error::Process(format!(
                         "Kafka acknowledgement is blocked by pending compensation of {}-{} offsets {}..={}",
                         self.topic, self.partition, rewind.first, rewind.last
@@ -1820,6 +1832,13 @@ impl Ack for KafkaAck {
                 Err(error) => return Err(error),
             }
         }
+    }
+}
+
+#[async_trait]
+impl Ack for KafkaAck {
+    async fn ack(&self) -> Result<(), Error> {
+        self.ack_with_compensation_wait(false).await
     }
 
     async fn undo(&self) -> Result<(), Error> {
