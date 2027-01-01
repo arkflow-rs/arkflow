@@ -122,7 +122,7 @@ pub(crate) fn fanout_ack(parent: Arc<dyn Ack>, branches: usize) -> Vec<Arc<dyn A
     let state = Arc::new(FanoutAckState {
         parent,
         remaining: AtomicUsize::new(branches),
-        parent_lock: tokio::sync::Mutex::new(()),
+        parent_lock: Arc::new(tokio::sync::Mutex::new(None)),
         parent_acked: AtomicBool::new(false),
         aborted: AtomicBool::new(false),
         // One allocation carries every branch's flags; the old shape spent
@@ -165,11 +165,63 @@ struct FanoutAckState {
     remaining: AtomicUsize,
     /// Serialize the final parent acknowledgement. A transient parent error
     /// can then roll the group back for a safe retry.
-    parent_lock: tokio::sync::Mutex<()>,
+    parent_lock: Arc<tokio::sync::Mutex<Option<FanoutCompensation>>>,
     parent_acked: AtomicBool,
     aborted: AtomicBool,
     /// Fixed at construction: one slot per branch, addressed by index.
     slots: Box<[BranchSlot]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FanoutCompensation {
+    Undo,
+    Abort,
+}
+
+impl FanoutAckState {
+    fn reset_children(&self) {
+        self.parent_acked.store(false, Ordering::Release);
+        for slot in self.slots.iter() {
+            slot.acknowledged.store(false, Ordering::Release);
+        }
+        self.remaining.store(self.slots.len(), Ordering::Release);
+    }
+
+    async fn compensate(self: &Arc<Self>, op: FanoutCompensation) -> Result<(), Error> {
+        let mut pending = self.parent_lock.clone().lock_owned().await;
+        if self.aborted.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if *pending == Some(FanoutCompensation::Abort) && op == FanoutCompensation::Undo {
+            return Err(Error::Process("fan-out abort must be retried".into()));
+        }
+        let parent_was_acked = self.parent_acked.load(Ordering::Acquire);
+        if !parent_was_acked && op == FanoutCompensation::Undo {
+            self.reset_children();
+            return Ok(());
+        }
+        // The parent's rewind may outlive its caller. Transfer the lock to the
+        // operation so siblings cannot see the old slots after it settles.
+        *pending = Some(op);
+        let state = self.clone();
+        tokio::spawn(async move {
+            if parent_was_acked {
+                state.parent.undo().await?;
+            } else {
+                state.parent.abort().await?;
+            }
+            if op == FanoutCompensation::Abort {
+                state.aborted.store(true, Ordering::Release);
+            }
+            state.reset_children();
+            // On failure retain the marker: a retry may finish compensation,
+            // but a duplicate child ack must not report cached success.
+            *pending = None;
+            Ok(())
+        })
+        .await
+        .map_err(|err| Error::Process(format!("fan-out compensation task failed: {err}")))?
+    }
 }
 
 /// One branch's handle into the shared [`FanoutAckState`]. The `Arc<dyn Ack>`
@@ -186,7 +238,7 @@ impl Ack for FanoutAckChild {
         // Serialize the child state transition with abort.  A sibling may
         // already be queued in a channel when another send fails; it must see
         // the aborted flag before it can decrement the parent group.
-        let _guard = self.state.parent_lock.lock().await;
+        let pending = self.state.parent_lock.lock().await;
         if self.state.aborted.load(Ordering::Acquire) {
             // A queued sibling must not report a successful downstream
             // acknowledgement after the fan-out was aborted.  Returning an
@@ -195,6 +247,11 @@ impl Ack for FanoutAckChild {
             // no longer reach the source parent.
             return Err(Error::Process(
                 "fan-out acknowledgement was aborted".to_owned(),
+            ));
+        }
+        if pending.is_some() {
+            return Err(Error::Process(
+                "fan-out compensation must be retried".into(),
             ));
         }
         let slot = &self.state.slots[self.index];
@@ -237,52 +294,11 @@ impl Ack for FanoutAckChild {
     }
 
     async fn undo(&self) -> Result<(), Error> {
-        let _guard = self.state.parent_lock.lock().await;
-        if self.state.aborted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let parent_was_acked = self.state.parent_acked.load(Ordering::Acquire);
-        if parent_was_acked {
-            self.state.parent.undo().await?;
-            self.state.parent_acked.store(false, Ordering::Release);
-        }
-        for slot in self.state.slots.iter() {
-            slot.acknowledged.store(false, Ordering::Release);
-        }
-        self.state
-            .remaining
-            .store(self.state.slots.len(), Ordering::Release);
-        Ok(())
+        self.state.compensate(FanoutCompensation::Undo).await
     }
 
     async fn abort(&self) -> Result<(), Error> {
-        let _guard = self.state.parent_lock.lock().await;
-        if self.state.aborted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let parent_was_acked = self.state.parent_acked.load(Ordering::Acquire);
-        // An aborted fan-out may have no completed parent acknowledgement yet,
-        // while the parent still owns staged state (for example a
-        // CommitGroupOnAck wrapped around the source ack). Abort that parent
-        // as well so a failed send cannot leave a transaction live forever.
-        let parent_result = if parent_was_acked {
-            self.state.parent.undo().await
-        } else {
-            self.state.parent.abort().await
-        };
-        // Do not latch the terminal flag before the parent compensation
-        // succeeds: a failed abort must be retryable, and a latched flag made
-        // the retry return Ok without ever settling the parent.
-        parent_result?;
-        self.state.aborted.store(true, Ordering::Release);
-        self.state.parent_acked.store(false, Ordering::Release);
-        for slot in self.state.slots.iter() {
-            slot.acknowledged.store(false, Ordering::Release);
-        }
-        self.state
-            .remaining
-            .store(self.state.slots.len(), Ordering::Release);
-        Ok(())
+        self.state.compensate(FanoutCompensation::Abort).await
     }
 
     fn mark_held(&self) {

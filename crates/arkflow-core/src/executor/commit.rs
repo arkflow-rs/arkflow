@@ -1518,6 +1518,101 @@ mod tests {
         assert_eq!(tracker.blocking(), 0);
     }
 
+    // Exercise the whole child -> TrackingAck -> blocking rewind chain. Once
+    // the broker worker starts, cancelling the child waiter must not separate
+    // the parent's settlement from resetting/poisoning the child slots.
+    async fn check_cancelled_fanout_compensation(abort: bool) {
+        let tracker = Arc::new(AckTracker::new());
+        let state = Arc::new(RewindState::default());
+        let parent = TrackingAck::new(
+            tracker.clone(),
+            Arc::new(DetachedRewindInner(state.clone())),
+        );
+        let children = crate::input::fanout_ack(parent, 2);
+        children[0].ack().await.unwrap();
+        children[1].ack().await.unwrap();
+        let waiter = tokio::spawn({
+            let child = children[0].clone();
+            async move {
+                if abort {
+                    child.abort().await
+                } else {
+                    child.undo().await
+                }
+            }
+        });
+        state.wait_entered().await;
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        let mut retry = children[0].ack();
+        let while_rewinding = futures::poll!(retry.as_mut());
+        state.release_one();
+        assert!(
+            while_rewinding.is_pending(),
+            "child must not return cached success"
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), retry)
+            .await
+            .expect("child settles after rewind");
+        assert_eq!(state.rewinds.load(Ordering::SeqCst), 1);
+        if abort {
+            assert!(result.is_err());
+            assert!(children[1].ack().await.is_err());
+            children[1].abort().await.unwrap();
+            assert_eq!(state.offset.load(Ordering::SeqCst), 0);
+            assert_eq!(state.ack_calls.load(Ordering::SeqCst), 1);
+        } else {
+            result.unwrap();
+            children[0].ack().await.unwrap();
+            assert_eq!(state.ack_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(tracker.blocking(), 1);
+            children[1].ack().await.unwrap();
+            children[1].ack().await.unwrap();
+            assert_eq!(state.last_ack_start.load(Ordering::SeqCst), 0);
+            assert_eq!(state.offset.load(Ordering::SeqCst), 1);
+            assert_eq!(state.ack_calls.load(Ordering::SeqCst), 2);
+            assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
+            assert_eq!(tracker.blocking(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_fanout_undo_reopens_all_children() {
+        check_cancelled_fanout_compensation(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_fanout_abort_rejects_all_children() {
+        check_cancelled_fanout_compensation(true).await;
+    }
+
+    #[tokio::test]
+    async fn failed_fanout_compensation_rejects_cached_success_until_retry() {
+        let tracker = Arc::new(AckTracker::new());
+        let state = Arc::new(RewindState::default());
+        let children = crate::input::fanout_ack(
+            TrackingAck::new(
+                tracker.clone(),
+                Arc::new(DetachedRewindInner(state.clone())),
+            ),
+            2,
+        );
+        children[0].ack().await.unwrap();
+        children[1].ack().await.unwrap();
+        state.fail_next.store(true, Ordering::SeqCst);
+        state.release_one();
+        assert!(children[0].undo().await.is_err());
+        assert!(children[1].ack().await.is_err());
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
+        state.release_one();
+        children[1].undo().await.unwrap();
+        assert_eq!(tracker.blocking(), 1);
+        children[0].ack().await.unwrap();
+        children[1].ack().await.unwrap();
+        assert_eq!(state.ack_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(tracker.completed.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn record_failure_fences_one_partition_until_cleared() {
         let frontier = CommitFrontier::new();
