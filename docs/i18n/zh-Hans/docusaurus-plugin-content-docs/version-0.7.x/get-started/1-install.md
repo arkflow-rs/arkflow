@@ -11,17 +11,14 @@ sidebar_position: 1
 
 ## 从源码构建
 
-这是 **0.7.x 预览版**。如需已发布的版本，请查看[最新稳定版](https://github.com/arkflow-rs/arkflow/releases/latest)。试用预览版时，请记录本次构建的确切提交：
+可从 [v0.7.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)下载预编译程序，或从同一标签构建：
 
 ```bash
-git clone --branch main https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-git rev-parse HEAD
 cargo build --locked --release -p arkflow
 ./target/release/arkflow --version
 ```
-
-复现预览版时，请先检出记录的提交再构建。**待 v0.7.0 正式发布后**，克隆时将 `--branch main` 替换为 `--branch v0.7.0`，即可构建正式版。
 
 二进制位于 `./target/release/arkflow`。
 

@@ -20059,11 +20059,11 @@ URL: https://arkflow-rs.com/docs/releases/0.7.0
 
 :::info Release status
 
-This page is the prepared release record for the **v0.7.0** tag. It reflects
-the `Unreleased` section of the repository changelog at the time the 0.7.x
-documentation snapshot was generated. Confirm the tag and release date in the
-[CHANGELOG](https://github.com/arkflow-rs/arkflow/blob/main/CHANGELOG.md) before
-rolling out.
+ArkFlow **v0.7.0** was released on January 1, 2027. See the official
+[GitHub release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)
+for downloads. This page summarizes key changes and upgrade steps; consult
+the [tagged CHANGELOG](https://github.com/arkflow-rs/arkflow/blob/v0.7.0/CHANGELOG.md)
+for the complete release record before rolling out.
 
 :::
 
@@ -20228,8 +20228,8 @@ is the complete record; these pages are the task-oriented summary.
 
 | Version | What's new | Documentation snapshot |
 | --- | --- | --- |
-| [0.7.0 preview](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
-| 0.6.x | Current stable release line | [0.6.x](/docs/0.6.x/) |
+| [0.7.0 (current stable)](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
+| 0.6.x | Previous release line | [0.6.x](/docs/0.6.x/) |
 | 0.5.x | Historical | 0.5.x |
 | 0.3.x | Historical | 0.3.x |
 | 0.2.x | Historical | 0.2.x |
