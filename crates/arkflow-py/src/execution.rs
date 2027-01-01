@@ -174,39 +174,43 @@ impl Pipeline {
                 // The engine future panics if awaited after completion, so
                 // track whether the settle arm already consumed it.
                 let mut engine_done = false;
-                loop {
+                let result = 'sampling: loop {
                     if out.len() >= n {
-                        break;
+                        break Ok(());
                     }
                     tokio::select! {
                         biased;
+                        // A busy collector must not starve the signal check.
+                        _ = tick.tick() => {
+                            if poll_signals() {
+                                interrupt_loop.store(true, Ordering::SeqCst);
+                                break Ok(());
+                            }
+                        }
                         batch = receiver.recv_async() => match batch {
-                            Ok(batch) => out.push(project_batch(&batch, include_meta)?),
-                            Err(_) => break, // channel closed: EOS
+                            Ok(batch) => match project_batch(&batch, include_meta) {
+                                Ok(projected) => out.push(projected),
+                                Err(error) => break Err(error),
+                            },
+                            Err(_) => break Ok(()), // channel closed: EOS
                         },
                         result = &mut engine_fut => {
                             // Engine settled; drain whatever already arrived.
                             engine_done = true;
                             if let Err(error) = result {
-                                return Err(flatten_engine_error(error));
+                                break Err(flatten_engine_error(error));
                             }
-                            while let Ok(batch) = receiver.try_recv() {
-                                if out.len() < n {
-                                    out.push(project_batch(&batch, include_meta)?);
-                                } else {
-                                    break;
+                            while out.len() < n {
+                                let Ok(batch) = receiver.try_recv() else { break };
+                                match project_batch(&batch, include_meta) {
+                                    Ok(projected) => out.push(projected),
+                                    Err(error) => break 'sampling Err(error),
                                 }
                             }
-                            break;
-                        }
-                        _ = tick.tick() => {
-                            if poll_signals() {
-                                interrupt_loop.store(true, Ordering::SeqCst);
-                                token.cancel();
-                            }
+                            break Ok(());
                         }
                     }
-                }
+                };
                 // Release the collector FIRST: a pipeline blocked on a full
                 // channel's async send unwinds the moment the receiver drops,
                 // so the graceful engine await below cannot deadlock on a
@@ -219,7 +223,7 @@ impl Pipeline {
                     let _ = (&mut engine_fut).await;
                 }
                 drop(guard);
-                Ok(out)
+                result.map(|()| out)
             })
         });
         let batches = collected.map_err(|error| raise(&error))?;
@@ -262,31 +266,37 @@ impl Pipeline {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 // See take_impl: the future must not be awaited twice.
                 let mut engine_done = false;
-                loop {
+                let result = 'sampling: loop {
                     tokio::select! {
                         batch = receiver.recv_async() => match batch {
-                            Ok(batch) => out.push(project_batch(&batch, include_meta)?),
-                            Err(_) => break,
+                            Ok(batch) => match project_batch(&batch, include_meta) {
+                                Ok(projected) => out.push(projected),
+                                Err(error) => break Err(error),
+                            },
+                            Err(_) => break Ok(()),
                         },
-                        _ = tokio::time::sleep_until(deadline) => break,
+                        _ = tokio::time::sleep_until(deadline) => break Ok(()),
                         result = &mut engine_fut => {
                             engine_done = true;
                             if let Err(error) = result {
-                                return Err(flatten_engine_error(error));
+                                break Err(flatten_engine_error(error));
                             }
                             while let Ok(batch) = receiver.try_recv() {
-                                out.push(project_batch(&batch, include_meta)?);
+                                match project_batch(&batch, include_meta) {
+                                    Ok(projected) => out.push(projected),
+                                    Err(error) => break 'sampling Err(error),
+                                }
                             }
-                            break;
+                            break Ok(());
                         }
                         _ = tick.tick() => {
                             if poll_signals() {
                                 interrupt_loop.store(true, Ordering::SeqCst);
-                                token.cancel();
+                                break Ok(());
                             }
                         }
                     }
-                }
+                };
                 // Release the collector before the graceful engine await so
                 // a full-channel pipeline unwinds instead of deadlocking
                 // (see take_impl).
@@ -296,7 +306,7 @@ impl Pipeline {
                     let _ = (&mut engine_fut).await;
                 }
                 drop(guard);
-                Ok(out)
+                result.map(|()| out)
             })
         });
         let batches = collected.map_err(|error| raise(&error))?;
@@ -419,6 +429,70 @@ impl Pipeline {
     }
 }
 
+enum BatchRead<T> {
+    Data(T),
+    Closed,
+    Interrupted,
+    Disconnected,
+}
+
+/// Consume the local receiver clone for each read; no caller can retain it
+/// across the driver's join. Check close/signals even when the channel is
+/// always ready, and bound waits so concurrent close cannot pin a reader.
+fn read_batch<T>(
+    receiver: flume::Receiver<T>,
+    finished: &AtomicBool,
+    mut interrupted: impl FnMut() -> bool,
+) -> BatchRead<T> {
+    loop {
+        if finished.load(Ordering::SeqCst) {
+            return BatchRead::Closed;
+        }
+        if interrupted() {
+            return BatchRead::Interrupted;
+        }
+        match receiver.recv_timeout(SIGNAL_TICK) {
+            Ok(batch) => {
+                if finished.load(Ordering::SeqCst) {
+                    return BatchRead::Closed;
+                }
+                return BatchRead::Data(batch);
+            }
+            Err(flume::RecvTimeoutError::Timeout) => {}
+            Err(flume::RecvTimeoutError::Disconnected) => return BatchRead::Disconnected,
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch_read_tests {
+    use super::*;
+
+    #[test]
+    fn saturated_receiver_releases_sender_on_close_or_interrupt() {
+        for closed in [false, true] {
+            let (sender, receiver) = flume::bounded(1);
+            sender.send(1).unwrap();
+            assert!(receiver.is_full());
+
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let driver = std::thread::spawn(move || {
+                let _ = done_tx.send(sender.send(2).is_err());
+            });
+            let result = read_batch(receiver.clone(), &AtomicBool::new(closed), || true);
+            assert!(matches!(
+                (closed, result),
+                (true, BatchRead::Closed) | (false, BatchRead::Interrupted)
+            ));
+            // Model the member receiver being removed by release_driver.
+            // The local clone is gone, so the saturated send can unwind.
+            drop(receiver);
+            assert!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+            driver.join().unwrap();
+        }
+    }
+}
+
 /// Lazy iterator over output batches.
 #[pyclass]
 pub(crate) struct BatchIterator {
@@ -454,31 +528,23 @@ impl BatchIterator {
             // Already closed: an explicit close is a clean end.
             return Ok(None);
         };
-        // GIL released while waiting; poll signals on a 100ms tick.
-        // `None` = channel disconnected (driver finished); `Some(Ok(Some)))`
-        // = one batch; `Some(Err)` = interrupt or projection failure.
+        // The receiver clone is consumed by read_batch, so it is gone
+        // before projection or any driver join (including error exits).
+        // None = channel disconnected, Some(Ok(None)) = explicit close.
         type IterOutcome = Option<PyResult<Option<PyArrowBatch>>>;
-        let outcome: IterOutcome = py.detach(|| loop {
-            match receiver.recv_timeout(SIGNAL_TICK) {
-                Ok(batch) => {
-                    return Some(
+        let outcome: IterOutcome =
+            py.detach(
+                || match read_batch(receiver, &self.finished, poll_signals) {
+                    BatchRead::Data(batch) => Some(
                         project_batch(&batch, self.include_meta)
                             .map(Some)
                             .map_err(|error| raise(&error)),
-                    )
-                }
-                Err(flume::RecvTimeoutError::Timeout) => {
-                    if poll_signals() {
-                        self.token.cancel();
-                        return Some(Err(raise_keyboard_interrupt()));
-                    }
-                }
-                Err(flume::RecvTimeoutError::Disconnected) => {
-                    let done: IterOutcome = None;
-                    return done;
-                }
-            }
-        });
+                    ),
+                    BatchRead::Closed => Some(Ok(None)),
+                    BatchRead::Interrupted => Some(Err(raise_keyboard_interrupt())),
+                    BatchRead::Disconnected => None,
+                },
+            );
         match outcome {
             None => {
                 // Channel disconnected: the driver finished. Drain is done

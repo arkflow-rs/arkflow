@@ -60,6 +60,12 @@ struct WorkerHandle {
     receiver: flume::Receiver<PullOutcome>,
 }
 
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
 /// Shared pull state between the component and its single worker thread.
 struct PullState {
     /// The `_py_handle` bound at config time.
@@ -99,34 +105,27 @@ fn pull_loop(iterator: Py<PyAny>, sender: flume::Sender<PullOutcome>, stop: Canc
                     "py_iter: iterator raised: {py_error}"
                 ))),
             });
-        match outcome {
-            Ok(Some(batch)) => {
-                // Bounded send with a cancellation-aware wait: the thread
-                // stays interruptible while the channel is full, and the
-                // value is recycled by the timeout error (no clone).
-                let mut delivery: PullOutcome = Ok((batch, Arc::new(NoopAck) as Arc<dyn Ack>));
-                loop {
-                    if stop.is_cancelled() {
-                        return;
-                    }
-                    match sender.send_timeout(delivery, SEND_POLL) {
-                        Ok(()) => break,
-                        Err(SendTimeoutError::Timeout(returned)) => delivery = returned,
-                        Err(SendTimeoutError::Disconnected(returned)) => {
-                            drop(returned);
-                            return;
-                        }
-                    }
-                }
+        let mut delivery: PullOutcome = match outcome {
+            Ok(Some(batch)) => Ok((batch, Arc::new(NoopAck) as Arc<dyn Ack>)),
+            Ok(None) => Err(Error::EOF),
+            Err(error) => Err(error),
+        };
+        let terminal = delivery.is_err();
+        // Terminal outcomes use the same cancellation-aware send as data.
+        // A Python iterator can still block inside its own __next__, which
+        // we cannot preempt, but the native channel must never pin it.
+        loop {
+            if stop.is_cancelled() {
+                return;
             }
-            Ok(None) => {
-                let _ = sender.send(Err(Error::EOF));
-                break;
+            match sender.send_timeout(delivery, SEND_POLL) {
+                Ok(()) => break,
+                Err(SendTimeoutError::Timeout(returned)) => delivery = returned,
+                Err(SendTimeoutError::Disconnected(_)) => return,
             }
-            Err(error) => {
-                let _ = sender.send(Err(error));
-                break;
-            }
+        }
+        if terminal {
+            break;
         }
     }
 }
@@ -160,10 +159,9 @@ impl Input for PyIterInput {
             .worker
             .lock()
             .expect("py_iter worker mutex poisoned");
-        // A reconnect must not leak the previous pull thread.
-        if let Some(previous) = worker.take() {
-            previous.stop.cancel();
-        }
+        // Stop the previous worker and disconnect its receiver before
+        // installing the new worker. Native sends observe cancellation.
+        drop(worker.take());
         let (sender, receiver) = flume::bounded::<PullOutcome>(1);
         let stop = CancellationToken::new();
         let thread_stop = stop.clone();
@@ -206,13 +204,8 @@ impl Input for PyIterInput {
             .worker
             .lock()
             .expect("py_iter worker mutex poisoned");
-        if let Some(previous) = worker.take() {
-            previous.stop.cancel();
-            // Dropping the receiver disconnects the channel; the pull
-            // thread's next bounded-send poll observes it and exits,
-            // releasing the iterator back to the Python GC.
-            drop(previous.receiver);
-        }
+        // Dropping the handle cancels the worker and drops its receiver.
+        drop(worker.take());
         Ok(())
     }
 }
