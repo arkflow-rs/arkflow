@@ -781,6 +781,31 @@ const PG_DDL: &str = r#"
             CREATE INDEX IF NOT EXISTS cp_job_upgrades_job
                 ON cp_job_upgrades(job_id, created_at_ms);
 
+            -- Exclusivity is enforced by the DATABASE, not the read check
+            -- (see the SQLite twin for the rationale). Legacy databases may
+            -- hold more than one non-terminal row per job: collapse the
+            -- older duplicates BEFORE the unique index is created (the
+            -- first creation would otherwise fail on the duplicates; later
+            -- boots find the index and the UPDATE is a no-op). The phase
+            -- list MUST stay in sync with `JobUpgradeRecord::phase_is_terminal`
+            -- and `TERMINAL_JOB_UPGRADE_PHASES_SQL`.
+            UPDATE cp_job_upgrades SET phase = 'failed'
+            WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+              AND upgrade_id IN (
+                SELECT u.upgrade_id FROM cp_job_upgrades u
+                WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                  AND EXISTS (
+                    SELECT 1 FROM cp_job_upgrades v
+                    WHERE v.job_id = u.job_id
+                      AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                      AND (v.created_at_ms > u.created_at_ms
+                           OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
+                  )
+              );
+            CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job
+                ON cp_job_upgrades(job_id)
+                WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled');
+
             CREATE TABLE IF NOT EXISTS cp_operations (
                 operation_id TEXT COLLATE "C" PRIMARY KEY,
                 node_id TEXT COLLATE "C" NOT NULL,
