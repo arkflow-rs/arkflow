@@ -47,10 +47,10 @@ deprecated surfaces.
 
 ### How do I upgrade a fleet?
 
-Upgrade the Hub first, then Agents, within the mixed-version window described in
-[upgrading a mixed fleet](/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet).
-Back up the control-plane store first. See
-[0.7.0 release notes](/docs/releases/0.7.0) for the current upgrade path.
+For 0.6 → 0.7, stop distributed jobs, stop every old Agent and prevent it
+from reconnecting. Fence old Hub writers and take a native backup restorable by 0.6.
+Start the new Hub, then only upgraded Agents; verify a test job before resuming. See the
+[0.7.0 release notes](/docs/releases/0.7.0).
 
 ### Is the Python SDK stable?
 

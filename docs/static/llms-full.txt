@@ -12889,9 +12889,10 @@ target store and every Hub against it stopped.
 
 ## Prerequisites
 
-- The `arkflow-server` binary version that matches the store schema you are
-  backing up (or newer, for reading; restore into an older binary is not
-  supported).
+- Use a binary that supports these commands and matches the store schema.
+  v0.6.0 lacks them; a new binary may migrate an old SQLite source just by
+  opening it. For a cross-version upgrade or rollback, first take the native
+  backup described in the [0.7.0 release notes](/docs/releases/0.7.0).
 - Read access to the source store and write access to the snapshot path.
 - A PostgreSQL target database that already exists (the tool does not create
   it).
@@ -13659,9 +13660,8 @@ and mTLS, every node sharing `ARKFLOW_DATA_PLANE_SECRET` holds the same
 key material). The value of `ARKFLOW_DATA_PLANE_SECRET` is used **as written**
 — `${secret:...}` / `${env:...}` references are not expanded inside it.
 
-**Upgrade window.** The v2 wire format is not interoperable with v1: in a
-mixed-version fleet the data-plane handshake fails closed. Stop distributed
-jobs, upgrade Hub and every Agent, and restart.
+**Upgrade window.** The v2 wire format is not interoperable with v1. Use the
+[0.6 → 0.7 cutover sequence](#upgrading-a-mixed-fleet); do not run a mixed fleet.
 
 **Optional tuning** — every variable is optional; unset keeps the default:
 
@@ -13927,6 +13927,13 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**Use a maintenance window for 0.6 → 0.7, not a rolling upgrade.** Stop the
+distributed jobs, then stop every old Agent and prevent it from reconnecting.
+Drain all old Hub writers and keep a restorable 0.6 backup as described in the
+[0.7.0 release notes](/docs/releases/0.7.0). Only then start the new Hub,
+followed by the upgraded Agents. Resume jobs after checking that every expected
+node is on the new version and that a test job produces the expected output.
+
 **Hub replicas sharing a database.** Before serving rollout reads and writes
 on the new release, drain older Hub replicas and make sure none can still
 write to the shared database. The upgrade preserves existing rollouts and
@@ -13936,10 +13943,8 @@ If you roll back the Hub, reload any open console tabs once traffic has
 switched. The console toolbar's Refresh does not clear cached revisions.
 
 Agents present their session credential only in the `Authorization: Bearer`
-header. The Hub still accepts the legacy query parameter so Agents from older
-releases keep polling after the Hub is upgraded, but an upgraded Agent requires
-a Hub from the same release or later: in a rolling upgrade, upgrade the Hub
-before upgrading any Agent. Agent reconnects use randomized backoff, so a Hub
+header. Protocol compatibility is not a supported mixed-version upgrade path:
+do not connect a 0.6 Agent to the 0.7 Hub. Agent reconnects use randomized backoff, so a Hub
 restart does not produce synchronized re-registration bursts. The Hub
 session TTL (`health_check.agent_session_ttl_ms`, one hour by default) bounds
 how long a leaked session credential can authenticate; Agents re-register
@@ -15743,10 +15748,10 @@ deprecated surfaces.
 
 ### How do I upgrade a fleet?
 
-Upgrade the Hub first, then Agents, within the mixed-version window described in
-[upgrading a mixed fleet](/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet).
-Back up the control-plane store first. See
-[0.7.0 release notes](/docs/releases/0.7.0) for the current upgrade path.
+For 0.6 → 0.7, stop distributed jobs, stop every old Agent and prevent it
+from reconnecting. Fence old Hub writers and take a native backup restorable by 0.6.
+Start the new Hub, then only upgraded Agents; verify a test job before resuming. See the
+[0.7.0 release notes](/docs/releases/0.7.0).
 
 ### Is the Python SDK stable?
 
@@ -16741,8 +16746,9 @@ the evidence to record. A checked box without evidence is not readiness.
 - [ ] **Kubernetes probes and resources set.** Liveness/readiness point at the
   configured paths; container ports match; resource requests/limits are sized.
   See [Kubernetes](/docs/operate/kubernetes) and [Helm](/docs/operate/helm).
-- [ ] **Mixed-version rollout order known.** Hub before Agents; the supported
-  window is documented. See [Upgrading a mixed fleet](/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet).
+- [ ] **Rehearse the 0.6 → 0.7 maintenance window.** Stop distributed jobs, stop and isolate old
+  Agents, fence old Hub writers and test an old-version restore. Start the new Hub,
+  then only upgraded Agents; verify a test job before resuming production. See the [0.7.0 release notes](/docs/releases/0.7.0).
 
 ## Security
 
@@ -19028,10 +19034,10 @@ table maps the surfaces most likely to affect an upgrade.
 
 ### 0.6.x → 0.7.x
 
-Follow the [0.7.0 release notes](/docs/releases/0.7.0): back up the
-control-plane store, upgrade the Hub before Agents, re-validate pipeline YAML
-with `arkflow --config <file> --validate`, and verify the mixed-version window
-before retiring 0.6 Agents.
+Schedule a maintenance window using the [0.7.0 release notes](/docs/releases/0.7.0).
+Stop distributed jobs, stop and isolate every 0.6 Agent, fence old Hub writers
+and keep a native database backup restorable by 0.6. Start the 0.7 Hub, then
+only 0.7 Agents. Verify all expected nodes and a test job's output before resuming.
 
 ### 0.5.x → 0.6.x
 
@@ -20019,10 +20025,11 @@ For production, pin an image digest.
 4. **Single-node engine:** stop the process gracefully (SIGTERM triggers the
    WAL close-drain path), replace the binary, and start it again; buffered
    input is replayed from the WAL on startup.
-5. **Hub/Agent fleets:** upgrade the Hub first, then agents. Agents report a
-   compatibility status against the Hub; keep an eye on it during the rollout
-   and consult the [control-plane operations guide](../operate/control-plane/operations.md)
-   for drain and maintenance procedures.
+5. **Hub/Agent fleets:** follow the version-specific cutover order. For
+   [0.6 → 0.7](../releases/0.7.0.md), stop and isolate all old Agents and Hub
+   writers before starting the new Hub, then start only upgraded Agents. Check
+   the reported node versions before resuming jobs. See the
+   [control-plane operations guide](../operate/control-plane/operations.md).
 6. **Storage schema migrations** (Hub): run `arkflow-server migrate` when a
    release notes it — see the [CLI reference](./cli.md) for the subcommand
    contract.
@@ -20114,15 +20121,37 @@ Review these before upgrading:
 
 0.6.x is the supported source version for 0.7.0.
 
-1. **Read the breaking changes above** and scan the
-   [compatibility matrix](/docs/reference/compatibility).
-2. **Back up the control-plane store** before changing a Hub:
-   `arkflow-server backup --from <store> --to <snapshot-file>`. Restore is only
-   needed if you roll back; see
-   [backup and restore](/docs/operate/control-plane/backup-restore-dr).
-3. **Upgrade the Hub first**, then Agents. Mixed-version fleets are supported
-   for the rollout window described in
-   [upgrading a mixed fleet](/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet).
+1. **Plan a maintenance window.** Read the [compatibility matrix](/docs/reference/compatibility).
+   Record the old Hub/Agent versions, configuration, node credentials and a known job
+   result. While each recoverable distributed job still runs on 0.6, request the
+   artifact its recovery policy selects: `POST /api/v1/jobs/{id}/checkpoints` for
+   `latest_checkpoint`, or `POST /api/v1/jobs/{id}/savepoints` for `latest_savepoint`.
+   Before stopping it, verify that the requested ID and kind show `completed` in
+   `GET /api/v1/jobs/{id}/checkpoints`. Record its source positions, preserve its
+   state and record downstream offsets separately; the Hub backup is not a copy of
+   external state. For `recovery: fail` there is no automatic restore: agree on and
+   rehearse a job-specific restart or replay plan before cutover.
+   Stop distributed jobs, wait for them to stop on the
+   nodes, then stop every 0.6 Agent and disable automatic restarts. Drain all old Hub
+   replicas and prevent them from restarting or writing. Keep the old fleet isolated
+   from the new Hub throughout cutover.
+2. **Keep a backup the old release can restore, before any new Hub or tool opens the store.**
+   The v0.6.0 server does **not** implement `arkflow-server backup`; running it can start
+   the Hub instead. The new binary can migrate SQLite when it opens the source, including
+   during backup. Use the database's native tool, not a new Hub, for this copy:
+   - **SQLite:** with writers stopped, create a fresh, private backup directory. From
+     that directory, run `sqlite3 -readonly /path/to/hub.sqlite ".backup 'hub-0.6.sqlite'"`.
+     Run `sqlite3 -readonly hub-0.6.sqlite 'PRAGMA integrity_check;'` and expect `ok`.
+     Restore to a new test file: `sqlite3 hub-0.6-drill.sqlite ".restore 'hub-0.6.sqlite'"`.
+     Do not copy only the main file of a database in WAL mode.
+   - **PostgreSQL:** with Hub writes stopped, use `pg_dump --format=custom --file=hub-0.6.dump --dbname="$OLD_DB"`.
+     Restore with `pg_restore --exit-on-error --single-transaction --dbname="$EMPTY_TEST_DB" hub-0.6.dump`;
+     the target must be a separate, empty database with the required roles available.
+3. **Rehearse before cutover.** Keep the original backup read-only. Start the old Hub
+   on a *restored copy* in isolation, with no production Agents, connectors or sinks
+   reachable. Check a known job and its configuration. Rehearse the new Hub on a
+   different copy. If either rehearsal fails, keep production on the old release.
+
 4. **Check the Hub configuration offline.** With the new binary and the Hub's
    startup environment, run `arkflow-server check-config --config ./hub.yaml`
    (use your Hub configuration file). For an env-only deployment (including
@@ -20131,13 +20160,27 @@ Review these before upgrading:
    only that local checks passed. Read stderr even
    on success: malformed numeric or boolean environment overrides are ignored
    with a warning. Test storage and network connectivity separately in staging.
-5. **Re-validate pipeline YAML** with
-   `arkflow --config <file> --validate`; then deploy.
-6. **Verify** after rollout: health/readiness, `GET /api/v1/system` (role and
-   HA epoch), a test job, and the audit stream.
-7. **Roll back** by restoring the pre-upgrade snapshot into an empty store and
-   redeploying the previous binary; keep Agents on the previous version until
-   the Hub is healthy.
+5. **Start the 0.7 Hub, then start only 0.7 Agents.** Before starting the Hub,
+   confirm no 0.6 Agent can connect and no old Hub can write to its database. For
+   an existing node, follow the operator's [per-node identity procedure](../operate/control-plane/deploy.md#node-identity-and-per-node-credentials)
+   before its upgraded Agent starts for the first time. For bootstrap enrollment,
+   set `ARKFLOW_NODE_CREDENTIAL_FILE` (or `health_check.node_credential_file`) to a
+   per-node file on storage that survives Agent restarts and container replacement.
+   Alternatively, provision the credential for that node ID and make it available
+   across restarts. If the node cannot rejoin under its expected ID, keep jobs stopped. Validate pipeline YAML with `arkflow --config <file> --validate`.
+   Verify that every expected node is reporting the new version, then check readiness,
+   `GET /api/v1/system` (role and HA epoch), a test job's actual output and the audit
+   stream. Even on a successful upgrade, a restart can replay records after the
+   completed recovery point. Before restarting production jobs, reconcile external
+   writes between that point and the stop against downstream offsets or record IDs;
+   arrange deduplication for non-transactional sinks. If you cannot account for these
+   writes, leave the job stopped.
+6. **If you roll back:** stop the jobs and fence every new Hub and Agent first. Restore
+   the *pre-upgrade native backup* into another empty store; never point an old Hub at
+   the migrated database. Start the old Hub against the restored store and reconnect
+   matching old Agents. Verify readiness, recorded job/config and test output. Reconcile
+   changes and sink offsets since the backup before resuming; restoring the Hub does
+   not undo writes to external systems.
 
 ## Documentation changes
 

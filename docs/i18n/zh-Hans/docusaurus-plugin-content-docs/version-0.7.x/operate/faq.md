@@ -42,10 +42,7 @@ control-plane 模式。
 
 ### 如何升级舰队？
 
-先升级 Hub，再升级 Agent，并遵守
-[升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy)
-描述的混合版本窗口。升级前先备份控制面存储。当前升级路径见
-[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)。
+跨 0.6/0.7 时，先停分布式作业，再停止全部旧 Agent 并阻止重连。摘除旧 Hub 写入，保留能用 0.6 恢复的数据库原生备份。启动新版 Hub 后只启动已升级的 Agent，验证测试作业再恢复生产。见[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)。
 
 ### Python SDK 稳定吗？
 

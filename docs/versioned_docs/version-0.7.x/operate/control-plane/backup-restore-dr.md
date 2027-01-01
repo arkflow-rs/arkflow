@@ -20,9 +20,10 @@ target store and every Hub against it stopped.
 
 ## Prerequisites
 
-- The `arkflow-server` binary version that matches the store schema you are
-  backing up (or newer, for reading; restore into an older binary is not
-  supported).
+- Use a binary that supports these commands and matches the store schema.
+  v0.6.0 lacks them; a new binary may migrate an old SQLite source just by
+  opening it. For a cross-version upgrade or rollback, first take the native
+  backup described in the [0.7.0 release notes](/docs/releases/0.7.0).
 - Read access to the source store and write access to the snapshot path.
 - A PostgreSQL target database that already exists (the tool does not create
   it).
