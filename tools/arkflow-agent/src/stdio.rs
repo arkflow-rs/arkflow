@@ -1,153 +1,132 @@
-//! MCP stdio: one bounded JSON-RPC message per line; no listener or background polling.
-use crate::{Error, HubClient, FRAME_LIMIT};
+//! The official MCP SDK owns framing, protocol negotiation, and request routing.
+//! Only ArkFlow's catalogue, per-session limits and bounded Hub calls live here.
+use crate::{Error, HubClient, Result, FRAME_LIMIT};
+use rmcp::{
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListToolsResult,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    },
+    service::{QuitReason, RequestContext},
+    transport::{async_rw::AsyncRwTransport, stdio_pipes},
+    ErrorData, RoleServer, ServerHandler, ServiceExt,
+};
 use serde_json::{json, Value};
 use std::{
-    io::{self, BufRead, Write},
+    sync::{Arc, Mutex},
     time::Instant,
 };
+use tokio::sync::Semaphore;
 
-const VERSION: &str = "2025-11-25";
-#[derive(PartialEq)]
-enum Phase {
-    New,
-    Starting,
-    Ready,
+struct Adapter {
+    hub: Arc<HubClient>,
+    tools: Vec<Tool>,
+    budget: Mutex<(f64, Instant)>,
+    pending: Arc<Semaphore>,
+    serial: Arc<tokio::sync::Mutex<()>>,
 }
-struct Session<'a> {
-    hub: &'a HubClient,
-    tools: Vec<Value>,
-    phase: Phase,
-    credits: f64,
-    last: Instant,
-}
-fn rpc_error(id: &Value, code: i32, message: &str) -> Value {
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
-}
-impl Session<'_> {
-    fn message(&mut self, doc: Value) -> Option<Value> {
-        let method = match doc.get("method").and_then(Value::as_str) {
-            Some(s) if doc["jsonrpc"] == "2.0" => s,
-            _ => return Some(rpc_error(&Value::Null, -32600, "Invalid request.")),
-        };
-        let Some(id) = doc.get("id") else {
-            if method == "notifications/initialized" && self.phase == Phase::Starting {
-                self.phase = Phase::Ready;
-            }
-            return None;
-        };
-        if !(id.is_string() || id.is_u64() || id.is_i64()) {
-            return Some(rpc_error(&Value::Null, -32600, "Invalid request id."));
+
+impl ServerHandler for Adapter {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("arkflow-agent", env!("CARGO_PKG_VERSION")),
+        )
+    }
+
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> std::result::Result<ListToolsResult, ErrorData> {
+        if request.and_then(|p| p.cursor).is_some() {
+            return Err(ErrorData::invalid_params("Unknown cursor.", None));
         }
-        let empty = json!({});
-        let p = doc.get("params").unwrap_or(&empty);
-        if !p.is_object() {
-            return Some(rpc_error(id, -32602, "Expected object params."));
+        Ok(ListToolsResult::with_all_items(self.tools.clone()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> std::result::Result<CallToolResponse, ErrorData> {
+        if !self.tools.iter().any(|tool| tool.name == request.name) {
+            return Err(ErrorData::invalid_params("Unknown or disabled tool.", None));
         }
-        let result = match method {
-            "ping" => json!({}),
-            "initialize" => {
-                if self.phase != Phase::New
-                    || !p["protocolVersion"].is_string()
-                    || !p["capabilities"].is_object()
-                    || !p["clientInfo"].is_object()
-                {
-                    return Some(rpc_error(id, -32602, "Invalid initialization."));
-                }
-                self.phase = Phase::Starting;
-                json!({"protocolVersion":VERSION,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"arkflow-agent","version":env!("CARGO_PKG_VERSION")}})
-            }
-            _ if self.phase != Phase::Ready => {
-                return Some(rpc_error(id, -32600, "Initialize the session first."))
-            }
-            "tools/list" => {
-                if !p["cursor"].is_null() {
-                    return Some(rpc_error(id, -32602, "Unknown cursor."));
-                }
-                json!({"tools":self.tools})
-            }
-            "tools/call" => {
-                let args = p.get("arguments").unwrap_or(&empty);
-                let Some(name) = p["name"]
-                    .as_str()
-                    .filter(|n| self.tools.iter().any(|t| t["name"] == *n) && args.is_object())
-                else {
-                    return Some(rpc_error(id, -32602, "Unknown tool or malformed call."));
-                };
-                let now = Instant::now();
-                self.credits =
-                    (self.credits + now.duration_since(self.last).as_secs_f64()).min(30.);
-                self.last = now;
-                let res = if self.credits < 1. {
-                    Err(Error::new(
-                        "rate_limited",
-                        "Local call limit reached; wait before a new call.",
-                    ))
-                } else {
-                    self.credits -= 1.;
-                    self.hub.call(name, args.clone())
-                };
-                let failed = res.is_err();
-                let value = res.unwrap_or_else(|e| json!({"error":e}));
-                json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":failed})
-            }
-            _ => return Some(rpc_error(id, -32601, "Method not found.")),
+        let limited = || {
+            CallToolResult::structured_error(json!({"error": Error::new(
+                "rate_limited", "Local call limit reached; wait before a new call."
+            )}))
+            .into()
         };
-        Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+
+        // Bound queued callers as well as Hub calls, even if clients pipeline writes.
+        let Ok(slot) = self.pending.clone().try_acquire_owned() else {
+            return Ok(limited());
+        };
+        {
+            let mut budget = self
+                .budget
+                .lock()
+                .map_err(|_| ErrorData::internal_error("Local limiter unavailable.", None))?;
+            let now = Instant::now();
+            budget.0 = (budget.0 + now.duration_since(budget.1).as_secs_f64()).min(30.0);
+            budget.1 = now;
+            if budget.0 < 1.0 {
+                return Ok(limited());
+            }
+            budget.0 -= 1.0;
+        }
+        let turn = self.serial.clone().lock_owned().await;
+        let hub = self.hub.clone();
+        let reply = tokio::task::spawn_blocking(move || {
+            let _held = (slot, turn);
+            hub.call(
+                &request.name,
+                Value::Object(request.arguments.unwrap_or_default()),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Hub worker unavailable.", None))?;
+        Ok(match reply {
+            Ok(v) => CallToolResult::structured(v),
+            Err(e) => CallToolResult::structured_error(json!({"error": e})),
+        }
+        .into())
     }
 }
 
-/// Consume an entire oversized line without retaining it. The next message remains usable.
-fn frame(input: &mut impl BufRead) -> io::Result<Option<std::result::Result<Vec<u8>, ()>>> {
-    let mut buf = Vec::new();
-    let mut overflow = false;
-    loop {
-        let chunk = input.fill_buf()?;
-        if chunk.is_empty() {
-            return Ok(if overflow {
-                Some(Err(()))
-            } else if buf.is_empty() {
-                None
-            } else {
-                Some(Ok(buf))
-            });
+pub fn serve(hub: HubClient) -> Result<()> {
+    let tools = hub
+        .catalogue()
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<serde_json::Result<Vec<Tool>>>()
+        .map_err(|_| Error::new("stdio_error", "Invalid local tool catalogue."))?;
+    let transport_error = |_| Error::new("stdio_error", "Unable to open stdio transport.");
+    // Keep the last blocking HTTP client handle outside the async runtime.
+    let hub = Arc::new(hub);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(transport_error)?;
+    runtime.block_on(async {
+        let (read, write) = stdio_pipes();
+        let transport = AsyncRwTransport::new_server(read, write).with_max_line_length(FRAME_LIMIT);
+        let running = Adapter {
+            hub: Arc::clone(&hub),
+            tools,
+            budget: Mutex::new((30.0, Instant::now())),
+            pending: Arc::new(Semaphore::new(30)),
+            serial: Arc::new(tokio::sync::Mutex::new(())),
         }
-        let nl = chunk.iter().position(|&c| c == b'\n');
-        let n = nl.map_or(chunk.len(), |i| i + 1);
-        if !overflow {
-            if n > FRAME_LIMIT - buf.len() {
-                overflow = true;
-                buf.clear()
-            } else {
-                buf.extend_from_slice(&chunk[..n]);
-            }
+        .serve(transport)
+        .await
+        .map_err(|_| Error::new("stdio_error", "MCP initialization failed."))?;
+        match running.waiting().await {
+            Ok(QuitReason::Closed | QuitReason::Cancelled) => Ok(()),
+            _ => Err(Error::new(
+                "stdio_error",
+                "MCP transport stopped unexpectedly.",
+            )),
         }
-        input.consume(n);
-        if nl.is_some() {
-            return Ok(Some(if overflow { Err(()) } else { Ok(buf) }));
-        }
-    }
-}
-pub fn serve(hub: &HubClient, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let mut s = Session {
-        hub,
-        tools: hub.catalogue(),
-        phase: Phase::New,
-        credits: 30.,
-        last: Instant::now(),
-    };
-    while let Some(next) = frame(&mut input)? {
-        let reply = match next {
-            Err(()) => Some(rpc_error(&Value::Null, -32600, "Message too large.")),
-            Ok(b) => match serde_json::from_slice(&b) {
-                Ok(d) => s.message(d),
-                Err(_) => Some(rpc_error(&Value::Null, -32700, "Invalid JSON.")),
-            },
-        };
-        if let Some(msg) = reply {
-            serde_json::to_writer(&mut output, &msg)?;
-            output.write_all(b"\n")?;
-            output.flush()?
-        }
-    }
-    Ok(())
+    })
 }

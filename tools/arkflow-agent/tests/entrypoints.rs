@@ -245,48 +245,78 @@ fn stdio_keeps_working_after_upstream_errors() {
             json!({"state":"running","unknown":TOKEN}),
         ),
     ]);
-    let mut seq = vec![
-        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{}}}),
-        json!({"method":"notifications/initialized"}),
-        json!({"id":2,"method":"tools/list"}),
-        json!({"method":"tools/call","params":{"name":"fleet_status"}}),
-    ];
-    for (i, name) in ["list_nodes", "fleet_status", "fleet_status"]
-        .iter()
-        .enumerate()
-    {
-        seq.push(json!({"id":i+3,"method":"tools/call","params":{"name":name}}));
-    }
-    let input = seq
-        .into_iter()
-        .map(|mut v| {
-            v["jsonrpc"] = json!("2.0");
-            v.to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let (ok, data) = run(&url, &["stdio"], &input, false);
-    assert!(ok);
-    let rows: Vec<Value> = data
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(rows.len(), 5);
-    assert_eq!(rows[1]["result"]["tools"].as_array().unwrap().len(), 9);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_arkflow-agent"))
+        .arg("stdio")
+        .env_clear()
+        .env("ARKFLOW_HUB_URL", &url)
+        .env("ARKFLOW_TOKEN", TOKEN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    // A real client keeps the pipe open until all matching responses are read.
+    // The SDK may service protocol messages concurrently, so never assume
+    // responses to pipelined requests arrive in submission order.
+    let mut send = |mut msg: Value| {
+        msg["jsonrpc"] = json!("2.0");
+        writeln!(input, "{msg}").unwrap();
+        input.flush().unwrap();
+        if msg.get("id").is_none() {
+            return Value::Null;
+        }
+        let line = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("missing MCP response");
+        assert!(!line.contains(TOKEN));
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["id"], msg["id"]);
+        response
+    };
+    let init = send(
+        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",
+        "capabilities":{},"clientInfo":{"name":"test-client","version":"1"}}}),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(init["result"]["serverInfo"]["name"], "arkflow-agent");
+    send(json!({"method":"notifications/initialized"}));
+    let list = send(json!({"id":2,"method":"tools/list"}));
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 9);
+    let unknown =
+        send(json!({"id":3,"method":"tools/call","params":{"name":"request_config_approval"}}));
+    assert_eq!(unknown["error"]["code"], -32602);
+    let bad = send(json!({"id":4,"method":"tools/call","params":{"name":"list_nodes"}}));
     assert_eq!(
-        rows[2]["result"]["structuredContent"]["error"]["code"],
+        bad["result"]["structuredContent"]["error"]["code"],
         "invalid_hub_response"
     );
+    assert_eq!(bad["result"]["isError"], true);
+    let forbidden = send(json!({"id":5,"method":"tools/call","params":{"name":"fleet_status"}}));
     assert_eq!(
-        rows[3]["result"]["structuredContent"]["error"]["http_status"],
+        forbidden["result"]["structuredContent"]["error"]["http_status"],
         403
     );
-    let good = &rows[4]["result"];
+    let last = send(json!({"id":6,"method":"tools/call","params":{"name":"fleet_status"}}));
+    let good = &last["result"];
     assert_eq!(good["isError"], false);
     assert_eq!(
         serde_json::from_str::<Value>(good["content"][0]["text"].as_str().unwrap()).unwrap(),
         good["structuredContent"]
     );
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    reader.join().unwrap();
     s.join().unwrap();
 }
 #[test]

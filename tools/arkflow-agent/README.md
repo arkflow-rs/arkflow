@@ -37,10 +37,11 @@ Configure your host’s stdio command as the absolute path to the compiled
 `arkflow-agent` binary with arguments `["stdio"]`. Pass the
 origin and token through the host’s environment/secret store. This is
 [newline-delimited stdio MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
-not an HTTP MCP endpoint. The adapter negotiates protocol version
-`2025-11-25`, lists the enabled tools and returns the same JSON in
+not an HTTP MCP endpoint. The [official Rust MCP SDK (`rmcp`)](https://github.com/modelcontextprotocol/rust-sdk)
+handles framing, version negotiation (including `2025-11-25`) and dispatch. The
+adapter lists the enabled tools and returns the same JSON in
 `structuredContent` and a text content block. Standard output is reserved for
-protocol messages. This small server handles requests serially and does not
+protocol messages. Hub calls run serially with bounded admission; the server does not
 offer resources, prompts, long-running MCP tasks, or background polling.
 
 ## Validate, request approval, observe

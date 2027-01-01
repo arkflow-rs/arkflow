@@ -1,4 +1,4 @@
-use arkflow_agent::{invalid, stdio, Error, HubClient, Result, FRAME_LIMIT};
+use arkflow_agent::{invalid, stdio, HubClient, Result, FRAME_LIMIT};
 use serde_json::{json, Value};
 use std::{
     env,
@@ -8,13 +8,7 @@ use std::{
 fn run(args: &[String]) -> Result<()> {
     let hub = HubClient::from_env()?;
     match args {
-        [mode] if mode == "stdio" => stdio::serve(&hub, io::stdin().lock(), io::stdout().lock())
-            .map_err(|_| {
-                Error::new(
-                    "stdio_error",
-                    "Unable to read or write the stdio transport.",
-                )
-            }),
+        [mode] if mode == "stdio" => stdio::serve(hub),
         [mode] if mode == "list" => {
             println!("{}", json!({"tools":hub.catalogue()}));
             Ok(())
