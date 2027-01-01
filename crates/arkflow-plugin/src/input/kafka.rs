@@ -94,6 +94,17 @@ const DEFAULT_BATCH_MAX_ROWS: u32 = 1024;
 /// Default payload-byte bound for one `read()` batch.
 const DEFAULT_BATCH_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// A rewind that has not yet reached the broker and frontier together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PendingCompensation {
+    first: i64,
+    last: i64,
+}
+
+// Kept under the same lock as offset stores. Unlike a source-commit failure,
+// a normal acknowledgement (even for the same segment) cannot clear this.
+type PendingCompensations = HashMap<(String, i32), PendingCompensation>;
+
 /// Kafka input component
 pub struct KafkaInput {
     input_name: Option<String>,
@@ -105,10 +116,9 @@ pub struct KafkaInput {
     /// exposes only the contiguous acknowledged run — a maximum observed
     /// offset would silently skip unacknowledged records in a gap.
     frontier: Arc<CommitFrontier>,
-    /// Serialize frontier advancement and broker `store_offsets` calls. A
-    /// concurrent fan-out ack must not issue an older broker write after a
-    /// newer one and regress the committed offset.
-    ack_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Serialize frontier advancement, offset stores and compensation,
+    /// including failed rewinds which must fence later writes.
+    ack_lock: Arc<tokio::sync::Mutex<PendingCompensations>>,
     /// Wakes acknowledgements waiting for an earlier offset to close the
     /// contiguous frontier gap.
     ack_notify: Arc<Notify>,
@@ -599,7 +609,7 @@ impl KafkaInput {
             consumer: Arc::new(RwLock::new(None)),
             assigned_partition: Arc::new(RwLock::new(None)),
             frontier,
-            ack_lock: Arc::new(tokio::sync::Mutex::new(())),
+            ack_lock: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             ack_notify: Arc::new(Notify::new()),
             close: CancellationToken::new(),
             codec,
@@ -965,6 +975,10 @@ impl Input for KafkaInput {
             .create_with_context(ConsumerEpoch::default())
             .map_err(|e| Error::Connection(format!("Unable to create a Kafka consumer: {}", e)))?;
 
+        // A replacement must use the post-compensation cursor, not a
+        // snapshot taken while the old consumer's rewind is still in flight.
+        let pending = self.ack_lock.lock().await;
+        let mut consumer_guard = self.consumer.write().await;
         if let Some(partition) = *self
             .assigned_partition
             .try_read()
@@ -979,10 +993,22 @@ impl Input for KafkaInput {
             // librdkafka would apply `auto.offset.reset`, which either skips
             // every record produced during the outage (`latest`) or replays
             // the whole retained log (`earliest`).
+            let mut positions = self.frontier.contiguous_positions();
+            if !pending.is_empty() {
+                for position in &mut positions {
+                    if let Some(topic) = &position.topic {
+                        if let Some(rewind) =
+                            pending.get(&(topic.clone(), position.partition as i32))
+                        {
+                            position.offset = position.offset.min(rewind.first.max(0) as u64);
+                        }
+                    }
+                }
+            }
             let assignment = Self::merged_restore_assignment(
                 &self.config.topics,
                 partition,
-                &self.frontier.contiguous_positions(),
+                &positions,
                 self.config.start_from_latest,
             );
             consumer.assign(&assignment).map_err(|e| {
@@ -1001,9 +1027,7 @@ impl Input for KafkaInput {
             })?;
         }
 
-        // Update consumer and connection status
-        let consumer_arc = self.consumer.clone();
-        let mut consumer_guard = consumer_arc.write().await;
+        // Update consumer and connection status while the guards are held.
         if let Some(previous) = consumer_guard.replace(consumer) {
             previous.context().tombstones.invalidate();
         }
@@ -1107,6 +1131,13 @@ impl Input for KafkaInput {
     }
 
     async fn current_positions(&self) -> Result<Vec<SourcePosition>, Error> {
+        // Do not checkpoint a cut whose broker rewind has not been confirmed.
+        let pending = self.ack_lock.lock().await;
+        if !pending.is_empty() {
+            return Err(Error::Process(
+                "Kafka acknowledgement compensation is pending".into(),
+            ));
+        }
         // Only the contiguous acknowledged frontier: a gap (fan-out
         // acknowledgement still pending) holds the position back so a
         // checkpoint never skips unacknowledged records.
@@ -1203,6 +1234,12 @@ impl Input for KafkaInput {
         if slot.is_some() {
             return Err(Error::Process(
                 "cannot restore Kafka positions while a delivery is pending".into(),
+            ));
+        }
+        let pending = self.ack_lock.lock().await;
+        if !pending.is_empty() {
+            return Err(Error::Process(
+                "cannot restore Kafka positions while compensation is pending".into(),
             ));
         }
         let assigned_partition = *self
@@ -1391,10 +1428,11 @@ impl Input for KafkaInput {
 }
 
 /// Kafka message acknowledgment
+#[derive(Clone)]
 pub struct KafkaAck {
     consumer: Arc<RwLock<Option<StreamConsumer>>>,
     frontier: Arc<CommitFrontier>,
-    ack_lock: Arc<tokio::sync::Mutex<()>>,
+    ack_lock: Arc<tokio::sync::Mutex<PendingCompensations>>,
     ack_notify: Arc<Notify>,
     close: CancellationToken,
     topic: String,
@@ -1450,6 +1488,118 @@ impl KafkaAck {
                     .any(|element| element.topic() == topic && element.partition() == partition)
             })
             .unwrap_or(false)
+    }
+}
+
+impl KafkaAck {
+    /// Rewind the local store and explicitly commit the lower broker offset.
+    /// The synchronous client operation is called only on a blocking worker.
+    fn rewind_broker(&self, consumer: Option<&StreamConsumer>) -> Result<(), Error> {
+        let Some(consumer) = consumer else {
+            return Err(Error::Connection(
+                "Kafka consumer is not connected; acknowledgement compensation is retryable".into(),
+            ));
+        };
+        if !Self::partition_assigned(consumer, &self.topic, self.partition) {
+            return Err(Error::Connection(format!(
+                "Kafka partition {}-{} is no longer assigned; acknowledgement compensation is retryable",
+                self.topic, self.partition
+            )));
+        }
+        store_next_offset(consumer, &self.topic, self.partition, self.segment_start)
+            .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
+        // The periodic auto-commit may already have published the undone
+        // offset, so rewinding only the local store is insufficient.
+        let mut tpl = TopicPartitionList::new();
+        tpl.add_partition_offset(
+            &self.topic,
+            self.partition,
+            Offset::Offset(self.segment_start),
+        )
+        .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
+        consumer
+            .commit(&tpl, CommitMode::Sync)
+            .map_err(|error| Error::Process(format!("commit compensated Kafka offset: {error}")))
+    }
+
+    fn rewind_frontier(&self, next_offset: u64) -> Result<(), Error> {
+        let mut expected = next_offset;
+        while expected > self.segment_start.max(0) as u64 {
+            if !self.frontier.rewind_position(
+                Some(&self.topic),
+                self.partition.max(0) as u32,
+                expected,
+            ) {
+                return Err(Error::Process(
+                    "Kafka acknowledgement frontier changed during compensation".into(),
+                ));
+            }
+            expected -= 1;
+        }
+        Ok(())
+    }
+
+    /// Own both guards through the blocking broker operation AND its
+    /// frontier result. Cancelling the caller detaches the blocking work,
+    /// not its guards or its obligation to finish the state transition.
+    async fn undo_with(
+        &self,
+        rewind: impl FnOnce(&Self, Option<&StreamConsumer>) -> Result<(), Error> + Send + 'static,
+    ) -> Result<(), Error> {
+        let next_offset = u64::try_from(self.offset.saturating_add(1))
+            .map_err(|_| Error::Process("Kafka offset overflow".into()))?;
+        let mut pending = self.ack_lock.clone().lock_owned().await;
+        let key = (self.topic.clone(), self.partition);
+        let segment = PendingCompensation {
+            first: self.segment_start,
+            last: self.offset,
+        };
+        let existing = pending.get(&key);
+        if existing.is_some_and(|rewind| *rewind != segment) {
+            return Err(Error::Process(
+                "cannot compensate Kafka acknowledgement while a different segment is pending"
+                    .into(),
+            ));
+        }
+        let current = self
+            .frontier
+            .next_offset_of(Some(&self.topic), self.partition.max(0) as u32)
+            .unwrap_or_default();
+        if current < next_offset && existing.is_none() {
+            return Ok(());
+        }
+        if current != next_offset {
+            return Err(Error::Process(
+                "cannot compensate Kafka acknowledgement behind a later offset or changed frontier"
+                    .into(),
+            ));
+        }
+        if self.transactional_offsets {
+            // L3: only the paired producer transaction writes broker offsets.
+            // The ordinary consumer's local store must remain untouched.
+            self.rewind_frontier(next_offset)?;
+            self.ack_notify.notify_waiters();
+            return Ok(());
+        }
+
+        let consumer = self.consumer.clone().read_owned().await;
+        // Install the fence before any local store is changed. On failure
+        // only an undo of this exact segment may retry and remove it.
+        pending.insert(key.clone(), segment);
+        let ack = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let result =
+                rewind(&ack, consumer.as_ref()).and_then(|()| ack.rewind_frontier(next_offset));
+            if result.is_ok() {
+                pending.remove(&key);
+            }
+            ack.ack_notify.notify_waiters();
+            drop(consumer);
+            drop(pending);
+            result
+        })
+        .await
+        .map_err(|error| Error::Process(format!("Kafka compensation worker failed: {error}")))?
     }
 }
 
@@ -1518,7 +1668,15 @@ impl Ack for KafkaAck {
                 // one order, but never hold this lock while waiting for an
                 // earlier offset. Otherwise two out-of-order acks can
                 // deadlock each other.
-                let _ack_guard = self.ack_lock.lock().await;
+                let ack_guard = self.ack_lock.lock().await;
+                if let Some(rewind) = ack_guard.iter().find_map(|((topic, partition), rewind)| {
+                    (topic == &self.topic && *partition == self.partition).then_some(rewind)
+                }) {
+                    return Err(Error::Process(format!(
+                        "Kafka acknowledgement is blocked by pending compensation of {}-{} offsets {}..={}",
+                        self.topic, self.partition, rewind.first, rewind.last
+                    )));
+                }
                 let consumer_mutex_guard = self.consumer.read().await;
                 let Some(consumer) = consumer_mutex_guard.as_ref() else {
                     return Err(Error::Connection(
@@ -1665,95 +1823,7 @@ impl Ack for KafkaAck {
     }
 
     async fn undo(&self) -> Result<(), Error> {
-        let position = SourcePosition {
-            topic: Some(self.topic.clone()),
-            partition: self.partition.max(0) as u32,
-            offset: u64::try_from(self.offset.saturating_add(1))
-                .map_err(|_| Error::Process("Kafka offset overflow".into()))?,
-        };
-        let _ack_guard = self.ack_lock.lock().await;
-        let current = self
-            .frontier
-            .next_offset_of(Some(&self.topic), self.partition.max(0) as u32)
-            .unwrap_or_default();
-        if current < position.offset {
-            return Ok(());
-        }
-        if current > position.offset {
-            return Err(Error::Process(
-                "cannot compensate Kafka acknowledgement behind a later offset".into(),
-            ));
-        }
-        if self.transactional_offsets {
-            // L3 (spec: 配对输入的 undo 不触 store_offset): the group's
-            // broker offset has exactly one writer — the paired output's
-            // producer transaction. A local `store_offset` here could be
-            // published by the periodic auto-commit and advance the group
-            // past a transaction that still rolls back. The in-memory
-            // frontier rewind below is what guarantees redelivery; it does
-            // not need a live consumer.
-        } else {
-            let consumer_guard = self.consumer.read().await;
-            let Some(consumer) = consumer_guard.as_ref() else {
-                return Err(Error::Connection(
-                    "Kafka consumer is not connected; acknowledgement compensation is retryable"
-                        .into(),
-                ));
-            };
-            if !Self::partition_assigned(consumer, &self.topic, self.partition) {
-                // A revoked partition can neither store nor commit: the
-                // broker position may already sit past the segment and this
-                // compensation cannot correct it. Fail loudly instead of
-                // letting the periodic auto-commit publish the undone
-                // offsets (spec: at-least-once — never regress silently).
-                return Err(Error::Connection(format!(
-                    "Kafka partition {}-{} is no longer assigned; acknowledgement compensation is retryable",
-                    self.topic, self.partition
-                )));
-            }
-            // Storing the segment's first offset as the next offset
-            // redelivers the WHOLE segment after compensation — a batch is
-            // one delivery unit. `store_offsets` keeps the value verbatim
-            // (see `store_next_offset`).
-            store_next_offset(consumer, &self.topic, self.partition, self.segment_start)
-                .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
-            // The periodic auto-commit may already have published the undone
-            // offset to the broker before this compensation ran; rewinding
-            // only the local store leaves a crash window where the group
-            // resumes past the segment. Commit the rewound TPL synchronously
-            // to close it. The commit is an inline blocking call (matching
-            // `fetch_watermarks` in `restore_positions`): the consumer guard
-            // borrows the shared slot, so it cannot move to the blocking
-            // pool, and `rd_kafka_commit` in sync mode blocks its caller —
-            // an error here fails the compensation, which is retryable.
-            let mut tpl = TopicPartitionList::new();
-            tpl.add_partition_offset(
-                &self.topic,
-                self.partition,
-                Offset::Offset(self.segment_start),
-            )
-            .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
-            consumer.commit(&tpl, CommitMode::Sync).map_err(|error| {
-                Error::Process(format!("commit compensated Kafka offset: {error}"))
-            })?;
-        }
-        // Rewind the frontier one next-offset at a time down to the segment
-        // start, each step guarded by the value it must observe.
-        let mut expected = position.offset;
-        while expected > self.segment_start.max(0) as u64 {
-            if !self.frontier.rewind_position(
-                Some(&self.topic),
-                self.partition.max(0) as u32,
-                expected,
-            ) {
-                return Err(Error::Process(
-                    "Kafka acknowledgement frontier changed during compensation".into(),
-                ));
-            }
-            expected -= 1;
-        }
-        self.ack_notify.notify_waiters();
-        Ok(())
+        self.undo_with(Self::rewind_broker).await
     }
 }
 

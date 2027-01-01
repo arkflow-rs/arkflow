@@ -239,7 +239,7 @@ fn assignment_wait_starts_before_the_acknowledgement_lock() {
     );
     // The whole wait still precedes the acknowledgement lock scope.
     let lock_at = ack_body
-        .find("let _ack_guard = self.ack_lock.lock().await;")
+        .find("let ack_guard = self.ack_lock.lock().await;")
         .expect("the acknowledgement lock exists");
     assert!(
         wait_at < lock_at,
@@ -1210,6 +1210,200 @@ async fn undo_without_a_consumer_is_retryable() {
     let input = input_with(base_config());
     let ack = ack_of(&input, "orders", 0, 41);
     ack.undo().await.expect("nothing to compensate");
+}
+
+/// Inject a broker-commit failure *after* changing the local-store fixture.
+/// The real KafkaAck forward path must reject both the same and later
+/// segment. A replacement may reconnect, but only the matching undo may
+/// clear the fence. No external Kafka server is needed for this fixture.
+#[tokio::test]
+async fn failed_compensation_survives_reconnect_and_blocks_forward_acks_until_replay() {
+    let input = input_with(base_config());
+    input.assign_partition(0).unwrap();
+    input.connect().await.unwrap();
+    let pos = |offset| SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset,
+    };
+    input.frontier.anchor_delivery(&pos(0));
+    assert_eq!(
+        input.frontier.acknowledge(&pos(1)),
+        AckAdvance::Advanced { next_offset: 1 }
+    );
+    input.frontier.anchor_delivery(&pos(1));
+    let first = ack_of(&input, "orders", 0, 0);
+    let later = ack_of(&input, "orders", 0, 1);
+
+    let local = Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let broker = Arc::new(std::sync::atomic::AtomicI64::new(1));
+    let error = first
+        .undo_with({
+            let local = local.clone();
+            move |ack, consumer| {
+                assert!(consumer.is_some());
+                local.store(ack.segment_start, Ordering::SeqCst);
+                Err(Error::Process("injected rewind commit failure".into()))
+            }
+        })
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("injected rewind commit failure"));
+    assert_eq!(local.load(Ordering::SeqCst), 0);
+    assert_eq!(broker.load(Ordering::SeqCst), 1);
+    assert!(input.current_positions().await.is_err());
+    for ack in [&first, &later] {
+        let error = tokio::time::timeout(Duration::from_secs(3), ack.ack())
+            .await
+            .expect("pending compensation rejects promptly")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("pending compensation"),
+            "{error}"
+        );
+    }
+
+    // Replacing the consumer does not drop the pending state.
+    let old = input
+        .consumer
+        .read()
+        .await
+        .as_ref()
+        .unwrap()
+        .context()
+        .clone();
+    input.connect().await.unwrap();
+    let replacement = input
+        .consumer
+        .read()
+        .await
+        .as_ref()
+        .unwrap()
+        .context()
+        .clone();
+    assert!(!Arc::ptr_eq(&old, &replacement));
+    assert!(later
+        .ack()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("pending compensation"));
+    assert!(later
+        .undo()
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("different segment"));
+
+    first
+        .undo_with({
+            let local = local.clone();
+            let broker = broker.clone();
+            move |ack, consumer| {
+                assert!(Arc::ptr_eq(consumer.unwrap().context(), &replacement));
+                local.store(ack.segment_start, Ordering::SeqCst);
+                broker.store(ack.segment_start, Ordering::SeqCst);
+                Ok(())
+            }
+        })
+        .await
+        .expect("retry matching compensation");
+    assert!(input.ack_lock.lock().await.is_empty());
+    assert_eq!(local.load(Ordering::SeqCst), 0);
+    assert_eq!(broker.load(Ordering::SeqCst), 0);
+    assert_eq!(input.current_positions().await.unwrap()[0].offset, 0);
+
+    // Once the fence clears, the later delivery is still held at the
+    // rewound contiguous frontier until the original record is replayed.
+    {
+        let guard = input.consumer.read().await;
+        assert!(KafkaAck::partition_assigned(
+            guard.as_ref().unwrap(),
+            "orders",
+            0
+        ));
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), later.ack())
+            .await
+            .is_err(),
+        "later ack cannot overtake replay"
+    );
+    assert_eq!(input.current_positions().await.unwrap()[0].offset, 0);
+    assert_eq!(
+        input.frontier.acknowledge(&pos(1)),
+        AckAdvance::Advanced { next_offset: 2 },
+        "the later ack really reached the gap, and the replay closed it"
+    );
+    input.close().await.unwrap();
+}
+
+/// On a single-thread runtime a sleeping blocking client must not stop
+/// timers, and aborting the awaiting caller must not release either guard
+/// before the broker result and frontier rewind have been applied.
+#[tokio::test]
+async fn cancelled_undo_keeps_guards_until_blocking_compensation_finishes() {
+    let input = Arc::new(input_with(base_config()));
+    input.assign_partition(0).unwrap();
+    input.connect().await.unwrap();
+    input.frontier.anchor_delivery(&SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 0,
+    });
+    input.frontier.acknowledge(&SourcePosition {
+        topic: Some("orders".into()),
+        partition: 0,
+        offset: 1,
+    });
+    let ack = ack_of(&input, "orders", 0, 0);
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let task = tokio::spawn(async move {
+        ack.undo_with(move |_, consumer| {
+            assert!(consumer.is_some());
+            started_tx.send(()).unwrap();
+            release_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("fixture release");
+            Ok(())
+        })
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(3), started_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert!(
+        input.ack_lock.try_lock().is_err(),
+        "ack guard belongs to worker"
+    );
+    assert!(
+        input.consumer.try_write().is_err(),
+        "consumer guard belongs to worker"
+    );
+
+    let mut replacement = tokio::spawn({
+        let input = input.clone();
+        async move { input.connect().await }
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut replacement)
+            .await
+            .is_err(),
+        "connect cannot replace consumer while the detached rewind runs"
+    );
+    release_tx.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), replacement)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(input.current_positions().await.unwrap()[0].offset, 0);
+    assert!(input.ack_lock.lock().await.is_empty());
+    input.close().await.unwrap();
 }
 
 /// Spec "配对输入的 undo 不触 store_offset": with
