@@ -1,0 +1,215 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+//! Regression tests for the review-fix round: same-batch session merges
+//! must not strand child acknowledgements on deleted windows, the buffer
+//! cap must hold against a stalled watermark, in-place session corrections
+//! count as late exactly once, and the sliding fan-out bound is ceiling
+//! division. Lives outside `tests.rs` because that file is at its size
+//! budget; the shared helpers there are `pub(crate)` for this module.
+
+use super::operator::ColumnarWindowOperator;
+use super::tests::{batch, eviction_config, CountingAck};
+use super::WindowKind;
+use crate::job::LateEventPolicy;
+use crate::processor::Processor;
+use crate::state::InMemoryStateBackend;
+use crate::{Error, ProcessResult};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// A same-batch out-of-order session merge (900ms then 500ms, gap 1000)
+/// must leave exactly ONE surviving window whose child acknowledgement
+/// releases the parent. Before the fix, the merged-away window kept a
+/// child ack forever: the parent never completed and the source position
+/// froze, replaying the batch on every restart.
+#[tokio::test]
+async fn same_batch_session_merge_releases_the_source_acknowledgement() {
+    let mut cfg = eviction_config(100);
+    cfg.kind = WindowKind::Session { gap_ms: 1_000 };
+    let op = ColumnarWindowOperator::new(
+        cfg,
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "merge-ack-release",
+    );
+    let source = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    op.process_with_ack(
+        batch(vec![(900, "k", 1), (500, "k", 2)], None),
+        source.clone(),
+    )
+    .await
+    .unwrap();
+    // Close the session: firing emits the single merged window.
+    let ProcessResult::SingleWithAck(out, ack) = op.finish().await.unwrap() else {
+        panic!("the merged session must emit exactly one aggregate");
+    };
+    assert_eq!(out.len(), 1, "the two overlapping sessions merge into one");
+    ack.ack().await.unwrap();
+    assert_eq!(
+        source.acked.load(Ordering::SeqCst),
+        1,
+        "the source acknowledgement must complete after the merged window fires; leftover child keys: {:?}",
+        op.pending_acks.lock().unwrap().keys()
+    );
+}
+
+/// With the watermark stalled and every earlier batch's key still holding
+/// a pending child ack, further new-key batches must be REJECTED (the
+/// caller replays them) instead of growing the buffer table without
+/// bound: cap 2 stays at 2 even across eight single-row deliveries.
+#[tokio::test]
+async fn ack_protected_cap_rejects_growth_beyond_the_stalled_cap() {
+    let op = ColumnarWindowOperator::new(
+        eviction_config(2),
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "cap-reject-growth",
+    );
+    let mut rejected = 0;
+    for key in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        let source = Arc::new(CountingAck {
+            acked: AtomicUsize::new(0),
+        });
+        if op
+            .process_with_ack(batch(vec![(10, key, 1)], None), source)
+            .await
+            .is_err()
+        {
+            rejected += 1;
+        }
+    }
+    let depth = op.buffers.lock().unwrap().len();
+    assert!(
+        depth <= 2,
+        "the stalled cap must hold: {depth} keys buffered against cap 2"
+    );
+    assert!(
+        rejected >= 1,
+        "at least one delivery must have been rejected once the cap filled with pending acknowledgements"
+    );
+}
+
+/// An in-place session correction (Update policy, aggregate retained) is a
+/// late row: it must count in the operator's late metric exactly once even
+/// though it stays in the aggregate. Before the fix the metric stayed 0.
+#[tokio::test]
+async fn session_update_correction_counts_as_late_once() {
+    let mut cfg = eviction_config(100);
+    cfg.kind = WindowKind::Session { gap_ms: 1_000 };
+    cfg.allowed_lateness_ms = 5_000;
+    let op = ColumnarWindowOperator::with_late_event_policy(
+        cfg,
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "session-late-metric",
+        LateEventPolicy::Update,
+        false,
+    );
+    op.process(batch(vec![(100, "k", 1)], None)).await.unwrap();
+    let ProcessResult::SingleWithAck(_, ack) = op.on_watermark(1_200).await.unwrap() else {
+        panic!("closing the watermark must fire the session");
+    };
+    ack.ack().await.unwrap();
+    // A correction for the retained session arrives after the watermark.
+    assert!(matches!(
+        op.process(batch(vec![(100, "k", 2)], None)).await.unwrap(),
+        ProcessResult::Single(_)
+    ));
+    assert_eq!(
+        op.late_event_row_counter().load(Ordering::SeqCst),
+        1,
+        "an in-place Update correction counts as late exactly once"
+    );
+}
+
+/// The sliding fan-out bound is ceiling division: size 20001 / slide 2
+/// assigns timestamp 0 to 10001 windows, which must be REJECTED by
+/// validation instead of slipping past a 10000 cap through floor division.
+#[test]
+fn sliding_fanout_bound_rejects_ceiling_overflow() {
+    let mut cfg = eviction_config(100);
+    cfg.kind = WindowKind::Sliding {
+        size_ms: 20_001,
+        slide_ms: 2,
+    };
+    let error = cfg
+        .validate()
+        .expect_err("ceil(20001/2) = 10001 exceeds the 10000 membership cap");
+    assert!(error.to_string().contains("10000 windows"), "{error}");
+    // An exact division at the cap still validates.
+    let mut exact = eviction_config(100);
+    exact.kind = WindowKind::Sliding {
+        size_ms: 20_000,
+        slide_ms: 2,
+    };
+    exact
+        .validate()
+        .expect("exactly 10000 memberships are allowed");
+    // A pathological quotient cannot overflow the ceiling add.
+    let mut overflow = eviction_config(100);
+    overflow.kind = WindowKind::Sliding {
+        size_ms: i64::MAX,
+        slide_ms: 1,
+    };
+    let error = overflow
+        .validate()
+        .expect_err("i64::MAX/1 + 1 overflows and must be rejected, not panic");
+    assert!(error.to_string().contains("10000 windows"), "{error}");
+}
+
+/// An aggregate-cap rejection rolls the batch back completely: no partial
+/// rows survive in the buffers and the source ack is NOT released, so the
+/// delivery replays cleanly.
+#[tokio::test]
+async fn cap_rejection_rolls_back_the_whole_batch() {
+    let op = ColumnarWindowOperator::new(
+        eviction_config(2),
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "cap-rollback",
+    );
+    for key in ["a", "b"] {
+        let source = Arc::new(CountingAck {
+            acked: AtomicUsize::new(0),
+        });
+        op.process_with_ack(batch(vec![(10, key, 1)], None), source)
+            .await
+            .unwrap();
+    }
+    // A batch of brand-new keys hits the stalled cap head-on: the first
+    // admission finds every buffered window protected and rejects the
+    // WHOLE delivery.
+    let mixed = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let error = op
+        .process_with_ack(batch(vec![(20, "y", 1), (30, "z", 1)], None), mixed.clone())
+        .await
+        .expect_err("the stalled cap must reject the batch");
+    assert!(matches!(error, Error::Process(_)), "{error:?}");
+    assert_eq!(
+        mixed.acked.load(Ordering::SeqCst),
+        0,
+        "a rejected batch must not release its source acknowledgement"
+    );
+    // The retained aggregates are untouched by the rejected delivery.
+    let buffers = op.buffers.lock().unwrap();
+    assert_eq!(buffers.len(), 2, "no new key survives the rejection");
+    assert!(
+        buffers
+            .keys()
+            .all(|key| key.1.as_ref() == "a" || key.1.as_ref() == "b"),
+        "the rejected batch's keys must not appear: {:?}",
+        buffers.keys().collect::<Vec<_>>()
+    );
+}

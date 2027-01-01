@@ -420,13 +420,13 @@ impl ColumnarWindowOperator {
         buffers: &mut BTreeMap<WindowKey, AggregateBuffer>,
         protected: &BTreeSet<WindowKey>,
         images: &mut BTreeMap<WindowKey, SlotImage>,
+        target: usize,
     ) -> BTreeSet<WindowKey> {
-        let cap = self.config.max_buffered_keys;
-        if buffers.len() <= cap {
+        if buffers.len() <= target {
             return BTreeSet::new();
         }
         let mut evicted_keys = BTreeSet::new();
-        while buffers.len() > cap {
+        while buffers.len() > target {
             let Some(victim) = buffers
                 .keys()
                 .find(|key| !protected.contains(*key))
@@ -462,7 +462,7 @@ impl ColumnarWindowOperator {
                 evicted = evicted_keys.len(),
                 suppressed = suppressed,
                 depth = buffers.len(),
-                cap = cap,
+                cap = target,
                 "window aggregate buffer exceeded max_buffered_keys; oldest-window aggregates were dropped"
             );
         } else {
@@ -471,16 +471,20 @@ impl ColumnarWindowOperator {
         evicted_keys
     }
 
-    /// The pending-acknowledgement half of the eviction protection. Callers
-    /// merge in their own live keys (current-batch memberships / re-key
-    /// targets) on top.
-    fn pending_protection(&self) -> BTreeSet<WindowKey> {
-        self.pending_acks
+    /// Build the eviction protection set: every key with a pending child
+    /// acknowledgement, read LIVE at call time (a session merge mid-batch
+    /// moves pending keys, so a snapshot cached before the re-key would
+    /// protect stale keys while missing the merged ones).
+    fn eviction_protection(&self, touched: &BTreeSet<WindowKey>) -> BTreeSet<WindowKey> {
+        let mut protection = self
+            .pending_acks
             .lock()
             .unwrap()
             .keys()
             .cloned()
-            .collect::<BTreeSet<_>>()
+            .collect::<BTreeSet<_>>();
+        protection.extend(touched.iter().cloned());
+        protection
     }
 
     /// All windows containing one event time. Tumbling yields one;
@@ -774,10 +778,15 @@ impl ColumnarWindowOperator {
                 // are reported through the late mask; only an in-place update
                 // keeps the row. (`!update_existing || route` is exactly the
                 // old two-branch condition with the shared body factored out.)
+                // An in-place correction is STILL a late row for the METRIC
+                // (late mask): it arrived past the watermark and corrects a
+                // retained aggregate, and it must be counted exactly once.
+                // The routing/dropping decision below excludes kept rows, so
+                // the row is never routed or dropped twice.
                 if !update_existing || route {
                     keep[row] = false;
-                    late[row] = true;
                 }
+                late[row] = true;
             }
         }
         Ok((keep, late, invalid))
@@ -837,11 +846,6 @@ impl ColumnarWindowOperator {
         let mut touched = BTreeSet::new();
         let mut session_rekeys = Vec::new();
         let mut evicted_inline: BTreeSet<WindowKey> = BTreeSet::new();
-        // Pending-acknowledgement half of the eviction protection, built on
-        // the first over-cap trigger only: it cannot change mid-batch (the
-        // session re-key runs after the loop), and cloning it per membership
-        // would make a degraded sliding batch quadratic.
-        let mut protection_base: Option<BTreeSet<WindowKey>> = None;
         let mut legacy_rows = BTreeMap::<WindowKey, Vec<usize>>::new();
         // Normalize the (first) value column once per batch. Narrow integer
         // columns used to be re-cast to Int64 inside the row loop — per row
@@ -1000,6 +1004,47 @@ impl ColumnarWindowOperator {
                 // — so they live in the Vacant arm of the entry match
                 // instead of preceding a separate `contains_key`.
                 let slot = (window_start, key.clone());
+                // Cap admission (fail-closed): admitting a NEW slot must not
+                // push the table past `cap + this batch's own growth` (the
+                // spec allows one batch's worth of overshoot). The guard
+                // fires only when the CROSS-BATCH residue has filled the
+                // cap: the watermark has stalled, every earlier batch's
+                // keys still hold pending acknowledgements, and admitting
+                // yet another batch would grow without bound — reject the
+                // WHOLE batch instead. The caller restores the captured
+                // before-images and the source delivery replays
+                // (at-least-once: no data dropped, no source offset
+                // advanced). Within one batch, later new keys stay allowed
+                // (rejecting them would deadlock a session merge that must
+                // complete atomically); the end-of-batch eviction and the
+                // next batch's guard bound that overshoot. Updates to
+                // retained keys never enter this branch, and
+                // watermark/control batches carry no rows, so they always
+                // pass.
+                if !buffers.contains_key(&slot)
+                    && buffers.len() >= self.config.max_buffered_keys.saturating_add(touched.len())
+                {
+                    let protection = self.eviction_protection(&touched);
+                    // Free at least one slot BELOW the cap so the new
+                    // admission fits: the generic eviction stops AT the cap,
+                    // which would leave the table full for this insert.
+                    evicted_inline.extend(self.evict_overflowed_buffers(
+                        &mut buffers,
+                        &protection,
+                        images,
+                        self.config.max_buffered_keys.saturating_sub(1),
+                    ));
+                    if !buffers.contains_key(&slot)
+                        && buffers.len()
+                            >= self.config.max_buffered_keys.saturating_add(touched.len())
+                    {
+                        drop(buffers);
+                        return Err(Error::Process(format!(
+                            "window operator: aggregate buffer cap {} exhausted with every buffered window still awaiting acknowledgement; rejecting the batch for replay (advance the watermark or raise max_buffered_keys)",
+                            self.config.max_buffered_keys
+                        )));
+                    }
+                }
                 let entry = match buffers.entry(slot.clone()) {
                     std::collections::btree_map::Entry::Occupied(entry) => {
                         Self::capture_slot(images, &slot, || Some(entry.get().clone()));
@@ -1095,13 +1140,12 @@ impl ColumnarWindowOperator {
                 // bounded at validate time (pathological sliding ratios are
                 // rejected).
                 if buffers.len() > self.config.max_buffered_keys {
-                    let base = protection_base.get_or_insert_with(|| self.pending_protection());
-                    let mut protection = base.clone();
-                    protection.extend(touched.iter().cloned());
+                    let protection = self.eviction_protection(&touched);
                     evicted_inline.extend(self.evict_overflowed_buffers(
                         &mut buffers,
                         &protection,
                         images,
+                        self.config.max_buffered_keys,
                     ));
                 }
             }
@@ -1142,6 +1186,13 @@ impl ColumnarWindowOperator {
                 // The merged-away session's staged state is obsolete: its
                 // buffer lives on under the merged key.
                 self.rollback_window_txn(&old_key);
+                // The merged-away slot must not keep this batch's child
+                // acknowledgement either: the fanout below allocates one
+                // child per touched key, and a child left under the old
+                // key would never be released by the (now deleted)
+                // buffer — freezing the parent acknowledgement forever
+                // and stalling the source frontier.
+                touched.remove(&old_key);
             }
         }
         // Evict AFTER the session re-key above: a merged session's
@@ -1155,13 +1206,12 @@ impl ColumnarWindowOperator {
         {
             let mut buffers = self.buffers.lock().unwrap();
             if buffers.len() > self.config.max_buffered_keys {
-                let base = protection_base.get_or_insert_with(|| self.pending_protection());
-                let mut protection = base.clone();
-                protection.extend(touched.iter().cloned());
+                let protection = self.eviction_protection(&touched);
                 evicted_keys.extend(self.evict_overflowed_buffers(
                     &mut buffers,
                     &protection,
                     images,
+                    self.config.max_buffered_keys,
                 ));
             }
         }
@@ -1748,12 +1798,23 @@ impl ColumnarWindowOperator {
                 *late_row = true;
             }
         }
+        // METRIC mask (`late`): every session-late row — including an
+        // in-place Update correction that stays in the aggregate — counts
+        // exactly once. ROUTE mask (`routed_late`): only rows that actually
+        // LEAVE the window are routed or dropped; a kept correction is
+        // folded into the aggregate and must never be routed on top of it.
         let late_count = late.iter().filter(|is_late| **is_late).count();
+        let routed_late: Vec<bool> = late
+            .iter()
+            .zip(keep.iter())
+            .map(|(is_late, kept)| *is_late && !*kept)
+            .collect();
+        let routed_count = routed_late.iter().filter(|leaves| **leaves).count();
         let has_accepted_rows = keep.iter().any(|keep| *keep);
-        let route_late = late_count > 0
+        let route_late = routed_count > 0
             && self.late_event_policy == LateEventPolicy::Route
             && self.late_event_route_configured;
-        let drop_late = late_count > 0 && !route_late;
+        let drop_late = routed_count > 0 && !route_late;
         let mut late_output = None;
         let has_ack_flow = ack.is_some();
         let mut ack = ack;
@@ -1763,10 +1824,10 @@ impl ColumnarWindowOperator {
                 .then(|| filter_window_batch(&batch, &keep))
                 .transpose()?;
             let late_batch = if route_late {
-                let late_batch = filter_window_batch(&batch, &late)?;
+                let late_batch = filter_window_batch(&batch, &routed_late)?;
                 let late_invalid = invalid_timestamps
                     .iter()
-                    .zip(late.iter())
+                    .zip(routed_late.iter())
                     .filter_map(|(invalid, is_late)| (*is_late).then_some(*invalid))
                     .collect::<Vec<_>>();
                 Some(mark_late_session_batch(late_batch, &late_invalid)?)
@@ -1927,6 +1988,17 @@ impl ColumnarWindowOperator {
         // batch itself makes a processing-time or watermark-triggered window
         // ready: `fire_ready` must be able to transfer those child acks into
         // the emitted aggregate instead of leaving them stranded.
+        // Only LIVE windows may hold a child: a key merged away mid-batch
+        // (its pending acks already moved to the merged key) or evicted
+        // without a surviving buffer would take a child ack that nothing
+        // ever releases, freezing the parent forever.
+        let touched: Vec<WindowKey> = {
+            let live = self.buffers.lock().unwrap();
+            touched
+                .into_iter()
+                .filter(|key| live.contains_key(key))
+                .collect()
+        };
         if !touched.is_empty() {
             let group_acks = fanout_ack(ack.clone(), touched.len());
             self.remember_acks(touched.clone(), group_acks);
@@ -2042,10 +2114,23 @@ impl ColumnarWindowOperator {
         // Split the source delivery before firing so each window group owns a
         // child acknowledgement. This ordering lets fire_ready transfer the
         // child acks into the emitted aggregate when this batch closes it.
+        // Only LIVE windows may hold a child (see the direct path): a key
+        // merged away mid-batch or evicted without a surviving buffer would
+        // take a child ack that nothing ever releases, freezing the parent.
         if let Some(ack) = ack.as_ref() {
             if !touched.is_empty() {
-                let group_acks = fanout_ack(ack.clone(), touched.len());
-                self.remember_acks(touched.clone(), group_acks);
+                let live_touched: Vec<WindowKey> = {
+                    let live = self.buffers.lock().unwrap();
+                    touched
+                        .iter()
+                        .filter(|key| live.contains_key(*key))
+                        .cloned()
+                        .collect()
+                };
+                if !live_touched.is_empty() {
+                    let group_acks = fanout_ack(ack.clone(), live_touched.len());
+                    self.remember_acks(live_touched, group_acks);
+                }
             }
         }
 

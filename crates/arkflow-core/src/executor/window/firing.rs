@@ -136,8 +136,14 @@ impl WindowOperatorConfig {
                 // Every event joins each aligned window that contains it: an
                 // extreme size/slide ratio would enumerate (and buffer) that
                 // many memberships per event. Cap the fan-out so a validated
-                // config cannot stall the task or exhaust memory.
-                if size_ms / slide_ms > MAX_SLIDING_MEMBERSHIPS_PER_EVENT {
+                // config cannot stall the task or exhaust memory. The bound
+                // is CEILING division (overflow-safe): floor division let a
+                // remainder window slip through — size 20001 / slide 2
+                // passes a 10000 cap but assigns timestamp 0 to 10001
+                // windows.
+                let exact = size_ms / slide_ms;
+                let fanout = exact.checked_add(i64::from(size_ms % slide_ms != 0));
+                if fanout.is_none_or(|fanout| fanout > MAX_SLIDING_MEMBERSHIPS_PER_EVENT) {
                     return Err(Error::Config(format!(
                         "sliding window size_ms/slide_ms would assign each event to more than \
                          {MAX_SLIDING_MEMBERSHIPS_PER_EVENT} windows; enlarge slide_ms or shrink size_ms"
