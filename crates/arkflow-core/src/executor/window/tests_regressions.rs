@@ -460,3 +460,91 @@ async fn successful_session_merge_deletes_committed_old_session_on_ack() {
         .unwrap();
     assert_eq!(super::aggregate::decode_buffer(&merged).unwrap().count, 3);
 }
+
+/// Non-legacy processing-time batches can themselves trigger a due flush.
+/// A full, ack-protected window must not block the batch that will settle it.
+#[tokio::test]
+async fn due_processing_time_batch_releases_capacity_without_false_ack() {
+    use super::WindowTrigger;
+    use datafusion::arrow::array::{Array, StringArray};
+
+    let mut cfg = eviction_config(1);
+    cfg.trigger = WindowTrigger::ProcessingTime;
+    cfg.trigger_interval_ms = 60_000;
+    let op = ColumnarWindowOperator::new(
+        cfg,
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "processing-capacity",
+    );
+    let old = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let early = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let due = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let first = op
+        .process_with_ack(batch(vec![(10, "a", 1)], None), old.clone())
+        .await
+        .unwrap();
+    assert!(matches!(first, ProcessResult::Deferred));
+    assert!(op.last_processing_trigger_ms.lock().unwrap().is_some());
+
+    // Before the interval expires no flush is due; the full protected
+    // buffer still rejects a second new key, without settling either ACK.
+    *op.last_processing_trigger_ms.lock().unwrap() = Some(crate::state::now_ms() as i64);
+    let error = op
+        .process_with_ack(batch(vec![(10, "b", 2)], None), early.clone())
+        .await
+        .expect_err("not-due processing-time window must enforce the capacity");
+    assert!(matches!(error, Error::WindowCapacity(_)));
+    assert_eq!(op.buffers.lock().unwrap().len(), 1);
+    assert_eq!(old.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(early.acked.load(Ordering::SeqCst), 0);
+
+    // Deterministically elapse the processing cadence without delivering an
+    // on_tick event. This new-key data batch is now responsible for firing.
+    *op.last_processing_trigger_ms.lock().unwrap() =
+        Some((crate::state::now_ms() as i64).saturating_sub(120_000));
+    let ProcessResult::SingleWithAck(out, ack) = op
+        .process_with_ack(batch(vec![(10, "b", 2)], None), due.clone())
+        .await
+        .expect("a due processing-time batch must be admitted before its flush")
+    else {
+        panic!("the due batch must flush both windows");
+    };
+    let keys = out
+        .record_batch()
+        .column_by_name("key")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys.value(0), "a");
+    assert_eq!(keys.value(1), "b");
+    assert_eq!(old.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(early.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(due.acked.load(Ordering::SeqCst), 0);
+    assert!(op.buffers.lock().unwrap().len() <= 2);
+    ack.ack().await.unwrap();
+    assert_eq!(old.acked.load(Ordering::SeqCst), 1);
+    assert_eq!(early.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(due.acked.load(Ordering::SeqCst), 1);
+    assert!(op.pending_acks.lock().unwrap().is_empty());
+
+    // Old, settled buffers are now evictable. A subsequent not-due delivery
+    // can enter while keeping the steady-state bound and is itself held.
+    let next = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let processed = op
+        .process_with_ack(batch(vec![(10, "c", 3)], None), next.clone())
+        .await
+        .unwrap();
+    assert!(matches!(processed, ProcessResult::Deferred));
+    assert_eq!(op.buffers.lock().unwrap().len(), 1);
+    assert_eq!(next.acked.load(Ordering::SeqCst), 0);
+}

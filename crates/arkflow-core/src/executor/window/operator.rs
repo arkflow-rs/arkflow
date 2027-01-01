@@ -491,14 +491,13 @@ impl ColumnarWindowOperator {
     /// cross-batch residue. Those windows settle before the operation lock
     /// is released on successful output acknowledgement. A stalled frontier
     /// with no ready windows grants no additional capacity.
-    fn watermark_frees_capacity(
+    fn firing_frees_capacity(
         &self,
         buffers: &BTreeMap<WindowKey, AggregateBuffer>,
         new_slots: &BTreeSet<WindowKey>,
         threshold: Option<i64>,
     ) -> bool {
-        let Some(threshold) = threshold.filter(|_| self.config.trigger == WindowTrigger::Watermark)
-        else {
+        let Some(threshold) = threshold else {
             return false;
         };
         let lateness = self.config.allowed_lateness_ms as i64;
@@ -523,6 +522,34 @@ impl ColumnarWindowOperator {
             .take(self.config.max_buffered_keys)
             .count()
             < self.config.max_buffered_keys
+    }
+
+    /// A non-legacy processing-time window can flush from the current data
+    /// batch as well as from a tick. If admission depends on an already-due
+    /// flush, remember it for the firing phase; re-reading the clock there
+    /// could otherwise lose that decision after a backwards clock adjustment.
+    fn capacity_firing_threshold(
+        &self,
+        watermark: Option<i64>,
+        processing_fire_due: &mut bool,
+    ) -> Option<i64> {
+        match self.config.trigger {
+            WindowTrigger::Watermark => watermark,
+            WindowTrigger::ProcessingTime if !self.config.legacy_payload => {
+                if !*processing_fire_due {
+                    let now = crate::state::now_ms() as i64;
+                    let interval = self.config.trigger_interval_ms.max(1) as i64;
+                    *processing_fire_due = self
+                        .last_processing_trigger_ms
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|previous| now.saturating_sub(previous) >= interval);
+                }
+                (*processing_fire_due).then_some(i64::MAX)
+            }
+            // Legacy Stream buffers fire from ticks, not from data batches.
+            WindowTrigger::ProcessingTime => None,
+        }
     }
 
     /// All windows containing one event time. Tumbling yields one;
@@ -845,11 +872,13 @@ impl ColumnarWindowOperator {
     }
 
     /// Merge one batch into the aggregate buffers (vectorized assignment).
+    /// Returns touched slots and whether admission relied on a due processing
+    /// flush that must be carried through to the firing phase.
     pub(crate) fn accumulate(
         &self,
         batch: &crate::MessageBatchRef,
         images: &mut BTreeMap<WindowKey, SlotImage>,
-    ) -> Result<Vec<WindowKey>, Error> {
+    ) -> Result<(Vec<WindowKey>, bool), Error> {
         let timestamps = self.extract_timestamps(batch)?;
         let keys = self.extract_keys(batch)?;
         let value_columns: Vec<&ArrayRef> = self
@@ -881,6 +910,7 @@ impl ColumnarWindowOperator {
         // held-row release). Read it once per batch and use it as the
         // admission guard below.
         let current_watermark = *self.watermark_ms.lock().unwrap();
+        let mut processing_fire_due = false;
         let mut touched = BTreeSet::new();
         // Only new live slots count toward this batch's permitted growth.
         // Updating an existing slot cannot buy capacity for another key.
@@ -1083,23 +1113,27 @@ impl ColumnarWindowOperator {
                             images,
                             self.config.max_buffered_keys.saturating_sub(1),
                         ));
-                        // A data batch may carry the watermark that frees the
-                        // very ACKs blocking admission. Don't reject it before
-                        // fire_ready can settle those older windows.
+                        // The data batch may advance the watermark or own a
+                        // due processing-time flush that frees the very ACKs
+                        // blocking admission. Don't reject it before fire_ready
+                        // can settle those older windows.
                         if buffers.len()
                             >= self
                                 .config
                                 .max_buffered_keys
                                 .saturating_add(new_slots.len())
-                            && !self.watermark_frees_capacity(
+                            && !self.firing_frees_capacity(
                                 &buffers,
                                 &new_slots,
-                                current_watermark,
+                                self.capacity_firing_threshold(
+                                    current_watermark,
+                                    &mut processing_fire_due,
+                                ),
                             )
                         {
                             drop(buffers);
                             return Err(Error::WindowCapacity(format!(
-                                "window aggregate buffer cap {} exhausted with buffered windows still awaiting acknowledgement; rejecting the batch for replay (advance the watermark or raise max_buffered_keys)",
+                                "window aggregate buffer cap {} exhausted with buffered windows still awaiting acknowledgement; rejecting the batch for replay (advance the watermark, shorten the processing-time trigger interval, or raise config.max_buffered_keys)",
                                 self.config.max_buffered_keys
                             )));
                         }
@@ -1272,7 +1306,7 @@ impl ColumnarWindowOperator {
                 self.window_txn(key)?;
             }
         }
-        Ok(touched)
+        Ok((touched, processing_fire_due))
     }
 
     /// Emit aggregates for windows whose end has passed the trigger
@@ -1878,11 +1912,11 @@ impl ColumnarWindowOperator {
             // source acknowledgement. On failure the executor still owns that
             // original handle and may use it for a whole-delivery error output.
             // A late-only delivery must still run the firing/persistence phase.
-            let touched = match accepted_batch {
+            let accumulated = match accepted_batch {
                 Some(accepted) => self
                     .accumulate(&accepted, &mut before.slots)
                     .inspect_err(|_| self.restore_runtime(&before))?,
-                None => Vec::new(),
+                None => (Vec::new(), false),
             };
 
             let outcome_count =
@@ -1921,7 +1955,7 @@ impl ColumnarWindowOperator {
 
             return match self
                 .finish_processed_batch(
-                    touched,
+                    accumulated,
                     ack,
                     late_output,
                     has_ack_flow,
@@ -1946,7 +1980,7 @@ impl ColumnarWindowOperator {
             };
         }
 
-        let touched = match self.accumulate(&batch, &mut before.slots) {
+        let (touched, processing_fire_due) = match self.accumulate(&batch, &mut before.slots) {
             Ok(touched) => touched,
             Err(error) => {
                 // Drop partially applied rows before the delivery is
@@ -1955,41 +1989,7 @@ impl ColumnarWindowOperator {
                 return Err(error);
             }
         };
-        let threshold = match self.config.trigger {
-            WindowTrigger::Watermark => *self.watermark_ms.lock().unwrap(),
-            WindowTrigger::ProcessingTime if self.config.legacy_payload => {
-                let now = crate::state::now_ms() as i64;
-                if matches!(self.config.kind, WindowKind::Session { .. }) {
-                    *self.last_processing_activity_ms.lock().unwrap() = Some(now);
-                } else {
-                    let mut last = self.last_processing_trigger_ms.lock().unwrap();
-                    if last.is_none() {
-                        *last = Some(now);
-                    }
-                }
-                None
-            }
-            WindowTrigger::ProcessingTime => {
-                let now = crate::state::now_ms() as i64;
-                let mut last = self.last_processing_trigger_ms.lock().unwrap();
-                let interval = self.config.trigger_interval_ms.max(1) as i64;
-                let due = match *last {
-                    // Start the cadence when the first data arrives; the
-                    // first timer tick, rather than the first record, owns
-                    // the emission.
-                    None => false,
-                    Some(previous) => now.saturating_sub(previous) >= interval,
-                };
-                if last.is_none() || due {
-                    *last = Some(now);
-                }
-                if due {
-                    Some(i64::MAX)
-                } else {
-                    None
-                }
-            }
-        };
+        let threshold = self.batch_firing_threshold(processing_fire_due);
 
         let Some(ack) = ack else {
             let fired = match threshold {
@@ -2101,20 +2101,11 @@ impl ColumnarWindowOperator {
         ))
     }
 
-    /// Finish an accepted batch after the session-specific late rows have
-    /// been split out.  The normal path is kept in the same order as the
-    /// legacy implementation; the optional side output is appended only
-    /// after the aggregate result has been formed.
-    async fn finish_processed_batch(
-        &self,
-        touched: Vec<WindowKey>,
-        ack: Option<Arc<dyn Ack>>,
-        late_output: Option<(MessageBatchRef, Arc<dyn Ack>)>,
-        has_ack_flow: bool,
-        before: &mut TouchedSnapshot,
-        operation_guard: tokio::sync::OwnedMutexGuard<()>,
-    ) -> Result<ProcessResult, Error> {
-        let threshold = match self.config.trigger {
+    /// Compute the actual firing threshold after accumulation. If capacity
+    /// admission relied on an already-due processing flush, honor exactly
+    /// that decision even if the clock changed during accumulation.
+    fn batch_firing_threshold(&self, processing_fire_due: bool) -> Option<i64> {
+        match self.config.trigger {
             WindowTrigger::Watermark => *self.watermark_ms.lock().unwrap(),
             WindowTrigger::ProcessingTime if self.config.legacy_payload => {
                 let now = crate::state::now_ms() as i64;
@@ -2132,13 +2123,14 @@ impl ColumnarWindowOperator {
                 let now = crate::state::now_ms() as i64;
                 let mut last = self.last_processing_trigger_ms.lock().unwrap();
                 let interval = self.config.trigger_interval_ms.max(1) as i64;
-                let due = match *last {
-                    // Start the cadence when the first data arrives; the
-                    // first timer tick, rather than the first record, owns
-                    // the emission.
-                    None => false,
-                    Some(previous) => now.saturating_sub(previous) >= interval,
-                };
+                let due = processing_fire_due
+                    || match *last {
+                        // Start the cadence when the first data arrives; the
+                        // first timer tick, rather than the first record, owns
+                        // the emission.
+                        None => false,
+                        Some(previous) => now.saturating_sub(previous) >= interval,
+                    };
                 if last.is_none() || due {
                     *last = Some(now);
                 }
@@ -2148,7 +2140,24 @@ impl ColumnarWindowOperator {
                     None
                 }
             }
-        };
+        }
+    }
+
+    /// Finish an accepted batch after the session-specific late rows have
+    /// been split out.  The normal path is kept in the same order as the
+    /// legacy implementation; the optional side output is appended only
+    /// after the aggregate result has been formed.
+    async fn finish_processed_batch(
+        &self,
+        accumulated: (Vec<WindowKey>, bool),
+        ack: Option<Arc<dyn Ack>>,
+        late_output: Option<(MessageBatchRef, Arc<dyn Ack>)>,
+        has_ack_flow: bool,
+        before: &mut TouchedSnapshot,
+        operation_guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<ProcessResult, Error> {
+        let (touched, processing_fire_due) = accumulated;
+        let threshold = self.batch_firing_threshold(processing_fire_due);
 
         // Split the source delivery before firing so each window group owns a
         // child acknowledgement. This ordering lets fire_ready transfer the

@@ -17665,13 +17665,15 @@ or raise the join bound. On a replayable source, backpressure is safe — it
 pauses the fetch rather than dropping data.
 
 :::note
-When the watermark stalls and every buffered window still waits for its
-acknowledgement, a window operator fails new-key batches (`WindowCapacity`
-error) instead of evicting unacknowledged state or growing without bound.
-A batch that carries a watermark closing enough older windows can proceed;
-otherwise delivery fails without dead-lettering or acknowledging the rejected
-batch. A replayable source can retry after restart. Advance the watermark or
-raise `max_buffered_keys` — see the window component page.
+When the watermark stalls or a processing-time trigger is not yet due, an
+acknowledgement-protected full window buffer fails new-key batches with
+`Window capacity exhausted` rather than evicting unacknowledged state or
+growing without bound. A batch carrying a watermark that closes enough older
+windows, or triggering a due non-legacy processing-time flush, can proceed.
+Otherwise delivery fails without dead-lettering or acknowledging the rejected
+batch; a replayable source can retry after restart. In the Job spec, raise
+`config.max_buffered_keys` on the `kind: window` operator, advance the watermark,
+or shorten the processing-time `config.trigger_interval_ms` as appropriate.
 :::
 
 **Related.** [Backpressure & ordered delivery](/docs/build/backpressure),
