@@ -41,9 +41,12 @@ streams:
 
     output:
       type: stdout
+      codec:
+        type: json
 ```
 
 解码后的批次包含业务列（取自 `after`，删除时取自 `before`），外加 `op`、`ts_ms`、`source_db`、`source_table`、`before` 和 `source`。
+SQL 投影得到的是列，而不是原始的 `__value__` 字段；因此需要配置 JSON 输出编解码器，才能按行打印 JSON 对象。
 
 ## 经由 Schema Registry 的 Protobuf 信封
 
@@ -62,7 +65,9 @@ streams:
 ./target/release/arkflow --config cdc.yaml
 ```
 
-在源数据库中更新一行。预期结果：stdout 打印一条 `op: u`（更新）记录，带有新的列值；删除操作产生 `op: d`，值来自 `before`。
+将上面的 JSON 流水线保存为 `cdc.yaml` 后运行：更新一行会打印 `"op":"u"` 和更新后的值；删除该行会打印 `"op":"d"` 和 `before` 中删除前的值。
+
+如果直接运行仓库里的 `examples/cdc_debezium.yaml`，它的 SQL 过滤条件 `WHERE op IN ('c', 'u')` 只保留新增和更新。要看到删除记录，请在列表中加上 `'d'`，或使用上面不带过滤条件的查询。
 
 ## 投递语义
 

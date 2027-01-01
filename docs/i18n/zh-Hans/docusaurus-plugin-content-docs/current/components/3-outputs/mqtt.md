@@ -20,7 +20,7 @@ QoS 1 等待代理返回 `PUBACK`，QoS 2 等待 `PUBCOMP`，收到后才报告�
 | username | string | no | — | 用于认证的用户名。 |
 | password | string | no | — | 用于认证的密码。 |
 | topic | object | yes | — | 目标主题（表达式；见下文）。 |
-| qos | integer | no | — | 服务质量：`0`、`1` 或 `2`。 |
+| qos | integer | no | `1` | 服务质量：`0`、`1` 或 `2`。 |
 | clean_session | boolean | no | — | 是否使用干净会话。 |
 | keep_alive | integer | no | — | 保活间隔（秒）。 |
 | retain | boolean | no | — | 是否在代理上保留该消息。 |

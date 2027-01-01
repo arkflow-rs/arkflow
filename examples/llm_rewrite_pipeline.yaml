@@ -7,11 +7,10 @@ streams:
   - id: support-tagger
     input:
       type: memory
-      payload: |
-        [
-          {"text": "My invoice shows two charges for one subscription."},
+      messages:
+        - |
+          {"text": "My invoice shows two charges for one subscription."}
           {"text": "The dashboard crashes when I click Export."}
-        ]
 
     pipeline:
       thread_num: 4

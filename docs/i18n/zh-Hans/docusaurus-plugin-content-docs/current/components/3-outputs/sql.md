@@ -121,8 +121,9 @@ output:
 
 ## 注意事项
 
-- 支持的列类型：Utf8、Boolean;`Int8`/`Int16`/`Int32`/`Int64`（统一以 i64 绑定）;`UInt8`/`UInt16`/`UInt32`/`UInt64`（统一以 u64 绑定）;`Float32`/`Float64`（统一以 f64 绑定）;`Date32`/`Date64`（ISO 日期字符串）与任意单位的 `Timestamp`（RFC3339 字符串）。其他 Arrow 类型会被拒绝，错误信息指明列名与类型。
-- 配置 `codec` 会在构建期被拒绝：SQL 写入按类型化列绑定参数，无法消费编码后的字节。(PostgreSQL 无无符号整数；`UInt64` 仍按既有方式经驱动的有符号通道传递。)
+- 支持的列类型：Utf8、Boolean;`Int8`/`Int16`/`Int32`/`Int64`（统一以 i64 绑定）;`UInt8`/`UInt16`/`UInt32`/`UInt64`（内部统一拓宽为 u64；各数据库的处理方式见下文）;`Float32`/`Float64`（统一以 f64 绑定）;`Date32`/`Date64`（ISO 日期字符串）与任意单位的 `Timestamp`（RFC3339 字符串）。其他 Arrow 类型会被拒绝，错误信息指明列名与类型。
+- 配置 `codec` 会在构建期被拒绝：SQL 写入按类型化列绑定参数，无法消费编码后的字节。
+- 无符号整数：MySQL 以 u64 绑定；PostgreSQL 对不超过 `i64::MAX` 的值以 i64 绑定，对更大的值生成精确的 `numeric` 字面量，不会回绕成负数。超过 `i64::MAX` 的值无法写入 PostgreSQL 的 `BIGINT` 列；应使用精度足够的 `NUMERIC` 列，例如可容纳整个 `UInt64` 范围的 `NUMERIC(20,0)`。
 - `close()` 显式关闭数据库连接，而不是留给对象析构。
 - 标识符引用遵循各自方言并转义嵌入的引号；见上文「标识符引用」。
 - `upsert: true` 要求 `upsert_keys` 列表非空且无重复；违规会在配置加载时、流（Stream）启动之前被拒绝。

@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api, formatTime } from '../api'
 import { useT } from '../i18n'
-import { Blank, SkeletonRows } from './shared'
+import { Blank, displayName, SkeletonRows } from './shared'
 
 const PAGE_SIZE = 20
 
@@ -52,7 +52,7 @@ export function RolloutAuditHistory({ rolloutId }: { rolloutId: string }) {
             <div className="event-row" key={item.event_id}>
               <strong>{item.action}</strong>
               <span>
-                {item.outcome} · {item.actor ?? t('rollouts.unknownActor')}
+                {displayName(t, 'console', item.outcome)} · {item.actor ?? t('rollouts.unknownActor')}
               </span>
               <small>{formatTime(item.occurred_at_ms)}</small>
             </div>

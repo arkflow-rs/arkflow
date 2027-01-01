@@ -18,6 +18,7 @@ FROM (
   FROM flow
 ) ranked
 WHERE rn <= 2
+ORDER BY user, amount DESC
 ```
 
 把 `DESC` 换成 `ASC` 得到 bottom-N；当并列值应共享名次时，把 `row_number()`
@@ -42,6 +43,7 @@ WHERE rn <= 2
 | a | 25 |
 | a | 10 |
 | b | 30 |
+| b | 3 |
 
 ## 可运行示例
 
@@ -54,8 +56,8 @@ WHERE rn <= 2
   Job 先做窗口聚合（参见
   [窗口聚合配方](/zh-Hans/docs/build/recipes/windowed-aggregation))，再在
   窗口输出上应用本模式。
-- 并列处理与输出顺序由 `OVER` 内的 `ORDER BY` 决定；为确定性结果请加
-  tiebreaker 列。
+- `OVER` 内的 `ORDER BY` 决定每个用户的行如何排名；若金额相同，可增加唯一排序列，
+  使选中的行保持一致。外层 `ORDER BY` 决定最终展示顺序。
 
 ## 相关页面
 

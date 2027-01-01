@@ -35,7 +35,7 @@ pub(crate) fn field_payloads(
     field: &str,
 ) -> Result<Vec<Vec<u8>>, Error> {
     use datafusion::arrow::array::{
-        Array, BinaryArray, LargeBinaryArray, LargeStringArray, StringArray,
+        Array, BinaryArray, FixedSizeBinaryArray, LargeBinaryArray, LargeStringArray, StringArray,
     };
     use datafusion::arrow::datatypes::DataType;
 
@@ -52,6 +52,13 @@ pub(crate) fn field_payloads(
             .iter()
             .map(|v| v.map(<[u8]>::to_vec).ok_or_else(|| null_value_field(component, field)))
             .collect::<Result<Vec<_>, _>>()?),
+        DataType::FixedSizeBinary(_) => column
+            .as_any()
+            .downcast_ref::<FixedSizeBinaryArray>()
+            .expect("checked fixed-size binary column")
+            .iter()
+            .map(|v| v.map(<[u8]>::to_vec).ok_or_else(|| null_value_field(component, field)))
+            .collect(),
         DataType::LargeBinary => Ok(column
             .as_any()
             .downcast_ref::<LargeBinaryArray>()
@@ -188,6 +195,26 @@ mod tests {
                 "{name} must name the null and the column, got: {msg}"
             );
         }
+    }
+
+    #[test]
+    fn fixed_size_binary_payloads_preserve_bytes_and_reject_null_rows() {
+        use datafusion::arrow::array::FixedSizeBinaryArray;
+
+        let a = [0u8, 255];
+        let b = [128u8, 0];
+        let data = FixedSizeBinaryArray::try_from_iter([a, b].into_iter()).unwrap();
+        let payloads = field_payloads("test", &batch_of("body", Arc::new(data)), "body").unwrap();
+        assert_eq!(payloads, [a.to_vec(), b.to_vec()]);
+
+        let nullable = FixedSizeBinaryArray::try_from_sparse_iter_with_size(
+            [Some(a), None, Some(b)].into_iter(),
+            2,
+        )
+        .unwrap();
+        let err =
+            field_payloads("test", &batch_of("body", Arc::new(nullable)), "body").unwrap_err();
+        assert!(err.to_string().contains("contains a null value"), "{err}");
     }
 
     #[test]

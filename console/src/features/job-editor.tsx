@@ -60,34 +60,61 @@ function SchemaForm({
   value,
   onChange,
   path = '',
+  optional = false,
 }: {
   schema: any
   value: any
   onChange: (value: any) => void
   path?: string
+  optional?: boolean
 }) {
   const t = useT()
   if (!schema) return <KeyValueForm value={value} onChange={onChange} path={path} />
   if (schema.oneOf || schema.anyOf) {
     const options = schema.oneOf ?? schema.anyOf
     const valueKeys = typeof value === 'object' && value !== null ? Object.keys(value) : []
+    const tags = (item: any): [string, any][] =>
+      Object.entries(item.properties ?? {}).filter(
+        ([, field]: [string, any]) => typeof field?.const === 'string',
+      )
+    const matchingTags = options.filter((item: any) => {
+      const fixed = tags(item)
+      return (
+        fixed.length > 0 &&
+        fixed.every(([key, field]) => valueKeys.includes(key) && value[key] === field.const)
+      )
+    })
     const matches = (item: any) =>
-      item &&
-      typeof item === 'object' &&
-      item.properties &&
-      Object.keys(item.properties).length > 0 &&
+      Object.keys(item.properties ?? {}).length > 0 &&
       Object.keys(item.properties).every((key: string) => valueKeys.includes(key))
     let selected = options.findIndex((item: any) => item.const !== undefined && item.const === value)
-    if (selected < 0) selected = options.findIndex(matches)
+    // A newly selected tagged branch need not have its other fields filled in yet.
+    if (selected < 0 && matchingTags.length === 1) selected = options.indexOf(matchingTags[0])
+    if (selected < 0)
+      selected = options.findIndex(
+        (item: any) => (!matchingTags.length || matchingTags.includes(item)) && matches(item),
+      )
     return (
       <>
         <select
           value={selected < 0 ? 0 : selected}
-          onChange={(event) => onChange(copy(options[Number(event.target.value)].default ?? {}))}
+          onChange={(event) => {
+            const branch = options[Number(event.target.value)]
+            const initial =
+              branch.const !== undefined
+                ? branch.const
+                : (branch.default ??
+                  Object.fromEntries(tags(branch).map(([key, field]) => [key, field.const])))
+            onChange(copy(initial))
+          }}
         >
           {options.map((item: any, i: number) => (
             <option key={i} value={i}>
-              {item.title ?? item.const ?? item.type ?? t('editor.optionLabel', { index: i + 1 })}
+              {item.title ??
+                item.const ??
+                tags(item)[0]?.[1].const ??
+                item.type ??
+                t('editor.optionLabel', { index: i + 1 })}
             </option>
           ))}
         </select>
@@ -109,7 +136,8 @@ function SchemaForm({
             {child.description && <small>{child.description}</small>}
             <SchemaForm
               schema={child}
-              value={value?.[key] ?? child.default ?? ''}
+              optional={!schema.required?.includes(key)}
+              value={schemaFieldValue(schema, value, key)}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
               path={`${path}/${JSON.stringify(key)}`}
             />
@@ -141,35 +169,65 @@ function SchemaForm({
       </div>
     )
   }
-  if (schema.enum)
+  if (schema.enum) {
+    // DOM option values are strings; store the original registry value instead.
+    const selected = schema.enum.indexOf(value)
+    const invalid = value !== undefined && selected < 0
     return (
-      <select value={value ?? ''} onChange={(event) => onChange(event.target.value)}>
-        <option value="">{t('editor.selectPlaceholder')}</option>
-        {schema.enum.map((item: any) => (
-          <option key={String(item)} value={item}>
+      <select
+        value={invalid ? 'invalid' : selected < 0 ? '' : selected}
+        onChange={(event) => {
+          const index = event.target.value
+          if (index !== 'invalid') onChange(index === '' ? undefined : schema.enum[Number(index)])
+        }}
+      >
+        <option value="">{t('editor.enumUnset')}</option>
+        {invalid && (
+          <option value="invalid" disabled>
+            {t('editor.enumInvalidValue', { value: JSON.stringify(value) ?? String(value) })}
+          </option>
+        )}
+        {schema.enum.map((item: any, index: number) => (
+          <option key={index} value={index}>
             {String(item)}
           </option>
         ))}
       </select>
     )
-  const type = schema.type ?? typeof value
+  }
+  // An optional scalar receives undefined only after a numeric clear; absent fields use their default or ''.
+  const type = schema.type ?? (optional && value === undefined ? 'number' : typeof value)
   return (
     <input
       type={type === 'integer' || type === 'number' ? 'number' : type === 'boolean' ? 'checkbox' : 'text'}
       checked={type === 'boolean' ? Boolean(value) : undefined}
       value={type === 'boolean' ? undefined : (value ?? '')}
-      onChange={(event) =>
-        onChange(
-          type === 'boolean'
-            ? event.target.checked
-            : type === 'number' || type === 'integer'
-              ? Number(event.target.value)
-              : event.target.value,
-        )
-      }
+      onChange={(event) => {
+        const text = event.target.value
+        if (type === 'boolean') onChange(event.target.checked)
+        else if (type === 'number' || type === 'integer')
+          onChange(optional && text === '' ? undefined : Number(text))
+        else onChange(text)
+      }}
     />
   )
 }
+function schemaFieldValue(schema: any, value: any, key: string) {
+  const child = schema.properties[key]
+  const current = value?.[key]
+  // Preserve enum omission, and the explicit `undefined` set while clearing
+  // an optional number. Re-inserting its default here prefixes the next digit.
+  if (
+    child.enum ||
+    (current === undefined &&
+      Object.hasOwn(value ?? {}, key) &&
+      !schema.required?.includes(key) &&
+      (child.type == null || child.type === 'integer' || child.type === 'number'))
+  )
+    return current
+  return current ?? child.default ?? ''
+}
+
 function KeyValueForm({
   value,
   onChange,
@@ -429,10 +487,16 @@ export function JobEditor({
       setIssues([issue])
       return
     }
+    // Distinct pairs of hyphenated operator names can have the same base ID.
+    // Imported edge IDs are arbitrary too; keep existing IDs stable.
+    const baseId = `${connection.source}-${connection.target}`
+    const occupied = new Set(edges.map((edge) => edge.id))
+    let id = baseId
+    for (let suffix = 2; occupied.has(id); suffix++) id = `${baseId}-${suffix}`
     const next = addEdge(
       {
         ...connection,
-        id: `${connection.source}-${connection.target}`,
+        id,
         data: { partitioned: true },
         label: 'partitioned',
       },
@@ -893,14 +957,16 @@ export function JobEditor({
                       onChange={(event) => updateNode(selected.id, { stateful: event.target.checked })}
                     />
                   </label>
-                  <label>
-                    {t('editor.keyFieldLabel')}
-                    <input
-                      value={selected.data.key_field ?? ''}
-                      onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
-                    />
-                  </label>
                 </>
+              )}
+              {selected.data.kind !== 'source' && (
+                <label>
+                  {t('editor.keyFieldLabel')}
+                  <input
+                    value={selected.data.key_field ?? ''}
+                    onChange={(event) => updateNode(selected.id, { key_field: event.target.value })}
+                  />
+                </label>
               )}
               {selected.data.kind === 'source' && (
                 <>

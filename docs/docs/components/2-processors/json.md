@@ -93,8 +93,9 @@ EOF
 {"sensor":"temp_1","value":10}
 ```
 
-The round trip is lossless for flat objects; what the middle stage did is the
-next section.
+`arrow_to_json` omits null-valued fields. For example, `{"id":1,"note":null}`
+round-trips as `{"id":1}`; an explicit null and an absent field are not
+distinguishable in the JSON output.
 
 ## The same data, four stages
 
@@ -128,10 +129,12 @@ mapping, verified with `arrow_typeof` on the batch above:
 | array | `List(<element type>)` | Element type inferred from first non-null element; mixed int/float elements widen to `List(Float64)`; incompatible mixes coerce to Utf8 (JSON text) |
 | object | `Struct(<fields>)` | Fields inferred recursively |
 
-Ints and floats mixed **within one batch** widen the column to Float64 —
-values are never truncated. A field appearing in later messages still becomes
-a column, null-filled for earlier rows; every batch is independently inferred,
-so a single-row HTTP request infers exact types.
+Ints and floats mixed **within one batch** widen the column to Float64 rather
+than truncating fractional values. Float64 cannot represent every Int64
+exactly, so large integers can lose precision. A field appearing in later
+messages within the batch still becomes a column, null-filled for earlier
+rows. Each batch is inferred independently, so types can vary across
+batches.
 
 **Stage 3 — SQL sees a table.** The batch is registered as `flow`; columns
 are queryable, including the nested `List`/`Struct` shapes via DataFusion's
@@ -143,8 +146,8 @@ when set.
 
 ## Production configuration
 
-The pair in a production-shaped stream — typed decode, keyed by the source,
-dead-letter policy on both decode and transform, TLS at both hops:
+Here the Kafka input’s JSON codec already produces Arrow columns. Pass them
+straight to SQL, then use `arrow_to_json` before the Kafka output:
 
 ```yaml validate=full
 streams:
@@ -161,13 +164,12 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
       processors:
-        - type: json_to_arrow
         - type: sql
           query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
           on_error: dlq
@@ -175,12 +177,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -192,28 +203,30 @@ streams:
       sync: group_commit
 ```
 
-Note the codec-level `on_error: dlq` on the input: bytes that fail JSON
-parsing never reach `json_to_arrow` — they are routed at the door with their
-raw bytes preserved in the envelope. The processor-level policy covers
-failures after decoding.
+Before deploying, replace the credential placeholders with environment or mounted-file references (for example, `${env:KAFKA_SINK_PASSWORD}`) and supply the CA for each cluster. The clean and dead-letter outputs share `sink_security` because they write to the same cluster.
+
+The input codec’s `on_error: dlq` covers JSON decoding; the SQL processor’s
+policy covers transformation. Use `json_to_arrow` only for a source that
+still delivers JSON bytes, not after the JSON codec.
 
 ## Three field incidents (and their fixes)
 
 **1. "My integer column came back Float64."**
 One message in the batch carried `21.5` where the rest carry integers —
-batch-wide inference widens to Float64 rather than truncating. If the schema
-must stay Int64, normalize before decoding:
+batch-wide inference widens the column to Float64. If exact Int64 values
+are required, normalize the data at the producer before schema inference:
+a later cast cannot recover integer precision lost during widening.
 
-```diff
-     pipeline:
-       processors:
-         - type: json_to_arrow
-+        - type: vrl
-+          statement: ".value = to_int(.value); ."
-```
+For example, if the business rule intentionally discards the fractional
+part, send `{"value":21}` instead of `{"value":21.5}` and keep unavailable
+readings as `{"value":null}`, not zero. Those two normalized records in one
+batch infer an Int64 column with a null in the second row. If every record in a batch has
+`{"value":null}`, that column is inferred as Null, not Int64. Neither
+`json_to_arrow` nor the JSON codec lets you set a fixed type for it.
 
-(Or fix the producer — a column that mixes ints and floats is a schema bug
-upstream.)
+Avoid an unconditional VRL integer conversion as a general schema fix:
+it can turn nulls into zero, and the VRL processor rejects decoded List
+or Struct columns.
 
 **2. `not found column` on a file-source stream.**
 The `file` input already yields Arrow columns; `json_to_arrow` looks for a
@@ -222,11 +235,13 @@ straight to SQL. (Same for parquet/csv sources.)
 
 **3. A field that appears in some messages is NULL for others — or a query
 fails on the missing column.**
-Every batch is inferred independently, so a field that first appears in a
-later batch still becomes a column (null-filled for earlier rows) — but a
-query written before the field existed may hit a batch whose schema lacks it.
-Guard with `WHERE my_field IS NOT NULL` semantics, or select explicit columns
-instead of `SELECT *` so the projection decides.
+If at least one row in a batch contains `my_field`, the other rows can have
+NULL in that column. If **no row in the batch** contains it, the inferred
+schema has no such column. `WHERE my_field IS NOT NULL` filters nulls in an
+existing column; it cannot make a missing column available. If SQL needs
+the field, supply it consistently before inference (for example, have the
+producer include it in every record) or query only fields present in every
+batch.
 
 ## Related
 

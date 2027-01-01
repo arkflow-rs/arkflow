@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::Duration;
-use testcontainers::core::{ContainerPort, IntoContainerPort, WaitFor};
+use testcontainers::core::{ContainerPort, ImageSelection, IntoContainerPort, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, Image, ImageExt};
 
@@ -57,8 +57,8 @@ impl Image for PulsarStandalone {
         self.image.name()
     }
 
-    fn tag(&self) -> &str {
-        self.image.tag()
+    fn image_selection(&self) -> ImageSelection {
+        self.image.image_selection()
     }
 
     fn ready_conditions(&self) -> Vec<WaitFor> {

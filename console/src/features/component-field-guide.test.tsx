@@ -95,6 +95,35 @@ describe('component field guide', () => {
   })
 
   it.each([
+    { locale: 'en', min: 'Minimum', max: 'Maximum' },
+    { locale: 'zh', min: '最小值', max: '最大值' },
+  ])('shows only numeric bounds declared by the registry in $locale', ({ locale, min, max }) => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+    // batch.count and amqp09.prefetch_count have these inclusive bounds in the registry.
+    render(
+      <LocaleProvider>
+        <ComponentFieldGuide
+          schema={{
+            properties: {
+              count: { type: 'integer', minimum: 1 },
+              prefetch_count: { type: 'integer', minimum: 0, maximum: 65535 },
+              queue: { type: 'string' },
+            },
+          }}
+        />
+      </LocaleProvider>,
+    )
+    const metadata = (name: string) =>
+      screen.getByText(name, { selector: 'dt > code' }).closest('dt')!.nextElementSibling!
+    expect(metadata('count')).toHaveTextContent(min + ': 1')
+    expect(metadata('prefetch_count')).toHaveTextContent(min + ': 0')
+    expect(metadata('prefetch_count')).toHaveTextContent(max + ': 65535')
+    expect(metadata('count')).not.toHaveTextContent(max)
+    expect(metadata('queue')).not.toHaveTextContent(min)
+    expect(metadata('queue')).not.toHaveTextContent(max)
+  })
+
+  it.each([
     {},
     null,
     { oneOf: [{ type: 'object', properties: { option: { type: 'string' } } }] },
@@ -103,4 +132,35 @@ describe('component field guide', () => {
     const { container } = render(<ComponentFieldGuide schema={s} />)
     expect(container).toBeEmptyDOMElement()
   })
+})
+
+it.each([
+  { locale: 'en', buffer: 'buffer', codec: 'codec', temporary: 'temporary' },
+  { locale: 'zh', buffer: '缓冲区', codec: '编解码器', temporary: '临时存储' },
+])('can browse every registered kind outside the Job palette in $locale', async (l) => {
+  localStorage.setItem(LOCALE_STORAGE_KEY, l.locale)
+  const rows = [
+    { kind: 'buffer', name: 'session_window' },
+    { kind: 'codec', name: 'debezium_json' },
+    { kind: 'temporary', name: 'redis' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, json: async () => rows })),
+  )
+  render(
+    <LocaleProvider>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Components onError={vi.fn()} />
+      </QueryClientProvider>
+    </LocaleProvider>,
+  )
+  for (const [label, entry] of [
+    [l.buffer, 'session_window'],
+    [l.codec, 'debezium_json'],
+    [l.temporary, 'redis'],
+  ]) {
+    fireEvent.click(await screen.findByRole('tab', { name: label }))
+    expect(await screen.findByRole('heading', { name: entry })).toBeVisible()
+  }
 })

@@ -557,20 +557,16 @@ fn window_config(
     // `gap`. Sliding buffers are row-count based (`window_size` and
     // `slide_size`) and are rejected explicitly by the caller because a
     // time-window operator cannot preserve those cardinality semantics.
-    let interval_ms = |field: &str| -> Result<i64, Error> {
-        config
-            .get(field)
-            .and_then(serde_json::Value::as_str)
-            .and_then(parse_duration_ms)
-            .ok_or_else(|| {
-                Error::Config(format!(
-                    "buffer '{buffer_type}' requires a '{field}' duration (e.g. \"1s\")"
-                ))
-            })
-    };
     let kind = match buffer_type {
         "tumbling_window" => {
-            json!({"kind": "tumbling", "size_ms": interval_ms("interval").or_else(|_| get_duration_ms("size"))?})
+            // Keep the size alias for older configs, but never let it mask a
+            // malformed explicit interval or misidentify the missing field.
+            let field = if config.get("interval").is_none() && config.get("size").is_some() {
+                "size"
+            } else {
+                "interval"
+            };
+            json!({"kind": "tumbling", "size_ms": get_duration_ms(field)?})
         }
         "sliding_window" => {
             return Err(Error::Config(
@@ -581,7 +577,7 @@ fn window_config(
             ));
         }
         "session_window" => {
-            json!({"kind": "session", "gap_ms": interval_ms("gap").or_else(|_| get_duration_ms("gap"))?})
+            json!({"kind": "session", "gap_ms": get_duration_ms("gap")?})
         }
         _ => unreachable!("caller matched window buffer types"),
     };
@@ -1250,6 +1246,47 @@ mod window_mapping_tests {
             temporary: None,
         };
         compile_stream(&stream, 0).unwrap()
+    }
+
+    fn tumbling_config(config: serde_json::Value) -> Result<serde_json::Value, Error> {
+        let buffer = crate::buffer::BufferConfig {
+            buffer_type: "tumbling_window".into(),
+            name: None,
+            config: Some(config),
+        };
+        window_config(&buffer.buffer_type, &buffer)
+    }
+
+    #[test]
+    fn tumbling_interval_reports_the_configured_field() {
+        let message = tumbling_config(json!({"interval": "typo"}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("'interval'") && message.contains("'typo'"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn tumbling_invalid_interval_is_not_masked_by_size() {
+        let message = tumbling_config(json!({"interval": "typo", "size": "30s"}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("'interval'") && message.contains("'typo'"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn tumbling_duration_alias_preserves_valid_inputs() {
+        for (config, expected) in [
+            (json!({"size": "30s"}), 30_000),
+            (json!({"interval": "1s", "size": "30s"}), 1_000),
+        ] {
+            assert_eq!(tumbling_config(config).unwrap()["size_ms"], expected);
+        }
     }
 
     #[test]

@@ -573,13 +573,21 @@ impl Hub {
         job_id: &str,
     ) -> Result<Vec<JobCheckpointRecord>, HubError> {
         let Some(storage) = &self.storage else {
-            return Ok(self
+            let mut records = self
                 .job_checkpoints
                 .read()
                 .await
                 .get(job_id)
                 .cloned()
-                .unwrap_or_default());
+                .unwrap_or_default();
+            // Match the durable stores, including their tie-breaker. Completion
+            // can move an older record to the end of the in-memory catalog.
+            records.sort_unstable_by(|a, b| {
+                b.created_at_ms
+                    .cmp(&a.created_at_ms)
+                    .then_with(|| b.checkpoint_id.cmp(&a.checkpoint_id))
+            });
+            return Ok(records);
         };
         storage
             .list_job_checkpoints(job_id)

@@ -530,6 +530,16 @@ mod tests {
 
         const CHILD_ARCHIVE: &str = "ARKFLOW_TEST_PRIVATE_RESTORE_ARCHIVE";
         if let Some(archive) = std::env::var_os(CHILD_ARCHIVE) {
+            // The test has its own process. Restore its inherited mask before
+            // process-exit hooks (including LLVM's profile writer) run.
+            use rustix::{fs::Mode, process::umask};
+            struct PreviousUmask(Mode);
+            impl Drop for PreviousUmask {
+                fn drop(&mut self) {
+                    umask(self.0);
+                }
+            }
+            let _mask = PreviousUmask(umask(Mode::from_raw_mode(0o777)));
             let (dir, copy) =
                 super::stage_restore_snapshot(std::path::Path::new(&archive)).unwrap();
             assert_eq!(
@@ -562,9 +572,7 @@ mod tests {
         let module = module_path!().split_once("::").unwrap().1;
         let test =
             format!("{module}::restore_staging_keeps_owner_permissions_under_restrictive_umask");
-        let output = std::process::Command::new("sh")
-            .args(["-c", "umask 0777; exec \"$@\"", "arkflow-restore-test"])
-            .arg(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &test])
             .env(CHILD_ARCHIVE, &archive)
             .output()

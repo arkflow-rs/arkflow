@@ -8,9 +8,9 @@ hide_table_of_contents: true
 # Generate
 
 The Generate input produces synthetic text messages at a fixed interval — the
-engine's built-in test bench. Each read returns `batch_size` copies of the
-same `context` string, until `count` is reached (then the input ends with
-EOF).
+engine's built-in test bench. Each read returns up to `batch_size` copies of the
+same `context` string. If `count` is set, the last batch contains only the
+remaining messages; the next read returns EOF without waiting another interval.
 
 <Topology
   title="pipeline position"
@@ -101,7 +101,7 @@ Generate's four-stage walkthrough — `context: '{ "sensor": "temp_1", "value": 
 
 | Stage | Component | State of the data |
 | --- | --- | --- |
-| 1. Ingest | `generate` | 4 identical binary payloads, one batch, emitted immediately then every `interval` |
+| 1. Ingest | `generate` | One immediate batch of 4 identical binary payloads; the next read returns EOF |
 | 2. Decode | `json_to_arrow` | Columns `sensor` (Utf8), `value` (Int64) — inferred from the identical rows |
 | 3. Filter | `sql WHERE value >= 10` | All four rows survive (value = 10) |
 | 4. Deliver | `stdout` via `arrow_to_json` | Four identical JSON lines |

@@ -15,12 +15,12 @@ joins.
 SELECT user, tier, effective_ts,
        lead(effective_ts) OVER (PARTITION BY user ORDER BY effective_ts) AS next_effective_ts
 FROM flow
+ORDER BY user, effective_ts
 ```
 
-`lead()` over the key orders the versions; the last version keeps `NULL` as
-`next_effective_ts`, meaning "still current". Persisting the output to an
-UPSERT sink keyed on `(user, effective_ts)` keeps the dimension table
-idempotent under at-least-once redelivery.
+`lead()` returns the next version's timestamp **in this batch**. `NULL`
+means there is no later version of this key in the batch, not necessarily
+in the complete history.
 
 ## Input and output
 
@@ -37,6 +37,8 @@ Output (SCD-2 rows):
 | --- | --- | --- | --- |
 | a | silver | 1000 | 2000 |
 | a | gold | 2000 | NULL |
+
+The JSON output omits the null field on the final row.
 
 ## Point-in-time lookup
 
@@ -59,11 +61,11 @@ FROM orders o JOIN tiers d
 
 ## Boundaries
 
-- **Per-batch scope:** `lead()` sees one batch; versions of one key spread
-  across batches must be merged downstream (the UPSERT sink approach handles
-  this: each row is keyed and idempotent).
-- Late-arriving older versions insert a new range; consumers should treat
-  overlapping ranges for the same key as a data-quality signal.
+- **Across batches:** an UPSERT keyed on `(user, effective_ts)` makes
+  replaying the same result idempotent; it does not close the previous
+  version's range. If `silver` and `gold` arrive in separate batches, both
+  rows have a `NULL` end. Keep per-key history and recompute the affected
+  ranges (including the predecessor) before upserting them.
 
 ## Related pages
 

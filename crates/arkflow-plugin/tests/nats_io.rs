@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::time::Duration;
-use testcontainers::core::{ContainerPort, WaitFor};
+use testcontainers::core::{ContainerPort, ImageSelection, WaitFor};
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{core::IntoContainerPort, ContainerAsync, GenericImage, Image, ImageExt};
 
@@ -49,8 +49,8 @@ impl Image for NatsServer {
         self.image.name()
     }
 
-    fn tag(&self) -> &str {
-        self.image.tag()
+    fn image_selection(&self) -> ImageSelection {
+        self.image.image_selection()
     }
 
     fn ready_conditions(&self) -> Vec<WaitFor> {

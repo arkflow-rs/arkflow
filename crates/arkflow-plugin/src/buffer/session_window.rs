@@ -29,9 +29,10 @@ use arkflow_core::{Error, MessageBatchRef, Resource};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time;
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +48,11 @@ struct SessionWindowConfig {
     join: Option<JoinConfig>,
 }
 
+struct Session {
+    last_write: Instant,
+    batches: Vec<(MessageBatchRef, Arc<dyn Ack>)>,
+}
+
 /// Session window buffer implementation
 /// Groups messages into sessions based on timing gaps between messages
 struct SessionWindow {
@@ -57,8 +63,10 @@ struct SessionWindow {
     notify: Arc<Notify>,
     /// Token for cancellation of background tasks
     close: CancellationToken,
-    /// Timestamp of the last received message, used to determine session boundaries
-    last_message_time: Arc<RwLock<Instant>>,
+    /// Arrival-time boundaries are recorded even when the downstream reader is busy.
+    sessions: Mutex<VecDeque<Session>>,
+    /// Only one reader may stage or retry a session in the shared merge queue.
+    reader: Mutex<()>,
 }
 
 impl SessionWindow {
@@ -75,7 +83,6 @@ impl SessionWindow {
         let gap = config.gap;
         let close = CancellationToken::new();
         let close_clone = close.clone();
-        let last_message_time = Arc::new(RwLock::new(Instant::now()));
         let base_window = BaseWindow::new(
             config.join.clone(),
             notify_clone,
@@ -89,7 +96,8 @@ impl SessionWindow {
             notify,
             config,
             base_window,
-            last_message_time,
+            sessions: Mutex::new(VecDeque::new()),
+            reader: Mutex::new(()),
         })
     }
 }
@@ -105,9 +113,20 @@ impl Buffer for SessionWindow {
     /// # Returns
     /// * `Result<(), Error>` - Success or an error
     async fn write(&self, msg: MessageBatchRef, ack: Arc<dyn Ack>) -> Result<(), Error> {
-        self.base_window.write(msg, ack).await?;
-        // Update the last message timestamp to track session activity
-        *self.last_message_time.write().await = Instant::now();
+        let mut sessions = self.sessions.lock().await;
+        let now = Instant::now();
+        match sessions.back_mut() {
+            Some(session) if now - session.last_write < self.config.gap => {
+                session.batches.push((msg, ack));
+                session.last_write = now;
+            }
+            _ => sessions.push_back(Session {
+                last_write: now,
+                batches: vec![(msg, ack)],
+            }),
+        }
+        drop(sessions);
+        self.notify.notify_waiters();
         Ok(())
     }
 
@@ -118,35 +137,37 @@ impl Buffer for SessionWindow {
     /// * `Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error>` - The merged message batch and combined acknowledgment,
     ///   or None if the buffer is closed and empty
     async fn read(&self) -> Result<Option<(MessageBatchRef, Arc<dyn Ack>)>, Error> {
+        let _reader = self.reader.lock().await;
+        // process_window restores failed/cancelled merges here; retry that same
+        // session before staging another one.
+        if !self.base_window.queue_is_empty().await {
+            return self.base_window.process_window().await;
+        }
         loop {
+            // Subscribe before checking the queue so writes or close cannot be missed.
+            let notified = self.notify.notified();
             {
-                if !self.base_window.queue_is_empty().await {
-                    let last_time = *self.last_message_time.read().await;
-                    // Check if the session gap has elapsed since the last message
-                    let duration = last_time.elapsed();
-                    if duration >= self.config.gap {
+                let mut sessions = self.sessions.lock().await;
+                if let Some(first) = sessions.front() {
+                    if sessions.len() > 1
+                        || first.last_write.elapsed() >= self.config.gap
+                        || self.close.is_cancelled()
+                    {
+                        let session = sessions.pop_front().expect("front was present");
+                        for (msg, ack) in session.batches {
+                            self.base_window.enqueue(msg, ack);
+                        }
                         break;
                     }
-                }
-            }
-            if self.close.is_cancelled() {
-                // Closed: drain whatever is buffered without waiting out the
-                // session gap; an empty queue ends the stream.
-                if self.base_window.queue_is_empty().await {
+                } else if self.close.is_cancelled() {
                     return Ok(None);
                 }
-                break;
             }
-
-            // Wait for notification from timer or write operation, racing
-            // with close: a missed final notify_waiters must not park the
-            // reader forever.
             tokio::select! {
-                _ = self.notify.notified() => {}
+                _ = notified => {}
                 _ = self.close.cancelled() => {}
             }
         }
-        // Process and return the current session
         self.base_window.process_window().await
     }
 
@@ -315,6 +336,31 @@ mod tests {
         assert!(result.is_ok());
         let batch = result.unwrap();
         assert!(batch.is_some());
+    }
+
+    #[tokio::test]
+    async fn delayed_reader_preserves_completed_session_boundaries() {
+        let resource = create_test_resource();
+        let config = Some(serde_json::json!({"gap": "5ms"}));
+        let buffer = SessionWindowBuilder
+            .build(None, &config, &resource)
+            .unwrap();
+        let write = |value: u8| Arc::new(MessageBatch::new_binary(vec![vec![value]]).unwrap());
+        buffer.write(write(1), Arc::new(NoopAck)).await.unwrap();
+        tokio::time::sleep(time::Duration::from_millis(12)).await;
+        buffer.write(write(2), Arc::new(NoopAck)).await.unwrap();
+        buffer.flush().await.unwrap();
+        for value in [1u8, 2u8] {
+            let (batch, _) = buffer.read().await.unwrap().expect("session");
+            let values = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::BinaryArray>()
+                .unwrap();
+            assert_eq!(batch.num_rows(), 1, "one batch per session");
+            assert_eq!(values.value(0), &[value]);
+        }
+        assert!(buffer.read().await.unwrap().is_none());
     }
 
     #[tokio::test]

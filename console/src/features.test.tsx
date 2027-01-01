@@ -10,6 +10,7 @@ import { ConfirmProvider } from './features/confirm'
 import { Audit } from './features/audit'
 import { Jobs } from './features/jobs'
 import { JobEditor } from './features/job-editor'
+import { defaultJobSpec } from './features/job-dag'
 import type { Job, JobCheckpoint } from './api'
 import { Rollouts } from './features/rollouts'
 import { Approvals } from './features/approvals'
@@ -123,6 +124,14 @@ describe('configuration workflow', () => {
   it('converts YAML to JSON and preserves equivalent values', () => {
     expect(JSON.parse(convertConfiguration('streams: []\n', 'yaml', 'json'))).toEqual({ streams: [] })
     expect(convertConfiguration('{"streams":[]}', 'json', 'yaml')).toContain('streams: []')
+  })
+
+  it('preserves integer text from JSON to YAML and ordinary numeric types from YAML to JSON', () => {
+    expect(convertConfiguration('{"count":9007199254740993}', 'json', 'yaml')).toBe(
+      'count: 9007199254740993\n',
+    )
+    const ordinary = { counts: [0, -4, 23], ratio: 0.5, label: '9007199254740993' }
+    expect(JSON.parse(convertConfiguration(JSON.stringify(ordinary), 'yaml', 'json'))).toEqual(ordinary)
   })
 
   it('waits for a successful publish operation before reloading', async () => {
@@ -795,7 +804,13 @@ describe('component catalogue', () => {
         schema: { type: 'object' },
         example: { batch_size: 1 },
       },
-      { kind: 'processor', name: 'json_to_arrow', description: 'Decode JSON', schema: { type: 'object' } },
+      {
+        kind: 'processor',
+        name: 'json_to_arrow',
+        description: 'Decode JSON',
+        schema: { type: 'object' },
+        example: null,
+      },
     ]
     globalThis.fetch = vi.fn((url: string) =>
       Promise.resolve({ ok: true, json: async () => (url.endsWith('/components') ? components : {}) }),
@@ -804,9 +819,11 @@ describe('component catalogue', () => {
     const local = within(view.container)
     expect(await local.findByText('generate')).toBeInTheDocument()
     expect(local.getAllByText('Generate records')).toHaveLength(2)
+    expect(local.getByText('Example', { selector: 'summary' })).toBeVisible()
     fireEvent.click(local.getByRole('tab', { name: 'processor' }))
     expect(local.getAllByText('json_to_arrow')).toHaveLength(2)
     expect(local.queryByText('Generate records')).not.toBeInTheDocument()
+    expect(local.queryByText('Example', { selector: 'summary' })).not.toBeInTheDocument()
   })
 })
 
@@ -1279,7 +1296,7 @@ describe('job editor determinism', () => {
     expect(view.getByLabelText('value_field')).toHaveValue('payload')
   })
 
-  it('submits and reopens the processor selected in the component field', async () => {
+  it('preserves the selected processor and stateless key field when submitting and reopening', async () => {
     const original = {
       id: 'to-json',
       kind: 'map',
@@ -1331,6 +1348,8 @@ describe('job editor determinism', () => {
     await view.findByRole('button', { name: /json_to_arrow/ })
     fireEvent.click(view.getByText(original.id))
     fireEvent.change(view.getByLabelText('Component'), { target: { value: 'json_to_arrow' } })
+    expect(view.getByLabelText('Stateful')).not.toBeChecked()
+    fireEvent.change(view.getByLabelText('Key field'), { target: { value: 'customer_id' } })
     fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
     const submit = view.getByRole('button', { name: 'Submit upgrade' })
     await waitFor(() => expect(submit).toBeEnabled())
@@ -1339,7 +1358,11 @@ describe('job editor determinism', () => {
       within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Submit upgrade' }),
     )
     await waitFor(() => expect(submittedSpec).toBeDefined())
-    const expected = { ...original, config: { ...original.config, type: 'json_to_arrow' } }
+    const expected = {
+      ...original,
+      key_field: 'customer_id',
+      config: { ...original.config, type: 'json_to_arrow' },
+    }
     expect(submittedSpec?.operators).toEqual([expected])
     expect(validatedSpec?.operators).toEqual([expected])
     view.unmount()
@@ -1351,6 +1374,274 @@ describe('job editor determinism', () => {
     expect(reopened.getByLabelText('Component')).toHaveValue('json_to_arrow')
     expect(reopened.getByLabelText('Operator kind')).toHaveValue('map')
     expect(reopened.getByLabelText('value_field')).toHaveValue('payload')
+    expect(reopened.getByLabelText('Key field')).toHaveValue('customer_id')
+    expect(reopened.getByLabelText('Stateful')).not.toBeChecked()
+  })
+
+  it('shows, edits, and clears the partition key of an existing sink', async () => {
+    const spec = {
+      ...defaultJobSpec('orders'),
+      version: 3,
+      parallelism: 2,
+      operators: [
+        { id: 'input-node', kind: 'source', config: {} },
+        { id: 'out-node', kind: 'sink', key_field: 'account_id', config: {} },
+      ],
+      sources: [
+        { operator_id: 'input-node', input_type: 'generate', config: {}, time: { mode: 'processing_time' } },
+      ],
+      sinks: [{ operator_id: 'out-node', output_type: 'drop', config: {} }],
+      edges: [{ id: 'to-out', from: 'input-node', to: 'out-node', partitioned: true }],
+    }
+    const fetchMock = editorFetchMock()
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const view = renderEditor(
+      <JobEditor
+        mode="atomic"
+        job={{ ...upgradeJob, spec_json: JSON.stringify(spec) } as unknown as Job}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(await view.findByText('input-node'))
+    expect(view.queryByLabelText('Key field')).not.toBeInTheDocument()
+    fireEvent.click(view.getByText('out-node'))
+    const field = view.getByLabelText('Key field')
+    expect(field).toHaveValue('account_id')
+    expect(view.queryByLabelText('Stateful')).not.toBeInTheDocument()
+    const validate = async (index: number) => {
+      fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
+      const requests = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/jobs/validate'))
+      await waitFor(() => expect(requests()).toHaveLength(index + 1))
+      const body = JSON.parse((requests()[index].at(1) as RequestInit).body as string)
+      return body.spec.operators.find((op: { id: string }) => op.id === 'out-node')
+    }
+    fireEvent.change(field, { target: { value: 'customer_id' } })
+    expect(await validate(0)).toMatchObject({ kind: 'sink', key_field: 'customer_id' })
+    fireEvent.change(field, { target: { value: '' } })
+    expect(await validate(1)).not.toHaveProperty('key_field')
+  })
+
+  it.each([{ type: 'integer', minimum: 1 }, {}])('retains numeric count edits (%j)', async (countSchema) => {
+    const payloads: Record<string, unknown>[] = []
+    const generate = {
+      kind: 'input',
+      name: 'generate',
+      schema: { type: 'object', properties: { count: countSchema } },
+    }
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/components')) return { ok: true, json: async () => [generate] }
+      if (url.endsWith('/jobs/validate')) payloads.push(JSON.parse(String(init?.body)).spec.sources[0].config)
+      return {
+        ok: true,
+        json: async () => ({ valid: true, warnings: [], required_capabilities: [], nodes: [] }),
+      }
+    }) as unknown as typeof fetch
+    const config = { context: 'sample', interval: '1s', count: 5 }
+    const spec = {
+      ...defaultJobSpec('orders'),
+      operators: [{ id: 'sample-source', kind: 'source' }],
+      sources: [{ operator_id: 'sample-source', input_type: 'generate', config }],
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="create"
+        proposalSpec={{ id: 1, spec }}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    await view.findByRole('button', { name: /generate input/i })
+    fireEvent.click(view.getByText('sample-source'))
+    const count = view.getByRole('spinbutton', { name: 'count' })
+    const validate = view.getByRole('button', { name: 'Validate Plan' })
+    expect(count).toHaveValue(5)
+    fireEvent.change(count, { target: { value: '' } })
+    fireEvent.click(validate)
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toEqual({ context: 'sample', interval: '1s' })
+    expect(view.getByRole('spinbutton', { name: 'count' })).toHaveValue(null)
+    fireEvent.change(count, { target: { value: '0' } })
+    fireEvent.click(validate)
+    await waitFor(() => expect(payloads).toHaveLength(2))
+    expect(payloads[1]).toEqual({ context: 'sample', interval: '1s', count: 0 })
+  })
+
+  it('does not prefix the next digit with the default after clearing HTTP retries', async () => {
+    const payloads: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/components'))
+        return {
+          ok: true,
+          json: async () => [
+            {
+              kind: 'output',
+              name: 'http',
+              schema: { properties: { retry_count: { type: 'integer', minimum: 0, default: 3 } } },
+            },
+          ],
+        }
+      if (url.endsWith('/jobs/validate')) payloads.push(JSON.parse(String(init?.body)).spec.sinks[0].config)
+      return {
+        ok: true,
+        json: async () => ({ valid: true, warnings: [], required_capabilities: [], nodes: [] }),
+      }
+    }) as unknown as typeof fetch
+    const config = { url: 'http://example.test', timeout_ms: 5000 }
+    const spec = {
+      ...defaultJobSpec('orders'),
+      operators: [{ id: 'http-sink', kind: 'sink' }],
+      sinks: [{ operator_id: 'http-sink', output_type: 'http', config }],
+    }
+    const view = renderEditor(
+      <JobEditor
+        mode="create"
+        proposalSpec={{ id: 1, spec }}
+        nodes={[]}
+        busy={false}
+        onClose={vi.fn()}
+        onError={vi.fn()}
+        onSaved={vi.fn()}
+        onRefresh={vi.fn()}
+        onAction={async (_label, fn) => {
+          await fn()
+        }}
+      />,
+    )
+    fireEvent.click(await view.findByText('http-sink'))
+    const retries = (await view.findByRole('spinbutton', { name: 'retry_count' })) as HTMLInputElement
+    const validate = async (expected: Record<string, unknown>) => {
+      const n = payloads.length
+      fireEvent.click(view.getByRole('button', { name: 'Validate Plan' }))
+      await waitFor(() => expect(payloads).toHaveLength(n + 1))
+      expect(payloads[n]).toEqual(expected)
+    }
+    expect(retries).toHaveValue(3)
+    await validate(config)
+    fireEvent.change(retries, { target: { value: '5' } })
+    fireEvent.change(retries, { target: { value: '' } })
+    await validate(config)
+    expect(retries).toHaveValue(null)
+    fireEvent.change(retries, { target: { value: retries.value + '7' } })
+    await validate({ ...config, retry_count: 7 })
+  })
+
+  it('shows an old string-valued integer enum until explicitly corrected or cleared', async () => {
+    const spec = {
+      ...defaultJobSpec('orders'),
+      version: 3,
+      operators: [{ id: 'out-node', kind: 'sink', config: {} }],
+      sinks: [{ operator_id: 'out-node', output_type: 'mqtt', config: { qos: '1', client_id: 'kept' } }],
+    }
+    // Mirror the actual registry's schema and the legacy config saved by the old select.
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/components'))
+        return {
+          ok: true,
+          json: async () => [
+            {
+              kind: 'output',
+              name: 'mqtt',
+              schema: {
+                type: 'object',
+                properties: { qos: { type: 'integer', enum: [0, 1, 2], default: 0 } },
+              },
+            },
+          ],
+        }
+      if (url.endsWith('/jobs/validate')) {
+        const config = JSON.parse(String(init?.body)).spec.sinks[0].config
+        return {
+          ok: true,
+          json: async () => ({
+            valid: config.qos === undefined || typeof config.qos === 'number',
+            warnings: [],
+            required_capabilities: [],
+            nodes: [],
+          }),
+        }
+      }
+      return { ok: true, json: async () => [] }
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const open = (config: { qos?: string | number; client_id: string }) =>
+      renderEditor(
+        <JobEditor
+          mode="atomic"
+          job={
+            {
+              ...upgradeJob,
+              spec_json: JSON.stringify({ ...spec, sinks: [{ ...spec.sinks[0], config }] }),
+            } as unknown as Job
+          }
+          nodes={[]}
+          busy={false}
+          onError={vi.fn()}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onRefresh={vi.fn()}
+          onAction={async (_label, fn) => {
+            await fn()
+          }}
+        />,
+      )
+    const view = open(spec.sinks[0].config)
+    fireEvent.click(view.getByRole('tab', { name: /output/i }))
+    await view.findByRole('button', { name: /mqtt output/i })
+    fireEvent.click(view.getByText('out-node'))
+    const select = view.getByRole('combobox', { name: 'qos' })
+    const choose = (label: string) => {
+      const option = within(select).getByRole('option', { name: label }) as HTMLOptionElement
+      fireEvent.change(select, { target: { value: option.value } })
+    }
+    const readConfig = async () => {
+      const requests = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/jobs/validate'))
+      const before = requests().length
+      const validate = view.getByRole('button', { name: 'Validate Plan' })
+      await waitFor(() => expect(validate).toBeEnabled())
+      fireEvent.click(validate)
+      await waitFor(() => expect(requests()).toHaveLength(before + 1))
+      return JSON.parse(String(requests().at(-1)![1]?.body)).spec.sinks[0].config
+    }
+
+    const legacy = within(select).getByRole('option', { name: 'Invalid current value: "1"' })
+    expect(legacy).toBeDisabled()
+    expect(select).toHaveDisplayValue('Invalid current value: "1"')
+    expect(await readConfig()).toEqual({ qos: '1', client_id: 'kept' })
+    expect(await view.findByText('Plan needs attention')).toBeVisible()
+    expect(view.getByRole('button', { name: 'Submit upgrade' })).toBeDisabled()
+    choose('1')
+    expect(select).toHaveDisplayValue('1')
+    expect(await readConfig()).toEqual({ qos: 1, client_id: 'kept' })
+    expect(await view.findByText('Plan is valid')).toBeVisible()
+    choose('0')
+    expect(select).toHaveDisplayValue('0')
+    expect(await readConfig()).toEqual({ qos: 0, client_id: 'kept' })
+    choose('Not set')
+    expect(select).toHaveDisplayValue('Not set')
+    const cleared = await readConfig()
+    expect(cleared).toEqual({ client_id: 'kept' })
+    view.unmount()
+
+    const reopened = open(cleared)
+    fireEvent.click(reopened.getByRole('tab', { name: /output/i }))
+    await reopened.findByRole('button', { name: /mqtt output/i })
+    fireEvent.click(reopened.getByText('out-node'))
+    expect(reopened.getByRole('combobox', { name: 'qos' })).toHaveDisplayValue('Not set')
   })
 
   it('does not reuse persisted operator ids when adding a component in an upgrade', async () => {

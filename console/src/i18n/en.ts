@@ -14,6 +14,9 @@ export const en = {
   'work.input': 'input',
   'work.processor': 'processor',
   'work.output': 'output',
+  'work.buffer': 'buffer',
+  'work.codec': 'codec',
+  'work.temporary': 'temporary',
   'work.fields': 'Fields',
   'work.type': 'Type',
   'work.required': 'Required',
@@ -124,6 +127,8 @@ export const en = {
   'runtime.eventError': 'Events unavailable',
   'runtime.nodeScope': 'Stream and node',
   'console.unknown': 'Unknown',
+  'console.leader': 'leader',
+  'console.standby': 'standby',
   'console.online': 'Online',
   'console.offline': 'Offline',
   'console.stale': 'Stale',
@@ -295,6 +300,7 @@ export const en = {
   'config.hubFleetNotice':
     'Hub deployments manage configuration per node. Drafts are a local-control-plane feature.',
   'config.activeRedacted': 'Active configuration is redacted and read-only',
+  'config.staleRedacted': 'Last known configuration (refresh failed; redacted and read-only)',
   'config.readbackFailed':
     'Change confirmed, but the active configuration could not be loaded. Retry only refreshes the snapshot.',
   'config.unsavedDraft': 'Unsaved draft',
@@ -352,6 +358,13 @@ export const en = {
   'config.contentDiffers': 'Content differs.',
   'config.noContentChanges': 'No content changes.',
   'config.formats': 'Formats: {from} → {to}',
+  'config.invalidJsonKey':
+    'These mapping keys cannot be converted to distinct JSON property names. The original text has been kept.',
+  'config.negativeZero':
+    'Converting to JSON would lose the minus sign on zero. The original text has been kept.',
+  'config.nonFiniteNumber': 'JSON cannot represent non-finite numbers. The original text has been kept.',
+  'config.unsafeInteger':
+    'An integer is outside the safe range for JSON conversion. The original text has been kept.',
   'config.cannotConvert': 'Cannot convert configuration: {message}',
 
   // Components
@@ -361,6 +374,8 @@ export const en = {
   'components.example': 'Example',
   'components.schema': 'Configuration schema',
   'components.allowedValues': 'Allowed values',
+  'components.minimum': 'Minimum',
+  'components.maximum': 'Maximum',
   'components.defaultValue': 'Default',
   'components.noDefault': 'No declared default',
   'components.requiredInParent': 'Required in parent',
@@ -561,6 +576,7 @@ export const en = {
   'jobs.listLoadFailed': 'The job list could not be loaded.',
   'jobs.listRefreshFailed':
     'The job list could not be refreshed. Last known rows are read-only until the list is available again.',
+  'jobs.changedBeforeAction': 'The job changed. Review its current state before confirming again.',
   'jobs.refreshBeforeAction': 'Refresh the job list before confirming an action.',
   'jobs.upgradeDraftPaused':
     'Upgrade draft paused. The draft is kept until its job appears in the list again.',
@@ -678,7 +694,7 @@ export const en = {
   'jobs.versionGeneration': 'version {version} · generation {generation}',
   'jobs.desiredLabel': 'Desired:',
   'jobs.convergenceLabel': 'convergence',
-  'jobs.nodesLabel': 'Nodes:',
+  'jobs.placementLabel': 'Configured placement:',
   'jobs.noneValue': 'none',
   'jobs.nodeCompatibility': 'Node compatibility',
   'jobs.noAssignedNodes': 'No assigned nodes.',
@@ -806,6 +822,8 @@ export const en = {
   'editor.remove': 'Remove',
   'editor.addItem': 'Add item',
   'editor.selectPlaceholder': 'Select…',
+  'editor.enumUnset': 'Not set',
+  'editor.enumInvalidValue': 'Invalid current value: {value}',
   'editor.keyAriaLabel': 'Key {key}',
   'editor.valueAriaLabel': 'Value {key}',
   'editor.addProperty': 'Add property',

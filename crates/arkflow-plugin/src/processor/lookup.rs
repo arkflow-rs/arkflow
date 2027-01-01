@@ -19,7 +19,7 @@
 //! normalized to strings and resolved through a bounded in-process cache
 //! (TTL, capacity bound, negative caching); cache misses fan out to the
 //! backend with bounded, order-preserving concurrency. Backend failures fail
-//! the batch by default (`on_backend_error: null` degrades them to misses
+//! the batch by default (`on_backend_error: "null"` degrades them to misses
 //! without caching); unresolved keys emit null lookup columns by default
 //! (`on_missing: discard` drops the rows instead).
 
@@ -679,11 +679,12 @@ impl Processor for LookupProcessor {
             columns.push(build_column(&cells, column_config.column_type));
         }
 
-        let record_batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+        let schema = Schema::new_with_metadata(fields, msg_batch.schema().metadata().clone());
+        let record_batch = RecordBatch::try_new(Arc::new(schema), columns)
             .map_err(|e| Error::Process(format!("lookup processor: batch rebuild failed: {e}")))?;
-        Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
-            record_batch,
-        ))))
+        let mut output = MessageBatch::new_arrow(record_batch);
+        output.set_input_name(msg_batch.get_input_name());
+        Ok(ProcessResult::Single(Arc::new(output)))
     }
 
     async fn close(&self) -> Result<(), Error> {
@@ -1088,13 +1089,18 @@ mod tests {
     }
 
     fn users_batch_with_meta(values: Vec<Option<i64>>, with_meta: bool) -> MessageBatchRef {
-        let mut fields = vec![Field::new("user_id", DataType::Int64, true)];
+        let id = Field::new("user_id", DataType::Int64, true)
+            .with_metadata(HashMap::from([("unit".into(), "identifier".into())]));
+        let mut fields = vec![id];
         let mut columns: Vec<ArrayRef> = vec![Arc::new(Int64Array::from(values))];
         if with_meta {
             fields.push(Field::new("__meta_source", DataType::Utf8, true));
             columns.push(Arc::new(StringArray::from(vec!["kafka"; columns[0].len()])));
         }
-        let schema = Arc::new(Schema::new(fields));
+        let schema = Arc::new(Schema::new_with_metadata(
+            fields,
+            HashMap::from([("source".into(), "users".into())]),
+        ));
         Arc::new(MessageBatch::new_arrow(
             RecordBatch::try_new(schema, columns).unwrap(),
         ))
@@ -1128,8 +1134,10 @@ mod tests {
         });
         let processor = build_processor(base_config(mock.addr, serde_json::json!({})));
         let batch = users_batch_with_meta(vec![Some(1), Some(2), Some(1)], true);
+        let schema = batch.schema();
         let output = process_single(&processor, batch).await;
-
+        assert_eq!(output.schema().metadata(), schema.metadata());
+        assert_eq!(output.schema().field(0), schema.field(0));
         assert_eq!(output.num_rows(), 3);
         let meta = column_by_name(&output, "__meta_source")
             .as_any()
@@ -1151,6 +1159,22 @@ mod tests {
         assert_eq!(names.value(1), "name-2");
         assert_eq!(ages.value(1), 1);
         assert_eq!(names.value(2), "name-1", "duplicate key shares the record");
+    }
+
+    #[tokio::test]
+    async fn preserves_each_input_name_when_discarding_missing_rows() {
+        let mock = MockDimService::spawn(|_path| (200, record_body("a", 1)));
+        let processor = build_processor(base_config(
+            mock.addr,
+            serde_json::json!({"on_missing": "discard"}),
+        ));
+        for name in [Some("orders"), Some("returns"), None] {
+            let mut input = users_batch(vec![None, Some(1)]);
+            Arc::make_mut(&mut input).set_input_name(name.map(str::to_owned));
+            let output = process_single(&processor, input).await;
+            assert_eq!(output.num_rows(), 1);
+            assert_eq!(output.get_input_name().as_deref(), name);
+        }
     }
 
     #[tokio::test]
@@ -1557,7 +1581,11 @@ mod tests {
             mock.addr,
             serde_json::json!({"on_missing": "discard"}),
         ));
-        let output = process_single(&processor, users_batch(vec![Some(1), Some(2), Some(3)])).await;
+        let batch = users_batch(vec![Some(1), Some(2), Some(3)]);
+        let schema = batch.schema();
+        let output = process_single(&processor, batch).await;
+        assert_eq!(output.schema().metadata(), schema.metadata());
+        assert_eq!(output.schema().field(0), schema.field(0));
         assert_eq!(output.num_rows(), 2);
         let ids = column_by_name(&output, "user_id")
             .as_any()

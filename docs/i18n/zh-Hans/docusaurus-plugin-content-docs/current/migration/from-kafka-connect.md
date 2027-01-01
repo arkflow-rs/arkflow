@@ -25,7 +25,7 @@ Transform)变成 processor。你额外获得的是状态（窗口、连接）、
 | `KafkaSourceConnector` / Kafka sink | [Kafka 输入](/zh-Hans/docs/components/inputs/kafka) / [Kafka 输出](/zh-Hans/docs/components/outputs/kafka) |
 | JDBC source/sink | [SQL 输入](/zh-Hans/docs/components/inputs/sql) / [SQL 输出](/zh-Hans/docs/components/outputs/sql)（UPSERT） |
 | Debezium source | Kafka 输入 + [debezium_json codec](/zh-Hans/docs/components/codecs/debezium)——见 [CDC 配方](/zh-Hans/docs/build/recipes/cdc-debezium) |
-| S3 / file sink | [Iceberg 输出](/zh-Hans/docs/components/outputs/iceberg)、SQL 输出，或读侧的 [file 输入](/zh-Hans/docs/components/inputs/file) |
+| S3 / file sink | 如要向 S3 兼容存储中的已有 Iceberg 表追加数据，使用 [Iceberg 输出](/zh-Hans/docs/components/outputs/iceberg)。没有可写入任意 S3 对象或本地文件的内置输出；[file 输入](/zh-Hans/docs/components/inputs/file) 只负责读取。 |
 | Elasticsearch sink | 面向 ES REST API 的 [HTTP 输出](/zh-Hans/docs/components/outputs/http) |
 | HTTP source/sink | [HTTP 输入](/zh-Hans/docs/components/inputs/http) / [HTTP 输出](/zh-Hans/docs/components/outputs/http) |
 | MongoDB sink | [MongoDB 输出](/zh-Hans/docs/components/outputs/mongodb) |

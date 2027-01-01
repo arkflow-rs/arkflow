@@ -109,15 +109,25 @@ impl KernelMetrics {
     /// Record one source's CURRENT watermark lag and publish the maximum
     /// across recently reporting sources.
     pub fn record_watermark_lag(&self, source: &str, lag_ms: i64) {
-        let now = std::time::Instant::now();
+        self.refresh_watermark_lag(Some((source, lag_ms)));
+    }
+
+    /// Expire observations even if all event-time sources have gone quiet
+    /// since the last snapshot. Keep the published gauge in sync under the lock.
+    fn refresh_watermark_lag(&self, observation: Option<(&str, i64)>) -> i64 {
         let mut sources = self.watermark_lag_by_source.lock().unwrap();
-        sources.insert(source.to_owned(), (lag_ms.max(0), now));
+        let now = std::time::Instant::now();
+        if let Some((source, lag_ms)) = observation {
+            sources.insert(source.to_owned(), (lag_ms.max(0), now));
+        } else if sources.is_empty() {
+            return self.watermark_lag_ms.load(Ordering::Relaxed);
+        }
         sources.retain(|_, (_, observed)| {
             now.duration_since(*observed) < std::time::Duration::from_secs(60)
         });
         let max = sources.values().map(|(lag, _)| *lag).max().unwrap_or(0);
-        self.watermark_lag_ms
-            .store(max, std::sync::atomic::Ordering::Relaxed);
+        self.watermark_lag_ms.store(max, Ordering::Relaxed);
+        max
     }
 }
 
@@ -188,7 +198,7 @@ impl KernelMetrics {
                 .collect(),
             checkpoint_duration_ms: self.checkpoint_duration_ms.load(Ordering::Relaxed),
             checkpoint_failures: self.checkpoint_failures.load(Ordering::Relaxed),
-            watermark_lag_ms: self.watermark_lag_ms.load(Ordering::Relaxed).max(0) as u64,
+            watermark_lag_ms: self.refresh_watermark_lag(None).max(0) as u64,
             late_events: self.late_events.load(Ordering::Relaxed),
             wal_flush_failures: self
                 .wal_flush_failures
@@ -233,6 +243,38 @@ mod tests {
         assert_eq!(snapshot.chains["source-0"].batches_in, 3);
         assert_eq!(snapshot.chains["source-0"].mean_latency_us, 50);
         assert_eq!(snapshot.checkpoint_duration_ms, 42);
+    }
+
+    #[test]
+    fn snapshot_expires_idle_sources_without_a_new_watermark() {
+        let metrics = KernelMetrics::default();
+        metrics.record_watermark_lag("orders", 180);
+        metrics.record_watermark_lag("returns", 25);
+        assert_eq!(metrics.snapshot().watermark_lag_ms, 180);
+
+        // Age just one observation, without delivering another event to the kernel.
+        let expired = std::time::Instant::now() - std::time::Duration::from_secs(61);
+        metrics
+            .watermark_lag_by_source
+            .lock()
+            .unwrap()
+            .get_mut("orders")
+            .unwrap()
+            .1 = expired;
+        assert_eq!(metrics.snapshot().watermark_lag_ms, 25);
+
+        metrics
+            .watermark_lag_by_source
+            .lock()
+            .unwrap()
+            .get_mut("returns")
+            .unwrap()
+            .1 = expired;
+        assert_eq!(metrics.snapshot().watermark_lag_ms, 0);
+        // A previously idle source resumes, then catches up.
+        metrics.record_watermark_lag("orders", 15);
+        metrics.record_watermark_lag("orders", 6);
+        assert_eq!(metrics.snapshot().watermark_lag_ms, 6);
     }
 
     #[test]

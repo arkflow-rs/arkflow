@@ -26,7 +26,7 @@ delivery semantics.
 | `KafkaSourceConnector` / Kafka sink | [Kafka input](/docs/components/inputs/kafka) / [Kafka output](/docs/components/outputs/kafka) |
 | JDBC source/sink | [SQL input](/docs/components/inputs/sql) / [SQL output](/docs/components/outputs/sql) (UPSERT) |
 | Debezium source | Kafka input + [debezium_json codec](/docs/components/codecs/debezium) — see the [CDC recipe](/docs/build/recipes/cdc-debezium) |
-| S3 / file sink | [Iceberg output](/docs/components/outputs/iceberg), SQL output, or a custom file path via the [file input](/docs/components/inputs/file) (read side) |
+| S3 / file sink | Use [Iceberg output](/docs/components/outputs/iceberg) to append to an existing Iceberg table on S3-compatible storage. There is no built-in sink for arbitrary S3 objects or local files; [file input](/docs/components/inputs/file) is read-only. |
 | Elasticsearch sink | [HTTP output](/docs/components/outputs/http) against the ES REST API |
 | HTTP source/sink | [HTTP input](/docs/components/inputs/http) / [HTTP output](/docs/components/outputs/http) |
 | MongoDB sink | [MongoDB output](/docs/components/outputs/mongodb) |

@@ -75,6 +75,36 @@ describe('server-side lists and role gating', () => {
     expect(window.location.search).toContain('event_type=stream_changed')
   })
 
+  it('marks cached events stale on a failed refresh and clears the warning after recovery', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const event = {
+      event_type: 'stream.started',
+      stream_id: 'orders',
+      outcome: 'succeeded',
+      occurred_at_ms: 1735689600000,
+    }
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(pageOf([event]))))
+      .mockRejectedValueOnce(new Error('Event refresh unavailable'))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(pageOf([{ ...event, event_type: 'stream.stopped' }]))),
+      )
+    vi.stubGlobal('fetch', fetch)
+    window.history.replaceState({}, '', '/events?stream_id=orders')
+    renderWithQueries(<Events />, client)
+
+    expect(await screen.findByText('stream.started')).toBeVisible()
+    const refresh = () => client.refetchQueries({ queryKey: ['live', 'events'] })
+    await act(refresh)
+    expect(await screen.findByText(/Showing the last known state/)).toBeVisible()
+    expect(screen.getByText('stream.started')).toBeVisible()
+    await act(refresh)
+    expect(await screen.findByText('stream.stopped')).toBeVisible()
+    expect(screen.queryByText(/Showing the last known state/)).not.toBeInTheDocument()
+    expect(window.location.search).toBe('?stream_id=orders')
+  })
+
   it.each([
     { view: 'events', filter: 'stream_id=s-2', total: 51, last: 2, label: 'stream_changed' },
     { view: 'audit', filter: 'resource_id=job-7', total: 1, last: 1, label: 'job.start' },
@@ -332,6 +362,63 @@ describe('server-side lists and role gating', () => {
     expect((reject as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('does not replace an unloaded webhook set when saving a new subscription', async () => {
+    const existing = {
+      id: 'old-hook',
+      url: 'https://example.com/old',
+      event_types: ['rollout.'],
+      enabled: false,
+    }
+    let finishRead!: () => void
+    const firstRead = new Promise<void>((resolve) => {
+      finishRead = resolve
+    })
+    const writes: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith('/status')) return { ok: true, json: async () => ({ version: 'v' }) }
+        if (!url.endsWith('/webhooks')) throw new Error(`unexpected fetch: ${url}`)
+        if (init?.method === 'PUT') writes.push(JSON.parse(String(init.body)))
+        else await firstRead
+        return { ok: true, json: async () => ({ subscriptions: [{ ...existing, has_secret: true }] }) }
+      }),
+    )
+    const { Settings } = await import('./features/settings')
+    renderWithQueries(<Settings hubMode={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add subscription' }))
+    fireEvent.change(screen.getByLabelText('ID'), { target: { value: 'new-hook' } })
+    fireEvent.change(screen.getByLabelText('Endpoint URL'), { target: { value: 'https://example.com/new' } })
+    fireEvent.change(screen.getByLabelText('Event type prefixes'), { target: { value: 'node.' } })
+    const save = screen.getByRole('button', { name: 'Save set' }) as HTMLButtonElement
+    await act(async () => {
+      fireEvent.click(save)
+    })
+    expect(writes).toEqual([])
+    expect(save.disabled).toBe(true)
+    await act(async () => {
+      finishRead()
+    })
+    await waitFor(() => expect(save.disabled).toBe(false))
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(writes).toEqual([
+        {
+          subscriptions: [
+            { ...existing, secret: null },
+            {
+              id: 'new-hook',
+              url: 'https://example.com/new',
+              event_types: ['node.'],
+              enabled: true,
+              secret: null,
+            },
+          ],
+        },
+      ]),
+    )
+  })
+
   it('keeps the webhook add button disabled without manage_webhooks', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.endsWith('/webhooks'))
@@ -431,6 +518,101 @@ describe('server-side lists and role gating', () => {
       expect((button as HTMLButtonElement).disabled).toBe(true)
       expect(button.getAttribute('title')).toContain('manage_rollouts')
     }
+  })
+
+  it('does not report zero active operations before reading the selected scope', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        if (searchParams.get('node_id') === 'unavailable') throw new Error('offline')
+        await pending
+        return { ok: true, json: async () => pageOf([]) }
+      }),
+    )
+    renderWithQueries(
+      <>
+        <Link to="/runtime?node_id=unavailable">Change scope</Link>
+        <Runtime command={async () => {}} />
+      </>,
+    )
+    expect(screen.queryByText('0 active')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByText('0 active')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Change scope'))
+    expect(await screen.findByText('Data unavailable')).toBeInTheDocument()
+    expect(screen.queryByText('0 active')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { total: 1, last: 1 },
+    { total: 26, last: 2 },
+  ])('recovers an old runtime operation link when its last page is $last', async ({ total, last }) => {
+    const pages: number[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        expect(searchParams.get('state')).toBe('succeeded')
+        const page = Number(searchParams.get('page'))
+        pages.push(page)
+        const operation = { id: 'op-last', operation: 'stream.restart', state: 'succeeded', progress: 100 }
+        return {
+          ok: true,
+          json: async () => ({ page, page_size: 25, total, items: page === last ? [operation] : [] }),
+        }
+      }),
+    )
+    window.history.replaceState({}, '', '/runtime?state=succeeded&page=9&page_size=25#history')
+    const historyLength = window.history.length
+    renderWithQueries(<Runtime command={async () => {}} />)
+    expect(await screen.findByText('stream.restart')).toBeTruthy()
+    expect(pages).toEqual([9, last])
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get('page')).toBe(last === 1 ? null : String(last))
+    expect(params.get('state')).toBe('succeeded')
+    expect(params.get('page_size')).toBe('25')
+    expect(window.location.hash).toBe('#history')
+    expect(window.history.length).toBe(historyLength)
+  })
+
+  it('does not redirect runtime history using an old count while the requested page refreshes', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const target = { page: 3, page_size: 25 }
+    client.setQueryData(['live', 'operations', target], { ...target, total: 1, items: [] })
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const pages: number[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        const page = Number(searchParams.get('page'))
+        pages.push(page)
+        await pending
+        const row = { id: 'op-new', operation: 'stream.start', state: 'succeeded', progress: 100 }
+        return { ok: true, json: async () => ({ page, page_size: 25, total: 51, items: [row] }) }
+      }),
+    )
+    window.history.replaceState({}, '', '/runtime?page=3&page_size=25')
+    renderWithQueries(<Runtime command={async () => {}} />, client)
+    await waitFor(() => expect(pages).toContain(3))
+    release()
+    expect(await screen.findByText('stream.start')).toBeTruthy()
+    expect(screen.getByText('Page 3 of 3')).toBeTruthy()
+    expect(pages).toEqual([3])
   })
 
   it('carries operation filters and pagination in the URL', async () => {
@@ -543,6 +725,59 @@ describe('server-side lists and role gating', () => {
     fireEvent.click(await screen.findByText('orders'))
     expect(await screen.findByText('stream.restart')).toBeTruthy()
     expect(calls.some((url) => url.includes('/operations?') && url.includes('resource_id=orders'))).toBe(true)
+  })
+
+  it('keeps loaded streams available while a separate operation filter loads', async () => {
+    const pending: string[] = []
+    let release!: () => void
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const stream = { id: 'orders', state: 'running', metrics: { input_messages: 3, output_messages: 3 } }
+    const operation = {
+      id: 'op-1',
+      operation: 'stream.start',
+      resource_id: 'orders',
+      state: 'succeeded',
+      progress: 100,
+      created_at_ms: 1,
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const { pathname, searchParams } = new URL(url, window.location.origin)
+        if (pathname.endsWith('/streams')) return { ok: true, json: async () => pageOf([stream]) }
+        if (pathname.endsWith('/events')) return { ok: true, json: async () => pageOf([]) }
+        expect(pathname).toMatch(/\/operations$/)
+        const filter = searchParams.get('operation')
+        if (filter) {
+          pending.push(filter)
+          await delayed
+        }
+        return {
+          ok: true,
+          json: async () =>
+            filter || searchParams.has('resource_id') ? pageOf([]) : { ...pageOf([operation]), total: 101 },
+        }
+      }),
+    )
+    window.history.replaceState({}, '', '/runtime')
+    renderWithQueries(<Runtime command={async () => {}} />)
+    expect(await screen.findByText('stream.start')).toBeInTheDocument()
+    expect(await screen.findByText('orders')).toBeInTheDocument()
+    expect(screen.getByText(/101 recorded server-side/)).toBeInTheDocument()
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument()
+    try {
+      fireEvent.change(screen.getByLabelText('Operation'), { target: { value: 'stream.stop' } })
+      await waitFor(() => expect(pending).toContain('stream.stop'))
+      expect(screen.queryByText('stream.start')).not.toBeInTheDocument()
+      expect(screen.queryByText(/101 recorded server-side/)).not.toBeInTheDocument()
+      expect(screen.queryByText('Page 1 of 3')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /^orders/ }))
+      expect(screen.getByRole('heading', { name: 'orders', hidden: true })).toBeInTheDocument()
+    } finally {
+      await act(async () => release())
+    }
   })
 
   it('disables operation cancellation without operate', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useT } from '../i18n'
 import { Glyph, type GlyphName } from './console-icons'
 import { PAGE_SIZES } from './shared'
@@ -27,13 +27,24 @@ export function SearchBox({
   label,
   value,
   placeholder,
+  exact = false,
   onChange,
 }: {
   label: string
   value: string
   placeholder?: string
+  exact?: boolean
   onChange: (next: string) => void
 }) {
+  // Keep an unfinished word separator in the input, not in the exact query.
+  const [draft, setDraft] = useState<string | null>(null)
+  const [previousValue, setPreviousValue] = useState(value)
+  if (value !== previousValue) {
+    setPreviousValue(value)
+    // Keep a draft when the parent acknowledges our trimmed edit, but discard
+    // it when navigation changes the committed value to something else.
+    if (draft !== null && draft.trim() !== value) setDraft(null)
+  }
   return (
     <label className="work-search">
       <Glyph name="search" size={16} />
@@ -41,8 +52,15 @@ export function SearchBox({
         type="search"
         aria-label={label}
         placeholder={placeholder ?? label}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        value={exact && draft?.trim() === value ? draft : value}
+        onChange={(event) => {
+          const raw = event.target.value
+          if (!exact) return onChange(raw)
+          const next = raw.trim()
+          setDraft(next === raw ? null : raw)
+          if (next !== value) onChange(next)
+        }}
+        onBlur={exact ? () => setDraft(null) : undefined}
       />
     </label>
   )
@@ -75,9 +93,10 @@ export function RecordFilters({
       {fields.map((field) => (
         <SearchBox
           key={field.key}
+          exact
           label={field.label}
           value={field.value ?? ''}
-          onChange={(value) => onChange(field.key, value.trim())}
+          onChange={(value) => onChange(field.key, value)}
         />
       ))}
       <select

@@ -23,8 +23,9 @@ use apache_avro::Schema as AvroSchema;
 use arkflow_core::Error;
 use datafusion::arrow::array::{
     ArrayRef, BinaryBuilder, BooleanBuilder, Date32Builder, Decimal128Builder, Float32Builder,
-    Float64Builder, Int32Builder, Int64Builder, StringBuilder, Time32MillisecondBuilder,
-    Time64MicrosecondBuilder, TimestampMicrosecondBuilder, TimestampMillisecondBuilder,
+    Float64Builder, Int32Builder, Int64Builder, NullBuilder, StringBuilder,
+    Time32MillisecondBuilder, Time64MicrosecondBuilder, TimestampMicrosecondBuilder,
+    TimestampMillisecondBuilder,
 };
 use datafusion::arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use datafusion::arrow::record_batch::{RecordBatch, RecordBatchOptions};
@@ -79,6 +80,7 @@ impl<'s> AvroValueReader<'s> {
 /// One column builder, mirroring the flat leaf mapping of the single-row
 /// conversion path: same Arrow types, same timezone and decimal constants.
 enum Column {
+    Null(NullBuilder),
     Boolean(BooleanBuilder),
     Int32(Int32Builder),
     Int64(Int64Builder),
@@ -102,6 +104,7 @@ impl Column {
     /// mapping rejects them at conversion time.
     fn new(name: &str, schema: &AvroSchema) -> Result<(Column, DataType), Error> {
         Ok(match schema {
+            AvroSchema::Null => (Column::Null(NullBuilder::new()), DataType::Null),
             AvroSchema::Boolean => (Column::Boolean(BooleanBuilder::new()), DataType::Boolean),
             AvroSchema::Int => (Column::Int32(Int32Builder::new()), DataType::Int32),
             AvroSchema::Long => (Column::Int64(Int64Builder::new()), DataType::Int64),
@@ -169,6 +172,7 @@ impl Column {
         value: &AvroValue,
     ) -> Result<(), Error> {
         match (schema, value) {
+            (AvroSchema::Null, AvroValue::Null) => self.append_null(),
             (AvroSchema::Boolean, AvroValue::Boolean(v)) => {
                 self.boolean().append_value(*v);
             }
@@ -220,7 +224,17 @@ impl Column {
                     ))
                 })?;
                 match self {
-                    Column::Decimal128(builder, _, _) => builder.append_value(unscaled),
+                    Column::Decimal128(builder, precision, scale) => {
+                        use datafusion::arrow::datatypes::{Decimal128Type, DecimalType};
+                        Decimal128Type::validate_decimal_precision(unscaled, *precision, *scale)
+                            .map_err(|e| {
+                                Error::Process(format!(
+                                    "Avro decimal for field '{}' exceeds declared precision {}: {}",
+                                    name, precision, e
+                                ))
+                            })?;
+                        builder.append_value(unscaled);
+                    }
                     _ => unreachable!("decimal metadata construction guarantees the builder kind"),
                 }
             }
@@ -236,6 +250,7 @@ impl Column {
 
     fn append_null(&mut self) {
         match self {
+            Column::Null(b) => b.append_null(),
             Column::Boolean(b) => b.append_null(),
             Column::Int32(b) => b.append_null(),
             Column::Int64(b) => b.append_null(),
@@ -256,6 +271,8 @@ impl Column {
 
     fn finish(&mut self) -> ArrayRef {
         match self {
+            // Arrow 58 NullBuilder::finish does not clear its length.
+            Column::Null(b) => Arc::new(std::mem::take(b).finish()),
             Column::Boolean(b) => Arc::new(b.finish()),
             Column::Int32(b) => Arc::new(b.finish()),
             Column::Int64(b) => Arc::new(b.finish()),
@@ -411,7 +428,11 @@ impl AvroArrowAccumulator {
                 other => (other.clone(), false),
             };
             let (column, data_type) = Column::new(&field.name, &schema)?;
-            fields.push(Field::new(&field.name, data_type, nullable));
+            fields.push(Field::new(
+                &field.name,
+                data_type,
+                nullable || matches!(schema, AvroSchema::Null),
+            ));
             leaf_schemas.push(schema);
             columns.push(column);
         }
@@ -447,8 +468,11 @@ impl AvroArrowAccumulator {
                 )));
             }
             let leaf_schema = &self.leaf_schemas[index];
-            if self.fields[index].is_nullable() {
-                // Nullable ⇔ the writer field was a [null, T] union: the
+            if matches!(leaf_schema, AvroSchema::Null) {
+                // A standalone null field is nullable in Arrow, but not an Avro union.
+                self.columns[index].push_leaf(name, leaf_schema, value)?;
+            } else if self.fields[index].is_nullable() {
+                // Other nullable fields came from a [null, T] union: the
                 // decoded value must be a union value (bare values keep the
                 // single-row path's fail-loud error).
                 match value {
@@ -527,12 +551,17 @@ fn decimal_metadata(d: &apache_avro::schema::DecimalSchema, name: &str) -> Resul
     Ok((precision as u8, scale as i8))
 }
 
-/// Interprets minimal two's-complement big-endian bytes as i128.
+/// Interprets big-endian two's-complement bytes, including fixed-width sign extension.
 fn decode_decimal_i128(bytes: &[u8]) -> Option<i128> {
-    if bytes.is_empty() || bytes.len() > 16 {
+    let (padding, bytes) = bytes.split_at(bytes.len().saturating_sub(16));
+    let sign = if bytes.first()? & 0x80 != 0 {
+        0xFF
+    } else {
+        0x00
+    };
+    if !padding.iter().all(|&byte| byte == sign) {
         return None;
     }
-    let sign = if bytes[0] & 0x80 != 0 { 0xFF } else { 0x00 };
     let mut be = [sign; 16];
     be[16 - bytes.len()..].copy_from_slice(bytes);
     Some(i128::from_be_bytes(be))
@@ -770,6 +799,51 @@ mod tests {
     }
 
     #[test]
+    fn standalone_null_field_round_trips_through_single_and_batch_decode() {
+        let schema = parse(
+            r#"{"type":"record","name":"R","fields":[{"name":"id","type":"int"},{"name":"reserved","type":"null"}]}"#,
+        );
+        let reader = AvroValueReader::new(&schema).unwrap();
+        let mut acc = AvroArrowAccumulator::new(&schema).unwrap();
+        for id in [0, 42] {
+            let bytes = encode(
+                &schema,
+                Value::Record(vec![
+                    ("id".into(), Value::Int(id)),
+                    ("reserved".into(), Value::Null),
+                ]),
+            );
+            let single = avro_to_arrow(&schema, &bytes).unwrap();
+            assert_eq!(single.num_rows(), 1);
+            assert_eq!(single.column(1).data_type(), &DataType::Null);
+            assert_eq!(single.column(1).logical_null_count(), 1);
+            assert!(single.schema().field(1).is_nullable());
+            acc.push(&reader.read_value(&bytes).unwrap()).unwrap();
+        }
+        let merged = acc.finish().unwrap();
+        assert_eq!(merged.num_rows(), 2);
+        assert_eq!(merged.column(1).logical_null_count(), 2);
+    }
+
+    #[test]
+    fn finishing_a_standalone_null_column_drains_it_for_reuse() {
+        let schema =
+            parse(r#"{"type":"record","name":"R","fields":[{"name":"reserved","type":"null"}]}"#);
+        let row = Value::Record(vec![("reserved".into(), Value::Null)]);
+        let mut acc = AvroArrowAccumulator::new(&schema).unwrap();
+
+        for count in [2, 0, 1] {
+            for _ in 0..count {
+                acc.push(&row).unwrap();
+            }
+            let batch = acc.finish().unwrap();
+            assert_eq!(batch.num_rows(), count);
+            assert_eq!(batch.column(0).logical_null_count(), count);
+            assert!(acc.is_empty());
+        }
+    }
+
+    #[test]
     fn nullable_union_maps_to_nullable_column() {
         use datafusion::arrow::array::AsArray;
         let schema = parse(
@@ -827,6 +901,70 @@ mod tests {
                 .value(0),
             12345
         );
+    }
+
+    #[test]
+    fn wide_fixed_decimal_preserves_representable_signed_values() {
+        use datafusion::arrow::array::AsArray;
+        use datafusion::arrow::datatypes::Decimal128Type;
+        let schema = parse(
+            r#"{"type":"record","name":"R","fields":[
+            {"name":"amount","type":{"type":"fixed","name":"Padded","size":20,
+            "logicalType":"decimal","precision":18,"scale":2}}]}"#,
+        );
+        for n in [
+            12345_i128,
+            -12345,
+            0,
+            999_999_999_999_999_999,
+            -999_999_999_999_999_999,
+        ] {
+            let value = Decimal::new(n.to_be_bytes()).unwrap();
+            let payload = encode(
+                &schema,
+                Value::Record(vec![("amount".into(), Value::Decimal(value))]),
+            );
+            assert_eq!(payload.len(), 20);
+            let batch = avro_to_arrow(&schema, &payload).unwrap();
+            let col = batch.column(0);
+            assert_eq!(col.data_type(), &DataType::Decimal128(18, 2));
+            assert_eq!(col.as_primitive::<Decimal128Type>().value(0), n);
+        }
+    }
+
+    #[test]
+    fn fixed_decimal_rejects_values_outside_declared_precision() {
+        for width in [8, 20] {
+            let schema = parse(&format!(
+                r#"{{"type":"record","name":"R","fields":[
+                {{"name":"amount","type":{{"type":"fixed","name":"Money","size":{width},
+                "logicalType":"decimal","precision":18,"scale":2}}}}]}}"#,
+            ));
+            // These values fit i128 and the fixed storage, but need 19 digits.
+            for n in [1_000_000_000_000_000_000_i64, -1_000_000_000_000_000_000] {
+                let value = Decimal::new(n.to_be_bytes()).unwrap();
+                let payload = encode(
+                    &schema,
+                    Value::Record(vec![("amount".into(), Value::Decimal(value))]),
+                );
+                let error = avro_to_arrow(&schema, &payload).unwrap_err().to_string();
+                assert!(
+                    error.contains("amount") && error.contains("precision 18"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn padding_cannot_hide_overflow_of_the_integer_value() {
+        // Well-formed signed 17-byte integers just outside the i128 range.
+        let mut above = [0; 17];
+        above[1] = 0x80; // i128::MAX + 1
+        let mut below = [0xff; 17];
+        below[1] = 0x7f; // i128::MIN - 1
+        assert_eq!(decode_decimal_i128(&above), None);
+        assert_eq!(decode_decimal_i128(&below), None);
     }
 
     #[test]

@@ -265,6 +265,45 @@ describe('console application', () => {
     expect(screen.queryByText(/last known state|no control plane snapshot/i)).not.toBeInTheDocument()
   })
 
+  it('keeps the visible fleet page when more nodes need attention after a refresh', async () => {
+    const fallback = fetchMock.getMockImplementation()!
+    let issues = 7
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (!url.includes('/nodes?')) return fallback(url, init)
+      return Promise.resolve({
+        ok: true,
+        json: async () =>
+          page(
+            Array.from({ length: 7 }, (_, i) => ({
+              id: `node-${i + 1}`,
+              state: i < issues ? 'offline' : 'online',
+              streams_total: 0,
+              streams_running: 0,
+              streams_failed: 0,
+            })),
+          ),
+      })
+    })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Needs attention 7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    const name = (id: string) => screen.queryByText(id, { selector: '.node-name' })
+    expect(name('node-7')).toBeVisible()
+
+    issues = 6
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('button', { name: 'Needs attention 6' })
+    expect(name('node-1')).toBeVisible()
+    expect(name('node-7')).toBeNull()
+
+    issues = 7
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('button', { name: 'Needs attention 7' })
+    expect(screen.getByText(/^Page \d+ of 2$/)).toHaveTextContent('Page 1 of 2')
+    expect(name('node-1')).toBeVisible()
+    expect(name('node-7')).toBeNull()
+  })
+
   it('counts a running standalone node as reachable and avoids Hub-only links', async () => {
     render(<App />)
     expect(await screen.findByText('All online')).toBeInTheDocument()
@@ -287,6 +326,39 @@ describe('console application', () => {
     render(<App />)
     expect(await screen.findByText(/standby and does not hold the control-plane lease/i)).toBeInTheDocument()
     expect(screen.queryByText(/last known state/i)).toBeNull()
+  })
+
+  it('shows standalone stream counters without treating the Prometheus scrape endpoint as JSON', async () => {
+    const response = (body: unknown) => Response.json(body)
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/system'))
+        return response({ id: 'arkflow-control-plane', state: 'running', capabilities: ['single_node'] })
+      if (url.includes('/metrics'))
+        return new Response('arkflow_control_plane_ready 1\n', {
+          headers: { 'Content-Type': 'text/plain; version=0.0.4' },
+        })
+      if (url.includes('/streams?'))
+        return response(
+          page([
+            {
+              id: 'orders',
+              state: 'running',
+              metrics: { input_messages: 3, output_messages: 0, restarts: 2 },
+            },
+            { id: 'returns', state: 'running', metrics: { input_messages: 4, output_messages: 0 } },
+          ]),
+        )
+      return response(page([]))
+    })
+    render(<App />)
+    const label = await screen.findByTitle('input_messages')
+    expect(label.parentElement?.querySelector('strong')).toHaveTextContent(/^7$/)
+    expect(screen.getByTitle('output_messages').parentElement?.querySelector('strong')).toHaveTextContent(
+      /^0$/,
+    )
+    expect(screen.queryByTitle('restarts')).toBeNull()
+    expect(screen.queryByText(/last known state/i)).toBeNull()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/metrics'))).toBe(false)
   })
 
   it('renders HA leadership and JSON metrics in Hub mode', async () => {
@@ -335,9 +407,21 @@ describe('console application', () => {
         },
       }),
     )
-    render(<App />)
+    const { LocaleProvider } = await import('./i18n')
+    render(
+      <LocaleProvider>
+        <App />
+      </LocaleProvider>,
+    )
     expect(await screen.findByText(/HA: leader · epoch 3/)).toBeInTheDocument()
     expect(await screen.findByText('input batches')).toBeInTheDocument()
+    const language = screen.getByRole('combobox', { name: 'Language' })
+    fireEvent.change(language, { target: { value: 'zh' } })
+    try {
+      expect(await screen.findByText('高可用：主 Hub · 纪元 3')).toBeInTheDocument()
+    } finally {
+      fireEvent.change(language, { target: { value: 'en' } })
+    }
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringMatching(/\/metrics/),

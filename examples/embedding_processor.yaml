@@ -7,11 +7,10 @@ streams:
   - id: embed-and-print
     input:
       type: memory
-      payload: |
-        [
-          {"text": "ArkFlow is a stream processing engine."},
+      messages:
+        - |
+          {"text": "ArkFlow is a stream processing engine."}
           {"text": "Vectors enable semantic search."}
-        ]
 
     pipeline:
       thread_num: 4

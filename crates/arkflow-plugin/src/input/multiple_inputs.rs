@@ -326,7 +326,7 @@ pub fn init() -> Result<(), Error> {
     )?;
     register_input_metadata(ComponentMetadata::with_schema(
         "multiple_inputs",
-        "Combines multiple input sources into a single stream. Each source is tagged with __meta_source.",
+        "Combines multiple input sources into one stream without adding a source column.",
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,

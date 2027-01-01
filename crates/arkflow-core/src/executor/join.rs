@@ -159,10 +159,17 @@ struct BufferedRow {
 }
 
 #[derive(Default)]
+struct KeyRows {
+    // Retain insertion order for capacity eviction and match output ordering.
+    rows: VecDeque<BufferedRow>,
+    out_of_order: bool,
+}
+
+#[derive(Default)]
 struct SideBuffer {
     // BTreeMap keeps eviction (and therefore unmatched emission) in key
     // order, so replay rebuilds byte-identical output.
-    by_key: BTreeMap<String, VecDeque<BufferedRow>>,
+    by_key: BTreeMap<String, KeyRows>,
     /// Schema of the batches seen so far on this side; per-side stability is
     /// required so gathered output columns stay well-typed.
     schema: Option<SchemaRef>,
@@ -182,7 +189,14 @@ impl SideBuffer {
         matched: bool,
         max_per_key: usize,
     ) -> Option<BufferedRow> {
-        let queue = self.by_key.entry(key).or_default();
+        let entry = self.by_key.entry(key).or_default();
+        let queue = &mut entry.rows;
+        if queue
+            .back()
+            .is_some_and(|row| row.timestamp_ms > timestamp_ms)
+        {
+            entry.out_of_order = true;
+        }
         queue.push_back(BufferedRow {
             timestamp_ms,
             batch,
@@ -206,7 +220,31 @@ impl SideBuffer {
             .saturating_sub(window_ms)
             .saturating_sub(ttl_ms);
         let mut evicted = Vec::new();
-        for (key, queue) in self.by_key.iter_mut() {
+        for (key, entry) in self.by_key.iter_mut() {
+            let queue = &mut entry.rows;
+            if entry.out_of_order {
+                // A live front row does not imply every later arrival is live.
+                // Keep survivors in FIFO order and restore the ordered fast path
+                // as soon as their timestamps are monotonic again.
+                entry.out_of_order = false;
+                let mut previous = None;
+                queue.retain(|row| {
+                    if row.timestamp_ms < bound {
+                        self.total -= 1;
+                        evicted.push(MatchedRow {
+                            row: row.clone(),
+                            key: key.clone(),
+                        });
+                        return false;
+                    }
+                    if previous.is_some_and(|ts| ts > row.timestamp_ms) {
+                        entry.out_of_order = true;
+                    }
+                    previous = Some(row.timestamp_ms);
+                    true
+                });
+                continue;
+            }
             while queue.front().is_some_and(|row| row.timestamp_ms < bound) {
                 if let Some(row) = queue.pop_front() {
                     self.total -= 1;
@@ -217,7 +255,7 @@ impl SideBuffer {
                 }
             }
         }
-        self.by_key.retain(|_, queue| !queue.is_empty());
+        self.by_key.retain(|_, entry| !entry.rows.is_empty());
         evicted
     }
 }
@@ -508,7 +546,7 @@ impl JoinOperator {
                 )));
             }
             // `__meta_timestamp` carries nanoseconds; normalize to milliseconds.
-            return Ok(values.value(row) / 1_000_000);
+            return Ok(values.value(row).div_euclid(1_000_000));
         }
         Err(Error::Config(format!(
             "join timestamp column '{column}' must be an Int64 or Timestamp column"
@@ -538,6 +576,13 @@ impl JoinOperator {
     /// stable schema, so a single `interleave` per column gathers the output
     /// from the original batches.
     fn gather(rows: &[MatchedRow], schema: &Schema) -> Result<RecordBatch, Error> {
+        // Each array below belongs to its corresponding matched row,
+        // potentially from a different input batch.
+        let indices: Vec<(usize, usize)> = rows
+            .iter()
+            .enumerate()
+            .map(|(array_index, matched)| (array_index, matched.row.row))
+            .collect();
         let mut columns: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len() + 1);
         for index in 0..schema.fields().len() {
             if schema.field(index).name() == META_INPUT_INDEX {
@@ -549,10 +594,6 @@ impl JoinOperator {
                     matched.row.batch.record_batch().column(index)
                         as &dyn datafusion::arrow::array::Array
                 })
-                .collect();
-            let indices: Vec<(usize, usize)> = rows
-                .iter()
-                .map(|matched| (0usize, matched.row.row))
                 .collect();
             let array = interleave(&arrays, &indices)
                 .map_err(|error| Error::Process(format!("join gather failed: {error}")))?;
@@ -717,6 +758,16 @@ impl JoinOperator {
                 Side::Right => "left",
             },
         );
+        // Validate before learning the side schema or consuming parked outer rows.
+        // A rejected batch must not change what the next successful call emits.
+        let rows = batch.record_batch().num_rows();
+        let mut extracted = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let key = Self::column_string(batch, &key_column, row)?;
+            let timestamp = Self::column_timestamp(batch, &timestamp_column, row)?;
+            extracted.push((key, timestamp, row));
+        }
+
         let mut this_side = match side {
             Side::Left => self.left.lock(),
             Side::Right => self.right.lock(),
@@ -743,23 +794,13 @@ impl JoinOperator {
             )
         };
 
-        // Extract keys and timestamps before buffering so extraction errors
-        // do not leave partial state behind.
-        let rows = batch.record_batch().num_rows();
-        let mut extracted = Vec::with_capacity(rows);
-        for row in 0..rows {
-            let key = Self::column_string(batch, &key_column, row)?;
-            let timestamp = Self::column_timestamp(batch, &timestamp_column, row)?;
-            extracted.push((key, timestamp, row));
-        }
-
         let mut matched_this: Vec<MatchedRow> = Vec::new();
         let mut matched_other: Vec<MatchedRow> = Vec::new();
         let mut capacity_unmatched: Vec<MatchedRow> = Vec::new();
         for (key, timestamp, row) in extracted {
             let mut matched_here = false;
             if let Some(candidates) = other_side.by_key.get_mut(&key) {
-                for candidate in candidates.iter_mut() {
+                for candidate in candidates.rows.iter_mut() {
                     if (candidate.timestamp_ms - timestamp).abs() <= self.config.window_ms {
                         candidate.matched = true;
                         matched_here = true;
@@ -861,11 +902,16 @@ fn block_from_batch(
 ) -> (Vec<Field>, Vec<ArrayRef>) {
     let mut fields = Vec::with_capacity(batch.num_columns());
     let mut columns = Vec::with_capacity(batch.num_columns());
-    for (index, field) in batch.schema().fields().iter().enumerate() {
+    // gather removes the side tag and appends the synthetic join key last;
+    // an original column named join_key is still ordinary user data.
+    for (index, field) in batch
+        .schema()
+        .fields()
+        .iter()
+        .take(batch.num_columns() - 1)
+        .enumerate()
+    {
         let name = field.name();
-        if name == "join_key" || name == META_INPUT_INDEX {
-            continue;
-        }
         fields.push(Field::new(
             format!("{prefix}{name}"),
             field.data_type().clone(),
@@ -883,7 +929,7 @@ fn null_block(schema: &Schema, prefix: &str, rows: usize) -> (Vec<Field>, Vec<Ar
     let mut columns = Vec::with_capacity(schema.fields().len());
     for field in schema.fields().iter() {
         let name = field.name();
-        if name == "join_key" || name == META_INPUT_INDEX {
+        if name == META_INPUT_INDEX {
             continue;
         }
         let field = Field::new(format!("{prefix}{name}"), field.data_type().clone(), true);
@@ -1245,6 +1291,24 @@ mod tests {
             panic!("expected a joined batch");
         };
         assert_eq!(batch.record_batch().num_rows(), 2);
+        let left_ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        let right_ts = batch.record_batch().column_by_name("r_ts").unwrap();
+        assert_eq!(
+            left_ts
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .values(),
+            &[100, 150]
+        );
+        assert_eq!(
+            right_ts
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap()
+                .values(),
+            &[120, 120]
+        );
     }
 
     #[test]
@@ -1318,6 +1382,65 @@ mod tests {
         let schema = batch.record_batch().schema();
         assert!(!schema.field_with_name("l_key").unwrap().is_nullable());
         assert!(schema.field_with_name("r_key").unwrap().is_nullable());
+    }
+
+    #[tokio::test]
+    async fn out_of_order_outer_rows_expire_individually_at_the_watermark() {
+        let join = JoinOperator::new(outer_config(JoinType::LeftOuter)).unwrap();
+        join.process(side_batch(1, &["b"], &[200])).await.unwrap();
+        // Arrival order is not event-time order; both "a" rows arrive before
+        // the first watermark. The later-arriving 100ms row expires first.
+        join.process(side_batch(0, &["a", "a"], &[200, 100]))
+            .await
+            .unwrap();
+        for (watermark, expected_ts) in [(5_101, 100), (5_201, 200)] {
+            let ProcessResult::Single(batch) = join.on_watermark(watermark).await.unwrap() else {
+                panic!("expected one unmatched row at watermark {watermark}");
+            };
+            assert_eq!(batch.record_batch().num_rows(), 1);
+            let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+            assert_eq!(
+                ts.as_any().downcast_ref::<Int64Array>().unwrap().value(0),
+                expected_ts
+            );
+            assert!(string_column(&batch, "r_key").is_null(0));
+        }
+        assert!(matches!(
+            join.on_watermark(6_000).await.unwrap(),
+            ProcessResult::None
+        ));
+    }
+
+    #[tokio::test]
+    async fn out_of_order_outer_rows_preserve_values_across_source_batches() {
+        let join = JoinOperator::new(outer_config(JoinType::LeftOuter)).unwrap();
+        join.process(side_batch(1, &["b"], &[800])).await.unwrap();
+        // The expired rows are from distinct batches at different row offsets.
+        // The live row at the front of the first batch must be retained.
+        join.process(side_batch(0, &["a", "a"], &[800, 100]))
+            .await
+            .unwrap();
+        join.process(side_batch(0, &["a"], &[200])).await.unwrap();
+        let ProcessResult::Single(batch) = join.on_watermark(5_201).await.unwrap() else {
+            panic!("expected both expired unmatched rows");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 2);
+        let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        assert_eq!(
+            ts.as_any().downcast_ref::<Int64Array>().unwrap().values(),
+            &[100, 200]
+        );
+        assert!(string_column(&batch, "r_key").is_null(0));
+        assert!(string_column(&batch, "r_key").is_null(1));
+        let ProcessResult::Single(batch) = join.on_watermark(5_801).await.unwrap() else {
+            panic!("expected the previously retained unmatched row");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 1);
+        let ts = batch.record_batch().column_by_name("l_ts").unwrap();
+        assert_eq!(
+            ts.as_any().downcast_ref::<Int64Array>().unwrap().values(),
+            &[800]
+        );
     }
 
     #[tokio::test]
@@ -1447,6 +1570,31 @@ mod tests {
         };
         assert_eq!(string_column(&batch, "l_key").value(0), "a");
         assert!(string_column(&batch, "r_key").is_null(0));
+    }
+
+    #[tokio::test]
+    async fn rejected_batch_does_not_consume_parked_outer_rows() {
+        let mut cfg = outer_config(JoinType::LeftOuter);
+        cfg.max_per_key = 1;
+        let join = JoinOperator::new(cfg).unwrap();
+
+        // With no right-hand schema yet, the capacity-evicted first row is parked.
+        join.process(side_batch(0, &["a", "a"], &[10, 20]))
+            .await
+            .unwrap();
+        assert!(join.process(key_batch(1, None)).await.is_err());
+
+        let output = join.process(key_batch(1, Some("b"))).await.unwrap();
+        let ProcessResult::Single(batch) = output else {
+            panic!("the rejected batch must not discard the parked left row");
+        };
+        assert_eq!(batch.record_batch().num_rows(), 1);
+        assert_eq!(string_column(&batch, "l_key").value(0), "a");
+        assert!(string_column(&batch, "r_key").is_null(0));
+        assert!(matches!(
+            join.process(key_batch(1, Some("c"))).await.unwrap(),
+            ProcessResult::None
+        ));
     }
 
     #[tokio::test]
@@ -1767,6 +1915,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn join_uses_containing_millisecond_for_pre_epoch_nanoseconds() {
+        use datafusion::arrow::array::TimestampNanosecondArray;
+        use datafusion::arrow::datatypes::TimeUnit;
+
+        // -1 ns belongs to 1969-12-31T23:59:59.999Z, not to the epoch.
+        for (ns, ms) in [
+            (-1_i64, -1_i64),
+            (-1_000_000, -1),
+            (1_999_999, 1),
+            (2_000_000, 2),
+        ] {
+            let join = JoinOperator::new(JoinOperatorConfig {
+                window_ms: 0,
+                ..config()
+            })
+            .unwrap();
+            join.process(typed_side_batch(
+                0,
+                Field::new("key", DataType::Utf8, false),
+                Arc::new(StringArray::from(vec!["a"])),
+                Field::new("ts", DataType::Timestamp(TimeUnit::Nanosecond, None), false),
+                Arc::new(TimestampNanosecondArray::from(vec![ns])),
+            ))
+            .await
+            .unwrap();
+            let output = join
+                .process(side_batch(1, &["a", "a", "a"], &[ms - 1, ms, ms + 1]))
+                .await
+                .unwrap();
+            let ProcessResult::Single(batch) = output else {
+                panic!("expected one matched pair for {ns} ns");
+            };
+            let right_ts = batch.record_batch().column_by_name("r_ts").unwrap();
+            let right_ts = right_ts.as_any().downcast_ref::<Int64Array>().unwrap();
+            assert_eq!(right_ts.values(), &[ms], "wrong millisecond for {ns} ns");
+        }
+    }
+
+    #[tokio::test]
     async fn timestamp_columns_support_arrow_temporal_types_and_reject_others() {
         use datafusion::arrow::array::{TimestampMillisecondArray, TimestampNanosecondArray};
 
@@ -2002,5 +2189,41 @@ mod tests {
             .any(|batch| !string_column(batch, "r_key").is_null(0));
         assert!(has_unmatched, "parked unmatched emission missing");
         assert!(has_pair, "matched pair missing");
+    }
+    #[tokio::test]
+    async fn source_columns_named_join_key_survive_matched_and_unmatched_rows() {
+        let join = JoinOperator::new(outer_config(JoinType::FullOuter)).unwrap();
+        let input = |side, keys: &[&str], values: &[&str]| {
+            let b = side_batch(side, keys, &vec![100; keys.len()]);
+            let r = b.record_batch();
+            let mut fields = r.schema().fields().to_vec();
+            fields.push(Arc::new(Field::new("join_key", DataType::Utf8, false)));
+            let mut cols = r.columns().to_vec();
+            cols.push(Arc::new(StringArray::from(values.to_vec())));
+            Arc::new(MessageBatch::new_arrow(
+                RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap(),
+            ))
+        };
+        join.process(input(0, &["a", "b"], &["left-a", "left-b"]))
+            .await
+            .unwrap();
+        let ProcessResult::Single(matched) =
+            join.process(input(1, &["a"], &["right-a"])).await.unwrap()
+        else {
+            panic!("expected matched output")
+        };
+        assert_eq!(string_column(&matched, "l_join_key").value(0), "left-a");
+        assert_eq!(string_column(&matched, "r_join_key").value(0), "right-a");
+        assert_eq!(string_column(&matched, "join_key").value(0), "a");
+        let ProcessResult::Single(unmatched) = join.on_watermark(100_000).await.unwrap() else {
+            panic!("expected unmatched output")
+        };
+        assert_eq!(
+            matched.record_batch().schema(),
+            unmatched.record_batch().schema()
+        );
+        assert_eq!(string_column(&unmatched, "l_join_key").value(0), "left-b");
+        assert!(string_column(&unmatched, "r_join_key").is_null(0));
+        assert_eq!(string_column(&unmatched, "join_key").value(0), "b");
     }
 }

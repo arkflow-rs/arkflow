@@ -82,7 +82,7 @@ EOF
 {"sensor":"temp_1","value":10}
 ```
 
-往返无损（对扁平对象而言）；中间那一步做了什么，是下一节的主题。
+`arrow_to_json` 会省略值为 null 的字段。例如 `{"id":1,"note":null}` 往返后是 `{"id":1}`；输出 JSON 无法区分显式 null 和原本不存在的字段。
 
 ## 同一份数据的四个阶段
 
@@ -112,7 +112,7 @@ curl -X POST -H 'Content-Type: application/json' \
 | array | `List(<元素类型>)` | 元素类型取自首个非空元素；int/float 混合元素宽化为 `List(Float64)`；不兼容的混合退化为 Utf8（JSON 文本） |
 | object | `Struct(<字段>)` | 字段递归推断 |
 
-同一批次内整数与浮点混排，列宽化为 Float64——值永不被截断。后面消息里才出现的字段仍会成为列（前面的行以 null 填充）；每个批次独立推断，所以单行 HTTP 请求推断出的是精确类型。
+同一批次内整数与浮点混排时，列宽化为 Float64，而不是截断小数部分。但 Float64 无法精确表示所有 Int64 值，大整数可能丢失精度。同一批次内，后面消息里才出现的字段仍会成为列（前面的行以 null 填充）。每个批次独立推断，不同批次的列类型可能不同。
 
 **阶段三——SQL 见到一张表。** 批次注册为 `flow`；列可直接查询，嵌套的 `List`/`Struct` 形状也能通过 DataFusion 的数组函数处理。
 
@@ -120,7 +120,7 @@ curl -X POST -H 'Content-Type: application/json' \
 
 ## 生产配置
 
-生产形态的流里的这对组合——带类型的解码、按来源 key、解码与变换两处都挂死信策略、两跳都走 TLS：
+这里 Kafka 输入的 JSON 编解码器已经生成 Arrow 列。直接用 SQL 处理这些列，在写入 Kafka 前用 `arrow_to_json` 转回 JSON：
 
 ```yaml validate=full
 streams:
@@ -137,13 +137,12 @@ streams:
         protocol: sasl_ssl
         sasl:
           mechanism: scram-sha-256
-          username: "arkflow"
-          password: "change-me"
+          username: "<source-user>"
+          password: "<source-password>"
         tls:
           ca: /etc/arkflow/certs/ca.crt
     pipeline:
       processors:
-        - type: json_to_arrow
         - type: sql
           query: "SELECT sensor, value FROM flow WHERE value IS NOT NULL"
           on_error: dlq
@@ -151,12 +150,21 @@ streams:
     output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: &sink_security
+        protocol: sasl_ssl
+        sasl:
+          mechanism: scram-sha-256
+          username: "<sink-user>"
+          password: "<sink-password>"
+        tls:
+          ca: /etc/arkflow/certs/sink-ca.crt
       topic:
         type: value
         value: events.clean
     error_output:
       type: kafka
       brokers: [sink-broker.example.com:9094]
+      security: *sink_security
       topic:
         type: value
         value: events.dead
@@ -168,28 +176,24 @@ streams:
       sync: group_commit
 ```
 
-注意输入上的编解码器级 `on_error: dlq`：JSON 解析失败的字节根本到不了 `json_to_arrow`——在门口就被路由走，信封里保留原始字节。处理器级策略覆盖解码之后的失败。
+部署前，用环境变量或挂载文件的引用替换凭据占位符（例如 `${env:KAFKA_SINK_PASSWORD}`），并指定各集群的 CA 证书。正常输出与死信输出连接同一集群，因此复用同一份 `sink_security` 配置。
+
+输入编解码器的 `on_error: dlq` 处理 JSON 解码错误，SQL 处理器的策略处理转换错误。只有输入仍是 JSON 字节时才需要 `json_to_arrow`；不要在 JSON 编解码器后再次解码。
 
 ## 线上三个高频坑与修复
 
 **一、"我的整数列回来变成了 Float64。"**
-批次里有一条消息的值是 `21.5`，其余都是整数——整批推断宽化为 Float64 而不是截断。schema 必须保持 Int64 时，在解码后规整：
+批次里有一条消息的值是 `21.5`，其余都是整数——整批推断将该列宽化为 Float64。若下游需要精确的 Int64 值，应在 schema 推断前由生产者统一数据类型；宽化时丢失的整数精度无法通过后续类型转换恢复。
 
-```diff
-     pipeline:
-       processors:
-         - type: json_to_arrow
-+        - type: vrl
-+          statement: ".value = to_int(.value); ."
-```
+例如，若业务规则明确允许舍弃小数部分，可以发送 `{"value":21}`，而不是 `{"value":21.5}`；缺测读数继续使用 `{"value":null}`，不要替换成零。这两条规整后的记录在同一个批次中会推断出 Int64 列，第二行为空值。如果一个批次中每条记录都是 `{"value":null}`，该列会被推断为 Null，而不是 Int64。`json_to_arrow` 和 JSON 编解码器都不支持为该列指定固定类型。
 
-（或者修生产者——一个整数浮点混排的列本来就是上游的 schema 缺陷。）
+不要把无条件的 VRL 整数转换当作通用 schema 修复：它可能将空值转成零，并且 VRL 处理器不支持解码后的 List 或 Struct 列。
 
 **二、file 源的流报 `not found column`。**
 `file` 输入已经产出 Arrow 列；`json_to_arrow` 找二进制载荷列，找不到，失败。去掉这个处理器——直通 SQL。（parquet/csv 源同理。）
 
 **三、某些消息里才有的字段，在别的消息上是 NULL——或者查询撞上缺列的批次。**
-每个批次独立推断，所以后面批次才首次出现的字段仍会成为列（前面的行 null 填充）——但在该字段出现之前写好的查询可能撞上一个没有它的 schema。用 `WHERE my_field IS NOT NULL` 语义设防，或者用显式列名代替 `SELECT *`，让投影说了算。
+同一批次中，只要有一行包含 `my_field`，其他行就可以在这一列取 NULL。如果**整批都没有这个字段**，推断出的表里就没有这一列。`WHERE my_field IS NOT NULL` 只能过滤已有列中的空值，不能补出缺列。如果 SQL 依赖这个字段，应在推断前统一输入结构（例如让生产者在每条记录中都提供它）；否则，只查询每批都有的列。
 
 ## 相关页面
 

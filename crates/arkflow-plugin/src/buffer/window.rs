@@ -238,16 +238,16 @@ impl BaseWindow {
     }
 
     pub(crate) async fn write(&self, msg: MessageBatchRef, ack: Arc<dyn Ack>) -> Result<(), Error> {
-        let input_name = msg.get_input_name().unwrap_or("".to_string());
+        self.enqueue(msg, ack);
+        Ok(())
+    }
 
-        // DashMap provides efficient concurrent write operations
-        // No nested locks needed - this is a major performance improvement
+    /// Enqueue without yielding, so a staged session can be transferred as a whole.
+    pub(crate) fn enqueue(&self, msg: MessageBatchRef, ack: Arc<dyn Ack>) {
         self.queue
-            .entry(input_name)
+            .entry(msg.get_input_name().unwrap_or_default())
             .or_default()
             .push_back((msg, ack));
-
-        Ok(())
     }
 
     pub(crate) async fn queue_is_empty(&self) -> bool {

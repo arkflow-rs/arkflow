@@ -38,6 +38,21 @@ mod tests {
     }
 
     #[test]
+    fn binary_batch_column_storage_does_not_scale_with_row_count() {
+        let column_capacity = |rows: usize| {
+            let payloads = (0..rows).map(|i| vec![i as u8]).collect();
+            let batch =
+                MessageBatch::new_binary_with_field_name(payloads, Some("payload")).unwrap();
+            let (_, columns, row_count) = RecordBatch::from(batch).into_parts();
+            assert_eq!(row_count, rows);
+            assert_eq!(columns.len(), 1);
+            columns.capacity()
+        };
+        // More rows belong in the binary array, not additional column slots.
+        assert_eq!(column_capacity(64), column_capacity(1));
+    }
+
+    #[test]
     fn test_message_batch_new_binary_with_field_name() {
         let data = vec![b"test".to_vec()];
         let batch = MessageBatch::new_binary_with_field_name(data, Some("custom_field")).unwrap();
@@ -48,6 +63,31 @@ mod tests {
         assert_eq!(schema.fields().len(), 1);
         assert_eq!(schema.fields()[0].name(), "custom_field");
         assert_eq!(schema.fields()[0].data_type(), &DataType::Binary);
+    }
+
+    #[test]
+    fn replacing_binary_payload_preserves_schema_metadata() {
+        let schema = Arc::new(Schema::new_with_metadata(
+            vec![Field::new("id", DataType::Int64, false)],
+            [("schema_version".to_owned(), "v2".to_owned())].into(),
+        ));
+        let input = MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![Arc::new(Int64Array::from(vec![10, 20]))],
+            )
+            .unwrap(),
+        );
+        let result = input
+            .new_binary_with_origin(vec![b"ten".to_vec(), b"twenty".to_vec()])
+            .unwrap();
+
+        assert_eq!(result.schema().metadata(), schema.metadata());
+        assert_eq!(result.column(0), input.column(0));
+        assert_eq!(
+            result.to_binary(DEFAULT_BINARY_VALUE_FIELD).unwrap(),
+            vec![b"ten".as_slice(), b"twenty".as_slice()]
+        );
     }
 
     #[test]
@@ -278,4 +318,43 @@ fn new_binary_with_origin_preserves_input_name() {
         Some("source-right".to_string()),
         "new_binary_with_origin must preserve the origin input_name"
     );
+}
+
+#[test]
+fn filter_columns_preserves_schema_metadata_and_rows() {
+    use datafusion::arrow::array::Int64Array;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::arrow::record_batch::RecordBatch;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let schema = Arc::new(Schema::new_with_metadata(
+        vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("value", DataType::Int64, false),
+        ],
+        HashMap::from([("schema_version".into(), "v2".into())]),
+    ));
+    let input = crate::MessageBatch::new_arrow(
+        RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1, 2])),
+                Arc::new(Int64Array::from(vec![3, 4])),
+            ],
+        )
+        .unwrap(),
+    );
+    for indices in [vec![0, 1], vec![1], vec![]] {
+        let names = indices
+            .iter()
+            .map(|&i| schema.field(i).name().clone())
+            .collect();
+        let actual = input.filter_columns(&names).unwrap();
+        assert_eq!(actual.schema().as_ref(), &schema.project(&indices).unwrap());
+        assert_eq!(actual.num_rows(), 2);
+        for (i, source) in indices.iter().enumerate() {
+            assert_eq!(actual.column(i), input.column(*source));
+        }
+    }
 }

@@ -97,8 +97,11 @@ pub(crate) fn try_to_arrow(
     if let Some(set) = fields_to_include {
         inferred_schema = inferred_schema
             .project(
-                &set.iter()
-                    .filter_map(|name| inferred_schema.index_of(name).ok())
+                &inferred_schema
+                    .fields()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, field)| set.contains(field.name()).then_some(i))
                     .collect::<Vec<_>>(),
             )
             .map_err(|e| Error::Process(format!("Arrow JSON Projection Error: {}", e)))?;
@@ -421,6 +424,26 @@ mod schema_cache_tests {
         // Re-decoding the base must still yield the base schema (no bleed).
         let again = try_to_arrow(&base, None).expect("base decode again");
         assert!(again.column_by_name("extra").is_none());
+    }
+
+    #[test]
+    fn projection_preserves_first_seen_field_order() {
+        let keep: HashSet<String> = ["z", "a"].into_iter().map(str::to_owned).collect();
+        // A fixed set iteration order cannot match both of these source schemas.
+        let cases = [
+            (br#"{"z":1,"ignored":0,"a":2}"#.as_slice(), ["z", "a"]),
+            (br#"{"a":2,"ignored":0,"z":1}"#.as_slice(), ["a", "z"]),
+        ];
+        for (content, expected) in cases {
+            let batch = try_to_arrow(content, Some(&keep)).unwrap();
+            let schema = batch.schema();
+            let names: Vec<_> = schema
+                .fields()
+                .iter()
+                .map(|field| field.name().as_str())
+                .collect();
+            assert_eq!(names, expected);
+        }
     }
 
     /// The projection set participates in the cache key: the same content

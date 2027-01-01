@@ -24,8 +24,9 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
   const releasesQuery = useRollouts()
   const rollouts = releasesQuery.data?.items ?? []
   const [search, setSearch] = useState('')
+  const term = search.trim().toLowerCase()
   const visible = rollouts.filter((item) =>
-    `${item.rollout_id} ${item.config_version_id}`.toLowerCase().includes(search.trim().toLowerCase()),
+    `${item.rollout_id} ${item.config_version_id}`.toLowerCase().includes(term),
   )
   const approvalRequired = useStatus().data?.approval_required ?? false
   const [selectedId, setSelectedId] = useState<string>()
@@ -160,6 +161,8 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
       setSelectedId(rollout.rollout_id)
       setBusy(false)
       invalidate()
+      // The Hub records the action on the original rollout, even when rollback creates a new one.
+      void queryClient.invalidateQueries({ queryKey: ['rollout-audit-history', id], exact: true })
       toast.success(t('toast.accepted'))
     } catch (cause) {
       setBusy(false)
@@ -284,7 +287,15 @@ export function Rollouts({ onError, canMutate = true }: RolloutsProps) {
         ) : releasesQuery.isError && !releasesQuery.data ? (
           <Blank icon="offline" text={t('shell.unavailable')} />
         ) : visible.length === 0 ? (
-          <Blank icon="rollouts" text={t(search ? 'work.noMatch' : 'rollouts.empty')} />
+          term ? (
+            <div className="panel-blank">
+              <Glyph name="search" size={24} />
+              <p>{t('work.noMatch')}</p>
+              <button onClick={() => setSearch('')}>{t('common.clearFilters')}</button>
+            </div>
+          ) : (
+            <Blank icon="rollouts" text={t('rollouts.empty')} />
+          )
         ) : (
           <>
             <div className="work-columns release-columns" aria-hidden="true">

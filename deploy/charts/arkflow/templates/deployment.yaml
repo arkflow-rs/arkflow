@@ -42,6 +42,7 @@ spec:
         - name: arkflow
           image: {{ include "arkflow.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/arkflow"]
           args: ["--config", "/app/etc/config.yaml"]
           ports:
             - name: http

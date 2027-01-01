@@ -4,14 +4,14 @@ streams:
   - id: sql-top-n
     input:
       type: memory
-      payload: |
-        [
-          {"user": "a", "amount": 10},
-          {"user": "a", "amount": 25},
-          {"user": "a", "amount": 7},
-          {"user": "b", "amount": 30},
+      # One JSON Lines message keeps all five orders in the same SQL batch.
+      messages:
+        - |
+          {"user": "a", "amount": 10}
+          {"user": "a", "amount": 25}
+          {"user": "a", "amount": 7}
+          {"user": "b", "amount": 30}
           {"user": "b", "amount": 3}
-        ]
     pipeline:
       thread_num: 2
       processors:
@@ -25,6 +25,8 @@ streams:
               FROM flow
             ) ranked
             WHERE rn <= 2
+            ORDER BY user, amount DESC
         - type: arrow_to_json
     output:
       type: stdout
+      append_newline: true
