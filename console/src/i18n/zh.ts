@@ -887,7 +887,8 @@ export const zh = {
   'editor.selectNodeHint': '选择一个节点以编辑其组件、Schema、时间与状态设置。',
   'editor.upgradeAccepted': '升级已受理',
   'editor.atomicAccepted': '原子升级已受理',
-  'editor.atomicAcceptedDetail': 'Hub 正在为作业 {job} 编排保存点、版本提交与重启。请求已受理，不代表新版本已开始运行。',
+  'editor.atomicAcceptedDetail':
+    'Hub 正在为作业 {job} 编排保存点、版本提交与重启。请求已受理，不代表新版本已开始运行。',
   'editor.atomicNodesLocked': '原子升级保持当前运行节点布局。',
   'editor.upgradeAcceptedDetail': 'Hub 已将作业 {job} 记录为停止并待恢复状态；在启动之前它不会处理任何数据。',
   'editor.startJob': '启动 {job}',

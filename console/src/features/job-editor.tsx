@@ -1154,9 +1154,7 @@ export function JobEditor({
       </div>
       {upgraded && (
         <div className="success validation">
-          <strong>
-            {upgraded.atomic ? t('editor.atomicAccepted') : t('editor.upgradeAccepted')}
-          </strong>
+          <strong>{upgraded.atomic ? t('editor.atomicAccepted') : t('editor.upgradeAccepted')}</strong>
           <p>
             {upgraded.atomic
               ? t('editor.atomicAcceptedDetail', { job: upgraded.job })
