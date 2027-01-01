@@ -86,6 +86,19 @@ jobs:
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           df -h /
 
+      # Provide the same extra link memory as the Linux image builds without
+      # changing the shipped profile. Leave any preconfigured swap untouched.
+      - name: Add swap for the release LTO link (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          df -h /mnt
+          swapfile="$(sudo mktemp /mnt/arkflow-release-swap.XXXXXX)"
+          sudo fallocate -l 24G "$swapfile"
+          sudo mkswap "$swapfile"
+          sudo swapon "$swapfile"
+          free -h
+
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
