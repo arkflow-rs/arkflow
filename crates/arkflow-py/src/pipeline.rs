@@ -585,9 +585,5 @@ pub(crate) fn py_run_yaml(
     if interrupt.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(crate::execution::raise_keyboard_interrupt());
     }
-    outcome.map_err(|error| {
-        crate::errors::raise(&arkflow_core::Error::Process(format!(
-            "run_yaml failed: {error}"
-        )))
-    })
+    outcome.map_err(|error| crate::errors::raise(&error))
 }

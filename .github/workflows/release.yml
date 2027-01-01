@@ -1,5 +1,5 @@
-# Release pipeline: a pushed v* tag builds multi-platform release binaries and
-# attaches them to a GitHub Release. Crate packaging is validated with
+# Release pipeline: a pushed v* tag builds multi-platform binaries and a tested wheel
+# and attaches them to a GitHub Release. Crate packaging is validated with
 # `cargo publish --dry-run` (never a real publish — crates.io credentials and
 # timing stay with the maintainer). Manual dispatch runs the same build matrix
 # without creating a Release, so the pipeline can be exercised between tags.
@@ -26,7 +26,7 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify-tag:
@@ -36,20 +36,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Test release version policy
+        run: python3 -m unittest discover -s ci/release
+
       # A tag must match the workspace version exactly, otherwise the built
       # binaries would report a different version than the Release they ship
       # in. Fail early with an actionable message before any platform spends
       # 20+ minutes building.
-      - name: Compare tag with Cargo.toml version
+      - name: Verify release version
         if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          TAG_NAME="${GITHUB_REF_NAME#v}"
-          WORKSPACE_VERSION="$(awk -F'"' '/^\[workspace.package\]/{in_pkg=1} in_pkg && /^version *=/{print $2; exit}' Cargo.toml)"
-          echo "tag: ${TAG_NAME}, workspace: ${WORKSPACE_VERSION}"
-          if [ "${TAG_NAME}" != "${WORKSPACE_VERSION}" ]; then
-            echo "::error::Tag v${TAG_NAME} does not match workspace version ${WORKSPACE_VERSION}. Bump [workspace.package] version in Cargo.toml (and crate refs), commit, then re-tag."
-            exit 1
-          fi
+        run: python3 ci/release/check-version.py "$GITHUB_REF_NAME"
+
+  wheel:
+    needs: verify-tag
+    uses: ./.github/workflows/python-wheel.yml
 
   build:
     name: Build ${{ matrix.target }}
@@ -69,9 +69,9 @@ jobs:
           # runner tier becomes unavailable.
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
     steps:
       - name: Checkout repository
@@ -145,6 +145,7 @@ jobs:
           path: |
             *.tar.gz
             *.sha256
+          if-no-files-found: error
           retention-days: 14
 
   crates-dry-run:
@@ -174,21 +175,18 @@ jobs:
       - name: Set PROTOC Environment Variable
         run: echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
 
-      # Dependency order matters even for --dry-run: crates.io resolution of a
-      # later crate needs its path-dep siblings packaged. No CARGO_REGISTRY_TOKEN
-      # is configured on purpose — a real publish is a maintainer action.
-      - name: cargo publish --dry-run (dependency order)
-        run: |
-          set -e
-          for crate in arkflow-core arkflow-plugin arkflow arkflow-server; do
-            echo "=== dry-run: ${crate} ==="
-            cargo publish -p "${crate}" --dry-run
-          done
+      # A single dry-run lets Cargo verify all four packages against its temporary
+      # registry. Per-crate dry-runs cannot resolve unpublished sibling versions.
+      - name: cargo publish --dry-run (workspace release crates)
+        run: cargo publish --dry-run -p arkflow-core -p arkflow-plugin -p arkflow -p arkflow-server
 
   release:
     name: Create GitHub Release
-    needs: [ verify-tag, build, crates-dry-run ]
-    if: startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success' && needs.crates-dry-run.result == 'success'
+    needs: [ verify-tag, build, crates-dry-run, wheel ]
+    # Dispatch (even on a tag) is always a non-publishing rehearsal.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -207,8 +205,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          shopt -s failglob
+          cd dist
+          sha256sum --check -- *.tar.gz.sha256
+          release_flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_flags+=(--prerelease --latest=false)
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             --title "${GITHUB_REF_NAME}" \
+            --repo "$GITHUB_REPOSITORY" \
+            "${release_flags[@]}" \
             --generate-notes \
             --verify-tag \
-            dist/*.tar.gz dist/*.sha256
+            *.tar.gz *.tar.gz.sha256 *.whl
