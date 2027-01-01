@@ -2876,13 +2876,16 @@ the local tutorial already gives you a registered node and a saved configuration
    should receive this rollout and which should remain unchanged.
 2. **Check the labels** on those nodes. Use the
    [node-label guide](/docs/operate/control-plane/node-labels-and-targeting)
-   to apply `tier=edge` to the intended group. Compare the matching IDs with
-   your target list before creating the rollout.
-3. In **Rollouts**, select the configuration version and choose **Label selector**.
-   Enter `tier=edge`. Continue only if the preview matches your target list
-   (only `node-a` in the local tutorial); creating the rollout pins that set.
-4. **Watch convergence** on the rollout detail; the badge turns green only
-   when every resolved node reports the target.
+   to apply `tier=edge` to the intended group. In **Overview → Fleet health → All**,
+   expand the nodes on every page. Check that the IDs showing `tier=edge` match
+   your target list exactly (only `node-a` in the local tutorial).
+3. In **Rollouts**, select the configuration version, choose **Label selector**, and
+   enter `tier=edge`. The preview shows a **count**, not node IDs. Compare it with
+   the number of IDs you checked (one in the tutorial). If it differs or labels
+   have changed, recheck the nodes in **Overview** before creating the rollout.
+4. **Verify the targets and watch convergence.** The Hub fixes the target set at
+   creation. In the rollout detail, compare the listed node IDs with your target
+   list and check that each node reports the target version.
 5. **Verify the audit trail**: the label replacement and the rollout creation
    appear as actor-attributed records.
 
