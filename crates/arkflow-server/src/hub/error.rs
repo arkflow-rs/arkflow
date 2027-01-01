@@ -103,6 +103,11 @@ impl From<StorageError> for HubError {
                 current: current_epoch,
             },
             StorageError::JobPauseConflict { .. } => Self::JobPauseConflict,
+            // The per-job partial unique index is the authoritative
+            // exclusivity guard: a racing initiate that slipped past the
+            // read check surfaces here as the same 409 the read check
+            // produces.
+            StorageError::JobUpgradeActiveConflict { .. } => Self::OrchestrationInProgress,
             StorageError::JobStopUnconfirmed => Self::JobStopUnconfirmed,
             StorageError::UserAlreadyExists => Self::UserAlreadyExists,
             StorageError::OidcSubjectConflict => Self::OidcSubjectConflict,
