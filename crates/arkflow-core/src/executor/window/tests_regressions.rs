@@ -300,3 +300,163 @@ async fn stalled_cap_update_does_not_buy_new_key_capacity() {
     assert_eq!(buffers.get(&(0, "a".into())).unwrap().count, 1);
     assert_eq!(rejected.acked.load(Ordering::SeqCst), 0);
 }
+
+/// A rejected admission after a session merge must undo *journal* effects,
+/// not just restore the in-memory map. Otherwise the old retained session's
+/// committed bytes can be deleted when the restored, earlier session fires.
+#[tokio::test]
+async fn cap_rejection_after_session_merge_preserves_committed_old_session() {
+    use crate::executor::state_journal::StateJournal;
+    use crate::state::StateBackend;
+
+    let mut cfg = eviction_config(3);
+    cfg.kind = WindowKind::Session { gap_ms: 1_000 };
+    let namespace = "cap-merge-journal-rollback";
+    let backend = Arc::new(InMemoryStateBackend::new(1).unwrap());
+    let journal = Arc::new(StateJournal::new(backend.clone()));
+    let op = ColumnarWindowOperator::with_journal(cfg.clone(), backend.clone(), journal, namespace);
+
+    // Establish two separate, durably persisted sessions.
+    op.process(batch(vec![(100, "a", 1), (2100, "a", 2)], None))
+        .await
+        .unwrap();
+    let later_key = ColumnarWindowOperator::state_key(2100, "a");
+    let committed_later = backend
+        .get(namespace, &later_key)
+        .unwrap()
+        .expect("the later session has committed state");
+
+    // Update both sessions and use one batch's allowed overshoot to open
+    // three more windows. All five retain the batch's fanout ACK.
+    let held = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    op.process_with_ack(
+        batch(
+            vec![
+                (100, "a", 1),
+                (2100, "a", 2),
+                (10000, "b", 1),
+                (10000, "c", 1),
+                (10000, "d", 1),
+            ],
+            None,
+        ),
+        held.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(op.buffers.lock().unwrap().len(), 5);
+    assert_eq!(op.pending_acks.lock().unwrap().len(), 5);
+    assert_eq!(held.acked.load(Ordering::SeqCst), 0);
+
+    // Bridge the two "a" sessions, then request a genuinely new key while
+    // the previous overshoot remains over cap. The whole delivery rejects.
+    let rejected = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let error = op
+        .process_with_ack(
+            batch(vec![(1100, "a", 99), (10000, "new", 1)], None),
+            rejected.clone(),
+        )
+        .await
+        .expect_err("the stalled cap must reject the whole mixed batch");
+    assert!(matches!(error, Error::WindowCapacity(_)));
+    {
+        let buffers = op.buffers.lock().unwrap();
+        assert_eq!(buffers.len(), 5);
+        assert_eq!(buffers.get(&(100, "a".into())).unwrap().count, 2);
+        assert_eq!(buffers.get(&(2100, "a".into())).unwrap().count, 2);
+    }
+    assert_eq!(op.pending_acks.lock().unwrap().len(), 5);
+    assert_eq!(rejected.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        backend.get(namespace, &later_key).unwrap().as_ref(),
+        Some(&committed_later),
+        "the rejection itself has not changed committed state",
+    );
+
+    // Only the restored EARLIER session is now ready. Its legitimate ACK
+    // must not apply a delete of the still-open LATER session that belonged
+    // to the rejected bridge.
+    let ProcessResult::SingleWithAck(out, ack) = op.on_watermark(1100).await.unwrap() else {
+        panic!("only the earlier restored session must fire");
+    };
+    assert_eq!(out.len(), 1);
+    ack.ack().await.unwrap();
+    assert_eq!(held.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(rejected.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        backend.get(namespace, &later_key).unwrap().as_ref(),
+        Some(&committed_later),
+        "committing the restored earlier session must not delete the committed later session",
+    );
+
+    // The later session is still durable for a fresh operator to restore.
+    let restored = ColumnarWindowOperator::with_journal(
+        cfg,
+        backend.clone(),
+        Arc::new(StateJournal::new(backend)),
+        namespace,
+    );
+    restored.restore_buffers().unwrap();
+    assert_eq!(
+        restored
+            .buffers
+            .lock()
+            .unwrap()
+            .get(&(2100, "a".into()))
+            .unwrap()
+            .count,
+        1,
+        "a restart must recover the committed later session before replay",
+    );
+}
+
+/// Deferring journal re-key staging must not weaken the successful merge:
+/// its old committed entry disappears only when the merged output settles.
+#[tokio::test]
+async fn successful_session_merge_deletes_committed_old_session_on_ack() {
+    use crate::executor::state_journal::StateJournal;
+    use crate::state::StateBackend;
+
+    let mut cfg = eviction_config(3);
+    cfg.kind = WindowKind::Session { gap_ms: 1_000 };
+    let namespace = "cap-merge-journal-success";
+    let backend = Arc::new(InMemoryStateBackend::new(1).unwrap());
+    let op = ColumnarWindowOperator::with_journal(
+        cfg,
+        backend.clone(),
+        Arc::new(StateJournal::new(backend.clone())),
+        namespace,
+    );
+    op.process(batch(vec![(100, "a", 1), (2100, "a", 2)], None))
+        .await
+        .unwrap();
+    let old_key = ColumnarWindowOperator::state_key(2100, "a");
+    let committed_old = backend.get(namespace, &old_key).unwrap().unwrap();
+    let source = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    op.process_with_ack(batch(vec![(1100, "a", 3)], None), source.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        backend.get(namespace, &old_key).unwrap().as_ref(),
+        Some(&committed_old)
+    );
+    assert_eq!(source.acked.load(Ordering::SeqCst), 0);
+    let ProcessResult::SingleWithAck(out, ack) = op.on_watermark(3100).await.unwrap() else {
+        panic!("the merged session must emit");
+    };
+    assert_eq!(out.len(), 1);
+    ack.ack().await.unwrap();
+    assert!(backend.get(namespace, &old_key).unwrap().is_none());
+    assert_eq!(source.acked.load(Ordering::SeqCst), 1);
+    let merged = backend
+        .get(namespace, &ColumnarWindowOperator::state_key(100, "a"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(super::aggregate::decode_buffer(&merged).unwrap().count, 3);
+}

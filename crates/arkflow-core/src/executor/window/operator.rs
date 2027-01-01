@@ -998,23 +998,6 @@ impl ColumnarWindowOperator {
                         }
                         merged.session_end_ms = merged_end;
                         let merged_key = (merged_start, key.clone());
-                        if let Some(journal) = &self.journal {
-                            // A re-keyed session may already have a committed
-                            // aggregate under one of the old starts. Defer those
-                            // deletions into the merged session's transaction so
-                            // a failed fired/source acknowledgement can replay
-                            // the row without losing the old aggregate.
-                            let merged_txn = self.window_txn(&merged_key)?;
-                            for old_key in &matched_keys {
-                                if old_key != &merged_key {
-                                    journal.delete(
-                                        merged_txn,
-                                        &self.namespace,
-                                        &Self::state_key(old_key.0, &old_key.1),
-                                    )?;
-                                }
-                            }
-                        }
                         session_rekeys.extend(
                             matched_keys
                                 .into_iter()
@@ -1214,6 +1197,23 @@ impl ColumnarWindowOperator {
         }
         drop(buffers);
         if !session_rekeys.is_empty() {
+            // Only stage re-key deletes after the whole batch has passed
+            // admission. An earlier merge may be followed by a capacity
+            // rejection; restoring the slots cannot undo a delete already
+            // staged in a surviving session's older transaction. Keep the
+            // delete tied to the successful merged window's acknowledgement.
+            if let Some(journal) = &self.journal {
+                for (old_key, new_key) in &session_rekeys {
+                    if old_key != new_key {
+                        let merged_txn = self.window_txn(new_key)?;
+                        journal.delete(
+                            merged_txn,
+                            &self.namespace,
+                            &Self::state_key(old_key.0, &old_key.1),
+                        )?;
+                    }
+                }
+            }
             let mut pending = self.pending_acks.lock().unwrap();
             for (old_key, new_key) in session_rekeys {
                 if old_key == new_key {
