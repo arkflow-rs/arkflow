@@ -364,10 +364,8 @@ export function JobEditor({
   const [componentQuery, setComponentQuery] = useState('')
   const [nodeIds, setNodeIds] = useState<string[]>(job?.node_ids ?? [])
   const [validation, setValidation] = useState<JobValidation>()
-  // The Hub records an upgraded Job as stopped / pending recovery, so the
-  // editor reports that state and offers the start action instead of closing
-  // as if the Job were running.
-  const [upgraded, setUpgraded] = useState<string>()
+  // Atomic acceptance starts orchestration; only a stopped-mode upgrade needs a manual start.
+  const [upgraded, setUpgraded] = useState<{ job: string; atomic: boolean }>()
   const editorTarget = `${mode}:${job?.job_id ?? ''}:${savepoint?.checkpoint_id ?? ''}:${proposalSpec?.id ?? ''}`
   const [issues, setIssues] = useState<string[]>([])
   const loadComponents = () => {
@@ -573,9 +571,11 @@ export function JobEditor({
         title:
           mode === 'create'
             ? t('editor.confirmCreate')
-            : t('editor.confirmUpgrade', {
-                checkpoint: savepoint?.checkpoint_id ?? t('editor.selectedSavepoint'),
-              }),
+            : mode === 'atomic'
+              ? t('editor.confirmAtomicUpgrade')
+              : t('editor.confirmUpgrade', {
+                  checkpoint: savepoint?.checkpoint_id ?? t('editor.selectedSavepoint'),
+                }),
         confirmLabel: t(mode === 'create' ? 'jobs.createJob' : 'editor.submitUpgrade'),
       }))
     )
@@ -587,10 +587,10 @@ export function JobEditor({
         onSaved()
       } else if (mode === 'atomic' && job) {
         await api.upgradeJobAtomic(job.job_id, next, job.generation, nodeIds)
-        setUpgraded(job.job_id)
+        setUpgraded({ job: job.job_id, atomic: true })
       } else if (job && savepoint) {
         await api.upgradeJob(job.job_id, next, savepoint.checkpoint_id, job.generation, nodeIds)
-        setUpgraded(job.job_id)
+        setUpgraded({ job: job.job_id, atomic: false })
       }
     })
   }
@@ -821,11 +821,13 @@ export function JobEditor({
       </details>
       <div className="node-picker">
         <span>{t('editor.targetNodes')}</span>
+        {mode === 'atomic' && <em>{t('editor.atomicNodesLocked')}</em>}
         {nodes.map((node) => (
           <label key={node.id}>
             <input
               type="checkbox"
               checked={nodeIds.includes(node.id)}
+              disabled={mode === 'atomic'}
               onChange={(event) => {
                 const next = event.target.checked
                   ? [...nodeIds, node.id]
@@ -1152,23 +1154,29 @@ export function JobEditor({
       </div>
       {upgraded && (
         <div className="success validation">
-          <strong>{t('editor.upgradeAccepted')}</strong>
-          <p>{t('editor.upgradeAcceptedDetail', { job: upgraded })}</p>
-          <div className="actions">
-            <button
-              disabled={busy || !canMutate}
-              title={!canMutate ? t('perm.requires', { action: 'operate' }) : undefined}
-              onClick={() =>
-                void onAction(t('editor.starting'), async () => {
-                  await api.setJobState(upgraded, 'running')
-                  onRefresh()
-                  onSaved()
-                })
-              }
-            >
-              {t('editor.startJob', { job: upgraded })}
-            </button>
-          </div>
+          <strong>{upgraded.atomic ? t('editor.atomicAccepted') : t('editor.upgradeAccepted')}</strong>
+          <p>
+            {upgraded.atomic
+              ? t('editor.atomicAcceptedDetail', { job: upgraded.job })
+              : t('editor.upgradeAcceptedDetail', { job: upgraded.job })}
+          </p>
+          {!upgraded.atomic && (
+            <div className="actions">
+              <button
+                disabled={busy || !canMutate}
+                title={!canMutate ? t('perm.requires', { action: 'operate' }) : undefined}
+                onClick={() =>
+                  void onAction(t('editor.starting'), async () => {
+                    await api.setJobState(upgraded.job, 'running')
+                    onRefresh()
+                    onSaved()
+                  })
+                }
+              >
+                {t('editor.startJob', { job: upgraded.job })}
+              </button>
+            </div>
+          )}
         </div>
       )}
       {validation && (
