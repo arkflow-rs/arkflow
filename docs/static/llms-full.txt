@@ -20115,7 +20115,7 @@ Review these before upgrading:
 | Audit access | `GET /audit` now enforces `ReadAudit` and the `audit` resource scope (operator role gets `403`). | Grant `admin`/`viewer` or an appropriate scope to audit readers. |
 | Configuration approval | Enabling `approval_required` on a deployment with fewer than two operator identities freezes publishing. | Configure a second identity before enabling. |
 | SQL output identifiers | Generated SQL quotes every identifier; malformed table names fail at build/validation time. | Validate SQL sink configs; avoid embedded NUL bytes in column names. |
-| Pulsar / multiple-input error contract | A subscription stream ending and an interior channel closing now surface as terminal errors instead of being ignored. | Update pipelines that relied on silent termination. |
+| Pulsar / multiple-input error contract | An unexpected Pulsar subscription end now signals a disconnection so the engine reconnects instead of ending the job. An interior input channel closing signals end-of-stream for that channel; other inputs continue and drain. | Do not rely on an unexpected subscription end to finish the job. Verify that multi-input pipelines continue draining active inputs when one channel closes. |
 
 ## Upgrade steps from 0.6.x
 
