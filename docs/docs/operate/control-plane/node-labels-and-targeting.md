@@ -46,13 +46,14 @@ or you want the console and API to describe targets by environment and tier.
 3. **Create a rollout with a selector.** In the console, choose "label
    selector" and enter the pairs; through the API, send the selector in place of
    `node_ids`. The response shows the resolved node set.
-4. **Review the resolved set before applying.** An empty set is rejected; a
-   smaller set than expected usually means a typo or a node that has not been
-   labelled yet.
+4. **Check the resolved IDs in the rollout detail.** An empty set is rejected.
+   If the target IDs must be fixed before submission, use **Pick nodes** instead
+   of a selector.
 5. If `approval_required` is on, submit for approval; the approver sees the
    pinned node set.
 
-After setting labels, switch the target method to Label selector. Check the matched nodes before creating the rollout; other nodes will not be changed.
+The selector preview counts currently registered nodes; it does not list every
+ID that can match the stored labels.
 
 <ControlPlaneScreenshot step="rollout-targets" alt="Rollout form with the staging and edge label selector and matched node" />
 

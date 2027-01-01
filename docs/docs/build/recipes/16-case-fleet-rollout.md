@@ -5,8 +5,8 @@ description: Case — a selector-targeted rollout across a Hub-managed fleet.
 
 # Fleet rollout case: Hub-managed nodes with a selector-targeted rollout.
 
-Use an already registered fleet to target a rollout by label and verify which
-nodes applied it. The registered example
+Try label targeting in an isolated, single-node demo. For an existing fleet,
+select exact node IDs instead. The registered example
 [`examples/case_fleet_rollout.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/case_fleet_rollout.yaml)
 (manifest name `case-fleet-rollout`) illustrates a single, disposable Agent with a
 local Hub and Kafka broker. You do not need to run that YAML for this recipe:
@@ -30,25 +30,28 @@ the local tutorial already gives you a registered node and a saved configuration
 
 1. **Identify the target nodes** in the fleet overview. Record which node IDs
    should receive this rollout and which should remain unchanged.
-2. **Check the labels** on those nodes. Use the
-   [node-label guide](/docs/operate/control-plane/node-labels-and-targeting)
-   to apply `tier=edge` to the intended group. In **Overview → Fleet health → All**,
-   expand the nodes on every page. Check that the IDs showing `tier=edge` match
-   your target list exactly (only `node-a` in the local tutorial).
-3. In **Rollouts**, select the configuration version, choose **Label selector**, and
-   enter `tier=edge`. The preview shows a **count**, not node IDs. Compare it with
-   the number of IDs you checked (one in the tutorial). If it differs or labels
-   have changed, recheck the nodes in **Overview** before creating the rollout.
-4. **Verify the targets and watch convergence.** The Hub fixes the target set at
-   creation. In the rollout detail, compare the listed node IDs with your target
-   list and check that each node reports the target version.
-5. **Verify the audit trail**: the label replacement and the rollout creation
-   appear as actor-attributed records.
+2. **Choose how to target the rollout.** In **Rollouts**, enter the configuration version:
+   - **Fresh, isolated demo with only `node-a` ever registered:** use the
+     [node-label guide](/docs/operate/control-plane/node-labels-and-targeting)
+     to label `node-a` with `tier=edge`. Choose **Label selector** and enter
+     `tier=edge`. The preview should show one registered node; stop if it does not.
+   - **Existing fleet or reused Hub storage:** choose **Pick nodes** and check
+     only the IDs on your target list. If an intended ID is missing, stop and
+     check its registration; do not substitute a selector.
+3. **Before you submit:** Overview and
+   the selector preview show currently registered nodes. The Hub resolves a
+   selector against stored labels, including nodes that have not re-registered
+   after a restart. A matching preview count does not guarantee the target IDs.
+   Create the rollout using the method above (or submit for approval if required).
+4. **Verify the targets and watch convergence.** In the rollout detail, compare
+   the listed IDs with your target list and check that each node reports the target version.
+5. **Verify the audit trail:** look for the rollout creation and, if you changed
+   labels in the demo, the label replacement.
 
 ## Expected result
 
-The edge fleet converges to the rolled-out configuration; the fleet overview
-shows labelled nodes; the audit stream carries the label and rollout records.
+The selected nodes report the target configuration version. In the single-node
+demo, the rollout detail lists only `node-a`.
 
 ## Verify and roll back
 
