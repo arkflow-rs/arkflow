@@ -196,7 +196,7 @@ async fn cap_rejection_rolls_back_the_whole_batch() {
         .process_with_ack(batch(vec![(20, "y", 1), (30, "z", 1)], None), mixed.clone())
         .await
         .expect_err("the stalled cap must reject the batch");
-    assert!(matches!(error, Error::Process(_)), "{error:?}");
+    assert!(matches!(error, Error::WindowCapacity(_)), "{error:?}");
     assert_eq!(
         mixed.acked.load(Ordering::SeqCst),
         0,
@@ -212,4 +212,91 @@ async fn cap_rejection_rolls_back_the_whole_batch() {
         "the rejected batch's keys must not appear: {:?}",
         buffers.keys().collect::<Vec<_>>()
     );
+}
+
+// A data batch can advance the watermark itself. It must not be rejected
+// merely because the old windows it is about to fire still hold their acks.
+#[tokio::test]
+async fn full_cap_accepts_data_batch_that_advances_watermark() {
+    let op = ColumnarWindowOperator::new(
+        eviction_config(2),
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "cap-watermark-progress",
+    );
+    let a = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let b = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    let c = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    op.process_with_ack(batch(vec![(10, "a", 1)], None), a.clone())
+        .await
+        .unwrap();
+    op.process_with_ack(batch(vec![(10, "b", 2)], None), b.clone())
+        .await
+        .unwrap();
+
+    let ProcessResult::SingleWithAck(out, ack) = op
+        .process_with_ack(batch(vec![(1010, "c", 3)], Some(1000)), c.clone())
+        .await
+        .expect("the watermark in this batch must unblock admission")
+    else {
+        panic!("the previous two windows must fire");
+    };
+    assert_eq!(out.len(), 2);
+    assert_eq!(a.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(b.acked.load(Ordering::SeqCst), 0);
+    assert_eq!(c.acked.load(Ordering::SeqCst), 0);
+    ack.ack().await.unwrap();
+    assert_eq!(a.acked.load(Ordering::SeqCst), 1);
+    assert_eq!(b.acked.load(Ordering::SeqCst), 1);
+    assert_eq!(c.acked.load(Ordering::SeqCst), 0);
+
+    let ProcessResult::SingleWithAck(out, ack) = op.on_watermark(2000).await.unwrap() else {
+        panic!("the newly admitted window must fire");
+    };
+    assert_eq!(out.len(), 1);
+    ack.ack().await.unwrap();
+    assert_eq!(a.acked.load(Ordering::SeqCst), 1);
+    assert_eq!(b.acked.load(Ordering::SeqCst), 1);
+    assert_eq!(c.acked.load(Ordering::SeqCst), 1);
+    assert!(op.pending_acks.lock().unwrap().is_empty());
+}
+
+// Updating old keys consumes no new-key allocation; it must not buy
+// additional capacity over multiple deliveries with a stalled watermark.
+#[tokio::test]
+async fn stalled_cap_update_does_not_buy_new_key_capacity() {
+    let op = ColumnarWindowOperator::new(
+        eviction_config(2),
+        Arc::new(InMemoryStateBackend::new(1).unwrap()),
+        "cap-mixed-update",
+    );
+    for key in ["a", "b"] {
+        op.process_with_ack(
+            batch(vec![(10, key, 1)], None),
+            Arc::new(CountingAck {
+                acked: AtomicUsize::new(0),
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    let rejected = Arc::new(CountingAck {
+        acked: AtomicUsize::new(0),
+    });
+    assert!(op
+        .process_with_ack(
+            batch(vec![(20, "a", 2), (20, "c", 3)], None),
+            rejected.clone(),
+        )
+        .await
+        .is_err());
+    let buffers = op.buffers.lock().unwrap();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(buffers.get(&(0, "a".into())).unwrap().count, 1);
+    assert_eq!(rejected.acked.load(Ordering::SeqCst), 0);
 }

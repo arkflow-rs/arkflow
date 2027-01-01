@@ -3775,6 +3775,23 @@ async fn process_chain(
                             .errors
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
+                    // Window admission pressure is transient state, not a
+                    // malformed record. Never bisect, drop, or send it down
+                    // a legacy/structured error edge: those paths can settle
+                    // its source offset even though no aggregate was applied.
+                    if matches!(&error, Error::WindowCapacity(_)) {
+                        let mut acknowledgements: Vec<_> =
+                            next.into_iter().map(|(_, ack)| ack).collect();
+                        acknowledgements.push(ack);
+                        acknowledgements.extend(remaining.map(|(_, ack)| ack));
+                        acknowledgements.extend(dlq_stage.acks);
+                        acknowledgements
+                            .extend(dlq_deliveries.into_iter().map(|delivery| delivery.ack));
+                        return Err(ProcessChainError::Fatal(FatalFailure {
+                            error,
+                            acknowledgements,
+                        }));
+                    }
                     // A protocol processor has already isolated its bad rows.
                     // An Err from it is a batch failure (e.g. invalid schema).
                     let effective_disposition = if chain.dlq.is_some()
@@ -4223,6 +4240,15 @@ fn bisect_recursion<'a>(
                 }
                 result => result,
             },
+        };
+        // A capacity failure during an already-started row isolation must
+        // also abort the delivery; it cannot be treated as a bad singleton.
+        let result = match result {
+            Err(error @ Error::WindowCapacity(_)) => {
+                outcome.pending_children.push(ack);
+                return Err(error);
+            }
+            result => result,
         };
         if batch.len() <= 1 {
             match result {

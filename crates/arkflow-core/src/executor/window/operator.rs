@@ -487,6 +487,44 @@ impl ColumnarWindowOperator {
         protection
     }
 
+    /// The same readiness/expiry predicates as fire_ready, applied only to
+    /// cross-batch residue. Those windows settle before the operation lock
+    /// is released on successful output acknowledgement. A stalled frontier
+    /// with no ready windows grants no additional capacity.
+    fn watermark_frees_capacity(
+        &self,
+        buffers: &BTreeMap<WindowKey, AggregateBuffer>,
+        new_slots: &BTreeSet<WindowKey>,
+        threshold: Option<i64>,
+    ) -> bool {
+        let Some(threshold) = threshold.filter(|_| self.config.trigger == WindowTrigger::Watermark)
+        else {
+            return false;
+        };
+        let lateness = self.config.allowed_lateness_ms as i64;
+        buffers
+            .iter()
+            .filter(|(key, buffer)| {
+                if new_slots.contains(*key) {
+                    return false;
+                }
+                let end = match self.config.kind {
+                    WindowKind::Session { gap_ms } => Self::session_end(key.0, buffer, gap_ms),
+                    WindowKind::Tumbling { size_ms } | WindowKind::Sliding { size_ms, .. } => {
+                        key.0.saturating_add(size_ms)
+                    }
+                };
+                let ready = end <= threshold && (!buffer.emitted || buffer.updated_since_emit);
+                let expired = buffer.emitted
+                    && !buffer.updated_since_emit
+                    && threshold.saturating_sub(end) > lateness;
+                !ready && !expired
+            })
+            .take(self.config.max_buffered_keys)
+            .count()
+            < self.config.max_buffered_keys
+    }
+
     /// All windows containing one event time. Tumbling yields one;
     /// sliding yields every containing window; session yields
     /// its gap-extended window (tracked per key in the buffer map).
@@ -844,6 +882,9 @@ impl ColumnarWindowOperator {
         // admission guard below.
         let current_watermark = *self.watermark_ms.lock().unwrap();
         let mut touched = BTreeSet::new();
+        // Only new live slots count toward this batch's permitted growth.
+        // Updating an existing slot cannot buy capacity for another key.
+        let mut new_slots = BTreeSet::new();
         let mut session_rekeys = Vec::new();
         let mut evicted_inline: BTreeSet<WindowKey> = BTreeSet::new();
         let mut legacy_rows = BTreeMap::<WindowKey, Vec<usize>>::new();
@@ -951,6 +992,7 @@ impl ColumnarWindowOperator {
                                 Some(buffer.clone())
                             });
                             buffers.remove(&(start, window_key.clone()));
+                            new_slots.remove(&(start, window_key.clone()));
                             matched_keys.push((start, window_key));
                             merged.merge(&buffer);
                         }
@@ -997,52 +1039,87 @@ impl ColumnarWindowOperator {
                 if excluded {
                     continue;
                 }
-                // One probe of the buffer map drives both the admission
-                // guards and the accumulation: the guards below only reject
-                // an ABSENT slot — a retained buffer (late-Update
-                // correction, release-race re-admission) is always admitted
-                // — so they live in the Vacant arm of the entry match
-                // instead of preceding a separate `contains_key`.
                 let slot = (window_start, key.clone());
-                // Cap admission (fail-closed): admitting a NEW slot must not
-                // push the table past `cap + this batch's own growth` (the
-                // spec allows one batch's worth of overshoot). The guard
-                // fires only when the CROSS-BATCH residue has filled the
-                // cap: the watermark has stalled, every earlier batch's
-                // keys still hold pending acknowledgements, and admitting
-                // yet another batch would grow without bound — reject the
-                // WHOLE batch instead. The caller restores the captured
-                // before-images and the source delivery replays
-                // (at-least-once: no data dropped, no source offset
-                // advanced). Within one batch, later new keys stay allowed
-                // (rejecting them would deadlock a session merge that must
-                // complete atomically); the end-of-batch eviction and the
-                // next batch's guard bound that overshoot. Updates to
-                // retained keys never enter this branch, and
-                // watermark/control batches carry no rows, so they always
-                // pass.
-                if !buffers.contains_key(&slot)
-                    && buffers.len() >= self.config.max_buffered_keys.saturating_add(touched.len())
-                {
-                    let protection = self.eviction_protection(&touched);
-                    // Free at least one slot BELOW the cap so the new
-                    // admission fits: the generic eviction stops AT the cap,
-                    // which would leave the table full for this insert.
-                    evicted_inline.extend(self.evict_overflowed_buffers(
-                        &mut buffers,
-                        &protection,
-                        images,
-                        self.config.max_buffered_keys.saturating_sub(1),
-                    ));
-                    if !buffers.contains_key(&slot)
-                        && buffers.len()
-                            >= self.config.max_buffered_keys.saturating_add(touched.len())
+                if !buffers.contains_key(&slot) {
+                    // A membership whose window already closed behind this
+                    // operator's watermark frontier and whose buffer was
+                    // already fired and cleaned must not be re-opened as a
+                    // fresh aggregate: the next fire would duplicate an
+                    // already emitted window result. The gate marks
+                    // known-late memberships with exclusion markers; this
+                    // guard covers the release race where an unmarked row
+                    // reaches the operator after the frontier moved past
+                    // its window. Session timing is excluded: its dynamic
+                    // per-key lateness is owned by `session_late_masks`,
+                    // and bridged sessions legitimately re-key closed
+                    // windows.
+                    if !self.config.legacy_payload
+                        && !matches!(self.config.kind, WindowKind::Session { .. })
+                        && !late_update_flags.is_some_and(|flags| flags.value(row))
+                        && current_watermark.is_some_and(|watermark| window_end <= watermark)
                     {
-                        drop(buffers);
-                        return Err(Error::Process(format!(
-                            "window operator: aggregate buffer cap {} exhausted with every buffered window still awaiting acknowledgement; rejecting the batch for replay (advance the watermark or raise max_buffered_keys)",
-                            self.config.max_buffered_keys
-                        )));
+                        continue;
+                    }
+                    // A late Update corrects an already retained
+                    // aggregate. Do not create a new partial buffer for a
+                    // window that has already been cleaned up after its
+                    // lateness deadline. A targeted late update may share
+                    // a row with a still open sliding membership: only
+                    // the explicitly marked closed memberships require an
+                    // existing aggregate; the unmarked memberships are
+                    // admitted normally.
+                    if late_update_flags.is_some_and(|flags| flags.value(row)) {
+                        let targeted = late_update_window_ends.is_some_and(|values| {
+                            values.is_valid(row)
+                                && values.value(row).split(',').any(|value| {
+                                    value
+                                        .parse::<i64>()
+                                        .map(|end| end == window_end)
+                                        .unwrap_or(false)
+                                })
+                        });
+                        if late_update_window_ends.is_none() || targeted {
+                            continue;
+                        }
+                    }
+                    // A session re-key has already removed its matched slots;
+                    // reinserting the merged buffer cannot grow the map.
+                    // For true new keys, count only slots created by this
+                    // batch, not old keys it happened to update.
+                    if session_seed.is_none()
+                        && buffers.len()
+                            >= self
+                                .config
+                                .max_buffered_keys
+                                .saturating_add(new_slots.len())
+                    {
+                        let protection = self.eviction_protection(&touched);
+                        evicted_inline.extend(self.evict_overflowed_buffers(
+                            &mut buffers,
+                            &protection,
+                            images,
+                            self.config.max_buffered_keys.saturating_sub(1),
+                        ));
+                        // A data batch may carry the watermark that frees the
+                        // very ACKs blocking admission. Don't reject it before
+                        // fire_ready can settle those older windows.
+                        if buffers.len()
+                            >= self
+                                .config
+                                .max_buffered_keys
+                                .saturating_add(new_slots.len())
+                            && !self.watermark_frees_capacity(
+                                &buffers,
+                                &new_slots,
+                                current_watermark,
+                            )
+                        {
+                            drop(buffers);
+                            return Err(Error::WindowCapacity(format!(
+                                "window aggregate buffer cap {} exhausted with buffered windows still awaiting acknowledgement; rejecting the batch for replay (advance the watermark or raise max_buffered_keys)",
+                                self.config.max_buffered_keys
+                            )));
+                        }
                     }
                 }
                 let entry = match buffers.entry(slot.clone()) {
@@ -1051,49 +1128,11 @@ impl ColumnarWindowOperator {
                         entry.into_mut()
                     }
                     std::collections::btree_map::Entry::Vacant(vacant) => {
-                        // A membership whose window already closed behind this
-                        // operator's watermark frontier and whose buffer was
-                        // already fired and cleaned must not be re-opened as a
-                        // fresh aggregate: the next fire would duplicate an
-                        // already emitted window result. The gate marks
-                        // known-late memberships with exclusion markers; this
-                        // guard covers the release race where an unmarked row
-                        // reaches the operator after the frontier moved past
-                        // its window. Session timing is excluded: its dynamic
-                        // per-key lateness is owned by `session_late_masks`,
-                        // and bridged sessions legitimately re-key closed
-                        // windows.
-                        if !self.config.legacy_payload
-                            && !matches!(self.config.kind, WindowKind::Session { .. })
-                            && !late_update_flags.is_some_and(|flags| flags.value(row))
-                            && current_watermark.is_some_and(|watermark| window_end <= watermark)
-                        {
-                            continue;
-                        }
-                        // A late Update corrects an already retained
-                        // aggregate. Do not create a new partial buffer for a
-                        // window that has already been cleaned up after its
-                        // lateness deadline. A targeted late update may share
-                        // a row with a still open sliding membership: only
-                        // the explicitly marked closed memberships require an
-                        // existing aggregate; the unmarked memberships are
-                        // admitted normally.
-                        if late_update_flags.is_some_and(|flags| flags.value(row)) {
-                            let targeted = late_update_window_ends.is_some_and(|values| {
-                                values.is_valid(row)
-                                    && values.value(row).split(',').any(|value| {
-                                        value
-                                            .parse::<i64>()
-                                            .map(|end| end == window_end)
-                                            .unwrap_or(false)
-                                    })
-                            });
-                            if late_update_window_ends.is_none() || targeted {
-                                continue;
-                            }
-                        }
                         // The slot did not exist before this operation.
                         Self::capture_slot(images, &slot, || None);
+                        if images.get(&slot).is_some_and(Option::is_none) {
+                            new_slots.insert(slot.clone());
+                        }
                         vacant.insert(AggregateBuffer::default())
                     }
                 };

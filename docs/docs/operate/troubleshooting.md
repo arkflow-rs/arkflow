@@ -183,10 +183,12 @@ pauses the fetch rather than dropping data.
 
 :::note
 When the watermark stalls and every buffered window still waits for its
-acknowledgement, a window operator REJECTS new-key batches (`Process` error,
-full replay) instead of evicting unacknowledged state or growing without
-bound. Advance the watermark or raise `max_buffered_keys` — see the window
-component page.
+acknowledgement, a window operator fails new-key batches (`WindowCapacity`
+error) instead of evicting unacknowledged state or growing without bound.
+A batch that carries a watermark closing enough older windows can proceed;
+otherwise delivery fails without dead-lettering or acknowledging the rejected
+batch. A replayable source can retry after restart. Advance the watermark or
+raise `max_buffered_keys` — see the window component page.
 :::
 
 **Related.** [Backpressure & ordered delivery](/docs/build/backpressure),

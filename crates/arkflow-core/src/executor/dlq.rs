@@ -253,6 +253,7 @@ pub(crate) fn classify_sink_error(error: &Error, kernel_timed_out: bool) -> Sink
         Error::Disconnection
         | Error::Connection(_)
         | Error::InputChannelClosed
+        | Error::WindowCapacity(_)
         | Error::Config(_)
         | Error::Authentication(_)
         | Error::EOF => SinkErrorClass::NeverRoutable,
@@ -1029,6 +1030,7 @@ mod tests {
             Error::Disconnection,
             Error::Connection("unreachable".into()),
             Error::InputChannelClosed,
+            Error::WindowCapacity("full".into()),
             Error::Config("bad".into()),
             Error::Authentication("denied".into()),
             Error::EOF,
