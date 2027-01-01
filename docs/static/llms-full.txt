@@ -17664,6 +17664,14 @@ causes a burst then a pause; `max_buffered_keys` or join capacity eviction warns
 or raise the join bound. On a replayable source, backpressure is safe — it
 pauses the fetch rather than dropping data.
 
+:::note
+When the watermark stalls and every buffered window still waits for its
+acknowledgement, a window operator REJECTS new-key batches (`Process` error,
+full replay) instead of evicting unacknowledged state or growing without
+bound. Advance the watermark or raise `max_buffered_keys` — see the window
+component page.
+:::
+
 **Related.** [Backpressure & ordered delivery](/docs/build/backpressure),
 [Backpressure and ordered delivery](/docs/build/backpressure).
 

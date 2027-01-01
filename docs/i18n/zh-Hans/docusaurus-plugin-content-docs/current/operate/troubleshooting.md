@@ -164,6 +164,12 @@ WAL。流运行期间绝不要删除其 WAL。
 **修复。** 提高 processor 并行度、减小窗口、增加 sink 容量，或提高连接上界。
 在可重放 source 上，背压是安全的——它暂停拉取而不是丢数据。
 
+:::note
+当水位线停滞、每个缓冲窗口都在等待确认时，窗口算子会拒绝新键批次（`Process`
+错误、整批重放），而不是驱逐未确认状态或无界增长。推进水位线或调大
+`max_buffered_keys`——参见窗口组件页。
+:::
+
 **相关。**[背压与缓冲](/zh-Hans/docs/build/backpressure)、
 [背压与有序投递](/zh-Hans/docs/build/backpressure)。
 
