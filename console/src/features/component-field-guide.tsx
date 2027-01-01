@@ -49,6 +49,16 @@ function FieldRows({ fields, prefix }: { fields: ReturnType<typeof fieldsOf>; pr
                     <code>{spec.enum.map((option) => JSON.stringify(option)).join(', ')}</code>
                   </span>
                 )}
+                {typeof spec.minimum === 'number' && (
+                  <span>
+                    {t('components.minimum')}: <code>{spec.minimum}</code>
+                  </span>
+                )}
+                {typeof spec.maximum === 'number' && (
+                  <span>
+                    {t('components.maximum')}: <code>{spec.maximum}</code>
+                  </span>
+                )}
                 {Object.hasOwn(spec, 'default') ? (
                   <span>
                     {t('components.defaultValue')}: <code>{JSON.stringify(spec.default)}</code>

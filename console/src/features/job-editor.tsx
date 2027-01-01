@@ -60,11 +60,13 @@ function SchemaForm({
   value,
   onChange,
   path = '',
+  optional = false,
 }: {
   schema: any
   value: any
   onChange: (value: any) => void
   path?: string
+  optional?: boolean
 }) {
   const t = useT()
   if (!schema) return <KeyValueForm value={value} onChange={onChange} path={path} />
@@ -134,8 +136,8 @@ function SchemaForm({
             {child.description && <small>{child.description}</small>}
             <SchemaForm
               schema={child}
-              // Enum fields must distinguish an omitted value from an explicit choice.
-              value={child.enum ? value?.[key] : (value?.[key] ?? child.default ?? '')}
+              optional={!schema.required?.includes(key)}
+              value={schemaFieldValue(schema, value, key)}
               onChange={(next) => onChange({ ...(value ?? {}), [key]: next })}
               path={`${path}/${JSON.stringify(key)}`}
             />
@@ -193,24 +195,39 @@ function SchemaForm({
       </select>
     )
   }
-  const type = schema.type ?? typeof value
+  // An optional scalar receives undefined only after a numeric clear; absent fields use their default or ''.
+  const type = schema.type ?? (optional && value === undefined ? 'number' : typeof value)
   return (
     <input
       type={type === 'integer' || type === 'number' ? 'number' : type === 'boolean' ? 'checkbox' : 'text'}
       checked={type === 'boolean' ? Boolean(value) : undefined}
       value={type === 'boolean' ? undefined : (value ?? '')}
-      onChange={(event) =>
-        onChange(
-          type === 'boolean'
-            ? event.target.checked
-            : type === 'number' || type === 'integer'
-              ? Number(event.target.value)
-              : event.target.value,
-        )
-      }
+      onChange={(event) => {
+        const text = event.target.value
+        if (type === 'boolean') onChange(event.target.checked)
+        else if (type === 'number' || type === 'integer')
+          onChange(optional && text === '' ? undefined : Number(text))
+        else onChange(text)
+      }}
     />
   )
 }
+function schemaFieldValue(schema: any, value: any, key: string) {
+  const child = schema.properties[key]
+  const current = value?.[key]
+  // Preserve enum omission, and the explicit `undefined` set while clearing
+  // an optional number. Re-inserting its default here prefixes the next digit.
+  if (
+    child.enum ||
+    (current === undefined &&
+      Object.hasOwn(value ?? {}, key) &&
+      !schema.required?.includes(key) &&
+      (child.type == null || child.type === 'integer' || child.type === 'number'))
+  )
+    return current
+  return current ?? child.default ?? ''
+}
+
 function KeyValueForm({
   value,
   onChange,

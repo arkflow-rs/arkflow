@@ -40,3 +40,5 @@ streams:
 
     output:
       type: stdout
+      codec:
+        type: json

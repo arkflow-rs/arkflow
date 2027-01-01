@@ -145,7 +145,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
       {
         name: 'modbus',
         route: '/docs/components/inputs/modbus',
-        description: `Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.`,
+        description: `Polls Modbus TCP devices, reading coils, discrete inputs, or registers.`,
         feature: 'connectors-modbus',
         capabilities: ['job_ok', 'stream_ok'],
         scenarios: ['stream', 'timeseries'],
@@ -179,7 +179,7 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
       {
         name: 'multiple_inputs',
         route: '/docs/components/inputs/multiple_inputs',
-        description: `Combines multiple input sources into a single stream. Each source is tagged with __meta_source.`,
+        description: `Combines multiple input sources into one stream without adding a source column.`,
         feature: null,
         capabilities: ['job_ok', 'stream_ok'],
         scenarios: ['stream'],
@@ -1314,16 +1314,16 @@ streams:
   {
     id: 'fleet',
     file: 'examples/case_fleet_rollout.yaml',
-    yaml: `# Case: fleet rollout — a distributed job across Hub-managed agents.
-# Start the Hub (ARKFLOW_HUB_STORAGE + operator/node credentials), then run
-# this config on each compute node; the node registers and reconciles against
-# the Hub, then label the node via \`PUT /api/v1/nodes/{id}/labels\` for selector
-# targeting. See docs/docs/get-started/control-plane-fleet.md for the walkthrough.
+    yaml: `# Illustrative workload for ONE disposable Agent on an isolated machine.
+# Requires a local Hub and Kafka on localhost:9092. The fixed node ID is for
+# this demo only: every Agent in a fleet needs a different node ID.
+# For a first selector rollout, use the local tutorial and its saved version;
+# do not copy this file to other hosts. See docs/docs/build/recipes/16-case-fleet-rollout.md.
 logging:
   level: info
 health_check:
   enabled: false
-  hub_urls: ["http://hub-a:8080"]
+  hub_urls: ["http://127.0.0.1:8080"]
   node_id: "edge-node-a"
   node_token: "\${env:ARKFLOW_NODE_TOKEN:-}"
 streams:

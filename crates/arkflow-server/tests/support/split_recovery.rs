@@ -320,7 +320,22 @@ async fn lost_split_source_restarts_survivor_from_one_committed_cut() {
     }
     wait_until(|| async { server.hub.job(JOB).await.unwrap().unwrap().convergence == "converged" })
         .await;
-    assert_eq!(server.hub.schedule_periodic_checkpoints().await.unwrap(), 1);
+    // Convergence alone does not guarantee checkpoint eligibility. Retry an
+    // empty tick, but never issue a second round after a record is created.
+    wait_until(|| async {
+        match server.hub.schedule_periodic_checkpoints().await.unwrap() {
+            1 => true,
+            0 => {
+                assert!(
+                    server.hub.job_checkpoints(JOB).await.unwrap().is_empty(),
+                    "checkpoint scheduler returned zero after creating a record"
+                );
+                false
+            }
+            count => panic!("unexpected checkpoint round count: {count}"),
+        }
+    })
+    .await;
     wait_until(|| async {
         server
             .hub

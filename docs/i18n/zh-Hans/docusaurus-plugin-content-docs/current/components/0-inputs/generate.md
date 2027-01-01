@@ -7,7 +7,7 @@ hide_table_of_contents: true
 
 # Generate
 
-Generate 输入按固定间隔产出合成的文本消息——引擎的内建试验台。每次读取返回 `batch_size` 份相同的 `context` 字符串，直到 `count` 用完（随后输入以 EOF 结束）。
+Generate 输入按固定间隔产出合成的文本消息——引擎的内建试验台。每次读取最多返回 `batch_size` 份相同的 `context` 字符串。若设置了 `count`，最后一批只返回剩余消息；下一次读取立即返回 EOF，无需再等一个间隔。
 
 <Topology
   title="pipeline position"
@@ -86,7 +86,7 @@ Generate 的四阶段演示——`context: '{ "sensor": "temp_1", "value": 10 }'
 
 | 阶段 | 组件 | 数据的状态 |
 | --- | --- | --- |
-| 一、接入 | `generate` | 4 份相同二进制载荷组成一个批次，立即发出，之后每隔 `interval` 一次 |
+| 一、接入 | `generate` | 立即发出一批共 4 份相同的二进制载荷；下一次读取返回 EOF |
 | 二、解码 | `json_to_arrow` | 列 `sensor`（Utf8）、`value`（Int64）——由相同行推断 |
 | 三、过滤 | `sql WHERE value >= 10` | 四行全部幸存（value = 10） |
 | 四、投递 | `stdout`（经 `arrow_to_json`） | 四行相同的 JSON |

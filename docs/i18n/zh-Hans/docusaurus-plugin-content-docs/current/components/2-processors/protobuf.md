@@ -5,7 +5,7 @@ description: ArkFlow 文档页面。
 
 # Protobuf
 
-Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互转换。它注册了两种处理器类型：`arrow_to_protobuf` 将 Arrow 列序列化为 Protobuf 二进制数据，`protobuf_to_arrow` 则将 Protobuf 二进制数据解码为 Arrow 批次。消息描述符从 `.proto` 源文件（或预构建的描述符集）加载。
+Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互转换。它注册了两种处理器类型：`arrow_to_protobuf` 将 Arrow 列序列化为 Protobuf 二进制数据，`protobuf_to_arrow` 则将 Protobuf 二进制数据解码为 Arrow 批次。处理器在启动时编译本地 `.proto` 源文件，不接受预编译的二进制描述符集。
 
 ## 配置
 
@@ -14,7 +14,7 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
 | Field | Type | Required | Default | 描述 |
 |-------|------|----------|---------|-------------|
 | type | string | yes | — | `arrow_to_protobuf` \| `protobuf_to_arrow` |
-| proto_inputs | array&lt;string&gt; | yes | — | 描述消息类型的 `.proto` 文件（或描述符集二进制文件）的路径。 |
+| proto_inputs | array&lt;string&gt; | yes | — | 描述消息类型的 `.proto` 源文件路径，或包含这些文件的目录。 |
 | proto_includes | array&lt;string&gt; | no | — | 解析 Protobuf 导入时搜索的目录。 |
 | message_type | string | yes | — | 完全限定的 Protobuf 消息类型名（如 `example.MyMessage`）。 |
 | value_field | string | no | — | 承载 Protobuf 数据的二进制字段的名称。仅适用于 `protobuf_to_arrow`；默认为引擎默认的二进制值字段。 |
@@ -29,8 +29,8 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
   proto_inputs: ["./examples/message.proto"]
   message_type: "message.Message"
   fields_to_include:
-    - "field1"
-    - "field2"
+    - "sensor"
+    - "value"
 ```
 
 ### Protobuf 转 Arrow
@@ -39,8 +39,9 @@ Protobuf 处理器在 Apache Arrow 批次与 Protocol Buffers 消息之间相互
 - type: "protobuf_to_arrow"
   proto_inputs: ["./examples/message.proto"]
   message_type: "message.Message"
-  value_field: "data"
 ```
+
+以上两步可串联使用。这里只编码 `sensor` 和 `value`，未编码的 proto3 字段 `timestamp` 解码为 `0`。要保留全部三个字段，请省略 `fields_to_include`。
 
 ## 说明
 

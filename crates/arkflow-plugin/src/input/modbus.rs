@@ -274,7 +274,7 @@ pub fn init() -> Result<(), Error> {
     arkflow_core::input::register_input_builder("modbus", Arc::new(ModbusInputBuilder))?;
     register_input_metadata(ComponentMetadata::with_schema(
         "modbus",
-        "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.",
+        "Polls Modbus TCP devices, reading coils, discrete inputs, or registers.",
         serde_json::json!({
             "type": "object",
             "additionalProperties": false,
@@ -295,7 +295,7 @@ pub fn init() -> Result<(), Error> {
                         "required": ["type", "name", "address", "quantity"]
                     }
                 },
-                "interval": {"type": "string", "description": "Poll interval (humantime)."}
+                "interval": {"type": "string", "description": "Delay after a successful poll before the next one (humantime); the first poll does not wait for this interval."}
             },
             "required": ["addr", "slave_id", "points", "interval"]
         }),

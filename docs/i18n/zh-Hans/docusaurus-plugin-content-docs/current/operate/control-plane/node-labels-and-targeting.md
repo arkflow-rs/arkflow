@@ -35,22 +35,8 @@ description: 为节点打标签，并用 selector 定向 rollout。
 
 ## 步骤
 
-1. **查看节点当前标签**:
-
-   ```bash
-   curl -s -H "Authorization: Bearer $TOKEN" \
-     http://hub:8080/api/v1/nodes | jq '.items[] | {node_id, labels}'
-   ```
-
-2. **替换节点标签**（全量 map）:
-
-   ```bash
-   curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{"labels":{"env":"prod","tier":"edge"}}' \
-     http://hub:8080/api/v1/nodes/node-a/labels
-   ```
-
+1. 在已登录的控制台打开**总览**，按节点 ID 找到并展开目标节点，选择**标签**。编辑框会显示此节点已有的标签。
+2. 保留所有仍需使用的标签，将 `tier=edge` 单独写在一行（已有 `tier` 时改它的值）。点击**确认**后，提交的内容将替换完整标签集。重新打开同一节点的**标签**，核对保存结果。
 3. **用 selector 创建 rollout。** 在控制台选择「标签 selector」并输入键值对；
    通过 API 时用 selector 代替 `node_ids`。响应会显示解析后的节点集。
 4. **应用前复核解析集合。** 空集合会被拒绝；比预期小的集合通常意味着拼写错误

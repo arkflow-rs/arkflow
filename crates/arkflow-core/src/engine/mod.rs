@@ -790,7 +790,10 @@ async fn supervise_local_job_with_restart(
                 );
                 tokio::select! {
                     // The backoff wait must not delay an engine shutdown.
-                    _ = jobs_token.cancelled() => return,
+                    _ = jobs_token.cancelled() => {
+                        statuses.set_succeeded(spec.id.as_str());
+                        return;
+                    }
                     _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {}
                 }
             }

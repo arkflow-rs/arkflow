@@ -99,7 +99,8 @@ export function dagToJobSpec(nodes: DagNode[], edges: Edge[], base: JobSpec = {}
     let config: unknown
     if (data.kind === 'processor') {
       const processor = clone(data.config ?? {})
-      if (!processor.type) processor.type = data.component
+      if (usesRegistryProcessor(data.kind, data.operatorKind) && !processor.type)
+        processor.type = data.component
       config = processor
     } else {
       config = clone(data.operatorConfig === undefined ? {} : data.operatorConfig)

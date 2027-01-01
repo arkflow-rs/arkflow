@@ -1761,12 +1761,12 @@
         {
           "type": "object",
           "title": "modbus",
-          "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers.",
+          "description": "Polls Modbus TCP devices, reading coils, discrete inputs, or registers.",
           "properties": {
             "type": {
               "type": "string",
               "const": "modbus",
-              "description": "Polls Modbus TCP devices on a fixed interval, reading coils, discrete inputs, or registers."
+              "description": "Polls Modbus TCP devices, reading coils, discrete inputs, or registers."
             },
             "name": {
               "type": "string",
@@ -1984,7 +1984,7 @@
             },
             "interval": {
               "type": "string",
-              "description": "Poll interval (humantime)."
+              "description": "Delay after a successful poll before the next one (humantime); the first poll does not wait for this interval."
             }
           },
           "required": [
@@ -2228,7 +2228,7 @@
                 1,
                 2
               ],
-              "default": 0,
+              "default": 1,
               "description": "Quality of Service level."
             },
             "clean_session": {
@@ -2285,12 +2285,12 @@
         {
           "type": "object",
           "title": "multiple_inputs",
-          "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source.",
+          "description": "Combines multiple input sources into one stream without adding a source column.",
           "properties": {
             "type": {
               "type": "string",
               "const": "multiple_inputs",
-              "description": "Combines multiple input sources into a single stream. Each source is tagged with __meta_source."
+              "description": "Combines multiple input sources into one stream without adding a source column."
             },
             "name": {
               "type": "string",
@@ -6122,7 +6122,7 @@
                 1,
                 2
               ],
-              "default": 0,
+              "default": 1,
               "description": "Quality of Service."
             },
             "clean_session": {

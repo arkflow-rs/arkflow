@@ -38,22 +38,11 @@ or you want the console and API to describe targets by environment and tier.
 
 ## Steps
 
-1. **Inspect current labels** for a node:
-
-   ```bash
-   curl -s -H "Authorization: Bearer $TOKEN" \
-     http://hub:8080/api/v1/nodes | jq '.items[] | {node_id, labels}'
-   ```
-
-2. **Replace a node's labels** (full map):
-
-   ```bash
-   curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{"labels":{"env":"prod","tier":"edge"}}' \
-     http://hub:8080/api/v1/nodes/node-a/labels
-   ```
-
+1. In the signed-in console, open **Overview**, expand the intended node by ID,
+   and choose **Labels**. The editor opens with that node's current labels.
+2. Keep every label that should remain, and add or update `tier=edge` on its
+   own line. Select **Confirm** to replace the complete label map. Reopen
+   **Labels** for the same node and check the saved values.
 3. **Create a rollout with a selector.** In the console, choose "label
    selector" and enter the pairs; through the API, send the selector in place of
    `node_ids`. The response shows the resolved node set.

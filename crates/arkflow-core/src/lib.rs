@@ -340,15 +340,10 @@ impl MessageBatch {
             DataType::Binary,
             false,
         )];
-        let mut columns: Vec<ArrayRef> = Vec::with_capacity(content.len());
-
         let bytes: Vec<_> = content.iter().map(|x| x.as_ref()).collect();
-
         let array = BinaryArray::from_vec(bytes);
-        columns.push(Arc::new(array));
-
         let schema = Arc::new(Schema::new(fields));
-        let batch = RecordBatch::try_new(schema, columns)
+        let batch = RecordBatch::try_new(schema, vec![Arc::new(array)])
             .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
 
         Ok(Self {
@@ -385,7 +380,7 @@ impl MessageBatch {
             DataType::Binary,
             false,
         )));
-        let new_schema = Arc::new(Schema::new(fields));
+        let new_schema = Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()));
 
         let binary_data: Vec<&[u8]> = content.iter().map(|v| v.as_slice()).collect();
         columns.push(Arc::new(BinaryArray::from(binary_data)));

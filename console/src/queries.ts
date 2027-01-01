@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  hashKey,
   keepPreviousData,
   replaceEqualDeep,
   useMutation,
@@ -225,10 +226,11 @@ export function useEvents(query: EventListQuery = {}) {
   })
 }
 
-export function useMetrics(nodeId?: string) {
+export function useMetrics(nodeId?: string, enabled = true) {
   return useQuery({
     queryKey: ['live', 'metrics', nodeId ?? null],
     queryFn: () => api.metrics(nodeId).then((metrics) => metrics ?? null),
+    enabled,
     ...live,
   })
 }
@@ -260,9 +262,17 @@ export function useRollouts() {
 // own cache entry so paging never serves a stale first page forever.
 export function useAudit(query: AuditListQuery = {}) {
   return useQuery({
-    queryKey: ['audit', query],
+    queryKey: ['audit', query] as const,
     queryFn: () => api.audit(query),
-    placeholderData: keepPreviousData,
+    // Keep the pager mounted between pages of the same result set, but never
+    // reuse a count for different filters or page sizes.
+    placeholderData: (previousData, previousQuery) => {
+      const previousParams = previousQuery?.queryKey[1]
+      if (!previousParams) return undefined
+      const { page: _previousPage, ...previousFilters } = previousParams
+      const { page: _page, ...filters } = query
+      return hashKey([previousFilters]) === hashKey([filters]) ? previousData : undefined
+    },
   })
 }
 

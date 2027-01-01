@@ -8,7 +8,8 @@ use arkflow_core::{
 };
 use async_trait::async_trait;
 use datafusion::arrow::datatypes::FieldRef;
-use datafusion::arrow::datatypes::{Field, Schema, TimeUnit};
+use datafusion::arrow::datatypes::{ByteArrayType, Field, Schema, TimeUnit};
+use datafusion::arrow::record_batch::RecordBatchOptions;
 use datafusion::arrow::{array::*, datatypes::DataType};
 use datafusion::parquet::data_type::AsBytes;
 use serde::{Deserialize, Serialize};
@@ -208,24 +209,17 @@ fn message_batch_to_vrl_values(message_batch: &MessageBatch) -> Result<Vec<VrlVa
                 let col = column
                     .as_any()
                     .downcast_ref::<StringArray>()
+                    .ok_or_else(|| downcast_failure(name, column.data_type(), "StringArray"))?;
+                insert_strings(col.iter(), &mut vrl_values, name);
+            }
+            DataType::LargeUtf8 => {
+                let col = column
+                    .as_any()
+                    .downcast_ref::<LargeStringArray>()
                     .ok_or_else(|| {
-                        downcast_failure(name, column.data_type(), stringify!(StringArray))
+                        downcast_failure(name, column.data_type(), "LargeStringArray")
                     })?;
-                for i in 0..rows {
-                    // NULL → VrlValue::Null (see the note on the integer
-                    // branches): `value(i)` on a null slot returns "".
-                    let vrl_value = if col.is_null(i) {
-                        VrlValue::Null
-                    } else {
-                        let value = col.value(i);
-                        // Explicit Bytes, not `VrlValue::from(String)`: vrl
-                        // 0.37 maps `String` to the new guaranteed-UTF-8
-                        // `Value::String` variant, and the conversion
-                        // pipeline keys on `Value::Bytes`.
-                        VrlValue::Bytes(value.to_owned().into())
-                    };
-                    insert(i, &mut vrl_values, name, vrl_value)
-                }
+                insert_strings(col.iter(), &mut vrl_values, name);
             }
             DataType::Binary => {
                 let col = column
@@ -703,40 +697,42 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
 
             // D1: a string column stays a string column.
             DataType::Utf8 => {
-                let mut col_vals: Vec<Option<String>> = Vec::with_capacity(vrl_values.len());
-                for vrl_value in vrl_values.iter_mut() {
-                    match vrl_value {
-                        VrlValue::Object(obj) => {
-                            if let Some(VrlValue::Bytes(v)) = obj.remove(field_name.as_str()) {
-                                match std::str::from_utf8(v.as_bytes()) {
-                                    Ok(s) => col_vals.push(Some(s.to_owned())),
-                                    Err(_) => col_vals.push(None),
-                                }
-                            } else {
-                                col_vals.push(None);
-                            }
+                let mut builder = StringBuilder::new();
+                for row in &mut vrl_values {
+                    let value = match row {
+                        VrlValue::Object(obj) => obj.remove(field_name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(VrlValue::Bytes(bytes)) = value {
+                        if let Ok(text) = std::str::from_utf8(bytes.as_bytes()) {
+                            append_byte_value(&mut builder, text, field_name, i32::MAX as usize)?;
+                            continue;
                         }
-                        _ => col_vals.push(None),
                     }
+                    builder.append_null();
                 }
-                Arc::new(StringArray::from(col_vals))
+                Arc::new(builder.finish())
             }
 
             DataType::Binary => {
-                let mut cols = Vec::with_capacity(vrl_values.len());
-                for vrl_value in vrl_values.iter_mut() {
-                    match vrl_value {
-                        VrlValue::Object(obj) => {
-                            if let Some(VrlValue::Bytes(v)) = obj.get(field_name.as_str()) {
-                                cols.push(Some(v.as_bytes()));
-                            } else {
-                                cols.push(None)
-                            }
-                        }
-                        _ => cols.push(None),
+                let mut builder = BinaryBuilder::new();
+                for row in &mut vrl_values {
+                    let value = match row {
+                        VrlValue::Object(obj) => obj.remove(field_name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(VrlValue::Bytes(bytes)) = value {
+                        append_byte_value(
+                            &mut builder,
+                            bytes.as_bytes(),
+                            field_name,
+                            i32::MAX as usize,
+                        )?;
+                    } else {
+                        builder.append_null();
                     }
                 }
-                Arc::new(BinaryArray::from(cols))
+                Arc::new(builder.finish())
             }
 
             _ => {
@@ -748,10 +744,52 @@ fn vrl_values_to_message_batch(mut vrl_values: Vec<VrlValue>) -> Result<MessageB
         };
         cols.push(array);
     }
-    let result = RecordBatch::try_new(Arc::new(Schema::new(fields)), cols)
-        .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
+    // Empty result objects have rows but no columns to infer their count from.
+    let result = RecordBatch::try_new_with_options(
+        Arc::new(Schema::new(fields)),
+        cols,
+        &RecordBatchOptions::new().with_row_count(Some(vrl_values.len())),
+    )
+    .map_err(|e| Error::Process(format!("Creating an Arrow record batch failed: {}", e)))?;
 
     Ok(MessageBatch::new_arrow(result))
+}
+
+// Utf8 and Binary use signed 32-bit offsets. Check the encoded byte count
+// before appending so a column that cannot fit returns a processor error.
+fn append_byte_value<T: ByteArrayType<Offset = i32>>(
+    builder: &mut GenericByteBuilder<T>,
+    value: &T::Native,
+    field: &str,
+    byte_limit: usize,
+) -> Result<(), Error> {
+    let bytes: &[u8] = value.as_ref();
+    if builder
+        .values_slice()
+        .len()
+        .checked_add(bytes.len())
+        .is_none_or(|end| end > byte_limit)
+    {
+        return Err(Error::Process(format!(
+            "VRL processor: output field `{field}` exceeds the {} byte offset limit",
+            T::DATA_TYPE
+        )));
+    }
+    builder.append_value(value);
+    Ok(())
+}
+
+// Both Arrow offset widths represent the same VRL string. Read via the
+// validity-aware iterator so an empty string remains distinct from null.
+fn insert_strings<'a>(
+    values: impl Iterator<Item = Option<&'a str>>,
+    rows: &mut [ObjectMap],
+    name: &str,
+) {
+    for (row, value) in values.enumerate() {
+        let value = value.map_or(VrlValue::Null, |s| VrlValue::Bytes(s.to_owned().into()));
+        insert(row, rows, name, value);
+    }
 }
 
 fn insert(i: usize, vrl_values: &mut [ObjectMap], name: &str, val: VrlValue) {
@@ -857,6 +895,66 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn utf8_output_respects_byte_budget() -> Result<(), Error> {
+        let mut builder = StringBuilder::new();
+        append_byte_value(&mut builder, "中", "name", 4)?;
+        builder.append_null();
+        append_byte_value(&mut builder, "a", "name", 4)?;
+        append_byte_value(&mut builder, "", "name", 4)?;
+        assert!(matches!(
+            append_byte_value(&mut builder, "b", "name", 4),
+            Err(Error::Process(message)) if message.contains("name")
+        ));
+        let col = builder.finish();
+        assert_eq!(
+            col.iter().collect::<Vec<_>>(),
+            vec![Some("中"), None, Some("a"), Some("")]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn binary_output_respects_byte_budget() -> Result<(), Error> {
+        let mut builder = BinaryBuilder::new();
+        append_byte_value(&mut builder, b"ab", "payload", 2)?;
+        builder.append_null();
+        append_byte_value(&mut builder, b"", "payload", 2)?;
+        assert!(matches!(
+            append_byte_value(&mut builder, b"c", "payload", 2),
+            Err(Error::Process(message)) if message.contains("payload") && message.contains("Binary")
+        ));
+        assert_eq!(
+            builder.finish().iter().collect::<Vec<_>>(),
+            vec![Some(b"ab".as_slice()), None, Some(b"".as_slice())]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_large_utf8_roundtrip_preserves_text_and_nulls() -> Result<(), Error> {
+        let processor = build_processor(".")?;
+        let values = vec![Some("成都"), None, Some("")];
+        let rb = RecordBatch::try_from_iter(vec![(
+            "name",
+            Arc::new(LargeStringArray::from(values.clone())) as ArrayRef,
+        )])
+        .map_err(|e| Error::Process(format!("arrow: {e}")))?;
+        let ProcessResult::Single(batch) = processor
+            .process(Arc::new(MessageBatch::new_arrow(rb)))
+            .await?
+        else {
+            panic!("expected one output batch");
+        };
+        let col = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .expect("Utf8 output");
+        assert_eq!(col.iter().collect::<Vec<_>>(), values);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn test_binary_stays_binary() -> Result<(), Error> {
         let processor = build_processor(".")?;
@@ -866,7 +964,8 @@ mod tests {
             DataType::Binary,
             true,
         )]));
-        let arr = Arc::new(BinaryArray::from(vec![Some(bad.as_slice())]));
+        let values = vec![Some(bad.as_slice()), None, Some(b"".as_slice())];
+        let arr = Arc::new(BinaryArray::from(values.clone()));
         let rb = RecordBatch::try_new(schema, vec![arr])
             .map_err(|e| Error::Process(format!("arrow: {e}")))?;
         let result = processor
@@ -879,6 +978,8 @@ mod tests {
                     &DataType::Binary,
                     "non-UTF-8 bytes must stay Binary"
                 );
+                let col = b.column(0).as_any().downcast_ref::<BinaryArray>().unwrap();
+                assert_eq!(col.iter().collect::<Vec<_>>(), values);
             }
             _ => panic!("expected single result"),
         }
@@ -1309,6 +1410,29 @@ mod tests {
                 assert_eq!((v.value(0), v.value(1)), (1, 2), "input order preserved");
             }
             other => panic!("expected one merged batch, got {other:?}"),
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_result_objects_preserve_emitted_rows() -> Result<(), Error> {
+        let input = RecordBatch::try_from_iter([(
+            "v",
+            Arc::new(Int64Array::from(vec![1, 2, 3])) as ArrayRef,
+        )])
+        .unwrap();
+        let input = Arc::new(MessageBatch::new_arrow(input));
+        for (statement, expected_rows) in [("{}", 3), ("[{}, {}]", 6)] {
+            let processor = build_processor(statement)?;
+            let ProcessResult::Single(batch) = processor.process(input.clone()).await? else {
+                panic!("expected a batch of empty objects");
+            };
+            assert_eq!((batch.num_rows(), batch.num_columns()), (expected_rows, 0));
+            let mut output = Vec::new();
+            let mut writer = datafusion::arrow::json::LineDelimitedWriter::new(&mut output);
+            writer.write(&batch).unwrap();
+            writer.finish().unwrap();
+            assert_eq!(output, "{}\n".repeat(expected_rows).as_bytes());
         }
         Ok(())
     }

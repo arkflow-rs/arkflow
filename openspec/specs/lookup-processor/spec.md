@@ -115,7 +115,7 @@ The `http` backend SHALL resolve each key by substituting it into the configured
 
 ### Requirement: Missing keys follow configured missing semantics
 
-When a key resolves to no record (a miss), the processor SHALL, by default (`on_missing: null`), emit the row with all lookup columns null. When `on_missing: discard` is configured, the processor MUST drop the row from the output; the output batch MUST then have fewer rows than the input batch, which is a processing decision rather than a failure and MUST NOT affect acknowledgement of the input.
+When a key resolves to no record (a miss), the processor SHALL, by default (`on_missing: "null"`), emit the row with all lookup columns null. When `on_missing: discard` is configured, the processor MUST drop the row from the output; the output batch MUST then have fewer rows than the input batch, which is a processing decision rather than a failure and MUST NOT affect acknowledgement of the input.
 
 #### Scenario: Default missing behavior keeps the row with null columns
 
@@ -129,7 +129,7 @@ When a key resolves to no record (a miss), the processor SHALL, by default (`on_
 
 ### Requirement: Backend errors fail closed by default
 
-When any backend request fails (transport error, timeout, or non-2xx status), the processor SHALL fail the batch with an error by default. When `on_backend_error: null` is configured, the processor SHALL instead treat the affected keys as misses for the current batch (following the missing-key semantics) and MUST NOT cache the error as a negative entry.
+When any backend request fails (transport error, timeout, or non-2xx status), the processor SHALL fail the batch with an error by default. When `on_backend_error: "null"` is configured, the processor SHALL instead treat the affected keys as misses for the current batch (following the missing-key semantics) and MUST NOT cache the error as a negative entry.
 
 #### Scenario: Default failure propagates
 
@@ -138,7 +138,7 @@ When any backend request fails (transport error, timeout, or non-2xx status), th
 
 #### Scenario: Degrade-to-null mode continues without caching the error
 
-- **WHEN** `on_backend_error: null` and the backend request for key `u9` times out
+- **WHEN** `on_backend_error: "null"` and the backend request for key `u9` times out
 - **THEN** rows with key `u9` are emitted with null lookup columns, no negative entry is stored for `u9`, and the batch succeeds
 
 ### Requirement: Configuration is validated at build time
