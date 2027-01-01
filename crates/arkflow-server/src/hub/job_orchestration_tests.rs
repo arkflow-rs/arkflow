@@ -928,7 +928,11 @@ async fn rollback_timeout_generation_conflict_keeps_the_rollback_and_retries() {
     let mut job = job_row(id, 1, "running", "stopped");
     job.checkpoint_id = Some("race-savepoint".into());
     let storage = hub.storage.as_ref().unwrap();
-    storage.upsert_job(job.clone()).await.unwrap();
+    storage.upsert_job(job).await.unwrap();
+    // The fixture upsert replaces the existing Job and increments its
+    // generation. Capture the persisted snapshot a rollback tick would read,
+    // rather than using the generation from the pre-upsert input.
+    let job = hub.job(id).await.unwrap().unwrap();
     let mut record = upgrade_row(id, "rolling_back");
     record.phase_deadline_at_ms = 1;
     record.savepoint_id = job.checkpoint_id.clone();
@@ -936,14 +940,18 @@ async fn rollback_timeout_generation_conflict_keeps_the_rollback_and_retries() {
 
     // Simulate the real interleaving: the rollback tick already read the
     // old generation, and another writer has since won the generation CAS.
-    hub.update_job_with_expected_generation(job.clone(), job.generation)
+    let newer = hub
+        .update_job_with_expected_generation(job.clone(), job.generation)
         .await
         .unwrap();
+    assert_eq!(newer.generation, job.generation + 1);
     hub.stop_job_after_rollback_timeout(&mut record, job, now_ms_for_metrics())
         .await
         .unwrap();
     assert_eq!(phase_of(&hub, &key).await, "rolling_back");
-    assert_eq!(hub.job(id).await.unwrap().unwrap().desired_state, "running");
+    let current = hub.job(id).await.unwrap().unwrap();
+    assert_eq!(current.generation, newer.generation);
+    assert_eq!(current.desired_state, "running");
     let active = storage.recover_job_upgrades().await.unwrap();
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].savepoint_id.as_deref(), Some("race-savepoint"));
