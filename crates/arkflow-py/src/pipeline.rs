@@ -34,9 +34,10 @@ pub(crate) struct Draft {
     input: Option<serde_json::Value>,
     processors: Vec<serde_json::Value>,
     output: Option<serde_json::Value>,
-    /// Python/Rust handle ids owned by this pipeline (dropped with it).
+    /// Python handle ids owned by this pipeline (dropped with it). Rust
+    /// channel handles are owned per-EXECUTION (RustHandleGuard), so they
+    /// never sit on the draft.
     py_handles: Vec<u64>,
-    rust_handles: Vec<u64>,
 }
 
 /// Shared builder state: chained `from_*` calls return new `Pipeline`
@@ -53,9 +54,6 @@ impl Drop for PipelineShared {
         if let Ok(draft) = self.draft.lock() {
             for id in &draft.py_handles {
                 crate::handle_remove(*id);
-            }
-            for id in &draft.rust_handles {
-                crate::rust_remove(*id);
             }
         }
     }
@@ -128,18 +126,20 @@ impl Pipeline {
     /// Source from any Python iterable yielding Arrow PyCapsule objects,
     /// dicts, or lists of dicts.
     #[allow(clippy::wrong_self_convention)] // pymethods builder API
-    fn from_iter(&self, py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
-        // Bind the ITERATOR (a bare list has no __next__): repeated
-        // executions re-__iter__ the container, so re-run works.
-        let object = iterable
-            .call_method0("__iter__")
-            .map_err(|error| {
-                config_err(format!(
-                    "from_iter expects an iterable (list/tuple/generator): {error}"
-                ))
-            })?
-            .into_any()
-            .unbind();
+    fn from_iter(&self, _py: Python<'_>, iterable: &Bound<'_, PyAny>) -> PyResult<Py<Self>> {
+        // Bind the ORIGINAL CONTAINER, not a one-shot iterator: the input's
+        // connect() calls `iter(container)` per execution, so a list/tuple
+        // restarts from the beginning on every run, while a generator —
+        // whose `__iter__` returns itself — naturally exhausts on its
+        // second run. The previous code bound the iterator object itself,
+        // so a second execution of the same Pipeline read an exhausted
+        // iterator and delivered nothing.
+        iterable.call_method0("__iter__").map_err(|error| {
+            config_err(format!(
+                "from_iter expects an iterable (list/tuple/generator): {error}"
+            ))
+        })?;
+        let object = iterable.clone().unbind();
         let id = crate::handle_insert(object);
         self.push_py_handle(id);
         // NOTE: component config is `#[serde(flatten)]` — settings live at
@@ -149,7 +149,7 @@ impl Pipeline {
             "type": "py_iter",
             "_py_handle": id
         }))?;
-        Py::new(py, self.clone_for_chaining())
+        Py::new(_py, self.clone_for_chaining())
     }
 
     /// Source from Kafka (config keys follow the engine's `kafka` input
@@ -282,18 +282,27 @@ impl Pipeline {
 
     /// Bounded sampling: return up to `n` output batches (sampling
     /// semantics — offsets are not rewound; only `run()` delivers end-to-end).
-    fn take(&self, py: Python<'_>, n: usize) -> PyResult<Vec<crate::arrow_bridge::PyArrowBatch>> {
-        crate::execution::Pipeline::take_impl(self, py, n)
+    /// Internal `__meta_*` columns are hidden unless `include_meta`.
+    #[pyo3(signature = (n, include_meta=false))]
+    fn take(
+        &self,
+        py: Python<'_>,
+        n: usize,
+        include_meta: bool,
+    ) -> PyResult<Vec<crate::arrow_bridge::PyArrowBatch>> {
+        crate::execution::Pipeline::take_impl(self, py, n, include_meta)
     }
 
-    /// Bounded sampling for at most `duration` seconds.
-    #[pyo3(signature = (duration))]
+    /// Bounded sampling for at most `duration` seconds. Internal
+    /// `__meta_*` columns are hidden unless `include_meta`.
+    #[pyo3(signature = (duration, include_meta=false))]
     fn collect(
         &self,
         py: Python<'_>,
         duration: f64,
+        include_meta: bool,
     ) -> PyResult<Vec<crate::arrow_bridge::PyArrowBatch>> {
-        crate::execution::Pipeline::collect_impl(self, py, duration)
+        crate::execution::Pipeline::collect_impl(self, py, duration, include_meta)
     }
 
     /// Lazy batch iterator (bounded prefetch; abandoning it cancels the run).
@@ -443,15 +452,6 @@ impl Pipeline {
             .expect("pipeline draft mutex poisoned");
         f(&draft)
     }
-
-    pub(crate) fn track_rust_handle(&self, id: u64) {
-        self.shared
-            .draft
-            .lock()
-            .expect("pipeline draft mutex poisoned")
-            .rust_handles
-            .push(id);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -585,9 +585,9 @@ pub(crate) fn py_run_yaml(
     if interrupt.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(crate::execution::raise_keyboard_interrupt());
     }
-    outcome.map_err(|error| {
-        crate::errors::raise(&arkflow_core::Error::Process(format!(
-            "run_yaml failed: {error}"
-        )))
-    })
+    // Pass the STRUCTURED error through: `raise` maps the taxonomy
+    // (ConfigError → ConfigError, ...) instead of flattening every failure
+    // to a generic Process error (the old wrapper erased the class and
+    // broke `pytest`'s ConfigError expectation).
+    outcome.map_err(|error| crate::errors::raise(&error))
 }

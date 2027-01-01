@@ -217,12 +217,17 @@ impl Output for PulsarOutput {
                 crate::output::codec_helper::apply_codec_encode(&msg, &self.codec).await?;
             payloads.into_iter().map(|p| p.to_vec()).collect()
         };
+        // Row-count validation BEFORE any early return: the default binary
+        // encoding drops NULL rows, so an all-NULL batch arrives with zero
+        // payloads for a non-zero row count. The previous `is_empty`
+        // early-return marked such a batch delivered while publishing
+        // nothing — full-NULL batches were silently dropped (partial-NULL
+        // ones already failed the guard). A genuinely empty batch (0 rows)
+        // passes the guard and correctly publishes nothing.
+        crate::output::codec_helper::ensure_row_aligned(&owned_payloads, msg.num_rows(), "pulsar")?;
         if owned_payloads.is_empty() {
             return Ok(());
         }
-        // Per-row topics are indexed by payload; a skipped NULL row would
-        // send every later payload to an earlier row's topic.
-        crate::output::codec_helper::ensure_row_aligned(&owned_payloads, msg.num_rows(), "pulsar")?;
 
         // Resolve the topic per message, matching the kafka output's
         // expression semantics: a scalar sends every message to the same

@@ -95,9 +95,9 @@ describe('component field guide', () => {
   })
 
   it.each([
-    { locale: 'en', label: 'Minimum' },
-    { locale: 'zh', label: '最小值' },
-  ])('shows minimums from the registry in $locale without inventing one', ({ locale, label }) => {
+    { locale: 'en', min: 'Minimum', max: 'Maximum' },
+    { locale: 'zh', min: '最小值', max: '最大值' },
+  ])('shows only numeric bounds declared by the registry in $locale', ({ locale, min, max }) => {
     localStorage.setItem(LOCALE_STORAGE_KEY, locale)
     // batch.count and amqp09.prefetch_count have these inclusive bounds in the registry.
     render(
@@ -106,7 +106,7 @@ describe('component field guide', () => {
           schema={{
             properties: {
               count: { type: 'integer', minimum: 1 },
-              prefetch_count: { type: 'integer', minimum: 0 },
+              prefetch_count: { type: 'integer', minimum: 0, maximum: 65535 },
               queue: { type: 'string' },
             },
           }}
@@ -115,9 +115,12 @@ describe('component field guide', () => {
     )
     const metadata = (name: string) =>
       screen.getByText(name, { selector: 'dt > code' }).closest('dt')!.nextElementSibling!
-    expect(metadata('count')).toHaveTextContent(label + ': 1')
-    expect(metadata('prefetch_count')).toHaveTextContent(label + ': 0')
-    expect(metadata('queue')).not.toHaveTextContent(label)
+    expect(metadata('count')).toHaveTextContent(min + ': 1')
+    expect(metadata('prefetch_count')).toHaveTextContent(min + ': 0')
+    expect(metadata('prefetch_count')).toHaveTextContent(max + ': 65535')
+    expect(metadata('count')).not.toHaveTextContent(max)
+    expect(metadata('queue')).not.toHaveTextContent(min)
+    expect(metadata('queue')).not.toHaveTextContent(max)
   })
 
   it.each([

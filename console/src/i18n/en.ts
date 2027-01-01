@@ -375,6 +375,7 @@ export const en = {
   'components.schema': 'Configuration schema',
   'components.allowedValues': 'Allowed values',
   'components.minimum': 'Minimum',
+  'components.maximum': 'Maximum',
   'components.defaultValue': 'Default',
   'components.noDefault': 'No declared default',
   'components.requiredInParent': 'Required in parent',
@@ -849,7 +850,8 @@ export const en = {
   'editor.confirmAtomic': 'Atomically upgrade to v{version}?',
   'editor.replayNote':
     'The Job keeps running while a savepoint is taken; events processed after the barrier are replayed by the new version (exactly-once for transactional sinks, at-least-once otherwise).',
-  'editor.atomicHint': 'No-stop upgrade: savepoint, version commit, and restart are orchestrated by the Hub.',
+  'editor.atomicHint': 'The Hub captures a savepoint, commits the new version, and restarts the Job.',
+  'editor.confirmAtomicUpgrade': 'Start an atomic upgrade with a new savepoint?',
   'editor.confirmUpgrade': 'Upgrade from {checkpoint}?',
   'editor.selectedSavepoint': 'the selected savepoint',
   'editor.creatingJob': 'Creating Job…',
@@ -915,6 +917,10 @@ export const en = {
   'editor.example': 'Example',
   'editor.selectNodeHint': 'Select a node to edit its component, schema, time, and state settings.',
   'editor.upgradeAccepted': 'Upgrade accepted',
+  'editor.atomicAccepted': 'Atomic upgrade accepted',
+  'editor.atomicAcceptedDetail':
+    'The Hub is orchestrating the savepoint, the version commit, and the restart for Job {job}. Acceptance does not mean the new version is running yet.',
+  'editor.atomicNodesLocked': 'An atomic upgrade keeps the running node layout.',
   'editor.upgradeAcceptedDetail':
     'The Hub recorded Job {job} as stopped and pending recovery; it processes nothing until it is started.',
   'editor.startJob': 'Start {job}',

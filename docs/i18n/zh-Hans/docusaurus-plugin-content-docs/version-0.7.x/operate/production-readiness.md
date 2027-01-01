@@ -20,8 +20,7 @@ description: ArkFlow 部署与运维的生产就绪检查清单。
 - [ ] **Kubernetes 探针与资源已设置。** 存活/就绪探针指向配置路径；容器端口
   一致；资源 requests/limits 已定。参见 [Kubernetes](/zh-Hans/docs/operate/kubernetes)
   与 [Helm](/zh-Hans/docs/operate/helm)。
-- [ ] **混合版本顺序已知。** 先 Hub 后 Agent；受支持窗口有文档。参见
-  [升级混合舰队](/zh-Hans/docs/operate/control-plane/deploy)。
+- [ ] **已演练跨版本停机窗口。** 停分布式作业，停止并隔离旧 Agent，摘除旧 Hub 写入，保留并试恢复旧库。启动新版 Hub 后只启动已升级的 Agent，验证测试作业再恢复生产。见[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)。
 
 ## 安全
 

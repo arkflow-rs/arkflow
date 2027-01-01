@@ -12,8 +12,7 @@
  *    limitations under the License.
  */
 
-import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {latestStableVersion} from './published-version.json';
 
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
@@ -29,12 +28,6 @@ import ConfigLocalized from './docusaurus.config.localized.json';
 // DOCUSAURUS_CURRENT_LOCALE env var that buildLocale/start set per build.
 const defaultLocale = 'en';
 
-// The site chrome shows the engine version; read it from the workspace so the
-// pill can never drift from Cargo.toml.
-const workspaceVersion =
-  /^version = "([^"]+)"/m.exec(
-    readFileSync(fileURLToPath(new URL('../Cargo.toml', import.meta.url)), 'utf8'),
-  )?.[1] ?? '0.0.0';
 const baseUrl = '/';
 const locales = ['en', 'zh-Hans'];
 
@@ -108,12 +101,8 @@ const config: Config = {
     locales,
   },
 
-  // Single source of truth for "what is released" is the workspace
-  // Cargo.toml (it drives the nav badge and install commands); the Next
-  // banner reads it from here so the stated relation can never drift.
-  customFields: {
-    latestStableVersion: workspaceVersion,
-  },
+  // The site must not advertise a tag or image before it has been published.
+  customFields: {latestStableVersion},
 
   presets: [
     [
@@ -198,7 +187,7 @@ const config: Config = {
         {
           type: 'html',
           position: 'right',
-          value: `<span class="af-nav-version">v${workspaceVersion} · Apache-2.0</span>`,
+          value: `<span class="af-nav-version">v${latestStableVersion} · Apache-2.0</span>`,
         },
         {
           type: 'localeDropdown',

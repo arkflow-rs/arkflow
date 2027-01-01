@@ -242,7 +242,7 @@ required-features = ["connectors-iceberg"]
 tokio = { workspace = true, features = ["test-util"] }
 mockall = { workspace = true }
 serial_test = "4.0.1"
-testcontainers = "0.28.0"
+testcontainers = "0.29.2"
 wiremock = "0.6"
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]

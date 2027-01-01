@@ -321,7 +321,17 @@ async fn rollback_action_is_accepted_only_from_the_verification_phase() {
         .unwrap_err();
     assert!(error.to_string().contains("verified"), "{error:?}");
 
-    // From verification: the operator rollback re-enters the rollback phase.
+    // From verification: the operator rollback re-enters the rollback
+    // phase. The per-job exclusivity index allows one non-terminal
+    // orchestration, so retire the fresh one first.
+    let mut retired = record.clone();
+    retired.phase = "aborted".into();
+    hub.storage
+        .as_ref()
+        .unwrap()
+        .upsert_job_upgrade(retired)
+        .await
+        .unwrap();
     let verifying = upgrade_row("rollback-action", "verifying");
     let upgrade_id = seed(&hub, verifying).await;
     let rolled = hub
@@ -332,6 +342,15 @@ async fn rollback_action_is_accepted_only_from_the_verification_phase() {
     assert_eq!(rolled.paused_from, None);
 
     // A pause that interrupted verification keeps the action available.
+    // Retire the previous orchestration for the exclusivity index first.
+    let mut retired = rolled.clone();
+    retired.phase = "rolled_back".into();
+    hub.storage
+        .as_ref()
+        .unwrap()
+        .upsert_job_upgrade(retired)
+        .await
+        .unwrap();
     let verifying = upgrade_row("rollback-action", "verifying");
     let upgrade_id = seed(&hub, verifying).await;
     hub.act_job_upgrade(&upgrade_id, "pause", None, None)
@@ -704,4 +723,274 @@ async fn boot_recovery_repopulates_the_fence_cache_from_durable_rows() {
     let recovered = hub2.active_job_upgrade_for("boot-job").await.unwrap();
     assert_eq!(recovered.upgrade_id, record.upgrade_id);
     assert!(hub2.job_upgrade_fences_reconciliation("boot-job").await);
+}
+
+// === Review-fix regressions ===
+//
+// - Two racing initiates cannot both persist: the per-job partial unique
+//   index turns the loser into a hard conflict (409), not a second
+//   orchestration.
+// - A rollback whose verification times out STOPS the Job (desired_state),
+//   matching the event the failure announces; the reconciler must not keep
+//   assembling starts for an unconfirmable generation.
+// - Cancelling while the version commit is applying is rejected with an
+//   explicit explanation; once the commit claim passes, the version DOES
+//   switch and the orchestration proceeds to verifying.
+
+#[tokio::test]
+async fn two_concurrent_initiates_persist_exactly_one_orchestration() {
+    let id = "review-race";
+    let (hub, _store) = orchestration_hub_sqlite(id).await;
+    let mut a = durable_spec(id, 2);
+    let mut b = durable_spec(id, 3);
+    let (left, right) = tokio::join!(
+        hub.create_job_upgrade(id, &mut a, 1, 0, None, None),
+        hub.create_job_upgrade(id, &mut b, 1, 0, None, None)
+    );
+    let records = hub.job_upgrades(id).await.unwrap();
+    let active = records.iter().filter(|record| !record.phase_is_terminal());
+    assert_eq!(
+        active.count(),
+        1,
+        "exactly one non-terminal orchestration may exist: {:?} / {:?}",
+        left.map(|record| record.upgrade_id),
+        right.map(|record| record.upgrade_id)
+    );
+}
+
+#[tokio::test]
+async fn rollback_timeout_persists_the_announced_stop() {
+    let id = "review-timeout";
+    let (hub, _store) = orchestration_hub_sqlite(id).await;
+    let mut job = job_row(id, 1, "running", "stopped");
+    job.checkpoint_id = Some("review-savepoint".to_string());
+    hub.storage.as_ref().unwrap().upsert_job(job).await.unwrap();
+    let mut record = upgrade_row(id, "rolling_back");
+    record.phase_deadline_at_ms = 1;
+    record.savepoint_id = Some("review-savepoint".to_string());
+    let key = seed(&hub, record).await;
+    tick(&hub).await;
+    assert_eq!(phase_of(&hub, &key).await, "failed");
+    let job = hub.job(id).await.unwrap().unwrap();
+    assert_eq!(
+        job.desired_state, "stopped",
+        "the failed rollback must stop the Job instead of leaving it running for the reconciler"
+    );
+    assert_eq!(
+        job.version, 1,
+        "the restore itself already landed at the previous version"
+    );
+    assert_eq!(
+        job.checkpoint_id.as_deref(),
+        Some("review-savepoint"),
+        "the recovery pointer stays intact for a later operator start"
+    );
+}
+
+#[tokio::test]
+async fn cancel_during_the_commit_claim_is_rejected_and_the_version_settles() {
+    let id = "review-cancel";
+    let (hub, _store) = orchestration_hub_sqlite(id).await;
+    let upgrade_id = seed(&hub, upgrade_row(id, "committing_version")).await;
+    let (cancel, ticked) = tokio::join!(
+        hub.act_job_upgrade(&upgrade_id, "cancel", None, None),
+        hub.reconcile_job_upgrades()
+    );
+    ticked.unwrap();
+    // Cancellation before the claim keeps v1; a concurrent claim either
+    // rejects the stale action or is explicitly non-cancellable while
+    // applying. The documented verifying-phase cancellation is distinct:
+    // the write has already settled and ordinary reconciliation continues.
+    match cancel {
+        Ok(record) => {
+            assert_eq!(record.phase, "cancelled");
+            assert_eq!(phase_of(&hub, &upgrade_id).await, "cancelled");
+            if hub.job(id).await.unwrap().unwrap().version == 2 {
+                assert!(
+                    hub.events.read().await.iter().any(|event| {
+                        event.event.operation_id.as_deref() == Some(upgrade_id.as_str())
+                            && event.event.outcome == "verifying"
+                    }),
+                    "a successful cancel with a switched version requires a settled commit"
+                );
+            } else {
+                assert_eq!(hub.job(id).await.unwrap().unwrap().version, 1);
+            }
+        }
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("already applying")
+                    || matches!(error, super::error::HubError::OrchestrationPhaseConflict),
+                "a lost cancel must explain the commit point or guarded-write conflict: {message}"
+            );
+            let phase = phase_of(&hub, &upgrade_id).await;
+            assert!(
+                phase == "verifying" || phase == "applying_commit",
+                "the commit proceeds after winning the claim: {phase}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn commit_claim_beats_the_cancel_explicitly() {
+    let id = "review-commit-wins";
+    let (hub, store) = orchestration_hub(id).await;
+    // Seed the orchestration INSIDE the commit claim (as a crash between
+    // the claim and the settle would leave it): a cancel must be refused
+    // with the explicit commit-point explanation, and the next tick must
+    // resume the claim idempotently and settle the version.
+    let mut seeded = upgrade_row(id, "applying_commit");
+    seeded.from_version = hub.job(id).await.unwrap().unwrap().version;
+    seeded.to_version = 2;
+    let upgrade_id = seed(&hub, seeded).await;
+    let error = hub
+        .act_job_upgrade(&upgrade_id, "cancel", None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("already applying"),
+        "a claimed commit cannot be cancelled: {error}"
+    );
+    assert_eq!(
+        hub.job(id).await.unwrap().unwrap().version,
+        1,
+        "the refused cancel leaves the version untouched"
+    );
+    let error = hub
+        .act_job_upgrade(&upgrade_id, "pause", None, None)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("cannot be paused"), "{error}");
+    assert_eq!(phase_of(&hub, &upgrade_id).await, "applying_commit");
+
+    // A real Hub reconstruction, not just a second tick: the durable claim
+    // must repopulate the fence and continue its version write.
+    drop(hub);
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    hub.recover_job_upgrade_cache().await.unwrap();
+    assert!(hub.job_upgrade_fences_reconciliation(id).await);
+    hub.reconcile_job_upgrades().await.unwrap();
+    let phase = phase_of(&hub, &upgrade_id).await;
+    assert!(
+        phase == "verifying" || phase == "applying_commit",
+        "the resumed claim advances the orchestration: {phase}"
+    );
+    assert_eq!(
+        hub.job(id).await.unwrap().unwrap().version,
+        2,
+        "the claimed commit switched the version"
+    );
+    assert_eq!(phase, "verifying");
+    let generation = hub.job(id).await.unwrap().unwrap().generation;
+    hub.reconcile_job_upgrades().await.unwrap();
+    assert_eq!(hub.job(id).await.unwrap().unwrap().generation, generation);
+    // Cancellation of a settled write in verification still releases only
+    // supervision, as promised by the existing API.
+    let cancelled = hub
+        .act_job_upgrade(&upgrade_id, "cancel", None, None)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.phase, "cancelled");
+    assert_eq!(hub.job(id).await.unwrap().unwrap().version, 2);
+}
+
+#[tokio::test]
+async fn paused_commit_claim_cannot_be_cancelled_even_after_restart() {
+    let id = "paused-commit-claim";
+    let (hub, store) = orchestration_hub(id).await;
+    // A row left by an earlier Hub while the commit was already in flight.
+    let mut record = upgrade_row(id, "paused");
+    record.paused_from = Some("applying_commit".into());
+    let key = seed(&hub, record).await;
+    drop(hub);
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    hub.recover_job_upgrade_cache().await.unwrap();
+    let error = hub
+        .act_job_upgrade(&key, "cancel", None, None)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("already applying"), "{error}");
+    assert_eq!(phase_of(&hub, &key).await, "paused");
+    hub.act_job_upgrade(&key, "resume", None, None)
+        .await
+        .unwrap();
+    tick(&hub).await;
+    assert_eq!(phase_of(&hub, &key).await, "verifying");
+    assert_eq!(hub.job(id).await.unwrap().unwrap().version, 2);
+}
+
+#[tokio::test]
+async fn rollback_timeout_generation_conflict_keeps_the_rollback_and_retries() {
+    let id = "rollback-timeout-race";
+    let (hub, _store) = orchestration_hub(id).await;
+    let mut job = job_row(id, 1, "running", "stopped");
+    job.checkpoint_id = Some("race-savepoint".into());
+    let storage = hub.storage.as_ref().unwrap();
+    storage.upsert_job(job).await.unwrap();
+    // The fixture upsert replaces the existing Job and increments its
+    // generation. Capture the persisted snapshot a rollback tick would read,
+    // rather than using the generation from the pre-upsert input.
+    let job = hub.job(id).await.unwrap().unwrap();
+    let mut record = upgrade_row(id, "rolling_back");
+    record.phase_deadline_at_ms = 1;
+    record.savepoint_id = job.checkpoint_id.clone();
+    let key = seed(&hub, record.clone()).await;
+
+    // Simulate the real interleaving: the rollback tick already read the
+    // old generation, and another writer has since won the generation CAS.
+    let newer = hub
+        .update_job_with_expected_generation(job.clone(), job.generation)
+        .await
+        .unwrap();
+    assert_eq!(newer.generation, job.generation + 1);
+    hub.stop_job_after_rollback_timeout(&mut record, job, now_ms_for_metrics())
+        .await
+        .unwrap();
+    assert_eq!(phase_of(&hub, &key).await, "rolling_back");
+    let current = hub.job(id).await.unwrap().unwrap();
+    assert_eq!(current.generation, newer.generation);
+    assert_eq!(current.desired_state, "running");
+    let active = storage.recover_job_upgrades().await.unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].savepoint_id.as_deref(), Some("race-savepoint"));
+
+    tick(&hub).await;
+    assert_eq!(phase_of(&hub, &key).await, "failed");
+    let stopped = hub.job(id).await.unwrap().unwrap();
+    assert_eq!(stopped.desired_state, "stopped");
+    assert_eq!(stopped.checkpoint_id.as_deref(), Some("race-savepoint"));
+}
+
+#[tokio::test]
+async fn rollback_timeout_recovers_after_stop_write_before_phase_settle() {
+    let id = "rollback-timeout-restart";
+    let (hub, store) = orchestration_hub(id).await;
+    let mut job = job_row(id, 1, "stopped", "running");
+    job.checkpoint_id = Some("recovery-savepoint".into());
+    hub.storage.as_ref().unwrap().upsert_job(job).await.unwrap();
+    let mut record = upgrade_row(id, "rolling_back");
+    record.phase_deadline_at_ms = 1;
+    record.savepoint_id = Some("recovery-savepoint".into());
+    let key = seed(&hub, record).await;
+    drop(hub);
+    let hub = Hub::with_storage(config(), StorageActor::start(store, 8));
+    hub.recover_job_upgrade_cache().await.unwrap();
+    tick(&hub).await;
+    assert_eq!(phase_of(&hub, &key).await, "failed");
+    let stopped = hub.job(id).await.unwrap().unwrap();
+    assert_eq!(stopped.desired_state, "stopped");
+    // The Hub can only say it requested the stop, not that a node has
+    // confirmed it. Keep the observed state and saved data unchanged.
+    assert_eq!(stopped.observed_state, "running");
+    assert_eq!(stopped.checkpoint_id.as_deref(), Some("recovery-savepoint"));
+    assert!(hub.events.read().await.iter().any(|event| {
+        event.event.operation_id.as_deref() == Some(key.as_str())
+            && event
+                .event
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("stop requested"))
+    }));
 }

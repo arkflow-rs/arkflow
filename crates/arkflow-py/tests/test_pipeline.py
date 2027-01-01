@@ -181,7 +181,7 @@ streams:
 def test_run_yaml_rejects_invalid_config():
     with pytest.raises(ConfigError):
         arkflow.run_yaml("streams: []\n  - broken: [")
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError, match="no_such_sink"):
         arkflow.run_yaml(
             "streams:\n  - id: x\n    input: {type: generate, context: '{}', interval: 1s}\n"
             "    output: {type: no_such_sink}\n"

@@ -183,7 +183,7 @@ impl InputBuilder for MemoryInputBuilder {
         codec: Option<Arc<dyn Codec>>,
         _resource: &Resource,
     ) -> Result<Arc<dyn Input>, Error> {
-        let config = match config {
+        let config: MemoryInputConfig = match config {
             None => MemoryInputConfig { messages: None },
             Some(_) => parse_config(config, "Memory input")?,
         };

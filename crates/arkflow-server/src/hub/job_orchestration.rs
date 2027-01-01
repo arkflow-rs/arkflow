@@ -23,6 +23,12 @@ use std::sync::atomic::Ordering;
 pub(crate) mod phase {
     pub const SAVING_SAVEPOINT: &str = "saving_savepoint";
     pub const COMMITTING_VERSION: &str = "committing_version";
+    /// The commit write is CLAIMED (exclusive) but its Job write has not
+    /// settled yet. Entering this phase is the commit point: an operator
+    /// cancel loses here with an explicit error instead of succeeding while
+    /// the Job version still switches behind it. The tick resumes the
+    /// phase idempotently after a crash between claim and settle.
+    pub const APPLYING_COMMIT: &str = "applying_commit";
     pub const VERIFYING: &str = "verifying";
     pub const ROLLING_BACK: &str = "rolling_back";
     pub const SUCCEEDED: &str = "succeeded";
@@ -50,7 +56,7 @@ fn verify_timeout_ms(record: &JobUpgradeRecord) -> u64 {
 /// Deadline a phase entry arms, by phase name.
 fn phase_timeout_ms(record: &JobUpgradeRecord, phase: &str) -> u64 {
     match phase {
-        phase::COMMITTING_VERSION => COMMIT_PHASE_TIMEOUT_MS,
+        phase::COMMITTING_VERSION | phase::APPLYING_COMMIT => COMMIT_PHASE_TIMEOUT_MS,
         phase::VERIFYING | phase::ROLLING_BACK => verify_timeout_ms(record),
         _ => SAVEPOINT_PHASE_TIMEOUT_MS,
     }
@@ -282,6 +288,11 @@ impl Hub {
         let expected_phase = record.phase.clone();
         match action {
             "pause" => {
+                if record.phase == phase::APPLYING_COMMIT {
+                    return Err(HubError::Invalid(
+                        "the version commit is already applying and cannot be paused; wait for the verification phase".into(),
+                    ));
+                }
                 if record.phase == phase::PAUSED {
                     return Err(HubError::Invalid("job upgrade is already paused".into()));
                 }
@@ -327,6 +338,20 @@ impl Hub {
                 Ok(record)
             }
             "cancel" => {
+                if record.phase == phase::APPLYING_COMMIT
+                    // An interrupted earlier Hub may already have persisted
+                    // a paused claim. Never let that row bypass the guard.
+                    || (record.phase == phase::PAUSED
+                        && record.paused_from.as_deref() == Some(phase::APPLYING_COMMIT))
+                {
+                    // The commit point has passed: the Job version write is
+                    // already claimed. Cancelling here would report success
+                    // while the version still switches; tell the operator
+                    // what actually happened and what the recovery action is.
+                    return Err(HubError::Invalid(
+                        "the version commit is already applying and cannot be cancelled; wait for the verification phase and use rollback to restore the previous version".into(),
+                    ));
+                }
                 record.phase = phase::CANCELLED.into();
                 self.finish_job_upgrade_transition(
                     &mut record,
@@ -392,7 +417,12 @@ impl Hub {
             let stepped = match record.phase.as_str() {
                 phase::PAUSED => Ok(()),
                 phase::SAVING_SAVEPOINT => self.step_savepoint_phase(&mut record).await,
-                phase::COMMITTING_VERSION => self.step_commit_phase(&mut record).await,
+                phase::COMMITTING_VERSION | phase::APPLYING_COMMIT => {
+                    // A crash between the commit claim (APPLYING_COMMIT) and
+                    // its settle resumes here idempotently; the observable-
+                    // state checks decide applied-vs-abort, never the claim.
+                    self.step_commit_phase(&mut record).await
+                }
                 phase::VERIFYING => self.step_verify_phase(&mut record).await,
                 phase::ROLLING_BACK => self.step_rollback_phase(&mut record).await,
                 _ => Ok(()),
@@ -545,12 +575,30 @@ impl Hub {
     /// trusting the phase row.
     async fn step_commit_phase(&self, record: &mut JobUpgradeRecord) -> Result<(), HubError> {
         let now = now_ms();
+        // Claim the commit write BEFORE touching the Job row: entering
+        // APPLYING_COMMIT is the commit point. From here an operator cancel
+        // loses its guarded transition (and the API explains that the
+        // commit is already applying), so a cancelled orchestration can
+        // never interrupt an in-flight version write — the two writes race
+        // on the same phase-guarded row instead of on two unrelated rows.
+        // Cancellation once VERIFYING is reached remains supported: that
+        // explicitly releases supervision of an already-settled Job write.
+        // A crash between the claim and the settle leaves the row here and
+        // the tick resumes it idempotently (the observable-state checks
+        // below decide applied-vs-abort, never the claim itself).
+        if record.phase == phase::COMMITTING_VERSION {
+            let mut claimed = record.clone();
+            claimed.phase = phase::APPLYING_COMMIT.into();
+            self.finish_job_upgrade_transition(&mut claimed, phase::COMMITTING_VERSION, None)
+                .await?;
+            *record = claimed;
+        }
         let Some(job) = self.job(&record.job_id).await? else {
             record.phase = phase::ABORTED.into();
             return self
                 .finish_job_upgrade_transition(
                     record,
-                    phase::COMMITTING_VERSION,
+                    phase::APPLYING_COMMIT,
                     Some("job disappeared"),
                 )
                 .await;
@@ -560,7 +608,7 @@ impl Hub {
             record.phase = phase::VERIFYING.into();
             record.phase_deadline_at_ms = now + verify_timeout_ms(record);
             return self
-                .finish_job_upgrade_transition(record, phase::COMMITTING_VERSION, None)
+                .finish_job_upgrade_transition(record, phase::APPLYING_COMMIT, None)
                 .await;
         }
         if now > record.phase_deadline_at_ms {
@@ -568,7 +616,7 @@ impl Hub {
             return self
                 .finish_job_upgrade_transition(
                     record,
-                    phase::COMMITTING_VERSION,
+                    phase::APPLYING_COMMIT,
                     Some("commit phase deadline exceeded; the Job is unchanged"),
                 )
                 .await;
@@ -578,7 +626,7 @@ impl Hub {
             return self
                 .finish_job_upgrade_transition(
                     record,
-                    phase::COMMITTING_VERSION,
+                    phase::APPLYING_COMMIT,
                     Some(&format!(
                         "job version moved to {} while the orchestration expected {}",
                         job.version, record.from_version
@@ -617,7 +665,7 @@ impl Hub {
             Ok(_) => {
                 record.phase = phase::VERIFYING.into();
                 record.phase_deadline_at_ms = now + verify_timeout_ms(record);
-                self.finish_job_upgrade_transition(record, phase::COMMITTING_VERSION, None)
+                self.finish_job_upgrade_transition(record, phase::APPLYING_COMMIT, None)
                     .await
             }
             Err(HubError::GenerationConflict { .. }) => {
@@ -629,7 +677,7 @@ impl Hub {
                     return self
                         .finish_job_upgrade_transition(
                             record,
-                            phase::COMMITTING_VERSION,
+                            phase::APPLYING_COMMIT,
                             Some("job disappeared"),
                         )
                         .await;
@@ -637,13 +685,13 @@ impl Hub {
                 if fresh.version == record.to_version && fresh.desired_state == "running" {
                     record.phase = phase::VERIFYING.into();
                     record.phase_deadline_at_ms = now + verify_timeout_ms(record);
-                    self.finish_job_upgrade_transition(record, phase::COMMITTING_VERSION, None)
+                    self.finish_job_upgrade_transition(record, phase::APPLYING_COMMIT, None)
                         .await
                 } else {
                     record.phase = phase::ABORTED.into();
                     self.finish_job_upgrade_transition(
                         record,
-                        phase::COMMITTING_VERSION,
+                        phase::APPLYING_COMMIT,
                         Some("commit lost a generation race; the newer Job state is preserved"),
                     )
                     .await
@@ -732,16 +780,17 @@ impl Hub {
                     .await;
             }
             if now > record.phase_deadline_at_ms {
-                record.phase = phase::FAILED.into();
-                return self
-                    .finish_job_upgrade_transition(
-                        record,
-                        phase::ROLLING_BACK,
-                        Some("rollback verification deadline exceeded; the Job is stopped with its recovery pointer intact"),
-                    )
-                    .await;
+                return self.stop_job_after_rollback_timeout(record, job, now).await;
             }
             return Ok(());
+        }
+        if job.version == record.from_version
+            && job.desired_state == "stopped"
+            && now > record.phase_deadline_at_ms
+        {
+            // The stop write may have landed before a Hub crash or competing
+            // writer. Do not restore again, or claim the version moved.
+            return self.finish_rollback_timeout(record).await;
         }
         if job.version != record.to_version {
             record.phase = phase::FAILED.into();
@@ -842,6 +891,43 @@ impl Hub {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Request the stop for a rollback that did not converge. A stale Job
+    /// snapshot must not terminate the orchestration or claim a stop that
+    /// did not land; keep the rollback and savepoint pin active for another
+    /// tick against the current generation.
+    pub(super) async fn stop_job_after_rollback_timeout(
+        &self,
+        record: &mut JobUpgradeRecord,
+        mut job: JobRecord,
+        now: u64,
+    ) -> Result<(), HubError> {
+        let generation = job.generation;
+        job.desired_state = "stopped".into();
+        job.updated_at_ms = now;
+        match self
+            .update_job_with_expected_generation_as(
+                job,
+                generation,
+                record.actor.as_deref().unwrap_or("system"),
+            )
+            .await
+        {
+            Ok(_) => self.finish_rollback_timeout(record).await,
+            Err(HubError::GenerationConflict { .. }) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn finish_rollback_timeout(&self, record: &mut JobUpgradeRecord) -> Result<(), HubError> {
+        record.phase = phase::FAILED.into();
+        self.finish_job_upgrade_transition(
+            record,
+            phase::ROLLING_BACK,
+            Some("rollback verification deadline exceeded; stop requested with the recovery pointer intact"),
+        )
+        .await
     }
 
     // ------------------------------------------------------------------
