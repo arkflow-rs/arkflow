@@ -3422,7 +3422,46 @@ mod coverage_gap_tests {
     }
 
     #[tokio::test]
-    async fn an_accumulate_failure_after_late_rows_compensates_the_delivery() {
+    async fn mixed_window_conversion_error_leaves_delivery_ack_for_error_output() {
+        for policy in [LateEventPolicy::Drop, LateEventPolicy::Route] {
+            let op = ColumnarWindowOperator::with_late_event_policy(
+                session_config(1_000, 0),
+                mem_backend(),
+                "mixed-error",
+                policy,
+                true,
+            );
+            op.on_watermark(5_000).await.unwrap();
+            let batch = flexible_batch(
+                Arc::new(Int64Array::from(vec![100_i64, 6_000])),
+                utf8(vec!["old", "new"]),
+                Some(Arc::new(UInt64Array::from(vec![0, i64::MAX as u64 + 1]))),
+                None,
+                Vec::new(),
+            );
+            let source = CountingSettlementAck::new();
+            let handles = crate::input::fanout_ack(source.clone(), 2);
+            for _ in 0..2 {
+                let result = op.process_with_ack(batch.clone(), handles[0].clone()).await;
+                assert!(
+                    matches!(result, Err(Error::Process(ref msg)) if msg.contains("cast window value"))
+                );
+            }
+
+            // A whole-delivery error output reuses the original handle after
+            // writing the batch; the other upstream branch must remain usable.
+            handles[0].ack().await.unwrap();
+            assert_eq!(source.acked(), 0);
+            handles[1].ack().await.unwrap();
+            assert_eq!(source.acked(), 1);
+            assert_eq!(source.aborted.load(Ordering::Relaxed), 0);
+            assert_eq!(op.late_event_row_counter().load(Ordering::Relaxed), 0);
+            assert!(op.buffers.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_accumulate_failure_after_late_rows_rejects_the_delivery() {
         let op = ColumnarWindowOperator::with_late_event_policy(
             session_config(1_000, 0),
             mem_backend(),
@@ -3437,8 +3476,8 @@ mod coverage_gap_tests {
             .await
             .unwrap();
 
-        // One late row (dropped) plus one accepted row whose value column is
-        // a string: the accumulate failure must compensate the whole split.
+        // A late candidate plus an unsupported accepted value rejects the
+        // delivery before the split takes ownership of the source ack.
         let bad = flexible_batch(
             Arc::new(Int64Array::from(vec![100_i64, 5_000_i64])),
             utf8(vec!["a", "b"]),
@@ -4563,6 +4602,45 @@ fn fired_counts_sums(fired: &crate::MessageBatch) -> (Vec<u64>, Vec<i64>) {
         .downcast_ref::<Int64Array>()
         .unwrap();
     (counts.values().to_vec(), sums.values().to_vec())
+}
+
+/// A representable unsigned value and a real null keep their usual semantics.
+/// An out-of-range UInt64 must not become another null and vanish from COUNT.
+#[tokio::test]
+async fn window_rejects_unrepresentable_unsigned_values_before_accumulating() {
+    let backend = Arc::new(crate::state::InMemoryStateBackend::new(1).unwrap());
+    let op = ColumnarWindowOperator::new(eviction_config(4), backend, "uint64-window");
+    let input = |values: Vec<Option<u64>>| {
+        let n = values.len();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("ts", DataType::Int64, false),
+            Field::new("key", DataType::Utf8, false),
+            Field::new("value", DataType::UInt64, true),
+        ]));
+        Arc::new(crate::MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(Int64Array::from(vec![10; n])),
+                    Arc::new(StringArray::from(vec!["a"; n])),
+                    Arc::new(UInt64Array::from(values)),
+                ],
+            )
+            .unwrap(),
+        ))
+    };
+    let result = op
+        .process(input(vec![Some(7), None, Some(i64::MAX as u64 + 1)]))
+        .await;
+    assert!(matches!(result, Err(Error::Process(ref msg)) if msg.contains("cast window value")));
+    assert!(op.buffers.lock().unwrap().is_empty());
+
+    op.process(input(vec![None, Some(i64::MAX as u64)]))
+        .await
+        .unwrap();
+    let buffers = op.buffers.lock().unwrap();
+    let result = buffers.values().next().unwrap();
+    assert_eq!((result.count, result.sum_i64), (1, i64::MAX));
 }
 
 /// Narrow-integer value columns normalize once per batch: aggregates match

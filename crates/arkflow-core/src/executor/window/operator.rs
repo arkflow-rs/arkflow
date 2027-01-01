@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use datafusion::arrow::array::{
     new_null_array, Array, ArrayRef, BooleanArray, Int64Array, StringArray, UInt64Array,
 };
-use datafusion::arrow::compute::cast;
+use datafusion::arrow::compute::{cast, cast_with_options, CastOptions};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -862,8 +862,17 @@ impl ColumnarWindowOperator {
                 | DataType::UInt16
                 | DataType::UInt32
                 | DataType::UInt64 => {
-                    let casted = cast(column, &DataType::Int64)
-                        .map_err(|error| Error::Process(format!("cast window value: {error}")))?;
+                    // A UInt64 outside Int64's range is a real observation, not
+                    // a null. Reject it before the row loop can skip it.
+                    let casted = cast_with_options(
+                        column,
+                        &DataType::Int64,
+                        &CastOptions {
+                            safe: false,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|error| Error::Process(format!("cast window value: {error}")))?;
                     narrow_int_owned = Some(Int64Array::from(casted.to_data()));
                     BatchValueColumn::Int(narrow_int_owned.as_ref().unwrap())
                 }
@@ -1740,14 +1749,6 @@ impl ColumnarWindowOperator {
             }
         }
         let late_count = late.iter().filter(|is_late| **is_late).count();
-        if late_count > 0 {
-            // The gate cannot classify session lateness; these rows would
-            // otherwise never reach the kernel `late_events` metric, which the
-            // spec requires to count every late or invalid row regardless of
-            // whether the policy drops, routes, or updates it.
-            self.late_event_rows
-                .fetch_add(late_count as u64, std::sync::atomic::Ordering::Relaxed);
-        }
         let has_accepted_rows = keep.iter().any(|keep| *keep);
         let route_late = late_count > 0
             && self.late_event_policy == LateEventPolicy::Route
@@ -1771,6 +1772,17 @@ impl ColumnarWindowOperator {
                 Some(mark_late_session_batch(late_batch, &late_invalid)?)
             } else {
                 None
+            };
+
+            // Validate and fold accepted rows before splitting or settling the
+            // source acknowledgement. On failure the executor still owns that
+            // original handle and may use it for a whole-delivery error output.
+            // A late-only delivery must still run the firing/persistence phase.
+            let touched = match accepted_batch {
+                Some(accepted) => self
+                    .accumulate(&accepted, &mut before.slots)
+                    .inspect_err(|_| self.restore_runtime(&before))?,
+                None => Vec::new(),
             };
 
             let outcome_count =
@@ -1801,43 +1813,12 @@ impl ColumnarWindowOperator {
                 if let Some(dropped_ack) = child_acks.next() {
                     owned_acks.push(dropped_ack.clone());
                     if let Err(error) = dropped_ack.ack().await {
+                        self.restore_runtime(&before);
                         return Err(compensate_window_acks(error, owned_acks).await);
                     }
                 }
             }
 
-            let Some(accepted_batch) = accepted_batch else {
-                // The current delivery contains only dropped/routed rows,
-                // but its watermark may still make a retained session or
-                // another window eligible for cleanup. Run the ordinary
-                // firing/persistence phase with no accepted input rather than
-                // returning before stale state is reconciled.
-                return match self
-                    .finish_processed_batch(
-                        Vec::new(),
-                        None,
-                        late_output,
-                        has_ack_flow,
-                        &mut before,
-                        operation_guard,
-                    )
-                    .await
-                {
-                    Ok(result) => Ok(result),
-                    Err(error) => Err(compensate_window_acks(error, owned_acks).await),
-                };
-            };
-            let touched = match self.accumulate(&accepted_batch, &mut before.slots) {
-                Ok(touched) => touched,
-                Err(error) => {
-                    // Rows already folded into buffers before the failure
-                    // must not survive: the delivery is replayed after the
-                    // ack compensation, and a partial aggregate would count
-                    // them twice.
-                    self.restore_runtime(&before);
-                    return Err(compensate_window_acks(error, owned_acks).await);
-                }
-            };
             return match self
                 .finish_processed_batch(
                     touched,
@@ -1849,9 +1830,17 @@ impl ColumnarWindowOperator {
                 )
                 .await
             {
-                Ok(result) => Ok(result),
+                Ok(result) => {
+                    // Count the drop/route only once a disposition is returned;
+                    // a rejected mixed delivery can be tried again.
+                    self.late_event_rows
+                        .fetch_add(late_count as u64, std::sync::atomic::Ordering::Relaxed);
+                    Ok(result)
+                }
                 Err(error) => {
-                    self.restore_runtime(&before);
+                    if has_accepted_rows {
+                        self.restore_runtime(&before);
+                    }
                     Err(compensate_window_acks(error, owned_acks).await)
                 }
             };
