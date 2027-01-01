@@ -72,10 +72,15 @@ jobs:
           # runner tier becomes unavailable.
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            # Restore the known-good thin-LTO setting from Release #10.
+            lto: thin
           - os: macos-15-intel
             target: x86_64-apple-darwin
+            # Release #10 also completed both native macOS builds with thin LTO.
+            lto: thin
           - os: macos-15
             target: aarch64-apple-darwin
+            lto: thin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -89,8 +94,8 @@ jobs:
           sudo docker image prune --all --force >/dev/null 2>&1 || true
           df -h /
 
-      # Provide the same extra link memory as the Linux image builds without
-      # changing the shipped profile. Leave any preconfigured swap untouched.
+      # Keep extra link-memory headroom on Linux, including for thin LTO.
+      # Leave any preconfigured swap untouched.
       - name: Add swap for the release LTO link (Linux)
         if: runner.os == 'Linux'
         shell: bash
