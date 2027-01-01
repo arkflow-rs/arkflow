@@ -2886,7 +2886,12 @@ the local tutorial already gives you a registered node and a saved configuration
    the selector preview show currently registered nodes. The Hub resolves a
    selector against stored labels, including nodes that have not re-registered
    after a restart. A matching preview count does not guarantee the target IDs.
-   Create the rollout using the method above (or submit for approval if required).
+   - If approval is off, select **Create rollout**.
+   - If approval is required, select **Submit for approval**. This creates a
+     pending request, not a rollout. In **Approvals → Pending**, a different
+     authorized approver (not the requester) compares the pinned node IDs with
+     your target list. If they differ, do not approve. If they match, select **Approve** and confirm. Once the rollout
+     is created, find its ID on the approved request under **All**.
 4. **Verify the targets and watch convergence.** In the rollout detail, compare
    the listed IDs with your target list and check that each node reports the target version.
 5. **Verify the audit trail:** look for the rollout creation and, if you changed
@@ -14261,14 +14266,19 @@ or you want the console and API to describe targets by environment and tier.
 2. Keep every label that should remain, and add or update `tier=edge` on its
    own line. Select **Confirm** to replace the complete label map. Reopen
    **Labels** for the same node and check the saved values.
-3. **Create a rollout with a selector.** In the console, choose "label
-   selector" and enter the pairs; through the API, send the selector in place of
-   `node_ids`. The response shows the resolved node set.
-4. **Check the resolved IDs in the rollout detail.** An empty set is rejected.
-   If the target IDs must be fixed before submission, use **Pick nodes** instead
-   of a selector.
-5. If `approval_required` is on, submit for approval; the approver sees the
-   pinned node set.
+3. In **Rollouts**, choose **Label selector** and enter the label pairs. For API
+   requests, supply the selector instead of `node_ids`. If you must specify exact
+   IDs before submitting, use **Pick nodes** instead. An empty match is rejected.
+4. Submit according to the approval policy:
+   - **Approval off:** select **Create rollout**.
+   - **Approval required:** select **Submit for approval**. This creates a pending
+     request, not a rollout. In **Approvals → Pending**, a different authorized
+     approver (not the requester) checks the pinned IDs against the intended
+     nodes. Do not approve a mismatch.
+     If they match, select **Approve** and confirm. Once the rollout is created,
+     the approved request under **All** shows its rollout ID.
+5. After creation, open that rollout in **Rollouts** and verify the node IDs and
+   convergence in its detail view.
 
 The selector preview counts currently registered nodes; it does not list every
 ID that can match the stored labels.

@@ -42,7 +42,12 @@ the local tutorial already gives you a registered node and a saved configuration
    the selector preview show currently registered nodes. The Hub resolves a
    selector against stored labels, including nodes that have not re-registered
    after a restart. A matching preview count does not guarantee the target IDs.
-   Create the rollout using the method above (or submit for approval if required).
+   - If approval is off, select **Create rollout**.
+   - If approval is required, select **Submit for approval**. This creates a
+     pending request, not a rollout. In **Approvals → Pending**, a different
+     authorized approver (not the requester) compares the pinned node IDs with
+     your target list. If they differ, do not approve. If they match, select **Approve** and confirm. Once the rollout
+     is created, find its ID on the approved request under **All**.
 4. **Verify the targets and watch convergence.** In the rollout detail, compare
    the listed IDs with your target list and check that each node reports the target version.
 5. **Verify the audit trail:** look for the rollout creation and, if you changed
