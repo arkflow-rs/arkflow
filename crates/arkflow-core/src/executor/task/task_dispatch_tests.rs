@@ -1278,3 +1278,93 @@ async fn unrouted_error_data_returns_an_error() {
         "{error}"
     );
 }
+
+/// A real window at its capacity must abort the rejected delivery even
+/// when the caller configured an error path that ordinarily consumes bad
+/// records. Its retained window remains held, never accidentally settled.
+#[tokio::test]
+async fn dispatch_window_capacity_never_routes_or_drops_rejected_delivery() {
+    use crate::executor::dlq::{DlqContext, DlqSettings, OperatorDisposition};
+    use crate::executor::window::{
+        ColumnarWindowOperator, WindowKind, WindowOperatorConfig, WindowTrigger,
+    };
+
+    fn window_input(key: &str) -> crate::MessageBatchRef {
+        let schema = Schema::new(vec![
+            Field::new("ts", DataType::Int64, false),
+            Field::new("key", DataType::Utf8, false),
+            Field::new("value", DataType::Int64, false),
+        ]);
+        let columns: Vec<ArrayRef> = vec![
+            Arc::new(Int64Array::from(vec![10i64])),
+            Arc::new(StringArray::from(vec![key])),
+            Arc::new(Int64Array::from(vec![1i64])),
+        ];
+        Arc::new(crate::MessageBatch::new_arrow(
+            RecordBatch::try_new(Arc::new(schema), columns).unwrap(),
+        ))
+    }
+
+    for (disposition, structured) in [
+        (OperatorDisposition::Legacy, false),
+        (OperatorDisposition::Legacy, true),
+        (OperatorDisposition::Drop, false),
+        (OperatorDisposition::Drop, true),
+        (OperatorDisposition::Dlq, true),
+        (OperatorDisposition::Fail, true),
+    ] {
+        let operator = Arc::new(ColumnarWindowOperator::with_late_event_policy(
+            WindowOperatorConfig {
+                kind: WindowKind::Tumbling { size_ms: 1_000 },
+                timestamp_field: "ts".into(),
+                key_field: "key".into(),
+                value_fields: vec!["value".into()],
+                trigger: WindowTrigger::Watermark,
+                trigger_interval_ms: 1_000,
+                watermark_field: "__watermark_ms".into(),
+                allowed_lateness_ms: 0,
+                legacy_payload: false,
+                max_buffered_keys: 1,
+            },
+            Arc::new(crate::state::InMemoryStateBackend::new(1).unwrap()),
+            "capacity-dispatch",
+            crate::job::LateEventPolicy::Drop,
+            false,
+        ));
+        let mut chain = chain_with_processor(operator);
+        chain.error_dispositions.insert("m".into(), disposition);
+        let (tx, rx) = flume::bounded::<Envelope>(2);
+        // No error edge for standalone Drop; all other policies exercise
+        // a present edge that must stay empty on capacity rejection.
+        if disposition != OperatorDisposition::Drop || structured {
+            chain.error_outputs.insert(
+                "m".into(),
+                vec![super::super::graph::EdgeTarget::Forward(tx)],
+            );
+        }
+        if structured {
+            chain.dlq = Some(Arc::new(DlqContext::new(
+                "cap-test".into(),
+                DlqSettings {
+                    structured: true,
+                    ..Default::default()
+                },
+                BTreeMap::new(),
+            )));
+        }
+        let retained = Arc::new(ProbeAck::default());
+        let rejected = Arc::new(ProbeAck::default());
+        dispatch_data(&chain, window_input("a"), retained.clone(), None, None)
+            .await
+            .unwrap();
+        let error = dispatch_data(&chain, window_input("b"), rejected.clone(), None, None)
+            .await
+            .expect_err("capacity rejection must fail the delivery");
+        assert!(matches!(error, Error::WindowCapacity(_)), "{error:?}");
+        assert_eq!(retained.acks.load(Ordering::SeqCst), 0);
+        assert_eq!(retained.aborts.load(Ordering::SeqCst), 0);
+        assert_eq!(rejected.acks.load(Ordering::SeqCst), 0);
+        assert_eq!(rejected.aborts.load(Ordering::SeqCst), 1);
+        assert!(rx.try_recv().is_err(), "capacity error must not be routed");
+    }
+}

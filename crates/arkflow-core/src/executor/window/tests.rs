@@ -17,8 +17,8 @@ impl Ack for FailOnceAck {
     }
 }
 
-struct CountingAck {
-    acked: AtomicUsize,
+pub(crate) struct CountingAck {
+    pub(crate) acked: AtomicUsize,
 }
 
 #[async_trait]
@@ -29,7 +29,7 @@ impl Ack for CountingAck {
     }
 }
 
-fn batch(rows: Vec<(i64, &str, i64)>, watermark: Option<i64>) -> MessageBatchRef {
+pub(crate) fn batch(rows: Vec<(i64, &str, i64)>, watermark: Option<i64>) -> MessageBatchRef {
     let mut fields = vec![
         Field::new("ts", DataType::Int64, false),
         Field::new("key", DataType::Utf8, false),
@@ -51,7 +51,7 @@ fn batch(rows: Vec<(i64, &str, i64)>, watermark: Option<i64>) -> MessageBatchRef
     ))
 }
 
-fn eviction_config(max_buffered_keys: usize) -> WindowOperatorConfig {
+pub(crate) fn eviction_config(max_buffered_keys: usize) -> WindowOperatorConfig {
     WindowOperatorConfig {
         kind: WindowKind::Tumbling { size_ms: 1_000 },
         timestamp_field: "ts".into(),
