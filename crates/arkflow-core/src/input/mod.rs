@@ -204,7 +204,7 @@ impl FanoutAckState {
         // operation so siblings cannot see the old slots after it settles.
         *pending = Some(op);
         let state = self.clone();
-        tokio::spawn(async move {
+        crate::executor::state_journal::spawn_with_finalize_scope(async move {
             if parent_was_acked {
                 state.parent.undo().await?;
             } else {

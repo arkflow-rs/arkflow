@@ -646,7 +646,7 @@ impl TrackingAck {
             .upgrade()
             .expect("live TrackingAck owns its slot");
         let slot = slot.into_owned(ack);
-        tokio::spawn(async move {
+        crate::executor::state_journal::spawn_with_finalize_scope(async move {
             let ack = &slot.ack;
             let result = match operation {
                 Compensation::Undo => ack.inner.undo().await,
