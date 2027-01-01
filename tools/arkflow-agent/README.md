@@ -1,8 +1,8 @@
 # ArkFlow Hub client for agents
 
-Local operator tooling, independent of the engine, console, Python UDF SDK and
-0.7.0 release packages. Requires Python 3.11+; no dependencies, install step,
-LLM key or additional listening service. It targets the Hub’s
+A standalone Rust client library and the `arkflow-agent` binary. No interpreter,
+LLM key or additional listening service is needed. Its Cargo workspace and lockfile
+are separate from the engine, console and 0.7.0 release packages. It targets the Hub’s
 [operator API](../../docs/docs/reference/api.md), **not** the compute-node Agent protocol.
 
 ## Try a read
@@ -16,23 +16,25 @@ HTTP is accepted only on `localhost`, `127.0.0.1` or `[::1]`.
 export ARKFLOW_HUB_URL=http://127.0.0.1:8080  # replace with your local Hub's origin
 # Set ARKFLOW_TOKEN via your secret manager or launcher.
 cd tools/arkflow-agent
-python3 arkflow_agent.py list
-python3 arkflow_agent.py call fleet_status </dev/null
-printf '%s\n' '{"page":1,"page_size":25}' | python3 arkflow_agent.py call list_nodes
-python3 arkflow_agent.py call list_jobs </dev/null
+cargo build --locked
+export PATH="$PWD/target/debug:$PATH"
+arkflow-agent list
+arkflow-agent call fleet_status </dev/null
+printf '%s\n' '{"page":1,"page_size":25}' | arkflow-agent call list_nodes
+arkflow-agent call list_jobs </dev/null
 ```
 
 The CLI takes a single JSON object from stdin, prints JSON to stdout and exits
 nonzero for argument, transport or API errors. Business flags like `valid:
 false` are part of a *successful read*, not an HTTP error. Paged reads fetch one
 page only (default 25, maximum 100); inspect `total`, `page` and `page_size`.
-The reusable, typed `HubClient` in `hub_client.py` exposes the same named
-operations without invoking the CLI.
+Rust callers can use `HubClient::execute(Command)` for a typed `model::Reply`,
+or `HubClient::call(name, json)` for the same projected JSON as the CLI.
 
 ## MCP host
 
-Configure your host’s stdio command as `python3` with arguments
-`["/absolute/path/to/tools/arkflow-agent/arkflow_agent.py", "stdio"]`. Pass the
+Configure your host’s stdio command as the absolute path to the compiled
+`arkflow-agent` binary with arguments `["stdio"]`. Pass the
 origin and token through the host’s environment/secret store. This is
 [newline-delimited stdio MCP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
 not an HTTP MCP endpoint. The adapter negotiates protocol version
@@ -62,15 +64,15 @@ version. This tool does not stage versions.
 
 ```sh
 printf '%s\n' '{"node_id":"node-a","format":"yaml","content":"streams: []"}' \
-  | python3 arkflow_agent.py call validate_node_config
+  | arkflow-agent call validate_node_config
 # Use the actual id from the receipt instead of op-example.
-printf '%s\n' '{"operation_id":"op-example"}' | python3 arkflow_agent.py call get_operation
+printf '%s\n' '{"operation_id":"op-example"}' | arkflow-agent call get_operation
 # Only after the human confirms version, targets and batch size:
 printf '%s\n' '{"config_version":"hub-version-example","node_ids":["node-a"],"batch_size":1}' \
-  | ARKFLOW_ALLOW_APPROVAL_REQUESTS=1 python3 arkflow_agent.py call request_config_approval
+  | ARKFLOW_ALLOW_APPROVAL_REQUESTS=1 arkflow-agent call request_config_approval
 # Use the actual request_id, and rollout_id when the Hub supplies it.
-printf '%s\n' '{"request_id":"approval-example"}' | python3 arkflow_agent.py call get_approval
-printf '%s\n' '{"rollout_id":"rollout-example"}' | python3 arkflow_agent.py call get_rollout
+printf '%s\n' '{"request_id":"approval-example"}' | arkflow-agent call get_approval
+printf '%s\n' '{"rollout_id":"rollout-example"}' | arkflow-agent call get_rollout
 ```
 
 **Trust boundaries.** By default there is no approval-submission tool. Node
@@ -89,13 +91,13 @@ permissions.
 Only allowlisted response fields are relayed. Raw candidate content, specs,
 plans, error bodies and HTTP headers are not returned. IDs, node observations
 and warning text are still operational data intended for a trusted local
-operator. Requests have a 10-second socket I/O timeout (configure
+operator. Requests have a 10-second request timeout (configure
 `ARKFLOW_TIMEOUT_SECONDS=0.1..30`), a 2 MiB request and 4 MiB response limit,
 and exactly one attempt. No redirected requests are followed. If submission
 times out or returns an ambiguous failure, **do not resubmit blindly**:
 reconcile pending requests in the Hub console; use the returned correlation ID
 where available.
 
-Run the entrypoint tests from this directory: `python3 -m unittest -v`.
+Run the native entrypoint tests from this directory: `cargo test --locked`.
 They start only a loopback HTTP fixture, invoke separate CLI and MCP
 subprocesses, and never use a deployment token, real LLM, or production Hub.
