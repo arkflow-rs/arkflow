@@ -2137,7 +2137,26 @@ impl StorageBackend for PostgresBackend {
                     record.created_at_ms,
                     record.updated_at_ms,
                 ],
-            ).await?;
+            ).await.map_err(|error| {
+                // The partial unique index `cp_job_upgrades_active_job` is
+                // the exclusivity guard (see the SQLite twin): a racing
+                // initiate that slipped past the read check loses here with
+                // a hard conflict instead of creating a second
+                // orchestration for the same Job.
+                match &error {
+                    StorageError::Pool(sqlx::Error::Database(db))
+                        if db.is_unique_violation()
+                            && db.constraint().is_some_and(|constraint| {
+                                constraint.contains("cp_job_upgrades_active_job")
+                            }) =>
+                    {
+                        StorageError::JobUpgradeActiveConflict {
+                            job_id: record.job_id.clone(),
+                        }
+                    }
+                    _ => error,
+                }
+            })?;
             Ok(())
             }.await;
             transaction.commit().await?;

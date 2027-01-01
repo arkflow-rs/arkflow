@@ -823,6 +823,23 @@ pub(super) async fn hub_job_upgrade(
                 "The atomic upgrade mode requires a running Job".into(),
             );
         }
+        // An atomic upgrade preserves the running Job's node layout: the
+        // commit switches the version in place on the SAME nodes (the
+        // orchestration copies `job.node_ids` into the upgraded record).
+        // A different target list silently changing the deployment would
+        // contradict the mode's contract — reject it loudly instead (the
+        // console locks the selector for atomic upgrades; an explicit
+        // non-empty list that differs is an operator mistake).
+        if !request.node_ids.is_empty() && request.node_ids != current.node_ids {
+            return problem(
+                StatusCode::BAD_REQUEST,
+                "invalid_upgrade_nodes",
+                format!(
+                    "An atomic upgrade preserves the running node layout {:?}; node_ids {:?} would change it. Use the stopped mode to move the Job between nodes",
+                    current.node_ids, request.node_ids
+                ),
+            );
+        }
         let mut spec: arkflow_core::job::JobSpec =
             match serde_json::from_value(request.spec.clone()) {
                 Ok(spec) => spec,

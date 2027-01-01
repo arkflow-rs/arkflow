@@ -853,6 +853,31 @@ const PG_OVERVIEW_INDEXES: &str = r#"
                 WHERE operation IN ('job_start','job_stop','job_restart');
 "#;
 
+// This additive index is required even on databases already stamped v7.
+// The legacy duplicate policy retains the newest row and explicitly marks
+// older claims failed (never silently alters the Job itself). Keep the
+// predicate aligned with JobUpgradeRecord::phase_is_terminal.
+const PG_JOB_UPGRADE_EXCLUSIVITY: &str = r#"
+            UPDATE cp_job_upgrades
+            SET phase = 'failed', paused_from = NULL,
+                last_error = COALESCE(last_error || '; ', '') || 'duplicate active upgrade superseded during migration'
+            WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+              AND upgrade_id IN (
+                SELECT u.upgrade_id FROM cp_job_upgrades u
+                WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                  AND EXISTS (
+                    SELECT 1 FROM cp_job_upgrades v
+                    WHERE v.job_id = u.job_id
+                      AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                      AND (v.created_at_ms > u.created_at_ms
+                           OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
+                  )
+              );
+            CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job
+                ON cp_job_upgrades(job_id)
+                WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled');
+"#;
+
 impl PostgresBackend {
     pub(crate) fn pool(&self) -> &PgPool {
         &self.pool
@@ -905,6 +930,23 @@ impl PostgresBackend {
         };
         if need_overview_indexes {
             sqlx::raw_sql(PG_OVERVIEW_INDEXES).execute(&pool).await?;
+        }
+        let need_upgrade_index: bool =
+            sqlx::query_scalar("SELECT to_regclass('cp_job_upgrades_active_job') IS NULL")
+                .fetch_one(&pool)
+                .await?;
+        if need_upgrade_index {
+            // Serialize both the duplicate repair and index creation with
+            // legacy writers and other starting Hubs. A failed index build
+            // must roll back the repair, not leave half a migration.
+            let mut transaction = pool.begin().await?;
+            sqlx::query("LOCK TABLE cp_job_upgrades IN SHARE ROW EXCLUSIVE MODE")
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::raw_sql(PG_JOB_UPGRADE_EXCLUSIVITY)
+                .execute(&mut *transaction)
+                .await?;
+            transaction.commit().await?;
         }
         Self::ensure_schema_version(&pool).await?;
         Ok(Self {

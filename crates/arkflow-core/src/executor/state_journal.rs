@@ -23,14 +23,26 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-// A stateful processor and a window can be nested in the same acknowledgement
-// chain. Both use this journal, so a non-reentrant Tokio mutex would deadlock
-// when the outer window finalization invokes the inner processor's
-// `CommitOnAck`. The scope is task-local: top-level acknowledgements still
-// serialize the complete apply -> wrapped ack -> complete/undo interval, while
-// nested acknowledgements in that same interval reuse the held lock.
+// Nested finalization of the same journal must reuse its lock. Compensation
+// may outlive its waiter and run in a separate task: carry actual owned lock
+// guards across those explicit spawn boundaries, never just journal IDs.
+type FinalizationGuard = Arc<tokio::sync::OwnedMutexGuard<()>>;
 tokio::task_local! {
-    static ACTIVE_FINALIZATION_JOURNALS: std::cell::RefCell<Vec<usize>>;
+    static ACTIVE_FINALIZATION_JOURNALS: Vec<FinalizationGuard>;
+}
+
+/// Spawn an owned compensation that a finalization chain awaits. Keep the
+/// inherited locks alive even if the original waiter is cancelled. Only this
+/// serial, nested compensation path inherits the scope, not unrelated tasks.
+pub(crate) fn spawn_with_finalize_scope<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match ACTIVE_FINALIZATION_JOURNALS.try_with(Clone::clone) {
+        Ok(locks) => tokio::spawn(ACTIVE_FINALIZATION_JOURNALS.scope(locks, future)),
+        Err(_) => tokio::spawn(future),
+    }
 }
 
 /// Bounds on staged (uncommitted) state. Exceeding either bound fails the
@@ -199,7 +211,7 @@ pub(crate) struct StateJournal {
     /// commit the same key, and A could then be retried after undoing over B.
     /// Journals are scoped to one stateful operator task, so this conservative
     /// per-journal lock preserves correctness without a process-wide mutex.
-    finalize_lock: tokio::sync::Mutex<()>,
+    finalize_lock: Arc<tokio::sync::Mutex<()>>,
     limits: JournalLimits,
 }
 
@@ -213,7 +225,7 @@ impl StateJournal {
             backend,
             inner: Mutex::new(JournalInner::default()),
             commit_lock: Mutex::new(()),
-            finalize_lock: tokio::sync::Mutex::new(()),
+            finalize_lock: Arc::new(tokio::sync::Mutex::new(())),
             limits,
         }
     }
@@ -223,22 +235,34 @@ impl StateJournal {
         F: Future<Output = T> + Send,
         T: Send,
     {
-        let journal_key = self as *const Self as usize;
-        let active = ACTIVE_FINALIZATION_JOURNALS
-            .try_with(|journals| journals.borrow().contains(&journal_key))
-            .unwrap_or(false);
-        if active {
+        let mut locks = ACTIVE_FINALIZATION_JOURNALS
+            .try_with(Clone::clone)
+            .unwrap_or_default();
+        if locks.iter().any(|guard| {
+            Arc::ptr_eq(
+                tokio::sync::OwnedMutexGuard::mutex(guard),
+                &self.finalize_lock,
+            )
+        }) {
             return future.await;
         }
+        locks.push(Arc::new(self.finalize_lock.clone().lock_owned().await));
+        ACTIVE_FINALIZATION_JOURNALS.scope(locks, future).await
+    }
 
-        let mut journals = ACTIVE_FINALIZATION_JOURNALS
-            .try_with(|journals| journals.borrow().clone())
-            .unwrap_or_default();
-        journals.push(journal_key);
-        let _finalize_guard = self.finalize_lock.lock().await;
-        ACTIVE_FINALIZATION_JOURNALS
-            .scope(std::cell::RefCell::new(journals), future)
-            .await
+    /// Undo/abort must complete their outer journal bookkeeping as well as
+    /// detached inner rewinds, in particular abort's final rollback/discard.
+    /// Acquire the scope first so a cancelled lock waiter never starts work.
+    async fn with_compensation_scope<F>(&self, future: F) -> Result<(), Error>
+    where
+        F: Future<Output = Result<(), Error>> + Send + 'static,
+    {
+        self.with_finalize_scope(async {
+            spawn_with_finalize_scope(future).await.map_err(|error| {
+                Error::Process(format!("journal compensation task failed: {error}"))
+            })?
+        })
+        .await
     }
 
     /// The committed-only backend. Barrier snapshots read through this handle
@@ -1053,11 +1077,12 @@ impl StateJournal {
 /// If the wrapped acknowledgement fails after the apply, the transaction is
 /// undone: the source position stays uncommitted, the record replays, and the
 /// replayed mutation applies exactly once.
+#[derive(Clone)]
 pub(crate) struct CommitOnAck {
     journal: Arc<StateJournal>,
     txn: StateTxn,
     inner: Arc<dyn Ack>,
-    completed_rollback: Mutex<Option<StateRollback>>,
+    completed_rollback: Arc<Mutex<Option<StateRollback>>>,
 }
 
 /// Acknowledgement that atomically finalizes several journal transactions with
@@ -1065,11 +1090,12 @@ pub(crate) struct CommitOnAck {
 /// single output; keeping the source acknowledgement inside this composite is
 /// what lets a source failure undo every group instead of leaving finalized
 /// window state behind.
+#[derive(Clone)]
 pub(crate) struct CommitGroupOnAck {
     journal: Arc<StateJournal>,
     txns: Vec<StateTxn>,
     inner: Arc<dyn Ack>,
-    completed_rollbacks: Mutex<Option<Vec<StateRollback>>>,
+    completed_rollbacks: Arc<Mutex<Option<Vec<StateRollback>>>>,
 }
 
 impl CommitGroupOnAck {
@@ -1078,7 +1104,7 @@ impl CommitGroupOnAck {
             journal,
             txns,
             inner,
-            completed_rollbacks: Mutex::new(None),
+            completed_rollbacks: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -1143,42 +1169,43 @@ impl Ack for CommitGroupOnAck {
     }
 
     async fn undo(&self) -> Result<(), Error> {
+        let owned = self.clone();
         self.journal
-            .with_finalize_scope(async {
+            .with_compensation_scope(async move {
                 // Compensate the journal state BEFORE rewinding the source/WAL
                 // cursor: the rewind is the last durable step, mirroring the
                 // forward path where the cursor advances only after state
                 // commits. A crash between the two steps leaves the delivery
                 // replayable instead of a cursor rewound over an
-                // uncompensated mutation. If the state compensation itself
+                // uncompensated mutation. If the state compensation itowned
                 // fails, the cursor is NOT rewound — the transaction stays
                 // retryable.
                 let mut state_error = None;
-                for txn in &self.txns {
-                    if self.journal.transaction_is_registered(*txn) {
-                        if let Err(error) = self.journal.undo(*txn) {
+                for txn in &owned.txns {
+                    if owned.journal.transaction_is_registered(*txn) {
+                        if let Err(error) = owned.journal.undo(*txn) {
                             state_error.get_or_insert(error);
                         }
                     }
                 }
-                let completed_rollbacks = { self.completed_rollbacks.lock().unwrap().take() };
+                let completed_rollbacks = { owned.completed_rollbacks.lock().unwrap().take() };
                 if let Some(rollbacks) = completed_rollbacks {
                     for rollback in rollbacks.iter().rev() {
-                        if let Err(error) = self.journal.undo_snapshot(rollback) {
+                        if let Err(error) = owned.journal.undo_snapshot(rollback) {
                             state_error.get_or_insert(error);
                         }
                     }
                     for rollback in &rollbacks {
-                        if let Err(error) = self.journal.restage_snapshot(rollback) {
+                        if let Err(error) = owned.journal.restage_snapshot(rollback) {
                             state_error.get_or_insert(error);
                         }
                     }
-                    *self.completed_rollbacks.lock().unwrap() = Some(rollbacks);
+                    *owned.completed_rollbacks.lock().unwrap() = Some(rollbacks);
                 }
                 if let Some(error) = state_error {
                     return Err(error);
                 }
-                self.inner.undo().await.err().map_or(Ok(()), Err)
+                owned.inner.undo().await.err().map_or(Ok(()), Err)
             })
             .await
     }
@@ -1189,21 +1216,22 @@ impl Ack for CommitGroupOnAck {
         // lookup map, so explicitly discard their staged mutations here;
         // otherwise a one-target send failure leaks a transaction forever and
         // can eventually exhaust the journal bound.
+        let owned = self.clone();
         self.journal
-            .with_finalize_scope(async {
-                let inner_result = self.inner.abort().await;
+            .with_compensation_scope(async move {
+                let inner_result = owned.inner.abort().await;
                 let mut compensation_error = None;
-                for txn in &self.txns {
-                    if self.journal.transaction_is_registered(*txn) {
-                        if let Err(error) = self.journal.undo(*txn) {
+                for txn in &owned.txns {
+                    if owned.journal.transaction_is_registered(*txn) {
+                        if let Err(error) = owned.journal.undo(*txn) {
                             compensation_error.get_or_insert(error);
                         }
-                        self.journal.rollback(*txn);
+                        owned.journal.rollback(*txn);
                     }
                 }
-                if let Some(rollbacks) = self.completed_rollbacks.lock().unwrap().take() {
+                if let Some(rollbacks) = owned.completed_rollbacks.lock().unwrap().take() {
                     for rollback in rollbacks.iter().rev() {
-                        if let Err(error) = self.journal.undo_snapshot(rollback) {
+                        if let Err(error) = owned.journal.undo_snapshot(rollback) {
                             compensation_error.get_or_insert(error);
                         }
                     }
@@ -1227,7 +1255,7 @@ impl CommitOnAck {
             journal,
             txn,
             inner,
-            completed_rollback: Mutex::new(None),
+            completed_rollback: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -1270,48 +1298,50 @@ impl Ack for CommitOnAck {
     }
 
     async fn undo(&self) -> Result<(), Error> {
+        let owned = self.clone();
         self.journal
-            .with_finalize_scope(async {
+            .with_compensation_scope(async move {
                 // Compensate the journal state BEFORE rewinding the source/WAL
                 // cursor: the rewind is the last durable step, mirroring the
                 // forward path where the cursor advances only after state
                 // commits. If the state compensation itself fails, the cursor
                 // is NOT rewound — the transaction stays retryable.
-                let state_result = if self.journal.transaction_is_registered(self.txn) {
-                    self.journal.undo(self.txn)
+                let state_result = if owned.journal.transaction_is_registered(owned.txn) {
+                    owned.journal.undo(owned.txn)
                 } else {
-                    let completed_rollback = { self.completed_rollback.lock().unwrap().take() };
+                    let completed_rollback = { owned.completed_rollback.lock().unwrap().take() };
                     if let Some(rollback) = completed_rollback {
-                        let result = self
+                        let result = owned
                             .journal
                             .undo_snapshot(&rollback)
-                            .and_then(|()| self.journal.restage_snapshot(&rollback));
-                        *self.completed_rollback.lock().unwrap() = Some(rollback);
+                            .and_then(|()| owned.journal.restage_snapshot(&rollback));
+                        *owned.completed_rollback.lock().unwrap() = Some(rollback);
                         result
                     } else {
                         Ok(())
                     }
                 };
                 state_result?;
-                self.inner.undo().await.err().map_or(Ok(()), Err)
+                owned.inner.undo().await.err().map_or(Ok(()), Err)
             })
             .await
     }
 
     async fn abort(&self) -> Result<(), Error> {
+        let owned = self.clone();
         self.journal
-            .with_finalize_scope(async {
-                let inner_result = self.inner.abort().await;
+            .with_compensation_scope(async move {
+                let inner_result = owned.inner.abort().await;
                 let mut compensation_error = None;
-                if self.journal.transaction_is_registered(self.txn) {
-                    if let Err(error) = self.journal.undo(self.txn) {
+                if owned.journal.transaction_is_registered(owned.txn) {
+                    if let Err(error) = owned.journal.undo(owned.txn) {
                         compensation_error.get_or_insert(error);
                     }
-                    self.journal.rollback(self.txn);
+                    owned.journal.rollback(owned.txn);
                 } else {
-                    let completed_rollback = { self.completed_rollback.lock().unwrap().take() };
+                    let completed_rollback = { owned.completed_rollback.lock().unwrap().take() };
                     if let Some(rollback) = completed_rollback {
-                        if let Err(error) = self.journal.undo_snapshot(&rollback) {
+                        if let Err(error) = owned.journal.undo_snapshot(&rollback) {
                             compensation_error.get_or_insert(error);
                         }
                     }
@@ -2085,6 +2115,187 @@ mod tests {
             Some(b"1".to_vec())
         );
         assert_eq!(journal.pending_transactions(), 0);
+    }
+
+    fn memory_journal() -> Arc<StateJournal> {
+        Arc::new(StateJournal::new(Arc::new(
+            crate::state::InMemoryStateBackend::new(1).unwrap(),
+        )))
+    }
+
+    fn counter_ack(journal: &Arc<StateJournal>, ns: &str, inner: Arc<dyn Ack>) -> Arc<dyn Ack> {
+        let txn = journal.begin().unwrap();
+        journal.update_i64(txn, ns, b"k", 1, None).unwrap();
+        Arc::new(CommitOnAck::new(journal.clone(), txn, inner))
+    }
+
+    fn nested_fanout(
+        outer: &Arc<StateJournal>,
+        inner: &Arc<StateJournal>,
+        source: Arc<dyn Ack>,
+        fail_last: bool,
+        concurrent: bool,
+    ) -> Arc<dyn Ack> {
+        use crate::executor::commit::{AckTracker, TrackingAck};
+        let window_txn = outer.begin().unwrap();
+        outer
+            .update_i64(window_txn, "window", b"k", 1, None)
+            .unwrap();
+        let processor = counter_ack(inner, "processor", source);
+        let tracked = TrackingAck::new(Arc::new(AckTracker::new()), processor);
+        let mut children = crate::input::fanout_ack(tracked, 2);
+        if fail_last {
+            children.push(Arc::new(FailingJournalSource));
+        }
+        let composite: Arc<dyn Ack> = if concurrent {
+            Arc::new(crate::input::ConcurrentAck(children))
+        } else {
+            Arc::new(crate::input::VecAck(children))
+        };
+        Arc::new(CommitGroupOnAck::new(
+            outer.clone(),
+            vec![window_txn],
+            composite,
+        ))
+    }
+
+    struct FailingJournalSource;
+
+    #[async_trait]
+    impl Ack for FailingJournalSource {
+        async fn ack(&self) -> Result<(), Error> {
+            Err(Error::Process("injected source failure".into()))
+        }
+    }
+
+    async fn bounded<F: Future>(future: F) -> F::Output {
+        tokio::time::timeout(std::time::Duration::from_secs(1), future)
+            .await
+            .expect("nested journal compensation must not deadlock")
+    }
+
+    #[tokio::test]
+    async fn nested_fanout_journal_undo_reopens_same_and_different_journal() {
+        for same_journal in [true, false] {
+            let outer = memory_journal();
+            let inner = if same_journal {
+                outer.clone()
+            } else {
+                memory_journal()
+            };
+            let group = nested_fanout(
+                &outer,
+                &inner,
+                Arc::new(crate::input::NoopAck),
+                false,
+                false,
+            );
+            bounded(group.ack()).await.unwrap();
+            bounded(group.undo()).await.unwrap();
+            assert!(outer.backend().get("window", b"k").unwrap().is_none());
+            assert!(inner.backend().get("processor", b"k").unwrap().is_none());
+            bounded(group.ack()).await.unwrap();
+            assert_eq!(
+                outer.backend().get("window", b"k").unwrap(),
+                Some(b"1".to_vec())
+            );
+            assert_eq!(
+                inner.backend().get("processor", b"k").unwrap(),
+                Some(b"1".to_vec())
+            );
+            assert_eq!(outer.pending_transactions(), 0);
+            assert_eq!(inner.pending_transactions(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_fanout_journal_abort_before_ack_discards_both_transactions() {
+        let journal = memory_journal();
+        let group = nested_fanout(
+            &journal,
+            &journal,
+            Arc::new(crate::input::NoopAck),
+            false,
+            false,
+        );
+        assert_eq!(journal.pending_transactions(), 2);
+        bounded(group.abort()).await.unwrap();
+        assert_eq!(journal.pending_transactions(), 0);
+        assert!(journal.backend().get("window", b"k").unwrap().is_none());
+        assert!(journal.backend().get("processor", b"k").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn nested_fanout_journal_ack_failure_compensates_under_held_scope() {
+        for concurrent in [false, true] {
+            let journal = memory_journal();
+            let group = nested_fanout(
+                &journal,
+                &journal,
+                Arc::new(crate::input::NoopAck),
+                true,
+                concurrent,
+            );
+            assert!(bounded(group.ack()).await.is_err());
+            assert!(journal.backend().get("window", b"k").unwrap().is_none());
+            assert!(journal.backend().get("processor", b"k").unwrap().is_none());
+        }
+    }
+
+    #[derive(Default)]
+    struct GatedJournalSource {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait]
+    impl Ack for GatedJournalSource {
+        async fn ack(&self) -> Result<(), Error> {
+            Ok(())
+        }
+        async fn undo(&self) -> Result<(), Error> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_nested_fanout_journal_abort_retains_scope_and_finishes_cleanup() {
+        let journal = memory_journal();
+        let source = Arc::new(GatedJournalSource::default());
+        let group = nested_fanout(&journal, &journal, source.clone(), false, false);
+        let waiter = tokio::spawn({
+            let group = group.clone();
+            async move { group.abort().await }
+        });
+        bounded(source.entered.notified()).await;
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+
+        // A different journal is independent. A new acknowledgement sharing
+        // this journal, however, cannot enter while detached abort is active.
+        let unrelated = memory_journal();
+        bounded(counter_ack(&unrelated, "independent", Arc::new(crate::input::NoopAck)).ack())
+            .await
+            .unwrap();
+        let competing = counter_ack(&journal, "competing", Arc::new(crate::input::NoopAck));
+        let mut ack = competing.ack();
+        let pending = futures::poll!(ack.as_mut());
+        assert!(pending.is_pending());
+        source.release.notify_one();
+        bounded(ack).await.unwrap();
+        assert_eq!(
+            journal.pending_transactions(),
+            0,
+            "outer abort cleanup survived cancellation"
+        );
+        assert!(journal.backend().get("window", b"k").unwrap().is_none());
+        assert!(journal.backend().get("processor", b"k").unwrap().is_none());
+        assert_eq!(
+            journal.backend().get("competing", b"k").unwrap(),
+            Some(b"1".to_vec())
+        );
     }
 
     #[test]
@@ -2864,14 +3075,14 @@ mod coverage_tests {
         journal
             .put(tracked_txn, "ns", b"k2", b"v".to_vec(), None)
             .unwrap();
-        let tracked: Arc<dyn Ack> = Arc::new(TrackingAck::new(
+        let tracked: Arc<dyn Ack> = TrackingAck::new(
             tracker.clone(),
             Arc::new(CommitOnAck::new(
                 journal.clone(),
                 tracked_txn,
                 tracked_inner.clone(),
             )),
-        ));
+        );
         assert_eq!(tracker.blocking(), 1);
         tracked.abort().await.unwrap();
         assert_eq!(tracker.blocking(), 0);

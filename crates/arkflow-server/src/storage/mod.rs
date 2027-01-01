@@ -1006,6 +1006,8 @@ pub enum StorageError {
         expected: Option<String>,
         current: Option<String>,
     },
+    #[error("job {job_id} already has a non-terminal upgrade orchestration")]
+    JobUpgradeActiveConflict { job_id: String },
     #[error("previous Job stop is still awaiting execution-node confirmation")]
     JobStopUnconfirmed,
     #[error("idempotency key was already used for a different mutation")]
@@ -4123,6 +4125,9 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_upgrades;
 
 #[cfg(test)]
 mod job_storage_tests;

@@ -28,7 +28,7 @@ use std::sync::Arc;
 use arkflow_core::{Error, MessageBatch};
 use arrow_array::ffi::{from_ffi, to_ffi};
 use arrow_array::ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream};
-use arrow_array::{Array, RecordBatch, RecordBatchReader, StructArray};
+use arrow_array::{Array, RecordBatch, RecordBatchOptions, RecordBatchReader, StructArray};
 use arrow_data::ArrayData;
 use arrow_schema::{ArrowError, DataType, Field, Schema, SchemaRef};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -498,11 +498,38 @@ pub(crate) fn strip_meta(batch: &MessageBatch) -> Result<MessageBatch, Error> {
         .iter()
         .map(|&index| record_batch.column(index).clone())
         .collect();
-    let projected = RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)
-        .map_err(|e| Error::Process(format!("__meta_ projection failed: {e}")))?;
+    // A valid batch may contain only metadata columns. Arrow needs the
+    // explicit row count when the default projection leaves zero columns.
+    let projected = RecordBatch::try_new_with_options(
+        Arc::new(Schema::new(fields)),
+        arrays,
+        &RecordBatchOptions::new().with_row_count(Some(record_batch.num_rows())),
+    )
+    .map_err(|e| Error::Process(format!("__meta_ projection failed: {e}")))?;
     let mut result = MessageBatch::new_arrow(projected);
     result.set_input_name(batch.get_input_name());
     Ok(result)
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn metadata_only_projection_preserves_rows() {
+        let source = RecordBatch::try_new(
+            Arc::new(Schema::new(vec![Field::new(
+                "__meta_offset",
+                DataType::Int64,
+                false,
+            )])),
+            vec![Arc::new(arrow_array::Int64Array::from(vec![1, 2, 3]))],
+        )
+        .unwrap();
+        let result = strip_meta(&MessageBatch::new_arrow(source)).unwrap();
+        assert_eq!(result.record_batch().num_columns(), 0);
+        assert_eq!(result.record_batch().num_rows(), 3);
+    }
 }
 
 // ---------------------------------------------------------------------------

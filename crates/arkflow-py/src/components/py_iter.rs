@@ -16,42 +16,63 @@
 //! (design D2/D16). Registered only when the native module loads.
 //!
 //! Cancellation safety: `read()` may be dropped by the engine's select loop
-//! at any await point. Pulling from a Python iterator is a blocking,
-//! GIL-holding call — it runs on `spawn_blocking`, and the pulled batch is
-//! parked in the shared buffer *before* the blocking task completes, so a
-//! dropped `read()` never loses a claimed delivery (the next `read()` picks
-//! the buffered batch up first).
+//! at any await point. The pull runs on ONE dedicated background thread that
+//! exclusively owns the Python iterator (no Rust lock is held across the
+//! `__next__` call, so a generator that sleeps — releasing the GIL — can
+//! never wedge another pull against the iterator mutex). Pulled batches land
+//! in a capacity-1 `flume` channel; `recv_async` is cancellation-safe, so a
+//! dropped `read()` loses nothing: the batch stays queued and the next
+//! `read()` delivers it. The old design spawned a fresh `spawn_blocking` per
+//! empty buffer; two overlapping pulls could both write the single shared
+//! slot and the later write clobbered the earlier one — silently dropping
+//! rows.
 //!
 //! Durability: a Python iterator has no durable offsets — the source acks
 //! with `NoopAck` per batch. Persistence comes from the *durable* sources
 //! (kafka/…), not from `from_iter`.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use arkflow_core::component::ComponentMetadata;
 use arkflow_core::input::{register_input_builder, Ack, Input, InputBuilder, NoopAck};
 use arkflow_core::{Error, MessageBatch, MessageBatchRef};
 use async_trait::async_trait;
+use flume::SendTimeoutError;
 use pyo3::prelude::*;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::arrow_bridge::convert_item;
-use crate::runtime;
 
-/// One pulled batch (or terminal outcome) parked in the cancellation buffer.
+/// One pulled batch (or terminal outcome) delivered to `read()`.
 type PullOutcome = Result<(MessageBatch, Arc<dyn Ack>), Error>;
 
-/// Shared pull state between the component and its blocking tasks.
+/// How long a pull-thread send waits on the bounded channel before it
+/// re-checks the cancellation token: a consumer that stopped reading
+/// (cancelled `read()`, torn-down pipeline) must not pin the thread forever.
+const SEND_POLL: Duration = Duration::from_millis(100);
+
+/// The live pull worker: its cancellation token and the receiving half of
+/// the capacity-1 channel the pull thread feeds.
+struct WorkerHandle {
+    stop: CancellationToken,
+    receiver: flume::Receiver<PullOutcome>,
+}
+
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+/// Shared pull state between the component and its single worker thread.
 struct PullState {
     /// The `_py_handle` bound at config time.
     handle_id: u64,
-    /// The Python iterator, taken from the handle registry at `connect`.
-    iterator: Mutex<Option<Py<PyAny>>>,
-    /// Cancellation-safety buffer: the batch pulled by an in-flight (or
-    /// already-completed) blocking task that no `read()` has consumed yet.
-    buffer: Mutex<Option<PullOutcome>>,
-    /// Set once the iterator signalled StopIteration.
-    eos: Mutex<bool>,
+    /// The current worker, installed at `connect`. A reconnect cancels the
+    /// previous worker first so no thread outlives its input.
+    worker: Mutex<Option<WorkerHandle>>,
 }
 
 pub(crate) struct PyIterInput {
@@ -60,112 +81,131 @@ pub(crate) struct PyIterInput {
 
 pub(crate) struct PyIterInputBuilder;
 
+/// The pull thread's body: it exclusively owns the iterator and feeds one
+/// batch at a time into the bounded channel. No Rust lock is ever held
+/// while calling into Python.
+fn pull_loop(iterator: Py<PyAny>, sender: flume::Sender<PullOutcome>, stop: CancellationToken) {
+    loop {
+        if stop.is_cancelled() {
+            break;
+        }
+        let outcome: Result<Option<MessageBatch>, Error> =
+            Python::attach(|py| match iterator.bind(py).call_method0("__next__") {
+                Ok(item) => convert_item(py, &item)
+                    .map(|batch| Some(MessageBatch::new_arrow(batch)))
+                    .map_err(|error| {
+                        Error::Process(format!("py_iter: converting item failed: {error}"))
+                    }),
+                Err(stop_iteration)
+                    if stop_iteration.is_instance_of::<pyo3::exceptions::PyStopIteration>(py) =>
+                {
+                    Ok(None)
+                }
+                Err(py_error) => Err(Error::Process(format!(
+                    "py_iter: iterator raised: {py_error}"
+                ))),
+            });
+        let mut delivery: PullOutcome = match outcome {
+            Ok(Some(batch)) => Ok((batch, Arc::new(NoopAck) as Arc<dyn Ack>)),
+            Ok(None) => Err(Error::EOF),
+            Err(error) => Err(error),
+        };
+        let terminal = delivery.is_err();
+        // Terminal outcomes use the same cancellation-aware send as data.
+        // A Python iterator can still block inside its own __next__, which
+        // we cannot preempt, but the native channel must never pin it.
+        loop {
+            if stop.is_cancelled() {
+                return;
+            }
+            match sender.send_timeout(delivery, SEND_POLL) {
+                Ok(()) => break,
+                Err(SendTimeoutError::Timeout(returned)) => delivery = returned,
+                Err(SendTimeoutError::Disconnected(_)) => return,
+            }
+        }
+        if terminal {
+            break;
+        }
+    }
+}
+
 #[async_trait]
 impl Input for PyIterInput {
     async fn connect(&self) -> Result<(), Error> {
         // Take the iterator out of the registry: the pipeline owns it now.
-        let iterator = crate::handle_get(self.state.handle_id()).ok_or_else(|| {
+        // The ORIGINAL container object is stored by the SDK (`from_iter`
+        // binds the container, not a one-shot iterator): take a FRESH
+        // iterator per connect so every execution restarts lists/tuples
+        // from the beginning, while a one-shot generator — whose `__iter__`
+        // returns itself — naturally exhausts on its second run.
+        let container = crate::handle_get(self.state.handle_id()).ok_or_else(|| {
             Error::Config(
                 "py_iter: the bound Python iterator handle is gone (was the Pipeline dropped?)"
                     .to_string(),
             )
         })?;
-        *self
+        let iterator = Python::attach(|py| {
+            container
+                .bind(py)
+                .call_method0("__iter__")
+                .map(|bound| bound.unbind())
+                .map_err(|error| {
+                    Error::Process(format!("py_iter: iter(container) failed: {error}"))
+                })
+        })?;
+        let mut worker = self
             .state
-            .iterator
+            .worker
             .lock()
-            .expect("py_iter iterator mutex poisoned") = Some(iterator);
+            .expect("py_iter worker mutex poisoned");
+        // Stop the previous worker and disconnect its receiver before
+        // installing the new worker. Native sends observe cancellation.
+        drop(worker.take());
+        let (sender, receiver) = flume::bounded::<PullOutcome>(1);
+        let stop = CancellationToken::new();
+        let thread_stop = stop.clone();
+        std::thread::Builder::new()
+            .name("arkflow-py-iter".into())
+            .spawn(move || pull_loop(iterator, sender, thread_stop))
+            .map_err(|error| {
+                Error::Process(format!("py_iter: spawning pull thread failed: {error}"))
+            })?;
+        *worker = Some(WorkerHandle { stop, receiver });
         Ok(())
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
-        // 1. Serve a buffered (already-claimed) batch first.
-        {
-            let mut buffer = self
+        let receiver = {
+            let worker = self
                 .state
-                .buffer
+                .worker
                 .lock()
-                .expect("py_iter buffer mutex poisoned");
-            if let Some(ready) = buffer.take() {
-                return ready.map(|(batch, ack)| (Arc::new(batch) as MessageBatchRef, ack));
-            }
-            if *self.state.eos.lock().expect("py_iter eos mutex poisoned") {
-                return Err(Error::EOF);
-            }
-        }
-        // 2. Pull the next item off the GIL on a blocking thread, parking the
-        //    result in the buffer before returning so cancellation stays safe.
-        let state = self.state.clone();
-        runtime::shared()
-            .spawn_blocking(move || {
-                let outcome = Python::attach(|py| {
-                    let iterator_guard = state
-                        .iterator
-                        .lock()
-                        .expect("py_iter iterator mutex poisoned");
-                    let Some(iterator) = iterator_guard.as_ref() else {
-                        return Err(Error::Config(
-                            "py_iter: read() before connect()".to_string(),
-                        ));
-                    };
-                    let outcome: Result<Option<MessageBatch>, Error> = match iterator
-                        .bind(py)
-                        .call_method0("__next__")
-                    {
-                        Ok(item) => {
-                            let batch = convert_item(py, &item).map_err(|error| {
-                                Error::Process(format!("py_iter: converting item failed: {error}"))
-                            })?;
-                            Ok(Some(MessageBatch::new_arrow(batch)))
-                        }
-                        Err(stop)
-                            if stop.is_instance_of::<pyo3::exceptions::PyStopIteration>(py) =>
-                        {
-                            Ok(None)
-                        }
-                        Err(py_error) => Err(Error::Process(format!(
-                            "py_iter: iterator raised: {py_error}"
-                        ))),
-                    };
-                    outcome
-                });
-                let mut buffer = state.buffer.lock().expect("py_iter buffer mutex poisoned");
-                match outcome {
-                    Ok(Some(batch)) => {
-                        *buffer = Some(Ok((batch, Arc::new(NoopAck))));
-                    }
-                    Ok(None) => {
-                        *state.eos.lock().expect("py_iter eos mutex poisoned") = true;
-                        *buffer = Some(Err(Error::EOF));
-                    }
-                    Err(error) => {
-                        *buffer = Some(Err(error));
-                    }
-                }
-            })
-            .await
-            .map_err(|error| Error::Process(format!("py_iter: pull task failed: {error}")))?;
-        // The buffer now holds the outcome.
-        let mut buffer = self
-            .state
-            .buffer
-            .lock()
-            .expect("py_iter buffer mutex poisoned");
-        match buffer.take() {
-            Some(ready) => ready.map(|(batch, ack)| (Arc::new(batch) as MessageBatchRef, ack)),
-            None => Err(Error::Process(
-                "py_iter: pull task finished without producing a result".to_string(),
-            )),
+                .expect("py_iter worker mutex poisoned");
+            let Some(worker) = worker.as_ref() else {
+                return Err(Error::Config(
+                    "py_iter: read() before connect()".to_string(),
+                ));
+            };
+            worker.receiver.clone()
+        };
+        // Cancellation-safe: a dropped read leaves the delivery queued for
+        // the next one.
+        match receiver.recv_async().await {
+            Ok(Ok((batch, ack))) => Ok((Arc::new(batch) as MessageBatchRef, ack)),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(Error::EOF),
         }
     }
 
     async fn close(&self) -> Result<(), Error> {
-        // Drop the iterator reference; Python GC reclaims it.
-        *self
+        let mut worker = self
             .state
-            .iterator
+            .worker
             .lock()
-            .expect("py_iter iterator mutex poisoned") = None;
+            .expect("py_iter worker mutex poisoned");
+        // Dropping the handle cancels the worker and drops its receiver.
+        drop(worker.take());
         Ok(())
     }
 }
@@ -188,9 +228,7 @@ impl InputBuilder for PyIterInputBuilder {
         let handle_id = handle_id_from_config(config, "py_iter")?;
         Ok(Arc::new(PyIterInput {
             state: Arc::new(PullState {
-                iterator: Mutex::new(None),
-                buffer: Mutex::new(None),
-                eos: Mutex::new(false),
+                worker: Mutex::new(None),
                 handle_id,
             }),
         }))

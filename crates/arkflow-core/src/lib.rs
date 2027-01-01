@@ -102,6 +102,12 @@ pub enum Error {
     #[error("Process errors: {0}")]
     Process(String),
 
+    /// Capacity pressure is not a bad data row. The processor must fail the
+    /// delivery without DLQ, drop, or error-output settlement, allowing a
+    /// replayable source to retry it instead of losing data.
+    #[error("Window capacity exhausted: {0}")]
+    WindowCapacity(String),
+
     #[error("Connection error: {0}")]
     Connection(String),
 

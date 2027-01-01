@@ -5791,7 +5791,10 @@ async fn verification_deadline_rolls_back_and_rollback_failure_is_terminal() {
     assert_eq!(record.phase, "failed");
     let job = hub.job("job-atomic-rbf").await.unwrap().unwrap();
     assert_eq!(job.version, 1);
-    assert_eq!(job.desired_state, "running");
+    // The failed rollback STOPS the Job: the failure event announces a stop,
+    // and desired running would keep the reconciler assembling starts for a
+    // generation nobody could confirm (review fix #08).
+    assert_eq!(job.desired_state, "stopped");
     // The savepoint and the pointer stay intact for operator recovery.
     assert_eq!(job.checkpoint_id.as_deref(), Some(savepoint_id.as_str()));
     assert!(hub

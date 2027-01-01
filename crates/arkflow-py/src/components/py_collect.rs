@@ -47,8 +47,15 @@ impl Output for PyCollectOutput {
 
     async fn write(&self, msg: MessageBatchRef) -> Result<(), Error> {
         // Ack-on-enqueue (D14): Ok once the batch sits in the bounded
-        // channel. A full channel blocks here — that IS the backpressure.
-        self.sender.send(msg).map_err(|_| Error::Disconnection)
+        // channel. A full channel awaits here — that IS the backpressure,
+        // and the ASYNC send stays cancellable: a consumer that stopped
+        // reading (dropped receiver) disconnects the channel and fails this
+        // write instead of pinning the pipeline forever on a sync send no
+        // token can interrupt.
+        self.sender
+            .send_async(msg)
+            .await
+            .map_err(|_| Error::Disconnection)
     }
 
     async fn close(&self) -> Result<(), Error> {
