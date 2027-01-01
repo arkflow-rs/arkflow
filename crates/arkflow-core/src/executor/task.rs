@@ -903,7 +903,7 @@ async fn run_source_chain(
                 .fetch_add(batch.len() as u64, Ordering::Relaxed);
         }
         let ack: Arc<dyn crate::input::Ack> =
-            Arc::new(super::commit::TrackingAck::new(tracker.clone(), source_ack));
+            super::commit::TrackingAck::new(tracker.clone(), source_ack);
         // Structured-DLQ codec isolation: a codec built with `on_error: dlq`
         // carries bad messages as marker rows (`__arkflow_row_error`). Split
         // them off here and route the dead-letter part through the source

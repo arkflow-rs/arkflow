@@ -3310,7 +3310,7 @@ fn aligner_holds_buffered_acknowledgements_until_release() {
     // flight: the aligner buffers it and its acknowledgement must be
     // excluded from the drain (`blocking() == 0`).
     let inner: Arc<dyn Ack> = Arc::new(NoopAck);
-    let ack = Arc::new(TrackingAck::new(tracker.clone(), inner));
+    let ack = TrackingAck::new(tracker.clone(), inner);
     assert_eq!(tracker.blocking(), 1);
     let batch: crate::MessageBatchRef = Arc::new(crate::MessageBatch::new_arrow(int64_batch(
         vec![(1, "a".into())],
