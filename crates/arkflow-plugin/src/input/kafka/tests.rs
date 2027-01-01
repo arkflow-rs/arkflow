@@ -2426,12 +2426,7 @@ impl arkflow_core::codec::Encoder for CancelTwiceCodec {
     async fn encode(&self, batch: MessageBatch) -> Result<Vec<Bytes>, Error> {
         batch
             .to_binary(arkflow_core::DEFAULT_BINARY_VALUE_FIELD)
-            .map(|rows| {
-                rows.into_iter()
-                    .map(<[u8]>::to_vec)
-                    .map(Bytes::from)
-                    .collect()
-            })
+            .map(|rows| rows.into_iter().map(<[u8]>::to_vec).collect())
     }
 }
 
