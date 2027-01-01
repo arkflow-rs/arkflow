@@ -347,7 +347,7 @@ checksum = "03918c3dbd7701a85c6b9887732e2921175f26c350b4563841d0958c21d57e6d"
 
 [[package]]
 name = "arkflow"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arkflow-core",
  "arkflow-plugin",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arrow-json",
  "async-trait",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-plugin"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "apache-avro 0.23.0",
  "arkflow-core",
@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-py"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arkflow-core",
  "arkflow-plugin",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arkflow-core",
  "arkflow-plugin",
