@@ -364,9 +364,7 @@ export function JobEditor({
   const [componentQuery, setComponentQuery] = useState('')
   const [nodeIds, setNodeIds] = useState<string[]>(job?.node_ids ?? [])
   const [validation, setValidation] = useState<JobValidation>()
-  // The Hub records an upgraded Job as stopped / pending recovery, so the
-  // editor reports that state and offers the start action instead of closing
-  // as if the Job were running.
+  // Atomic acceptance starts orchestration; only a stopped-mode upgrade needs a manual start.
   const [upgraded, setUpgraded] = useState<{ job: string; atomic: boolean }>()
   const editorTarget = `${mode}:${job?.job_id ?? ''}:${savepoint?.checkpoint_id ?? ''}:${proposalSpec?.id ?? ''}`
   const [issues, setIssues] = useState<string[]>([])
@@ -573,9 +571,11 @@ export function JobEditor({
         title:
           mode === 'create'
             ? t('editor.confirmCreate')
-            : t('editor.confirmUpgrade', {
-                checkpoint: savepoint?.checkpoint_id ?? t('editor.selectedSavepoint'),
-              }),
+            : mode === 'atomic'
+              ? t('editor.confirmAtomicUpgrade')
+              : t('editor.confirmUpgrade', {
+                  checkpoint: savepoint?.checkpoint_id ?? t('editor.selectedSavepoint'),
+                }),
         confirmLabel: t(mode === 'create' ? 'jobs.createJob' : 'editor.submitUpgrade'),
       }))
     )
