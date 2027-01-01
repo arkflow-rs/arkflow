@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
 
 # ---- chef: 提供 cargo-chef 工具 ----
-FROM rust:1.97-slim AS chef
+# Match the runtime distro so glibc and embedded Python use the same ABI.
+FROM rust:1.97-slim-bookworm AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /app
 
@@ -45,6 +46,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy compiled binary from builder stage
 COPY --from=builder /app/target/release/arkflow /app/arkflow
+# Resolve the binary against the final image without starting the service.
+RUN ["/usr/bin/ld.so", "--list", "/app/arkflow"]
 
 # Set environment variables
 ENV RUST_LOG=info
