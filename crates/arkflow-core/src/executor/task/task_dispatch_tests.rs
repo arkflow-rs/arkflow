@@ -1313,7 +1313,7 @@ async fn dispatch_window_capacity_never_routes_or_drops_rejected_delivery() {
         (OperatorDisposition::Dlq, true),
         (OperatorDisposition::Fail, true),
     ] {
-        let operator = Arc::new(ColumnarWindowOperator::new(
+        let operator = Arc::new(ColumnarWindowOperator::with_late_event_policy(
             WindowOperatorConfig {
                 kind: WindowKind::Tumbling { size_ms: 1_000 },
                 timestamp_field: "ts".into(),
@@ -1328,6 +1328,8 @@ async fn dispatch_window_capacity_never_routes_or_drops_rejected_delivery() {
             },
             Arc::new(crate::state::InMemoryStateBackend::new(1).unwrap()),
             "capacity-dispatch",
+            crate::job::LateEventPolicy::Drop,
+            false,
         ));
         let mut chain = chain_with_processor(operator);
         chain.error_dispositions.insert("m".into(), disposition);
