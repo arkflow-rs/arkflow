@@ -35,6 +35,16 @@ use crate::runtime;
 
 const SIGNAL_TICK: Duration = Duration::from_millis(100);
 
+/// Public-output projection for a sampled batch: internal `__meta_*`
+/// columns are hidden unless `include_meta` (zero-copy through strip_meta).
+fn project_batch(batch: &MessageBatchRef, include_meta: bool) -> Result<PyArrowBatch, Error> {
+    if include_meta {
+        return Ok(PyArrowBatch::from_message(batch));
+    }
+    let stripped = crate::arrow_bridge::strip_meta(batch)?;
+    Ok(PyArrowBatch::from_message(&stripped))
+}
+
 fn ensure_not_reentrant() -> PyResult<()> {
     // Calling an execution primitive from inside a running pipeline (e.g.
     // from a `map_batches` UDF on a runtime worker) would block_on inside an
@@ -74,11 +84,30 @@ fn build_engine(config: serde_json::Value) -> PyResult<Engine> {
 }
 
 /// (channel, channel handle id) for the sampling sink.
-fn sampling_channel(pipeline: &Pipeline) -> PyResult<(flume::Receiver<MessageBatchRef>, u64)> {
+///
+/// The handle id rides in a [`RustHandleGuard`]: the guard drops the
+/// registry entry when the EXECUTION ends, not when the Pipeline object is
+/// collected. The old registration hung the sender on the Pipeline's
+/// shared draft for the Pipeline's whole lifetime, so keeping a `flow`
+/// reference alive kept the collector channel open forever and a lazy
+/// iterator never saw the disconnect that ends it.
+struct RustHandleGuard(u64);
+
+impl Drop for RustHandleGuard {
+    fn drop(&mut self) {
+        crate::rust_remove(self.0);
+    }
+}
+
+/// (receiver, per-execution channel guard) for the sampling sink.
+fn sampling_channel() -> PyResult<(flume::Receiver<MessageBatchRef>, RustHandleGuard)> {
     let (sender, receiver) = flume::bounded::<MessageBatchRef>(1024);
+    // The guard is the ONLY owner of the registry entry: the execution
+    // dropping it disconnects the collector channel, which is what ends a
+    // lazy iterator. (The Pipeline-level handle list would keep the channel
+    // open for the Pipeline's whole lifetime.)
     let id = crate::rust_insert(Arc::new(sender));
-    pipeline.track_rust_handle(id);
-    Ok((receiver, id))
+    Ok((receiver, RustHandleGuard(id)))
 }
 
 /// Execution primitives (called from the single `#[pymethods]` block in
@@ -125,9 +154,14 @@ impl Pipeline {
 
     /// Bounded sampling: return up to `n` output batches (design D14 —
     /// sampling semantics, offsets are not rewound).
-    pub(crate) fn take_impl(&self, py: Python<'_>, n: usize) -> PyResult<Vec<PyArrowBatch>> {
+    pub(crate) fn take_impl(
+        &self,
+        py: Python<'_>,
+        n: usize,
+        include_meta: bool,
+    ) -> PyResult<Vec<PyArrowBatch>> {
         ensure_not_reentrant()?;
-        let (receiver, token, engine) = self.prepare_sampling()?;
+        let (receiver, guard, token, engine) = self.prepare_sampling()?;
         let interrupt = Arc::new(AtomicBool::new(false));
         let interrupt_loop = interrupt.clone();
         let collected: Result<Vec<PyArrowBatch>, Error> = py.detach(|| {
@@ -147,7 +181,7 @@ impl Pipeline {
                     tokio::select! {
                         biased;
                         batch = receiver.recv_async() => match batch {
-                            Ok(batch) => out.push(PyArrowBatch::from_message(&batch)),
+                            Ok(batch) => out.push(project_batch(&batch, include_meta)?),
                             Err(_) => break, // channel closed: EOS
                         },
                         result = &mut engine_fut => {
@@ -158,7 +192,7 @@ impl Pipeline {
                             }
                             while let Ok(batch) = receiver.try_recv() {
                                 if out.len() < n {
-                                    out.push(PyArrowBatch::from_message(&batch));
+                                    out.push(project_batch(&batch, include_meta)?);
                                 } else {
                                     break;
                                 }
@@ -173,12 +207,18 @@ impl Pipeline {
                         }
                     }
                 }
+                // Release the collector FIRST: a pipeline blocked on a full
+                // channel's async send unwinds the moment the receiver drops,
+                // so the graceful engine await below cannot deadlock on a
+                // consumer that stopped reading.
+                drop(receiver);
                 token.cancel();
                 if !engine_done {
                     // Graceful drain — only when the settle arm has not
                     // already completed the future.
                     let _ = (&mut engine_fut).await;
                 }
+                drop(guard);
                 Ok(out)
             })
         });
@@ -194,13 +234,23 @@ impl Pipeline {
         &self,
         py: Python<'_>,
         duration: f64,
+        include_meta: bool,
     ) -> PyResult<Vec<PyArrowBatch>> {
         ensure_not_reentrant()?;
-        if duration <= 0.0 {
-            return Err(PyValueError::new_err("duration must be positive"));
+        // Reject non-finite / out-of-range durations with a ValueError:
+        // `Duration::from_secs_f64` PANICS on NaN/inf/overflow, and a panic
+        // crossing the pyo3 boundary surfaces as PanicException.
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(PyValueError::new_err(
+                "duration must be a finite positive number of seconds",
+            ));
         }
-        let (receiver, token, engine) = self.prepare_sampling()?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(duration);
+        let bound = Duration::try_from_secs_f64(duration)
+            .map_err(|error| PyValueError::new_err(format!("duration out of range: {error}")))?;
+        let (receiver, guard, token, engine) = self.prepare_sampling()?;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(bound)
+            .ok_or_else(|| PyValueError::new_err("duration out of range"))?;
         let interrupt = Arc::new(AtomicBool::new(false));
         let interrupt_loop = interrupt.clone();
         let collected: Result<Vec<PyArrowBatch>, Error> = py.detach(|| {
@@ -215,7 +265,7 @@ impl Pipeline {
                 loop {
                     tokio::select! {
                         batch = receiver.recv_async() => match batch {
-                            Ok(batch) => out.push(PyArrowBatch::from_message(&batch)),
+                            Ok(batch) => out.push(project_batch(&batch, include_meta)?),
                             Err(_) => break,
                         },
                         _ = tokio::time::sleep_until(deadline) => break,
@@ -225,7 +275,7 @@ impl Pipeline {
                                 return Err(flatten_engine_error(error));
                             }
                             while let Ok(batch) = receiver.try_recv() {
-                                out.push(PyArrowBatch::from_message(&batch));
+                                out.push(project_batch(&batch, include_meta)?);
                             }
                             break;
                         }
@@ -237,10 +287,15 @@ impl Pipeline {
                         }
                     }
                 }
+                // Release the collector before the graceful engine await so
+                // a full-channel pipeline unwinds instead of deadlocking
+                // (see take_impl).
+                drop(receiver);
                 token.cancel();
                 if !engine_done {
                     let _ = (&mut engine_fut).await;
                 }
+                drop(guard);
                 Ok(out)
             })
         });
@@ -257,10 +312,15 @@ impl Pipeline {
         _py: Python<'_>,
         include_meta: bool,
     ) -> PyResult<BatchIterator> {
-        let _ = include_meta; // projection handled by the sampling sink wrapper (task 6.3)
         ensure_not_reentrant()?;
-        let (receiver, token, engine) = self.prepare_sampling()?;
+        let (receiver, guard, token, engine) = self.prepare_sampling()?;
         let finished = Arc::new(AtomicBool::new(false));
+        // The driver's terminal outcome: `Some(error)` after a failed run,
+        // `None` after a clean EOS. The consumer reads it when the channel
+        // disconnects, so a driver exception surfaces as a Python exception
+        // instead of a log line and a silent hang.
+        let error: Arc<Mutex<Option<Error>>> = Arc::new(Mutex::new(None));
+        let driver_error = Arc::clone(&error);
         let driver_token = token.clone();
         let thread = std::thread::Builder::new()
             .name("arkflow-pipeline-driver".into())
@@ -273,18 +333,28 @@ impl Pipeline {
                     tokio::select! {
                         result = &mut engine_fut => {
                             if let Err(error) = result {
-                                tracing::warn!("arkflow pipeline failed: {error}");
+                                *driver_error
+                                    .lock()
+                                    .expect("driver error mutex poisoned") =
+                                    Some(flatten_engine_error(error));
                             }
                         }
                     }
                 });
+                // Dropping the channel guard disconnects the collector: the
+                // consumer drains whatever already arrived, then observes
+                // the outcome above. This must happen AFTER the error slot
+                // is written.
+                drop(guard);
             })
             .map_err(|error| PyRuntimeError::new_err(format!("driver thread failed: {error}")))?;
         Ok(BatchIterator {
-            receiver,
+            receiver: Mutex::new(Some(receiver)),
             token,
             thread: Arc::new(Mutex::new(Some(thread))),
             finished,
+            include_meta,
+            error,
         })
     }
 
@@ -332,25 +402,35 @@ impl Pipeline {
     /// collector sink, plus the receiver side of the channel.
     fn prepare_sampling(
         &self,
-    ) -> PyResult<(flume::Receiver<MessageBatchRef>, CancellationToken, Engine)> {
-        let (receiver, channel_id) = sampling_channel(self)?;
+    ) -> PyResult<(
+        flume::Receiver<MessageBatchRef>,
+        RustHandleGuard,
+        CancellationToken,
+        Engine,
+    )> {
+        let (receiver, guard) = sampling_channel()?;
         let sink = serde_json::json!({
             "type": "py_collect",
-            "_rust_handle": channel_id
+            "_rust_handle": guard.0
         });
         let config = self.with_draft(|draft| self.assemble_locked(draft, Some(sink)))?;
         let engine = build_engine(config)?;
-        Ok((receiver, CancellationToken::new(), engine))
+        Ok((receiver, guard, CancellationToken::new(), engine))
     }
 }
 
 /// Lazy iterator over output batches.
 #[pyclass]
 pub(crate) struct BatchIterator {
-    receiver: flume::Receiver<MessageBatchRef>,
+    /// Taken by `close` FIRST: dropping the receiver disconnects the
+    /// collector channel and unwinds a driver blocked on a full-channel
+    /// send — the cancel token alone cannot interrupt that send.
+    receiver: Mutex<Option<flume::Receiver<MessageBatchRef>>>,
     token: CancellationToken,
     thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     finished: Arc<AtomicBool>,
+    include_meta: bool,
+    error: Arc<Mutex<Option<Error>>>,
 }
 
 #[pymethods]
@@ -363,55 +443,102 @@ impl BatchIterator {
         if self.finished.load(Ordering::SeqCst) {
             return Ok(None);
         }
+        let receiver = {
+            let guard = self
+                .receiver
+                .lock()
+                .expect("batch iterator receiver mutex poisoned");
+            guard.as_ref().cloned()
+        };
+        let Some(receiver) = receiver else {
+            // Already closed: an explicit close is a clean end.
+            return Ok(None);
+        };
         // GIL released while waiting; poll signals on a 100ms tick.
-        let outcome = py.detach(|| loop {
-            match self.receiver.recv_timeout(SIGNAL_TICK) {
-                Ok(batch) => return Some(Ok(PyArrowBatch::from_message(&batch))),
+        // `None` = channel disconnected (driver finished); `Some(Ok(Some)))`
+        // = one batch; `Some(Err)` = interrupt or projection failure.
+        type IterOutcome = Option<PyResult<Option<PyArrowBatch>>>;
+        let outcome: IterOutcome = py.detach(|| loop {
+            match receiver.recv_timeout(SIGNAL_TICK) {
+                Ok(batch) => {
+                    return Some(
+                        project_batch(&batch, self.include_meta)
+                            .map(Some)
+                            .map_err(|error| raise(&error)),
+                    )
+                }
                 Err(flume::RecvTimeoutError::Timeout) => {
                     if poll_signals() {
                         self.token.cancel();
                         return Some(Err(raise_keyboard_interrupt()));
                     }
                 }
-                Err(flume::RecvTimeoutError::Disconnected) => return None::<PyResult<PyArrowBatch>>,
+                Err(flume::RecvTimeoutError::Disconnected) => {
+                    let done: IterOutcome = None;
+                    return done;
+                }
             }
         });
         match outcome {
             None => {
+                // Channel disconnected: the driver finished. Drain is done
+                // (flume delivers buffered batches before Disconnected), so
+                // surface the driver's outcome: an exception, or EOS.
                 self.finished.store(true, Ordering::SeqCst);
-                self.token.cancel();
-                self.join_driver();
-                Ok(None)
+                let driver_error = self
+                    .error
+                    .lock()
+                    .expect("driver error mutex poisoned")
+                    .take();
+                self.release_driver(py);
+                match driver_error {
+                    Some(error) => Err(raise(&error)),
+                    None => Ok(None),
+                }
             }
-            Some(Ok(batch)) => Ok(Some(batch)),
+            Some(Ok(batch)) => Ok(batch),
             Some(Err(error)) => {
                 self.finished.store(true, Ordering::SeqCst);
-                self.token.cancel();
-                self.join_driver();
+                self.release_driver(py);
                 Err(error)
             }
         }
     }
 
-    fn close(&self) {
+    fn close(&self, py: Python<'_>) {
         if !self.finished.swap(true, Ordering::SeqCst) {
+            // Drop the receiver BEFORE cancelling/joining: a driver blocked
+            // on a full-channel send_async unwinds on the disconnect; the
+            // token alone cannot interrupt it.
+            if let Ok(mut guard) = self.receiver.lock() {
+                guard.take();
+            }
             self.token.cancel();
-            self.join_driver();
+            self.release_driver(py);
         }
     }
 
-    fn __del__(&self) {
-        self.close();
+    fn __del__(&self, py: Python<'_>) {
+        self.close(py);
     }
 }
 
 impl BatchIterator {
-    fn join_driver(&self) {
-        if let Ok(mut guard) = self.thread.lock() {
-            if let Some(thread) = guard.take() {
-                let _ = thread.join();
-            }
+    /// Cancel-side cleanup shared by every exit path: join the driver with
+    /// the GIL RELEASED (the driver thread may need the GIL for Python
+    /// object teardown while finishing).
+    fn release_driver(&self, py: Python<'_>) {
+        if let Ok(mut guard) = self.receiver.lock() {
+            guard.take();
         }
+        self.token.cancel();
+        py.detach(|| {
+            if let Ok(mut thread) = self.thread.lock() {
+                if let Some(thread) = thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        });
     }
 }
 
