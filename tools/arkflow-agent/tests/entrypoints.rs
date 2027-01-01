@@ -47,6 +47,48 @@ fn accept(listener: &TcpListener) -> TcpStream {
         }
     }
 }
+fn expect_request(s: &TcpStream, want: &str, body: Option<Value>) {
+    s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut read = BufReader::new(s);
+    let mut line = String::new();
+    read.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), format!("{want} HTTP/1.1"));
+    let (mut auth, mut correlation, mut len) = (false, false, 0usize);
+    loop {
+        line.clear();
+        read.read_line(&mut line).unwrap();
+        if line == "\r\n" {
+            break;
+        }
+        let (k, v) = line.trim_end().split_once(':').unwrap();
+        match k.to_ascii_lowercase().as_str() {
+            "authorization" => auth = v.trim() == format!("Bearer {TOKEN}"),
+            "x-correlation-id" => correlation = !v.trim().is_empty(),
+            "content-length" => len = v.trim().parse().unwrap(),
+            _ => (),
+        }
+    }
+    assert!(auth && correlation);
+    let mut bytes = vec![0; len];
+    read.read_exact(&mut bytes).unwrap();
+    assert_eq!(
+        if len > 0 {
+            Some(serde_json::from_slice::<Value>(&bytes).unwrap())
+        } else {
+            None
+        },
+        body
+    );
+}
+fn respond(mut s: TcpStream, status: u16, response: Value) {
+    let data = response.to_string();
+    write!(
+        s,
+        "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+        data.len()
+    )
+    .unwrap();
+}
 struct Exchange(&'static str, Option<Value>, u16, Value);
 fn fixture(cases: Vec<Exchange>) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -54,40 +96,9 @@ fn fixture(cases: Vec<Exchange>) -> (String, thread::JoinHandle<()>) {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
         for Exchange(want, body, status, response) in cases {
-            let mut s = accept(&listener);
-            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            let mut read = BufReader::new(&s);
-            let mut line = String::new();
-            read.read_line(&mut line).unwrap();
-            assert_eq!(line.trim(), format!("{want} HTTP/1.1"));
-            let (mut auth, mut correlation, mut len) = (false, false, 0usize);
-            loop {
-                line.clear();
-                read.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
-                }
-                let (k, v) = line.trim_end().split_once(':').unwrap();
-                match k.to_ascii_lowercase().as_str() {
-                    "authorization" => auth = v.trim() == format!("Bearer {TOKEN}"),
-                    "x-correlation-id" => correlation = !v.trim().is_empty(),
-                    "content-length" => len = v.trim().parse().unwrap(),
-                    _ => (),
-                }
-            }
-            assert!(auth && correlation);
-            let mut bytes = vec![0; len];
-            read.read_exact(&mut bytes).unwrap();
-            assert_eq!(
-                if len > 0 {
-                    Some(serde_json::from_slice::<Value>(&bytes).unwrap())
-                } else {
-                    None
-                },
-                body
-            );
-            let data = response.to_string();
-            write!(s,"HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+            let s = accept(&listener);
+            expect_request(&s, want, body);
+            respond(s, status, response);
         }
     });
     (origin, server)
@@ -358,5 +369,115 @@ fn rejects_unbounded_inputs_without_a_hub() {
             false
         )["error"]["code"],
         "invalid_connection"
+    );
+}
+
+#[test]
+fn stdio_cancellation_does_not_dispatch_queued_approval() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_arkflow-agent"))
+        .arg("stdio")
+        .env_clear()
+        .env("ARKFLOW_HUB_URL", &url)
+        .env("ARKFLOW_TOKEN", TOKEN)
+        .env("ARKFLOW_ALLOW_APPROVAL_REQUESTS", "1")
+        .env("ARKFLOW_TIMEOUT_SECONDS", "15")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut send = |mut msg: Value| {
+        msg["jsonrpc"] = json!("2.0");
+        writeln!(input, "{msg}").unwrap();
+        input.flush().unwrap();
+    };
+    let receive = |id: u32| -> Value {
+        let line = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("missing MCP response");
+        assert!(!line.contains(TOKEN));
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(msg["id"], id, "unexpected response: {msg}");
+        assert!(msg.get("result").is_some(), "{msg}");
+        msg["result"].clone()
+    };
+    let read = |id| json!({"id":id,"method":"tools/call","params":{"name":"fleet_status"}});
+    let args = json!({"config_version":"hub-v2","node_ids":["edge"],"batch_size":1});
+    let approval = |id| json!({"id":id,"method":"tools/call","params":{"name":"request_config_approval","arguments":args}});
+    let ping = |id| json!({"id":id,"method":"ping"});
+    let cancel = |id| json!({"method":"notifications/cancelled","params":{"requestId":id,"reason":"test cancellation"}});
+    let status = json!({"state":"running"});
+
+    send(
+        json!({"id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"cancel-test","version":"1"}}}),
+    );
+    assert_eq!(receive(1)["protocolVersion"], "2025-11-25");
+    send(json!({"method":"notifications/initialized"}));
+
+    // Stall a real Hub read so the approval cannot acquire the serial turn.
+    send(read(2));
+    let first = accept(&listener);
+    expect_request(&first, "GET /api/v1/status", None);
+    send(approval(3));
+    send(ping(4));
+    receive(4);
+    // The second ping confirms the SDK has processed the earlier cancellation.
+    // No sleeps or guessed request duration are used to release the first call.
+    send(cancel(3));
+    send(ping(5));
+    receive(5);
+    respond(first, 200, status.clone());
+    assert_eq!(receive(2)["isError"], false);
+
+    send(read(6));
+    let next = accept(&listener);
+    // On the old implementation this is a POST made by cancelled request 3.
+    expect_request(&next, "GET /api/v1/status", None);
+    respond(next, 200, status.clone());
+    assert_eq!(receive(6)["isError"], false);
+
+    // Once dispatch has begun, cancellation cannot undo the received HTTP write.
+    send(approval(7));
+    let started = accept(&listener);
+    expect_request(
+        &started,
+        "POST /api/v1/config-approvals",
+        Some(args.clone()),
+    );
+    send(cancel(7));
+    send(ping(8));
+    receive(8);
+    respond(
+        started,
+        201,
+        json!({"request_id":"req","status":"pending","targets":["edge"]}),
+    );
+
+    send(read(9));
+    let final_read = accept(&listener);
+    expect_request(&final_read, "GET /api/v1/status", None);
+    respond(final_read, 200, status);
+    assert_eq!(receive(9)["isError"], false);
+
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    reader.join().unwrap();
+    assert!(
+        matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "unexpected additional Hub request"
     );
 }

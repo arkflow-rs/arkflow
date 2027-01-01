@@ -42,7 +42,10 @@ handles framing, version negotiation (including `2025-11-25`) and dispatch. The
 adapter lists the enabled tools and returns the same JSON in
 `structuredContent` and a text content block. Standard output is reserved for
 protocol messages. Hub calls run serially with bounded admission; the server does not
-offer resources, prompts, long-running MCP tasks, or background polling.
+offer resources, prompts, long-running MCP tasks, or background polling. A
+cancelled queued call is not dispatched; cancellation after dispatch begins
+does not undo a Hub operation. Reconcile any ambiguous submission before
+retrying.
 
 ## Validate, request approval, observe
 

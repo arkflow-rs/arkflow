@@ -11,7 +11,7 @@ description = "Bounded operator client, JSON CLI and stdio MCP adapter for ArkFl
 
 [dependencies]
 rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "macros", "sync"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

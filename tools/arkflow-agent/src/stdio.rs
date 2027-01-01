@@ -46,7 +46,7 @@ impl ServerHandler for Adapter {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
         if !self.tools.iter().any(|tool| tool.name == request.name) {
             return Err(ErrorData::invalid_params("Unknown or disabled tool.", None));
@@ -75,10 +75,26 @@ impl ServerHandler for Adapter {
             }
             budget.0 -= 1.0;
         }
-        let turn = self.serial.clone().lock_owned().await;
+        // rmcp cancels this token and discards the response, but the handler
+        // can keep running. Do not let a cancelled waiter submit a Hub request.
+        let cancelled = || Error::new("cancelled", "Request cancelled before Hub dispatch.");
+        let turn = tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => {
+                return Ok(CallToolResult::structured_error(json!({"error": cancelled()})).into());
+            }
+            turn = self.serial.clone().lock_owned() => turn,
+        };
         let hub = self.hub.clone();
+        let ct = context.ct;
         let reply = tokio::task::spawn_blocking(move || {
             let _held = (slot, turn);
+            // Cancellation may arrive after acquiring the turn while the worker
+            // is still being scheduled. Check again immediately before dispatch.
+            if ct.is_cancelled() {
+                return Err(cancelled());
+            }
+            // Once dispatch begins, cancellation cannot undo the Hub operation.
             hub.call(
                 &request.name,
                 Value::Object(request.arguments.unwrap_or_default()),
