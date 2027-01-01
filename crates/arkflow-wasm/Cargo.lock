@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arrow-json",
  "async-trait",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-plugin"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "apache-avro",
  "arkflow-core",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "arkflow-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "arkflow-core",
  "arkflow-plugin",

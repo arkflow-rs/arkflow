@@ -193,6 +193,8 @@ content) apply to all of them:
 
 The unversioned `docs/docs/` tree is the next/current development documentation. Versioned trees are release snapshots and are changed only for release corrections or explicit backports; generation and ownership checks apply to the unversioned tree only. A release checklist must verify links, examples, inventory, build output, and the version dropdown before publication.
 
+Keep `docs/published-version.json` pinned to the last verified public release while preparing a candidate. After the tag, release assets, and images are public and installable, update the pin, regenerate the homepage data, and promote the matching preview snapshot in both locales.
+
 When a page moves, keep a redirect or compatibility stub until the route migration is announced. When a feature is unavailable in a versioned tree, add a compatibility note that points to the supported version.
 
 ## Internationalization (zh-Hans)

@@ -6,22 +6,22 @@ sidebar_position: 1
 
 ## 前置条件
 
-- **Rust ≥ 1.97**（工具链，用于从源码构建）
-
-无需安装 protobuf 编译器：Protobuf 编解码器的 `.proto` 文件由内置的纯 Rust `protox` 编译器在**运行时**编译，构建过程也不调用 `protoc`（仓库没有 `build.rs`）。
+- **Rust ≥ 1.97**、C/C++ 工具链（含 Clang、CMake）和 `pkg-config`。
+- 在 Linux 上完整构建时，还需安装 `protoc`（Debian 包名为 `protobuf-compiler`），以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。Protobuf 编解码器在运行时使用 `protox`，并不代表完整构建不需要 `protoc`。
 
 ## 从源码构建
 
+这是 **0.7.x 预览版**。如需已发布的版本，请查看[最新稳定版](https://github.com/arkflow-rs/arkflow/releases/latest)。试用预览版时，请记录本次构建的确切提交：
+
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch main https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# 优化的 release 构建
-cargo build --release
-
-# (可选)运行测试套件
-cargo test
+git rev-parse HEAD
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
+
+复现预览版时，请先检出记录的提交再构建。**待 v0.7.0 正式发布后**，克隆时将 `--branch main` 替换为 `--branch v0.7.0`，即可构建正式版。
 
 二进制位于 `./target/release/arkflow`。
 

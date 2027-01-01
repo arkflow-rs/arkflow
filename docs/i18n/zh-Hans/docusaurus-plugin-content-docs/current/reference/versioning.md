@@ -58,8 +58,9 @@ v1.0 之后，以下表面纳入兼容性承诺：
    二进制并重放。
 4. **单节点引擎**：优雅停止进程（SIGTERM 会触发 WAL close-drain 路径），替换
    二进制后重启；启动时缓冲的输入会从 WAL 重放。
-5. **Hub/Agent 集群**：先升级 Hub，再升级 Agent。Agent 会向 Hub 上报兼容状态，
-   滚动过程中持续关注它；排水与维护操作见
+5. **Hub/Agent 集群**：遵循目标版本的切换顺序。[从 0.6 升到 0.7](../releases/0.7.0.md) 时，
+   在新版 Hub 启动前停止并隔离所有旧 Agent 和旧 Hub 写入，再启动已升级的 Agent。
+   恢复作业前核对节点上报的版本；排水与维护操作见
    [控制面运维指南](../operate/control-plane/operations.md)。
 6. **存储 schema 迁移**（Hub）：当版本说明要求时执行 `arkflow-server migrate`——
    子命令契约见 [CLI 参考](./cli.md)。

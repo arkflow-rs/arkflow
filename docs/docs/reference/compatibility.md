@@ -45,10 +45,10 @@ table maps the surfaces most likely to affect an upgrade.
 
 ### 0.6.x → 0.7.x
 
-Follow the [0.7.0 release notes](/docs/releases/0.7.0): back up the
-control-plane store, upgrade the Hub before Agents, re-validate pipeline YAML
-with `arkflow --config <file> --validate`, and verify the mixed-version window
-before retiring 0.6 Agents.
+Schedule a maintenance window using the [0.7.0 release notes](/docs/releases/0.7.0).
+Stop distributed jobs, stop and isolate every 0.6 Agent, fence old Hub writers
+and keep a native database backup restorable by 0.6. Start the 0.7 Hub, then
+only 0.7 Agents. Verify all expected nodes and a test job's output before resuming.
 
 ### 0.5.x → 0.6.x
 

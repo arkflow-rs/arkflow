@@ -348,24 +348,16 @@ if (!inventoryText.includes('COMPONENT_INVENTORY_START') || !inventoryText.inclu
 }
 
 // ---------------------------------------------------------------------------
-// Version consistency (A1): the release surface is the workspace
-// Cargo.toml; the docs layer must not drift half-way ahead of it. Three
-// cheap invariants:
-//   1. every versioned docs snapshot has a versions.json entry and vice
-//      versa (no half-created snapshot);
-//   2. every release-announcement blog post names a version that has a
-//      versioned snapshot (announcing x.y.z without docs is the drift that
-//      motivated this gate);
-//   3. docusaurus.config.ts exposes Cargo.toml's version through
-//      customFields.latestStableVersion — the Next banner and everything
-//      else that speaks of "the latest stable release" reads it from there.
-// ---------------------------------------------------------------------------
-
+// Keep published releases separate from a candidate Cargo version on main.
+// A public stable pin must have a snapshot, a release entry, and must agree
+// with the values used by the site chrome and generated install snippets.
 try {
-  const workspaceVersion = /^version = "([^"]+)"/m.exec(
-    fs.readFileSync(path.join(repoRoot, 'Cargo.toml'), 'utf8'),
-  )?.[1];
-  if (!workspaceVersion) throw new Error('missing workspace version');
+  const {latestStableVersion} = JSON.parse(
+    fs.readFileSync(path.join(root, 'published-version.json'), 'utf8'),
+  );
+  if (!/^\d+\.\d+\.\d+$/.test(latestStableVersion)) {
+    throw new Error('published-version.json: expected a stable numeric version');
+  }
 
   const versionsJson = JSON.parse(
     fs.readFileSync(path.join(root, 'versions.json'), 'utf8'),
@@ -410,11 +402,18 @@ try {
     }
   }
 
+  const stableSnapshot = latestStableVersion.split('.').slice(0, 2).join('.') + '.x';
+  if (!versionsJson.includes(stableSnapshot)) {
+    errors.push(`published version ${latestStableVersion} has no "${stableSnapshot}" snapshot`);
+  }
+  const changelog = fs.readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8');
+  if (!changelog.split('\n').some((line) => line.startsWith(`## [${latestStableVersion}]`))) {
+    errors.push(`CHANGELOG.md: no release entry for published version ${latestStableVersion}`);
+  }
   const configText = fs.readFileSync(path.join(root, 'docusaurus.config.ts'), 'utf8');
-  if (!configText.includes('latestStableVersion: workspaceVersion')) {
-    errors.push(
-      'docusaurus.config.ts: customFields.latestStableVersion must read the workspace Cargo.toml version (the Next banner depends on it)',
-    );
+  if (!configText.includes("import {latestStableVersion} from './published-version.json'") ||
+      !configText.includes('customFields: {latestStableVersion}')) {
+    errors.push('docusaurus.config.ts: use the published version for the Next banner');
   }
 } catch (error) {
   errors.push(`version consistency: ${error.message}`);

@@ -14,6 +14,9 @@ mod operator;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod tests_regressions;
+
 pub(crate) use firing::{WindowKind, WindowOperatorConfig, WindowTrigger};
 pub(crate) use operator::ColumnarWindowOperator;
 

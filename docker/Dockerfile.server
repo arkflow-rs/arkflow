@@ -3,7 +3,8 @@
 # Hub (arkflow-server) image: same cargo-chef staging as docker/Dockerfile,
 # but only the arkflow-server crate is cooked and copied.
 
-FROM rust:1.97-slim AS chef
+# Match the runtime distro so glibc and embedded Python use the same ABI.
+FROM rust:1.97-slim-bookworm AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /app
 
@@ -35,6 +36,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/target/release/arkflow-server /app/arkflow-server
+# Resolve the binary without starting the service. glibc --list can report
+# missing symbol versions to stderr while returning success.
+RUN set -eu; \
+    diagnostics="$(mktemp)"; \
+    if ! /usr/bin/ld.so --list /app/arkflow-server 2>"$diagnostics" || [ -s "$diagnostics" ]; then \
+        cat "$diagnostics" >&2; exit 1; \
+    fi; \
+    rm -f "$diagnostics"
 
 # The Hub is env-driven; bind all interfaces by default so kubelet probes
 # and in-cluster agents reach it without extra configuration.

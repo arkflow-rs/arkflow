@@ -553,9 +553,15 @@ impl DataPlaneTlsConfig {
     /// error is explicit: a half-loaded TLS config must fail startup, not
     /// silently degrade to plaintext.
     pub fn from_pem(cert_pem: &str, key_pem: &str, ca_pem: &str) -> Result<Self, Error> {
-        // Feature unification across the workspace can enable more than one
-        // rustls crypto provider; pin ring explicitly (idempotent).
+        // Preserve the existing ring fallback and honor any process-wide provider
+        // already installed by the application (including one racing this call).
+        #[allow(
+            deprecated,
+            reason = "retain the existing ring fallback for this patch release"
+        )]
         let _ = rustls::crypto::ring::default_provider().install_default();
+        let provider = rustls::crypto::CryptoProvider::get_default()
+            .expect("a process-wide rustls provider has been installed");
         let fail = |context: &str, error: &str| {
             Error::Config(format!("data-plane TLS {context}: {error}"))
         };
@@ -587,15 +593,22 @@ impl DataPlaneTlsConfig {
             return Err(fail("fleet CA", "no parsable certificates"));
         }
         let ca_store_for_client = ca_store.clone();
-        let server_config = rustls::ServerConfig::builder()
+        let server_config = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("the process-wide provider supports the default TLS versions")
             .with_client_cert_verifier(
-                rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(ca_store))
-                    .build()
-                    .map_err(|error| fail("client verifier", &error.to_string()))?,
+                rustls::server::WebPkiClientVerifier::builder_with_provider(
+                    std::sync::Arc::new(ca_store),
+                    provider.clone(),
+                )
+                .build()
+                .map_err(|error| fail("client verifier", &error.to_string()))?,
             )
             .with_single_cert(cert_chain.clone(), private_key.clone_key())
             .map_err(|error| fail("server config", &error.to_string()))?;
-        let client_config = rustls::ClientConfig::builder()
+        let client_config = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("the process-wide provider supports the default TLS versions")
             .with_root_certificates(ca_store_for_client)
             .with_client_auth_cert(cert_chain, private_key)
             .map_err(|error| fail("client config", &error.to_string()))?;

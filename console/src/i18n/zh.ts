@@ -819,7 +819,8 @@ export const zh = {
   'editor.confirmAtomic': '原子升级到 v{version}？',
   'editor.replayNote':
     '作业在保存点期间持续运行；屏障之后处理的事件会被新版本重放（事务性Sink为精确一次，其余为至少一次）。',
-  'editor.atomicHint': '免停机升级：保存点、版本提交与重启由 Hub 统一编排。',
+  'editor.atomicHint': 'Hub 会创建保存点、提交新版本并重启作业。',
+  'editor.confirmAtomicUpgrade': '创建新保存点并开始原子升级？',
   'editor.confirmUpgrade': '从 {checkpoint} 升级？',
   'editor.selectedSavepoint': '所选保存点',
   'editor.creatingJob': '正在创建作业…',
@@ -885,6 +886,10 @@ export const zh = {
   'editor.example': '示例',
   'editor.selectNodeHint': '选择一个节点以编辑其组件、Schema、时间与状态设置。',
   'editor.upgradeAccepted': '升级已受理',
+  'editor.atomicAccepted': '原子升级已受理',
+  'editor.atomicAcceptedDetail':
+    'Hub 正在为作业 {job} 编排保存点、版本提交与重启。请求已受理，不代表新版本已开始运行。',
+  'editor.atomicNodesLocked': '原子升级保持当前运行节点布局。',
   'editor.upgradeAcceptedDetail': 'Hub 已将作业 {job} 记录为停止并待恢复状态；在启动之前它不会处理任何数据。',
   'editor.startJob': '启动 {job}',
   'editor.planValid': '执行计划有效',

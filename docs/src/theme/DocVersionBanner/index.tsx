@@ -19,7 +19,7 @@ import {GitBranch, ArrowRight} from 'lucide-react';
 import {useActiveDocContext, useDocsVersion, useVersions} from '@docusaurus/plugin-content-docs/client';
 import {ThemeClassNames} from '@docusaurus/theme-common';
 
-// The release number comes from Cargo.toml. Only the snapshot *name* is
+// The release number comes from the published-version pin. Only the snapshot *name* is
 // derived here: equivalent documents, locale paths and the home route come
 // from Docusaurus. A changed doc ID must never produce a guessed deep link.
 export default function DocVersionBanner(): ReactNode {
