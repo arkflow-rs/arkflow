@@ -64,6 +64,9 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            # Keep cross-crate optimization but avoid a single fat-LTO module
+            # on the memory-constrained standard hosted Linux x86 runner.
+            lto: thin
           # GitHub-hosted arm64 runner; native build avoids a cross toolchain
           # (PyO3/protoc/native deps), swap to a cross/QEMU setup only if this
           # runner tier becomes unavailable.
@@ -128,6 +131,8 @@ jobs:
       # Release profile is LTO + codegen-units=1 (slow but that is what ships);
       # build every binary the archive carries: the engine and the Hub server.
       - name: Build release binaries
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
         run: cargo build --release --target ${{ matrix.target }} -p arkflow -p arkflow-server
 
       - name: Package archive
