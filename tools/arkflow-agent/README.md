@@ -31,6 +31,20 @@ page only (default 25, maximum 100); inspect `total`, `page` and `page_size`.
 Rust callers can use `HubClient::execute(Command)` for a typed `model::Reply`,
 or `HubClient::call(name, json)` for the same projected JSON as the CLI.
 
+## Default agent skill
+
+The bundled [ArkFlow skill](skills/arkflow/SKILL.md) teaches a host agent when
+to inspect, validate, ask a human, and observe. It uses the same Rust binary
+via the JSON CLI above or the stdio MCP setup below; it grants no permissions
+and does not automatically connect to a Hub.
+
+To enable it in a project, copy the bundled `skills/arkflow/` directory to
+`.claude/skills/arkflow/` for [Claude Code](https://code.claude.com/docs/en/skills)
+or `.agents/skills/arkflow/` for [Codex](https://developers.openai.com/codex/skills/),
+relative to the target project root. Open the project in the host and ask:
+“Show the first three registered ArkFlow nodes without changing anything.”
+The binary and its launcher environment still need to be configured.
+
 ## MCP host
 
 Configure your host’s stdio command as the absolute path to the compiled
