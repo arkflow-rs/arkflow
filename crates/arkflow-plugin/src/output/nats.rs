@@ -42,6 +42,30 @@ const WRITE_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 // other writers may be consuming permits from the same JetStream context.
 const JETSTREAM_ACK_WINDOW: usize = 64;
 
+type JetStreamAck = futures::future::BoxFuture<'static, Result<(), Error>>;
+type JetStreamAdmission = futures::future::BoxFuture<'static, Result<JetStreamAck, Error>>;
+
+/// Give both phases concrete, Send future types at the Output trait boundary.
+/// The nested async blocks cannot escape as compiler-inferred stream types.
+fn admit_jetstream_row(
+    jetstream: Arc<Context>,
+    row: Result<(String, Vec<u8>), Error>,
+) -> JetStreamAdmission {
+    Box::pin(async move {
+        let (subject, payload) = row?;
+        let ack = jetstream
+            .publish(subject.clone(), payload.into())
+            .await
+            .map_err(|e| jetstream_ack_error(&subject, &e))?;
+        let receipt: JetStreamAck = Box::pin(async move {
+            ack.await
+                .map(|_| ())
+                .map_err(|e| jetstream_ack_error(&subject, &e))
+        });
+        Ok(receipt)
+    })
+}
+
 /// Admissions arrive in row order. Poll receipts even while the next admission
 /// is waiting for a permit, then drain the last window before reporting success.
 async fn wait_for_jetstream_batch<A>(
@@ -238,7 +262,7 @@ impl Output for NatsOutput {
         } else {
             None
         };
-        let rows = owned_payloads.into_iter().enumerate().map(|(i, payload)| {
+        let rows = owned_payloads.into_iter().enumerate().map(move |(i, payload)| {
             subject.get(i).cloned().map(|s| (s, payload)).ok_or_else(|| {
                 Error::Process(format!(
                     "nats output: per-row subject {i} is missing (subject vector shorter than payload count)"
@@ -249,21 +273,9 @@ impl Output for NatsOutput {
             let jetstream = Arc::new(jetstream);
             // .then admits rows in order. Each returned future waits for the
             // server ack, not just the local enqueue. Dropping it is not success.
-            let admissions = futures::stream::iter(rows).then(move |row| {
-                let jetstream = Arc::clone(&jetstream);
-                async move {
-                    let (subject, payload) = row?;
-                    let ack = jetstream
-                        .publish(subject.clone(), payload.into())
-                        .await
-                        .map_err(|e| jetstream_ack_error(&subject, &e))?;
-                    Ok(async move {
-                        ack.await
-                            .map(|_| ())
-                            .map_err(|e| jetstream_ack_error(&subject, &e))
-                    })
-                }
-            });
+            let admissions = futures::stream::iter(rows)
+                .then(move |row| admit_jetstream_row(Arc::clone(&jetstream), row))
+                .boxed();
             return wait_for_jetstream_batch(admissions).await;
         }
 
