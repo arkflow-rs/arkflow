@@ -373,12 +373,19 @@ pub fn init() -> Result<(), Error> {
 /// transport broken, max-ack-pending pressure) are reconnect-worthy and
 /// map to [`Error::Disconnection`].
 fn jetstream_ack_error(subject: &str, e: &async_nats::jetstream::context::PublishError) -> Error {
-    let reconnect_worthy = matches!(
-        e.kind(),
-        async_nats::jetstream::context::PublishErrorKind::TimedOut
-            | async_nats::jetstream::context::PublishErrorKind::BrokenPipe
-            | async_nats::jetstream::context::PublishErrorKind::MaxAckPending
-    );
+    use async_nats::jetstream::{context::PublishErrorKind, Error as ServerError, ErrorCode};
+    let reconnect_worthy = match e.kind() {
+        PublishErrorKind::TimedOut
+        | PublishErrorKind::BrokenPipe
+        | PublishErrorKind::MaxAckPending => true,
+        // async-nats reports most JetStream server errors as Other. Match the
+        // typed error code, not the generic status or display text: only the
+        // documented temporary outage must bypass deterministic DLQ/drop.
+        PublishErrorKind::Other => std::error::Error::source(e)
+            .and_then(|source| source.downcast_ref::<ServerError>())
+            .is_some_and(|source| source.error_code() == ErrorCode::CLUSTER_NOT_AVAILABLE),
+        _ => false,
+    };
     if reconnect_worthy {
         error!("JetStream publish to {subject} failed transiently: {e}");
         return Error::Disconnection;
@@ -631,6 +638,46 @@ mod tests {
                 other => panic!("{kind:?} classified as {other:?}, expected Process"),
             }
         }
+    }
+
+    #[test]
+    fn jetstream_other_preserves_typed_server_error_classification() {
+        use async_nats::jetstream::{
+            context::{PublishError, PublishErrorKind},
+            response::Response,
+            ErrorCode,
+        };
+        // This is the same typed server error retained by PublishAckFuture
+        // when decoding a rejected publish. A 503 alone or matching text
+        // is insufficient to classify an unknown error as transient.
+        for (code, transient) in [
+            (ErrorCode::CLUSTER_NOT_AVAILABLE, true),
+            (ErrorCode::STREAM_MESSAGE_EXCEEDS_MAXIMUM, false),
+            (ErrorCode(99999), false),
+        ] {
+            let response: Response<serde_json::Value> = serde_json::from_value(serde_json::json!({
+                "error": {"code": 503, "err_code": code, "description": "JetStream unavailable"}
+            }))
+            .unwrap();
+            let Response::Err { error } = response else {
+                panic!("expected a JetStream server error");
+            };
+            let publish_error = PublishError::with_source(PublishErrorKind::Other, error);
+            let classified = jetstream_ack_error("s", &publish_error);
+            if transient {
+                assert!(matches!(classified, Error::Disconnection));
+            } else {
+                assert!(matches!(classified, Error::Process(_)));
+            }
+        }
+        let other_source = PublishError::with_source(
+            PublishErrorKind::Other,
+            std::io::Error::other("JetStream system temporarily unavailable"),
+        );
+        assert!(matches!(
+            jetstream_ack_error("s", &other_source),
+            Error::Process(_)
+        ));
     }
 
     /// An all-NULL batch: the default binary encoding drops every row
