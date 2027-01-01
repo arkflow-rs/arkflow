@@ -62,8 +62,11 @@ demo, the rollout detail lists only `node-a`.
 
 - Verify: `GET /api/v1/rollouts/{id}` shows all nodes converged; a test
   command (pause/resume) executes on one node.
-- Roll back: use the rollout action (`rollback`) to a previously applied
-  version; relabelling does not retract an in-flight rollout.
+- After convergence, the rollout detail no longer offers **Rollback**. To restore
+  a previous configuration, create a new rollout with its saved version ID. Use
+  **Pick nodes** and select the exact IDs from the original rollout detail;
+  do not re-evaluate a label selector that may now match different nodes. Follow
+  the same approval policy and verify those nodes report the restored version.
 
 ## Related pages
 

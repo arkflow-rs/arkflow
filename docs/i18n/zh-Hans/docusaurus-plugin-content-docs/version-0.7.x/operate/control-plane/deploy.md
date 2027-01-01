@@ -128,7 +128,7 @@ Hub 控制面 bootstrap/应急开关：
 
 **Hub 下发逐边秘密与 mTLS。**对 `split` 作业，Hub 按有向节点对 `(src_node, dst_node)` 与 `(job_id, generation)` 缓存 32 字节随机秘密，并在 `job_start.payload.edge_secrets` 中**只向每个节点下发与其相连的边秘密**（作业停止或代数递增时立即驱逐）。入站握手在消耗重放 nonce 前先以匹配的逐边秘密验签 MAC，避免同一作业内无关节点伪造边流量。启用了数据面 mTLS（`ARKFLOW_DATA_PLANE_TLS_*`）的 Agent 会自动进入 `hub_provisioned` 模式，无需再配置全舰队共享 `ARKFLOW_DATA_PLANE_SECRET`（既无 mTLS 也无 `ARKFLOW_DATA_PLANE_SECRET` 的节点保持仅 colocated 降级并打启动告警）。`ARKFLOW_DATA_PLANE_SECRET` 仍作为静态共享密钥的兼容回退保留（注意：仅依赖该共享密钥时所有参与节点持有相同密钥材料）；其值**按字面使用**，不解析 `${secret:...}` / `${env:...}` 引用。
 
-**升级窗口。**v2 线格式与 v1 不互通：混合版本舰队的数据面握手 fail-closed。请先停止分布式 Job，同窗口升级 Hub 与全部 Agent 后再重启。
+**升级窗口。** v2 与 v1 线格式不互通。请遵循[0.6 → 0.7 的切换顺序](#升级混合机群)，不要混跑。
 
 **可选调优**——全部变量可选；缺省即默认值：
 
@@ -284,9 +284,9 @@ VITE_API_TOKEN=... .`——而不要依赖本地 `.env` 文件:`.dockerignore` �
 
 ## 升级混合机群
 
-Agent 只在 `Authorization: Bearer` 头中出示会话凭据。Hub 仍接受旧版查询参数，以便旧版本的
-Agent 在 Hub 升级后继续轮询；但升级后的 Agent 要求 Hub 是相同或更高版本：滚动升级时，先升级
-Hub，再升级任何 Agent。Agent 重连使用随机化退避，因此 Hub 重启不会引发同步的重注册风暴。
+**从 0.6 升到 0.7 需要维护窗口，不支持滚动升级。** 先停分布式作业，再停止全部旧 Agent，阻止它们重连。摘除全部旧 Hub 写入，按[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)保留可用 0.6 恢复的备份。之后才能启动新版 Hub，然后启动已升级的 Agent。确认所有预期节点都已上报新版本、测试作业输出正确，再恢复生产作业。
+
+Agent 只在 `Authorization: Bearer` 头中出示会话凭据。协议兼容不代表支持混合版本升级，不要把 0.6 Agent 接到 0.7 Hub。Agent 重连使用随机化退避，因此 Hub 重启不会引发同步的重注册风暴。
 Hub 会话 TTL（`health_check.agent_session_ttl_ms`，默认一小时）限制了泄露的会话凭据可认证的时长；
 TTL 到期后 Agent 会透明地重新注册，因此请把它保持在最长预期命令（例如一次耗时的检查点）之上并留有余量，
 以避免结果重复提交。

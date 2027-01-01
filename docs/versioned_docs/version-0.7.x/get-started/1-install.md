@@ -6,24 +6,22 @@ sidebar_position: 1
 
 ## Prerequisites
 
-- **Rust ≥ 1.97** (toolchain, for building from source)
-
-No protobuf compiler is needed: Protobuf codec `.proto` files are compiled at
-runtime by the bundled pure-Rust `protox` compiler, and the build does not
-shell out to `protoc` (there is no `build.rs`).
+- **Rust ≥ 1.97**, a C/C++ toolchain (including Clang and CMake), and `pkg-config`.
+- For a full Linux build, install `protoc` (Debian: `protobuf-compiler`) and development packages for OpenSSL, SQLite, Python and libcurl. The Protobuf codec uses `protox` at runtime; this does **not** remove the full build's tool requirements.
 
 ## Build from source
 
+This is the **0.7.x preview**. For a released build today, use [the latest stable release](https://github.com/arkflow-rs/arkflow/releases/latest). To exercise the preview, record the exact commit you build:
+
 ```bash
-git clone https://github.com/arkflow-rs/arkflow.git
+git clone --branch main https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-
-# Optimized release build
-cargo build --release
-
-# (optional) run the test suite
-cargo test
+git rev-parse HEAD
+cargo build --locked --release -p arkflow
+./target/release/arkflow --version
 ```
+
+To reproduce a preview build, check out that recorded commit before building. **After v0.7.0 is published**, clone with `--branch v0.7.0` instead of `--branch main` to build the final release.
 
 The binary is at `./target/release/arkflow`.
 

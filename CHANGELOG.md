@@ -7,17 +7,37 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Documentation
+## [0.7.0] — 2027-01-01
 
-- Release documentation for this version: the [0.7.0 What's New page](https://arkflow-rs.com/docs/releases/0.7.0)
-  (breaking changes, upgrade steps from 0.6.x, deprecations) and the
-  [Release Notes index](https://arkflow-rs.com/docs/releases/), which links
-  back to this changelog.
+### Highlights
+
+- Pipelines can route failed rows to a structured dead-letter output instead
+  of dropping an entire batch (#1414). Window aggregates now reject unsigned
+  values above the signed 64-bit range instead of treating them as missing;
+  a batch containing both late and invalid rows is not acknowledged as
+  successfully processed (#1572).
+- The Hub and Console support pausing and resuming jobs (#1350). A configuration
+  rollout preserves streams that operators deliberately stopped (#1500).
+- Smaller deployments can build the engine with only the connector families
+  they use (#1402). The new Iceberg output appends batches to an existing table
+  through a REST catalog (#1410).
+
+### Upgrading from 0.6.x
+
+Before stopping a recoverable job, verify that its policy's checkpoint or
+savepoint has completed and preserve its state and source positions. Stop the old
+Agents and Hub writers, then take a **database-native backup**: the v0.6.0 Hub
+does not implement the `backup` command. Preserve each Agent's node identity
+across restarts. For rollback, restore the pre-upgrade backup to a separate
+empty store; do not start v0.6.0 against the migrated database. The Hub backup
+does not undo sink writes: reconcile non-transactional outputs before resuming.
+
+See the [0.7.0 upgrade guide](docs/docs/releases/0.7.0.md) for the cutover
+sequence and breaking changes.
 
 ### Added — Engine & Durability
 - Structured dead-letter queue (DLQ): operator-level `on_error` policies (`fail`/`dlq`/`drop`/`error_column` on processors; `fail`/`dlq`/`drop` on inputs and outputs, with the legacy `skip` accepted as an alias of `drop`); failed records route to `error_output` in one fixed seven-column envelope (`__dlq_*`) with payload truncation (`dlq.max_payload_bytes`, default 64 KiB); row-level isolation for codecs (engine-level, every codec) and processors (kernel bisection plus a row-error protocol, adopted by `llm`); output failures classified by variant (outage classes stay fatal; deterministic/rate-limit classes route after the connector's own retries); dual-barrier acknowledgement so the source cursor advances only after both the main sink and the DLQ sink confirm; a DLQ-sink retry budget (30 attempts with capped backoff); a consecutive-error circuit breaker (`dlq.max_consecutive_errors`, off by default); and three per-chain metrics (`arkflow_job_chain_dlq_routed_total`, `..._dlq_dropped_total`, `..._circuit_breaker_trips_total`). Legacy configs are unchanged.
 
-### Added — Engine & Durability
 - Output: new `iceberg` output — append rows to an existing Apache Iceberg table via a REST catalog (Lakekeeper tested); one `write_batch` is one atomic table append; optional exactly-once delivery via a Kafka source-position watermark; gated behind the new default-on `connectors-iceberg` feature.
 
 - Object-store (`s3`) WAL segment retention and crash-safe reclamation

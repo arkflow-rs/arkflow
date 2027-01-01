@@ -20,8 +20,9 @@ the evidence to record. A checked box without evidence is not readiness.
 - [ ] **Kubernetes probes and resources set.** Liveness/readiness point at the
   configured paths; container ports match; resource requests/limits are sized.
   See [Kubernetes](/docs/operate/kubernetes) and [Helm](/docs/operate/helm).
-- [ ] **Mixed-version rollout order known.** Hub before Agents; the supported
-  window is documented. See [Upgrading a mixed fleet](/docs/operate/control-plane/deploy#upgrading-a-mixed-fleet).
+- [ ] **Rehearse the 0.6 → 0.7 maintenance window.** Stop distributed jobs, stop and isolate old
+  Agents, fence old Hub writers and test an old-version restore. Start the new Hub,
+  then only upgraded Agents; verify a test job before resuming production. See the [0.7.0 release notes](/docs/releases/0.7.0).
 
 ## Security
 

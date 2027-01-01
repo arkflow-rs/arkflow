@@ -84,7 +84,7 @@ ID that can match the stored labels.
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `no_matching_nodes` | Selector matches no durable node | Check label spelling and that nodes are labelled. |
-| Fewer nodes than expected | Node not labelled or re-registered without labels | Label it, then create a new rollout. |
+| A target is missing from a created rollout | Its stored labels did not match when the target list was fixed. Re-registration does not clear labels. | Check the node ID and saved labels. For a new rollout, correct the labels or pick the intended nodes by ID. |
 | Rollout targets a drained node | Matching reads durable records by design | Drain state does not remove labels; use an explicit list or wait. |
 | Label update had no effect on a rollout | Selector resolved earlier | Create a new rollout. |
 

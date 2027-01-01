@@ -27,10 +27,63 @@ use arkflow_core::{
 use async_nats::jetstream::Context;
 use async_nats::{Client, ConnectOptions};
 use async_trait::async_trait;
+use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::error;
+
+/// Shared deadline for enqueueing a whole JetStream batch and awaiting its
+/// server acks (mirrors the Pulsar receipt window): one bounded window for
+/// both phases so a single write cannot consume twice the budget.
+const WRITE_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+// Smaller than the client's default shared ack budget. Bound *this write* too:
+// other writers may be consuming permits from the same JetStream context.
+const JETSTREAM_ACK_WINDOW: usize = 64;
+
+type JetStreamAck = futures::future::BoxFuture<'static, Result<(), Error>>;
+type JetStreamAdmission = futures::future::BoxFuture<'static, Result<JetStreamAck, Error>>;
+
+/// Give both phases concrete, Send future types at the Output trait boundary.
+/// The nested async blocks cannot escape as compiler-inferred stream types.
+fn admit_jetstream_row(
+    jetstream: Arc<Context>,
+    row: Result<(String, Vec<u8>), Error>,
+) -> JetStreamAdmission {
+    Box::pin(async move {
+        let (subject, payload) = row?;
+        let ack = jetstream
+            .publish(subject.clone(), payload.into())
+            .await
+            .map_err(|e| jetstream_ack_error(&subject, &e))?;
+        let receipt: JetStreamAck = Box::pin(async move {
+            ack.await
+                .map(|_| ())
+                .map_err(|e| jetstream_ack_error(&subject, &e))
+        });
+        Ok(receipt)
+    })
+}
+
+/// Admissions arrive in row order. Poll receipts even while the next admission
+/// is waiting for a permit, then drain the last window before reporting success.
+async fn wait_for_jetstream_batch<A>(
+    admissions: impl futures::Stream<Item = Result<A, Error>>,
+) -> Result<(), Error>
+where
+    A: std::future::Future<Output = Result<(), Error>>,
+{
+    let writes = admissions
+        .try_buffer_unordered(JETSTREAM_ACK_WINDOW)
+        .try_for_each(|()| futures::future::ready(Ok(())));
+    tokio::time::timeout(WRITE_RECEIPT_TIMEOUT, writes)
+        .await
+        .map_err(|_| {
+            error!("JetStream batch exceeded {WRITE_RECEIPT_TIMEOUT:?} during enqueue or ack");
+            Error::Disconnection
+        })?
+}
 
 /// NATS output configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,12 +221,17 @@ impl Output for NatsOutput {
                 .map(|p| p.to_vec())
                 .collect()
         };
+        // Row-count validation BEFORE any early return: the default binary
+        // encoding drops NULL rows, so an all-NULL batch arrives with zero
+        // payloads for a non-zero row count. The previous `is_empty`
+        // early-return marked such a batch delivered while publishing
+        // nothing — full-NULL batches were silently dropped (partial-NULL
+        // ones already failed the guard). A genuinely empty batch (0 rows)
+        // passes the guard and correctly publishes nothing.
+        crate::output::codec_helper::ensure_row_aligned(&owned_payloads, msg.num_rows(), "nats")?;
         if owned_payloads.is_empty() {
             return Ok(());
         }
-        // Per-row subjects are indexed by payload, so a skipped NULL row
-        // would shift every later payload onto an earlier subject.
-        crate::output::codec_helper::ensure_row_aligned(&owned_payloads, msg.num_rows(), "nats")?;
         // Get subject
         let subject = match &self.config.mode {
             Mode::Regular { subject } | Mode::JetStream { subject } => {
@@ -186,56 +244,56 @@ impl Output for NatsOutput {
         // failure mode). Fail loudly before the first publish instead.
         check_subject_alignment(&subject, owned_payloads.len())?;
 
-        // Publish messages
-        for (i, payload) in owned_payloads.into_iter().enumerate() {
-            let Some(subject_str) = subject.get(i) else {
-                // Unreachable under the alignment guard above; a silent
-                // skip here would be the exact data-loss shape the guard
-                // exists to prevent.
-                return Err(Error::Process(format!(
+        // JetStream publishes require a server ack each. Clone the context
+        // out of the guard so the slow ack waits below never hold the
+        // `connect`/`close` write lock; a missing context fails loudly
+        // instead of silently skipping every publish.
+        let jetstream = if matches!(self.config.mode, Mode::JetStream { .. }) {
+            Some(
+                self.js_stream
+                    .read()
+                    .await
+                    .as_ref()
+                    .cloned()
+                    .ok_or_else(|| {
+                        Error::Connection("JetStream context not connected".to_string())
+                    })?,
+            )
+        } else {
+            None
+        };
+        let rows = owned_payloads.into_iter().enumerate().map(move |(i, payload)| {
+            subject.get(i).cloned().map(|s| (s, payload)).ok_or_else(|| {
+                Error::Process(format!(
                     "nats output: per-row subject {i} is missing (subject vector shorter than payload count)"
-                )));
-            };
+                ))
+            })
+        });
+        if let Some(jetstream) = jetstream {
+            let jetstream = Arc::new(jetstream);
+            // .then admits rows in order. Each returned future waits for the
+            // server ack, not just the local enqueue. Dropping it is not success.
+            let admissions = futures::stream::iter(rows)
+                .then(move |row| admit_jetstream_row(Arc::clone(&jetstream), row))
+                .boxed();
+            return wait_for_jetstream_batch(admissions).await;
+        }
 
-            match &self.config.mode {
-                Mode::Regular { .. } => {
-                    // Publish to regular NATS
-                    if let Err(e) = client
-                        .publish(subject_str.to_string(), payload.into())
-                        .await
-                    {
-                        // Local rejections (payload too large, invalid
-                        // subject) are deterministic — reconnecting cannot
-                        // fix them. Only a send/transport failure is
-                        // reconnect-worthy (connector-recovery-contract).
-                        return Err(match e.kind() {
-                            async_nats::client::PublishErrorKind::Send => {
-                                error!("Failed to publish message to NATS: {}", e);
-                                Error::Disconnection
-                            }
-                            kind => {
-                                error!("NATS publish rejected: {kind}: {e}");
-                                Error::Process(format!("nats publish rejected: {kind}"))
-                            }
-                        });
+        for row in rows {
+            let (subject, payload) = row?;
+            if let Err(e) = client.publish(subject, payload.into()).await {
+                // Only a send/transport failure is reconnect-worthy.
+                return Err(match e.kind() {
+                    async_nats::client::PublishErrorKind::Send => {
+                        error!("Failed to publish message to NATS: {}", e);
+                        Error::Disconnection
                     }
-                }
-                Mode::JetStream { .. } => {
-                    // Prepare JetStream context once (if configured)
-                    let js_stream_guard = self.js_stream.read().await;
-                    let jet_ctx = js_stream_guard.as_ref();
-                    if let Some(jetstream) = &jet_ctx {
-                        // Publish to JetStream
-                        if let Err(e) = jetstream
-                            .publish(subject_str.to_string(), payload.into())
-                            .await
-                        {
-                            error!("Failed to publish message to JetStream: {}", e);
-                            return Err(Error::Disconnection);
-                        }
+                    kind => {
+                        error!("NATS publish rejected: {kind}: {e}");
+                        Error::Process(format!("nats publish rejected: {kind}"))
                     }
-                }
-            };
+                });
+            }
         }
 
         Ok(())
@@ -306,6 +364,34 @@ pub fn init() -> Result<(), Error> {
         "url": "nats://localhost:4222",
         "mode": {"type": "regular", "subject": {"type": "value", "value": "events"}}
     })))
+}
+
+/// Map a JetStream server-ack failure onto the kernel error contract
+/// (`connector-recovery-contract`): deterministic rejections (no stream,
+/// dedup mismatches, payload limits) cannot be fixed by reconnecting —
+/// fail the write as [`Error::Process`]; transient kinds (ack timed out,
+/// transport broken, max-ack-pending pressure) are reconnect-worthy and
+/// map to [`Error::Disconnection`].
+fn jetstream_ack_error(subject: &str, e: &async_nats::jetstream::context::PublishError) -> Error {
+    use async_nats::jetstream::{context::PublishErrorKind, Error as ServerError, ErrorCode};
+    let reconnect_worthy = match e.kind() {
+        PublishErrorKind::TimedOut
+        | PublishErrorKind::BrokenPipe
+        | PublishErrorKind::MaxAckPending => true,
+        // async-nats reports most JetStream server errors as Other. Match the
+        // typed error code, not the generic status or display text: only the
+        // documented temporary outage must bypass deterministic DLQ/drop.
+        PublishErrorKind::Other => std::error::Error::source(e)
+            .and_then(|source| source.downcast_ref::<ServerError>())
+            .is_some_and(|source| source.error_code() == ErrorCode::CLUSTER_NOT_AVAILABLE),
+        _ => false,
+    };
+    if reconnect_worthy {
+        error!("JetStream publish to {subject} failed transiently: {e}");
+        return Error::Disconnection;
+    }
+    error!("JetStream publish to {subject} rejected: {e}");
+    Error::Process(format!("nats jetstream publish rejected: {}", e.kind()))
 }
 
 #[cfg(test)]
@@ -446,5 +532,193 @@ mod tests {
         check_subject_alignment(&subjects, 1).expect("longer vector passes");
         let scalar = crate::expr::EvaluateResult::Scalar("t".to_string());
         check_subject_alignment(&scalar, 7).expect("scalar applies to every row");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn jetstream_drains_acks_while_admitting_a_batch_larger_than_its_window() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        // Model the SDK permit owned by a PublishAckFuture. A shared context
+        // can have fewer free permits than the per-write window.
+        let capacity = JETSTREAM_ACK_WINDOW / 2;
+        let permits = Arc::new(tokio::sync::Semaphore::new(capacity));
+        let acked = AtomicUsize::new(0);
+        let count = 5001;
+        let admissions = futures::stream::iter(0..count).then(|_| {
+            let permits = Arc::clone(&permits);
+            let acked = &acked;
+            async move {
+                let permit = permits.acquire_owned().await.unwrap();
+                Ok(async move {
+                    tokio::task::yield_now().await;
+                    drop(permit);
+                    acked.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                })
+            }
+        });
+        wait_for_jetstream_batch(admissions).await.unwrap();
+        assert_eq!(acked.load(Ordering::Relaxed), count);
+        assert_eq!(permits.available_permits(), capacity);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn jetstream_uses_one_deadline_for_admission_and_ack() {
+        // Both phases would pass separately; together they exceed the budget.
+        let admissions = futures::stream::once(async {
+            tokio::time::sleep(WRITE_RECEIPT_TIMEOUT * 2 / 3).await;
+            Ok(async {
+                tokio::time::sleep(WRITE_RECEIPT_TIMEOUT * 2 / 3).await;
+                Ok(())
+            })
+        });
+        let start = tokio::time::Instant::now();
+        assert!(matches!(
+            wait_for_jetstream_batch(admissions).await,
+            Err(Error::Disconnection)
+        ));
+        assert_eq!(start.elapsed(), WRITE_RECEIPT_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn jetstream_bounds_stalled_admission() {
+        let admissions =
+            futures::stream::pending::<Result<futures::future::Ready<Result<(), Error>>, Error>>();
+        assert!(matches!(
+            wait_for_jetstream_batch(admissions).await,
+            Err(Error::Disconnection)
+        ));
+    }
+
+    #[tokio::test]
+    async fn jetstream_propagates_a_rejection_after_enqueue() {
+        let admissions = futures::stream::iter([Ok(futures::future::ready(Err(Error::Process(
+            "no stream found for given subject".to_string(),
+        ))))]);
+        assert!(matches!(
+            wait_for_jetstream_batch(admissions).await,
+            Err(Error::Process(_))
+        ));
+    }
+
+    /// JetStream server-ack classification: deterministic rejections fail
+    /// the write as `Process` (reconnecting cannot fix them); transient
+    /// kinds are `Disconnection` so the kernel retries on a fresh
+    /// connection (connector-recovery-contract).
+    #[test]
+    fn jetstream_ack_errors_classify_by_recovery_contract() {
+        use async_nats::jetstream::context::{PublishError, PublishErrorKind};
+        let transient = [
+            PublishErrorKind::TimedOut,
+            PublishErrorKind::BrokenPipe,
+            PublishErrorKind::MaxAckPending,
+        ];
+        for kind in transient {
+            let e = PublishError::new(kind);
+            assert!(
+                matches!(jetstream_ack_error("s", &e), Error::Disconnection),
+                "{kind:?} must be reconnect-worthy"
+            );
+        }
+        let deterministic = [
+            PublishErrorKind::StreamNotFound,
+            PublishErrorKind::WrongLastMessageId,
+            PublishErrorKind::WrongLastSequence,
+            PublishErrorKind::MaxPayloadExceeded,
+            PublishErrorKind::Other,
+        ];
+        for kind in deterministic {
+            let e = PublishError::new(kind);
+            match jetstream_ack_error("s", &e) {
+                Error::Process(message) => {
+                    assert!(
+                        message.contains("rejected"),
+                        "{kind:?} must surface as a deterministic process error"
+                    );
+                }
+                other => panic!("{kind:?} classified as {other:?}, expected Process"),
+            }
+        }
+    }
+
+    #[test]
+    fn jetstream_other_preserves_typed_server_error_classification() {
+        use async_nats::jetstream::{
+            context::{PublishError, PublishErrorKind},
+            response::Response,
+            ErrorCode,
+        };
+        // This is the same typed server error retained by PublishAckFuture
+        // when decoding a rejected publish. A 503 alone or matching text
+        // is insufficient to classify an unknown error as transient.
+        for (code, transient) in [
+            (ErrorCode::CLUSTER_NOT_AVAILABLE, true),
+            (ErrorCode::STREAM_MESSAGE_EXCEEDS_MAXIMUM, false),
+            (ErrorCode(99999), false),
+        ] {
+            let response: Response<serde_json::Value> = serde_json::from_value(serde_json::json!({
+                "error": {"code": 503, "err_code": code, "description": "JetStream unavailable"}
+            }))
+            .unwrap();
+            let Response::Err { error } = response else {
+                panic!("expected a JetStream server error");
+            };
+            let publish_error = PublishError::with_source(PublishErrorKind::Other, error);
+            let classified = jetstream_ack_error("s", &publish_error);
+            if transient {
+                assert!(matches!(classified, Error::Disconnection));
+            } else {
+                assert!(matches!(classified, Error::Process(_)));
+            }
+        }
+        let other_source = PublishError::with_source(
+            PublishErrorKind::Other,
+            std::io::Error::other("JetStream system temporarily unavailable"),
+        );
+        assert!(matches!(
+            jetstream_ack_error("s", &other_source),
+            Error::Process(_)
+        ));
+    }
+
+    /// An all-NULL batch: the default binary encoding drops every row
+    /// (each `__value__` cell is NULL), producing ZERO payloads for a
+    /// non-zero row count. `write` must fail the batch through the
+    /// alignment guard — the pre-fix `is_empty` early-return returned Ok
+    /// and marked the whole batch delivered while publishing nothing.
+    #[tokio::test]
+    async fn all_null_batch_fails_the_alignment_guard_instead_of_succeeding() {
+        use arkflow_core::MessageBatch;
+        use datafusion::arrow::array::BinaryArray;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use datafusion::arrow::record_batch::RecordBatch;
+        use std::sync::Arc as StdArc;
+
+        let schema = StdArc::new(Schema::new(vec![Field::new(
+            arkflow_core::DEFAULT_BINARY_VALUE_FIELD,
+            DataType::Binary,
+            true,
+        )]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![StdArc::new(BinaryArray::from(vec![
+                None::<&[u8]>,
+                None::<&[u8]>,
+                None::<&[u8]>,
+            ]))],
+        )
+        .unwrap();
+        let msg: MessageBatchRef = StdArc::new(MessageBatch::new_arrow(batch));
+        let codec: Option<Arc<dyn Codec>> = None;
+        let payloads = crate::output::codec_helper::apply_codec_encode(&msg, &codec)
+            .await
+            .unwrap();
+        assert!(payloads.is_empty(), "all-NULL rows encode to nothing");
+        let error =
+            crate::output::codec_helper::ensure_row_aligned(&payloads, msg.num_rows(), "nats")
+                .expect_err("a non-empty all-NULL batch must fail, not publish nothing");
+        assert!(matches!(error, Error::Process(_)));
+        // A genuinely empty batch (0 rows) is the only silent no-op.
+        crate::output::codec_helper::ensure_row_aligned(&payloads, 0, "nats")
+            .expect("a 0-row batch legitimately publishes nothing");
     }
 }

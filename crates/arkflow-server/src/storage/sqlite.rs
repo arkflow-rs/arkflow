@@ -1997,27 +1997,55 @@ impl SqliteBackend {
 
     pub fn upsert_job_upgrade(&self, record: JobUpgradeRecord) -> Result<(), StorageError> {
         self.immediate_transaction(|transaction| {
-            transaction.execute(
-                "INSERT INTO cp_job_upgrades (upgrade_id, job_id, from_version, to_version, phase, savepoint_id, target_spec_json, phase_deadline_at_ms, savepoint_retries, verify_timeout_ms, actor, correlation_id, last_error, paused_from, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) ON CONFLICT(upgrade_id) DO UPDATE SET phase = excluded.phase, savepoint_id = excluded.savepoint_id, phase_deadline_at_ms = excluded.phase_deadline_at_ms, savepoint_retries = excluded.savepoint_retries, verify_timeout_ms = excluded.verify_timeout_ms, last_error = excluded.last_error, paused_from = excluded.paused_from, updated_at_ms = excluded.updated_at_ms",
-                rusqlite::params![
-                    record.upgrade_id,
-                    record.job_id,
-                    record.from_version,
-                    record.to_version,
-                    record.phase,
-                    record.savepoint_id,
-                    record.target_spec_json,
-                    record.phase_deadline_at_ms,
-                    record.savepoint_retries,
-                    record.verify_timeout_ms,
-                    record.actor,
-                    record.correlation_id,
-                    record.last_error,
-                    record.paused_from,
-                    record.created_at_ms,
-                    record.updated_at_ms,
-                ],
-            )?;
+            transaction
+                .execute(
+                    "INSERT INTO cp_job_upgrades (upgrade_id, job_id, from_version, to_version, phase, savepoint_id, target_spec_json, phase_deadline_at_ms, savepoint_retries, verify_timeout_ms, actor, correlation_id, last_error, paused_from, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) ON CONFLICT(upgrade_id) DO UPDATE SET phase = excluded.phase, savepoint_id = excluded.savepoint_id, phase_deadline_at_ms = excluded.phase_deadline_at_ms, savepoint_retries = excluded.savepoint_retries, verify_timeout_ms = excluded.verify_timeout_ms, last_error = excluded.last_error, paused_from = excluded.paused_from, updated_at_ms = excluded.updated_at_ms",
+                    rusqlite::params![
+                        record.upgrade_id,
+                        record.job_id,
+                        record.from_version,
+                        record.to_version,
+                        record.phase,
+                        record.savepoint_id,
+                        record.target_spec_json,
+                        record.phase_deadline_at_ms,
+                        record.savepoint_retries,
+                        record.verify_timeout_ms,
+                        record.actor,
+                        record.correlation_id,
+                        record.last_error,
+                        record.paused_from,
+                        record.created_at_ms,
+                        record.updated_at_ms,
+                    ],
+                )
+                .map_err(|error| {
+                    // The partial unique index `cp_job_upgrades_active_job`
+                    // is the exclusivity guard: a racing initiate that
+                    // slipped past the read check loses here with a hard
+                    // conflict instead of silently creating a second
+                    // orchestration for the same Job. SQLite's message for a
+                    // partial-index violation names only the indexed columns
+                    // ("UNIQUE constraint failed: cp_job_upgrades.job_id")
+                    // — never the index name — and the upgrade_id conflict
+                    // cannot reach this branch (the ON CONFLICT(upgrade_id)
+                    // clause upserts it), so the job_id column marker IS the
+                    // exclusivity violation.
+                    match &error {
+                        rusqlite::Error::SqliteFailure(failure, message)
+                            if failure.extended_code
+                                == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                                && message.as_deref().is_some_and(|message| {
+                                    message.contains("cp_job_upgrades.job_id")
+                                }) =>
+                        {
+                            StorageError::JobUpgradeActiveConflict {
+                                job_id: record.job_id.clone(),
+                            }
+                        }
+                        _ => StorageError::Sqlite(error),
+                    }
+                })?;
             Ok(())
         })
     }
@@ -3303,6 +3331,38 @@ impl SqliteBackend {
         {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            // Exclusivity is enforced by the database. Repair old duplicate
+            // active rows and install the index under the SAME writer lock;
+            // if index creation fails, the repair must roll back too.
+            let has_upgrade_index: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'cp_job_upgrades_active_job')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_upgrade_index {
+                transaction.execute_batch(
+                    r#"
+            UPDATE cp_job_upgrades
+            SET phase = 'failed', paused_from = NULL,
+                last_error = COALESCE(last_error || '; ', '') || 'duplicate active upgrade superseded during migration'
+            WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+              AND upgrade_id IN (
+                SELECT u.upgrade_id FROM cp_job_upgrades u
+                WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                  AND EXISTS (
+                    SELECT 1 FROM cp_job_upgrades v
+                    WHERE v.job_id = u.job_id
+                      AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                      AND (v.created_at_ms > u.created_at_ms
+                           OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
+                  )
+              );
+            CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job
+                ON cp_job_upgrades(job_id)
+                WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled');
+                    "#,
+                )?;
+            }
             let has_rollout_revision = transaction
                 .prepare("PRAGMA table_info(cp_rollouts)")?
                 .query_map([], |row| row.get::<_, String>(1))?
