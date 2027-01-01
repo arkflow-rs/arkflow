@@ -263,7 +263,12 @@ it('keeps existing-job editor writes locked after a list failure, even with an o
   expect(screen.getByRole('button', { name: 'Validate Plan' })).toBeEnabled()
 })
 
-it('requires a successful list read before starting the upgraded job', async () => {
+it('the accepted atomic upgrade banner never offers a start button', async () => {
+  // The sample upgrade opens the editor in ATOMIC mode: the Hub orchestrates
+  // the whole cutover and the start endpoint refuses while the
+  // orchestration is active, so the success banner must not offer the
+  // start action the stopped-mode banner shows (review fix: the old banner
+  // announced a stopped Job and showed Start for an atomic acceptance).
   const m = mount([job])
   await screen.findByText(job.job_id)
   fireEvent.click(screen.getByRole('button', { name: 'Import sample upgrade' }))
@@ -274,22 +279,9 @@ it('requires a successful list read before starting the upgraded job', async () 
   fireEvent.click(
     within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Submit upgrade' }),
   )
-  const start = await screen.findByRole('button', { name: 'Start meter-stream' })
-  m.reply(503)
-  await m.refresh()
-  await screen.findByText(/Last known rows/)
-  expect(start).toBeDisabled()
-  expect(m.writes).toEqual(['/api/v1/jobs/validate', '/api/v1/jobs/meter-stream/upgrades'])
-  m.reply(200, [])
-  await m.refresh()
-  expect(await screen.findByText(/Upgrade draft paused/)).toBeVisible()
+  expect(await screen.findByText(/orchestrating the savepoint/)).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Start meter-stream' })).toBeNull()
-  m.reply(200, [job])
-  await m.refresh()
-  const resumedStart = await screen.findByRole('button', { name: 'Start meter-stream' })
-  expect(resumedStart).toBeEnabled()
-  fireEvent.click(resumedStart)
-  await vi.waitFor(() => expect(m.writes.at(-1)).toBe('/api/v1/jobs/meter-stream/desired-state'))
+  expect(m.writes).toEqual(['/api/v1/jobs/validate', '/api/v1/jobs/meter-stream/upgrades'])
 })
 
 it.each(['row', 'detail'])(

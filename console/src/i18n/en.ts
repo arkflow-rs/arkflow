@@ -916,6 +916,10 @@ export const en = {
   'editor.example': 'Example',
   'editor.selectNodeHint': 'Select a node to edit its component, schema, time, and state settings.',
   'editor.upgradeAccepted': 'Upgrade accepted',
+  'editor.atomicAccepted': 'Atomic upgrade accepted',
+  'editor.atomicAcceptedDetail':
+    'The Hub is orchestrating the savepoint, the version commit, and the restart for Job {job}: the version switches without stopping the Job.',
+  'editor.atomicNodesLocked': 'An atomic upgrade keeps the running node layout.',
   'editor.upgradeAcceptedDetail':
     'The Hub recorded Job {job} as stopped and pending recovery; it processes nothing until it is started.',
   'editor.startJob': 'Start {job}',
