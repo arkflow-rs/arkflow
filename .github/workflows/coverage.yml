@@ -58,15 +58,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
 
-      # Separate cache key from rust.yml's target cache: these objects are built
-      # with -C instrument-coverage and must never be mixed with plain builds.
+      # Reuse instrumented artifacts only for the same dependency graph.
+      # Restoring a full target from another lockfile leaves old binaries beside
+      # their replacements and can fill the runner before coverage is collected.
       - name: Cache llvm-cov target dir
         uses: actions/cache@v4
         with:
           path: target/llvm-cov-target
-          key: ${{ runner.os }}-llvm-cov-target-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-llvm-cov-target-
+          key: ${{ runner.os }}-llvm-cov-target-v2-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
