@@ -42,9 +42,7 @@ description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0
 
 ### 0.6.x → 0.7.x
 
-按 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)执行：备份控制面存储，先升
-Hub 再升 Agent，用 `arkflow --config <file> --validate` 重新校验流水线 YAML,
-并在退役 0.6 Agent 前确认混合版本窗口。
+按[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)安排停机窗口。停分布式作业、摘除旧 Hub 写入，保留用 0.6 可恢复的数据库原生备份。先升 Hub，再升全部 Agent；旧 Agent 能轮询不表示 v1/v2 数据面互通。全员就绪、验证测试输出后再恢复作业。
 
 ### 0.5.x → 0.6.x
 

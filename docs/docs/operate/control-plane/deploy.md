@@ -545,6 +545,12 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**The 0.6 → 0.7 transition is not a rolling upgrade for distributed jobs.**
+Polling can work while the v1/v2 data planes cannot interoperate. Stop distributed
+jobs, fence old Hub writers and keep an old-version backup as described in the
+[0.7.0 release notes](/docs/releases/0.7.0). Resume jobs only after the Hub and
+all Agents have been upgraded and are ready.
+
 **Hub replicas sharing a database.** Before serving rollout reads and writes
 on the new release, drain older Hub replicas and make sure none can still
 write to the shared database. The upgrade preserves existing rollouts and

@@ -535,6 +535,12 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
+**The 0.6 → 0.7 transition is not a rolling upgrade for distributed jobs.**
+Polling can work while the v1/v2 data planes cannot interoperate. Stop distributed
+jobs, fence old Hub writers and keep an old-version backup as described in the
+[0.7.0 release notes](/docs/releases/0.7.0). Resume jobs only after the Hub and
+all Agents have been upgraded and are ready.
+
 Agents present their session credential only in the `Authorization: Bearer`
 header. The Hub still accepts the legacy query parameter so Agents from older
 releases keep polling after the Hub is upgraded, but an upgraded Agent requires

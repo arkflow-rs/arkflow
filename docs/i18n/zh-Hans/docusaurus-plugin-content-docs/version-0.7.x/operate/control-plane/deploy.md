@@ -284,6 +284,8 @@ VITE_API_TOKEN=... .`——而不要依赖本地 `.env` 文件:`.dockerignore` �
 
 ## 升级混合机群
 
+**跨 0.6/0.7 升级不是分布式作业的滚动升级。** 旧 Agent 仍可轮询，不代表 v1/v2 数据面互通。先停分布式作业、摘除旧 Hub 写入，并按[0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0)保留可用旧版恢复的备份；Hub 与全部 Agent 升级就绪后再恢复作业。
+
 Agent 只在 `Authorization: Bearer` 头中出示会话凭据。Hub 仍接受旧版查询参数，以便旧版本的
 Agent 在 Hub 升级后继续轮询；但升级后的 Agent 要求 Hub 是相同或更高版本：滚动升级时，先升级
 Hub，再升级任何 Agent。Agent 重连使用随机化退避，因此 Hub 重启不会引发同步的重注册风暴。
