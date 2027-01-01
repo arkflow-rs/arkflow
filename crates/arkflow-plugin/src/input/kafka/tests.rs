@@ -1986,3 +1986,374 @@ async fn kafka_batch_assembly_timing() {
     };
     time("per-message metadata chain (oracle)", &mut oracle_path);
 }
+
+// === Broker offset-store semantics (MockCluster, in-process broker) ===
+//
+// Regression coverage for the ordinary consumer group's broker-visible
+// offset contract: `KafkaAck::ack` must store the exclusive next offset
+// VERBATIM (the single-partition `store_offset` API adds +1 inside
+// librdkafka and a restart would skip one undelivered record), and
+// `KafkaAck::undo` must rewind both the local store and the broker's
+// committed group offset back to the segment start. The mock cluster
+// supports balanced consumer groups with offset commits, so every test
+// asserts the real broker state (and what a restarting consumer would
+// redeliver) without Docker.
+
+use rdkafka::consumer::BaseConsumer;
+use rdkafka::mocking::MockCluster;
+use rdkafka::producer::{BaseProducer, BaseRecord, Producer as _};
+
+fn mock_producer(bootstrap: &str) -> BaseProducer {
+    rdkafka::config::ClientConfig::new()
+        .set("bootstrap.servers", bootstrap)
+        .create()
+        .unwrap()
+}
+
+fn mock_produce(producer: &BaseProducer, topic: &str, partition: i32, count: usize) {
+    for i in 0..count {
+        producer
+            .send(
+                BaseRecord::to(topic)
+                    .partition(partition)
+                    .key(&format!("k{partition}"))
+                    .payload(format!("p{partition}-{i}").as_bytes()),
+            )
+            .expect("mock produce enqueues");
+    }
+    producer.flush(Duration::from_secs(10)).expect("mock flush");
+}
+
+async fn mock_connected(value: serde_json::Value, bootstrap: &str) -> KafkaInput {
+    let mut value = value;
+    value["brokers"] = serde_json::json!([bootstrap]);
+    let input = KafkaInput::new(None, config_from_json(value), None).unwrap();
+    input.connect().await.expect("mock connect");
+    input
+}
+
+async fn mock_read(input: &KafkaInput) -> (MessageBatchRef, Arc<dyn Ack>) {
+    tokio::time::timeout(Duration::from_secs(30), input.read())
+        .await
+        .expect("mock read within 30s")
+        .expect("mock read succeeds")
+}
+
+fn committed_now(bootstrap: &str, group: &str, topic: &str, partition: i32) -> Option<i64> {
+    let consumer: BaseConsumer = rdkafka::config::ClientConfig::new()
+        .set("bootstrap.servers", bootstrap)
+        .set("group.id", group)
+        .create()
+        .unwrap();
+    let mut tpl = TopicPartitionList::new();
+    tpl.add_partition(topic, partition);
+    let committed = consumer
+        .committed_offsets(tpl, Duration::from_secs(5))
+        .expect("query committed offsets");
+    committed
+        .find_partition(topic, partition)
+        .expect("queried partition present")
+        .offset()
+        .to_raw()
+        .filter(|offset| *offset >= 0)
+}
+
+/// Poll until the group's committed offset for one partition equals
+/// `expected`: the input stores acked offsets locally, and the periodic
+/// auto-commit (5s cadence) is what publishes them to the broker.
+async fn wait_committed(group: &str, bootstrap: &str, topic: &str, partition: i32, expected: i64) {
+    let consumer: BaseConsumer = rdkafka::config::ClientConfig::new()
+        .set("bootstrap.servers", bootstrap)
+        .set("group.id", group)
+        .create()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let mut tpl = TopicPartitionList::new();
+        tpl.add_partition(topic, partition);
+        let committed = consumer
+            .committed_offsets(tpl, Duration::from_secs(5))
+            .expect("query committed offsets");
+        let current = committed
+            .find_partition(topic, partition)
+            .expect("queried partition present")
+            .offset()
+            .to_raw();
+        if current == Some(expected) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "committed offset never reached {expected}, last: {current:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// What a restarting group member would redeliver: fetch the partition's
+/// committed offset from the broker (the group's resume position), assign
+/// manually, and consume from there. Manual assignment sidesteps group
+/// membership — the mock coordinator does not reassign promptly after a
+/// destroyed member's leave — while still asserting the broker-driven
+/// resume position.
+async fn first_redelivered_offset(bootstrap: &str, group: &str, topic: &str) -> i64 {
+    let committed = committed_now(bootstrap, group, topic, 0)
+        .expect("the broker holds a committed offset for the partition");
+    let consumer: BaseConsumer = rdkafka::config::ClientConfig::new()
+        .set("bootstrap.servers", bootstrap)
+        .set("group.id", group)
+        .create()
+        .unwrap();
+    let mut tpl = TopicPartitionList::new();
+    tpl.add_partition_offset(topic, 0, Offset::Offset(committed))
+        .expect("valid resume offset");
+    consumer.assign(&tpl).expect("manual assignment");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no redelivery within 30s"
+        );
+        match consumer.poll(Duration::from_secs(1)) {
+            Some(Ok(message)) => return message.offset(),
+            Some(Err(error)) => panic!("resume consume failed: {error}"),
+            None => continue,
+        }
+    }
+}
+
+/// The P0 scenario: acknowledging exactly one record (offset 0) must leave
+/// the group at 1, and a restarting consumer must redeliver offset 1 — not
+/// 2, which is what the double-increment produced.
+#[tokio::test]
+async fn ack_single_record_stores_exact_next_offset() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "orders", 0, 2); // offsets 0, 1
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [],
+            "topics": ["orders"],
+            "consumer_group": "single-ack",
+            "batch_max_rows": 1,
+        }),
+        &bootstrap,
+    )
+    .await;
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(batch.num_rows(), 1);
+    ack.ack().await.expect("ack one record");
+    drop(ack);
+    drop(batch);
+    wait_committed("single-ack", &bootstrap, "orders", 0, 1).await;
+    drop(input);
+    let offset = first_redelivered_offset(&bootstrap, "single-ack", "orders").await;
+    assert_eq!(
+        offset, 1,
+        "a restart must resume at the next unacked offset"
+    );
+}
+
+/// One batch covers one segment [0..=2]: the ack stores 3, and the group
+/// resumes past the whole segment with no gap.
+#[tokio::test]
+async fn ack_batch_advances_the_whole_segment() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "events", 0, 3); // offsets 0..=2
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [],
+            "topics": ["events"],
+            "consumer_group": "batch-ack",
+        }),
+        &bootstrap,
+    )
+    .await;
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(batch.num_rows(), 3);
+    ack.ack().await.expect("ack the segment");
+    drop(ack);
+    drop(batch);
+    wait_committed("batch-ack", &bootstrap, "events", 0, 3).await;
+    drop(input);
+    mock_produce(&producer, "events", 0, 1); // offset 3
+    let offset = first_redelivered_offset(&bootstrap, "batch-ack", "events").await;
+    assert_eq!(
+        offset, 3,
+        "the next produced record is the first redelivered one"
+    );
+}
+
+/// Compensation rewinds the broker too: after ack + undo the group is back
+/// at the segment start, so a restart redelivers the whole segment.
+#[tokio::test]
+async fn undo_rewinds_broker_offset_to_segment_start() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "events", 0, 3);
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [],
+            "topics": ["events"],
+            "consumer_group": "undo-broker",
+        }),
+        &bootstrap,
+    )
+    .await;
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(batch.num_rows(), 3);
+    ack.ack().await.expect("ack the segment");
+    wait_committed("undo-broker", &bootstrap, "events", 0, 3).await;
+    ack.undo().await.expect("compensate the segment");
+    drop(ack);
+    drop(batch);
+    wait_committed("undo-broker", &bootstrap, "events", 0, 0).await;
+    drop(input);
+    let offset = first_redelivered_offset(&bootstrap, "undo-broker", "events").await;
+    assert_eq!(offset, 0, "compensation must redeliver the whole segment");
+}
+
+/// L3: the transactional output is the only group offset writer — neither
+/// ack nor undo may leave a committed offset behind.
+#[tokio::test]
+async fn transactional_offsets_never_touch_the_broker() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "events", 0, 3);
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [],
+            "topics": ["events"],
+            "consumer_group": "txn-l3",
+            "transactional_offsets": true,
+        }),
+        &bootstrap,
+    )
+    .await;
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(batch.num_rows(), 3);
+    ack.ack().await.expect("ack the segment");
+    ack.undo().await.expect("compensate the segment");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        committed_now(&bootstrap, "txn-l3", "events", 0),
+        None,
+        "the transactional input must never write the group offset itself"
+    );
+}
+
+/// Multi-partition batches acknowledge through VecAck: each partition's
+/// frontier settles its own broker position, regardless of how the claimed
+/// records split across the batch.
+#[tokio::test]
+async fn multi_partition_acks_settle_each_partition() {
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "multi", 0, 2);
+    mock_produce(&producer, "multi", 1, 2);
+    let input = mock_connected(
+        serde_json::json!({
+            "brokers": [],
+            "topics": ["multi"],
+            "consumer_group": "multi-ack",
+        }),
+        &bootstrap,
+    )
+    .await;
+    // Every read claims at least one message, so four reads consume all
+    // four records no matter how they split across partitions.
+    let mut consumed = 0;
+    while consumed < 4 {
+        let (batch, ack) = mock_read(&input).await;
+        consumed += batch.num_rows();
+        ack.ack().await.expect("ack this batch");
+    }
+    wait_committed("multi-ack", &bootstrap, "multi", 0, 2).await;
+    wait_committed("multi-ack", &bootstrap, "multi", 1, 2).await;
+}
+
+/// A cancelled read must not strand its claimed offsets: a `read()` dropped
+/// during the decode await (kernel idle tick, barrier) leaves the records
+/// parked; the NEXT read delivers them first, so the frontier gap closes
+/// and the batch is acknowledged as a whole.
+#[tokio::test]
+async fn cancelled_read_parks_records_for_the_next_read() {
+    /// Codec whose decode stalls long enough for the test to cancel the
+    /// read mid-decode (a cold Schema Registry fetch is the production
+    /// analogue), then decodes the payloads as plain binary rows.
+    struct SlowDecodeCodec;
+
+    #[async_trait::async_trait]
+    impl arkflow_core::codec::Encoder for SlowDecodeCodec {
+        async fn encode(&self, batch: MessageBatch) -> Result<Vec<Bytes>, Error> {
+            batch
+                .to_binary(arkflow_core::DEFAULT_BINARY_VALUE_FIELD)
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(<[u8]>::to_vec)
+                        .map(Bytes::from)
+                        .collect()
+                })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl arkflow_core::codec::Decoder for SlowDecodeCodec {
+        async fn decode(&self, b: Vec<Bytes>) -> Result<MessageBatch, Error> {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            MessageBatch::new_binary(b)
+        }
+    }
+
+    let cluster = MockCluster::new(1).expect("mock cluster");
+    let bootstrap = cluster.bootstrap_servers();
+    let producer = mock_producer(&bootstrap);
+    mock_produce(&producer, "events", 0, 2);
+    let input = KafkaInput::new(
+        None,
+        config_from_json(serde_json::json!({
+            "brokers": [bootstrap],
+            "topics": ["events"],
+            "consumer_group": "parked-flush",
+        })),
+        Some(Arc::new(SlowDecodeCodec) as Arc<dyn Codec>),
+    )
+    .unwrap();
+    input.connect().await.expect("mock connect");
+    let input = std::sync::Arc::new(input);
+
+    // Read in a spawned task and cancel it once it has claimed its records
+    // and parked them in the decode handoff (decode stalls 3s inside the
+    // codec, so the abort lands mid-decode).
+    let reader = tokio::spawn({
+        let input = input.clone();
+        async move { input.read().await }
+    });
+    let mut waited = Duration::ZERO;
+    while input.pending_decode.lock().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        waited += Duration::from_millis(100);
+        assert!(
+            waited < Duration::from_secs(20),
+            "the read never reached the decode park"
+        );
+    }
+    reader.abort();
+
+    // The next read flushes the parked records as a complete batch — the
+    // claimed offsets must not strand as a permanent frontier gap.
+    let (batch, ack) = mock_read(&input).await;
+    assert_eq!(
+        batch.num_rows(),
+        2,
+        "a cancelled read must not strand its claimed records"
+    );
+    ack.ack().await.expect("ack the flushed batch");
+    wait_committed("parked-flush", &bootstrap, "events", 0, 2).await;
+}

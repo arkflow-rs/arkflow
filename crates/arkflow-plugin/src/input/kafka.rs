@@ -29,7 +29,7 @@ use futures::{FutureExt, StreamExt};
 
 use crate::kafka_security::KafkaSecurityConfig;
 use rdkafka::config::ClientConfig;
-use rdkafka::consumer::Consumer;
+use rdkafka::consumer::{CommitMode, Consumer};
 
 mod direct;
 mod tombstones;
@@ -76,7 +76,7 @@ pub struct KafkaInputConfig {
     /// `offset_commit_group` naming this consumer group). The input still
     /// advances its in-memory frontier and publishes its consumer-group
     /// metadata for the output's transactions, but suppresses its own
-    /// `store_offset` calls so the broker's committed position only ever
+    /// `store_offsets` calls so the broker's committed position only ever
     /// advances inside an output transaction.
     #[serde(default)]
     pub transactional_offsets: bool,
@@ -123,6 +123,14 @@ pub struct KafkaInput {
     /// `Error::Disconnection` at its blocking claim point once the queue has
     /// drained — already-buffered messages come out first.
     pending_reconnect: AtomicBool,
+    /// Claimed-but-undecoded records (single-reader handoff): a `read()`
+    /// cancelled during the decode await (kernel idle tick, barrier) parks
+    /// its claimed records here instead of dropping them; the next read
+    /// flushes them first. Without the park, the claimed-but-never-decoded
+    /// offsets strand as a permanent frontier gap that blocks every later
+    /// acknowledgement of those partitions until a rebalance or restart
+    /// replays them.
+    pending_decode: tokio::sync::Mutex<Vec<ClaimedRecord>>,
     /// L3 bridge slot: when `transactional_offsets` is enabled, the live
     /// consumer-group metadata lands here for transactional outputs to
     /// commit offsets inside their producer transactions.
@@ -568,6 +576,7 @@ impl KafkaInput {
             batch_max_rows,
             batch_max_bytes,
             pending_reconnect: AtomicBool::new(false),
+            pending_decode: tokio::sync::Mutex::new(Vec::new()),
             txn_metadata,
         })
     }
@@ -730,7 +739,7 @@ impl KafkaInput {
         // broker before the downstream output has confirmed the write — a
         // crash in between loses the message.
         //
-        // Disabling it makes `store_offset()` (called in `KafkaAck::ack()`,
+        // Disabling it makes `store_offsets()` (called in `KafkaAck::ack()`,
         // which only fires after a successful `output.write()`) the sole way
         // to advance the offset, giving at-least-once delivery across crashes.
         // The periodic auto-commit (`enable.auto.commit=true`, the default)
@@ -834,6 +843,45 @@ impl Input for KafkaInput {
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
+        // Flush records parked by a cancelled read BEFORE claiming anything
+        // new: their offsets were already anchored when they were parked
+        // (the park happens right after the anchor), so delivering them
+        // here is what closes the frontier gap a cancellation would
+        // otherwise strand. The flush needs no consumer — decoding parked
+        // payloads is pure data work.
+        let parked = {
+            let mut slot = self.pending_decode.lock().await;
+            if slot.is_empty() {
+                None
+            } else {
+                Some(std::mem::take(&mut *slot))
+            }
+        };
+        if let Some(records) = parked {
+            let segments = Self::group_ack_segments(&records);
+            for segment in &segments {
+                self.frontier.anchor_delivery(&SourcePosition {
+                    topic: Some(segment.topic.clone()),
+                    partition: segment.partition as u32,
+                    offset: segment.first as u64,
+                });
+            }
+            let record_batch = self.decode_and_attach(&records).await?;
+            let mut msg_batch = MessageBatch::new_arrow(record_batch);
+            msg_batch.set_input_name(self.input_name.clone());
+            let ack: Arc<dyn Ack> = if segments.len() == 1 {
+                Arc::new(self.ack_for_segment(&segments[0]))
+            } else {
+                Arc::new(VecAck(
+                    segments
+                        .iter()
+                        .map(|segment| Arc::new(self.ack_for_segment(segment)) as Arc<dyn Ack>)
+                        .collect(),
+                ))
+            };
+            return Ok((Arc::new(msg_batch), ack));
+        }
+
         let consumer_arc = self.consumer.clone();
         let consumer_guard = consumer_arc.read().await;
         if consumer_guard.is_none() {
@@ -844,10 +892,10 @@ impl Input for KafkaInput {
         // Cancellation safety: the blocking `recv()` below is the ONLY
         // suspension point before the batch is returned. Everything between
         // the first claim and the return runs synchronously — the drain
-        // probes with non-blocking `now_or_never` (see `drain_records`) and
-        // the codec decode of every shipped codec completes without ever
-        // yielding. A `read()` future dropped before the claim loses
-        // nothing; after the claim it cannot be dropped mid-assembly.
+        // probes with non-blocking `now_or_never` (see `drain_records`).
+        // The decode await afterwards is cancellable: the claimed records
+        // are parked in `pending_decode` (below) before that await, and the
+        // flush at the top of this method delivers them on the next read.
         // A deletion marker has its own ack, not the batch's direct proof.
         // Count leading markers too: their asynchronous acks may still be pending.
         let mut saw_tombstone = false;
@@ -994,7 +1042,30 @@ impl Input for KafkaInput {
             });
         }
 
-        let record_batch = self.decode_and_attach(&records).await?;
+        // Park the claimed records BEFORE the decode: decoding awaits the
+        // codec (a cold Schema Registry fetch is a network round trip), and
+        // the kernel cancels a slow `read()` at its idle tick or at a
+        // barrier — dropping the future. The parked records survive the
+        // drop; the flush at the top of the next read delivers them first,
+        // so no claimed offset strands as a frontier gap that blocks every
+        // later acknowledgement of these partitions.
+        {
+            let mut slot = self.pending_decode.lock().await;
+            debug_assert!(
+                slot.is_empty(),
+                "single reader: no records may be parked while claiming"
+            );
+            *slot = records;
+        }
+        let decode_result = self
+            .decode_and_attach(self.pending_decode.lock().await.as_slice())
+            .await;
+        let record_batch = decode_result?;
+        // The records stay parked until the batch and its ack are fully
+        // built from them; a cancellation before that point leaves them in
+        // the slot for the next read.
+        let slot_guard = self.pending_decode.lock().await;
+        let records = slot_guard.as_slice();
 
         let mut msg_batch = MessageBatch::new_arrow(record_batch);
         msg_batch.set_input_name(self.input_name.clone());
@@ -1023,13 +1094,14 @@ impl Input for KafkaInput {
                     owner,
                     closed: self.close.clone(),
                     frontier: self.frontier.clone(),
-                    ordered: direct::ordered(&records, topic),
+                    ordered: direct::ordered(records, topic),
                     segments,
                 };
                 Arc::new(direct::DirectAck { inner: ack, proof }) as Arc<dyn Ack>
             }
             _ => ack,
         };
+        drop(slot_guard);
         Ok((batch, ack))
     }
 
@@ -1330,6 +1402,27 @@ pub struct KafkaAck {
 /// rebalance.
 const KAFKA_ASSIGNMENT_WAIT: Duration = Duration::from_secs(60);
 
+/// Store `next_offset` as the exclusive next offset to consume for a single
+/// partition.
+///
+/// `Consumer::store_offset` forwards to librdkafka's `rd_kafka_offset_store`,
+/// which increments the offset once more before storing it (`rd_kafka_offset.c`
+/// in librdkafka ≥ 2.13): passing an exclusive next-offset there would pin the
+/// group one record PAST it, and a restart would silently skip an undelivered
+/// record. The batched `Consumer::store_offsets` API
+/// (`rd_kafka_offsets_store`) stores the TPL offset verbatim as the next
+/// offset to consume — the exact contract this input's frontier produces.
+fn store_next_offset(
+    consumer: &StreamConsumer,
+    topic: &str,
+    partition: i32,
+    next_offset: i64,
+) -> Result<(), KafkaError> {
+    let mut tpl = TopicPartitionList::new();
+    tpl.add_partition_offset(topic, partition, Offset::Offset(next_offset))?;
+    consumer.store_offsets(&tpl)
+}
+
 impl KafkaAck {
     /// Whether the consumer currently owns `partition` of `topic`.
     fn partition_assigned(consumer: &StreamConsumer, topic: &str, partition: i32) -> bool {
@@ -1360,7 +1453,7 @@ impl Ack for KafkaAck {
             // Notify permit is retained and this wait still wakes.
             let notified = self.ack_notify.notified();
             // A reconnect or rebalance can leave this in-flight acknowledgement
-            // racing the partition (re)assignment. `store_offset` for an
+            // racing the partition (re)assignment. `store_offsets` for an
             // unassigned partition fails and the failure fence would fail the
             // stream, so wait for the assignment — but NEVER inside the lock
             // scope below: that lock serializes every acknowledgement of this
@@ -1475,9 +1568,12 @@ impl Ack for KafkaAck {
                 match next_offset {
                     None => Ok::<Option<u64>, Error>(None),
                     Some(next_offset) => {
-                        // librdkafka stores the next offset to consume, not
-                        // the offset of the last message.  `next_offset` is
-                        // already the exclusive contiguous frontier.
+                        // `next_offset` is already the exclusive contiguous
+                        // frontier. Store it through `store_offsets` (see
+                        // `store_next_offset`): the single-partition
+                        // `store_offset` forwards to librdkafka's
+                        // `rd_kafka_offset_store`, which increments once more
+                        // and would commit one record past the frontier.
                         if self.transactional_offsets {
                             // L3: the transactional output commits the
                             // covered offsets inside its producer
@@ -1493,7 +1589,8 @@ impl Ack for KafkaAck {
                         // the lock scope, so this critical section never spans
                         // a rebalance.
                         if assigned {
-                            if let Err(error) = consumer.store_offset(
+                            if let Err(error) = store_next_offset(
+                                consumer,
                                 &self.topic,
                                 self.partition,
                                 store_offset_value,
@@ -1588,12 +1685,42 @@ impl Ack for KafkaAck {
                         .into(),
                 ));
             };
-            // `store_offset` also takes the exclusive next offset: storing
-            // the segment's first offset redelivers the WHOLE segment after
-            // compensation — a batch is one delivery unit.
-            consumer
-                .store_offset(&self.topic, self.partition, self.segment_start)
+            if !Self::partition_assigned(consumer, &self.topic, self.partition) {
+                // A revoked partition can neither store nor commit: the
+                // broker position may already sit past the segment and this
+                // compensation cannot correct it. Fail loudly instead of
+                // letting the periodic auto-commit publish the undone
+                // offsets (spec: at-least-once — never regress silently).
+                return Err(Error::Connection(format!(
+                    "Kafka partition {}-{} is no longer assigned; acknowledgement compensation is retryable",
+                    self.topic, self.partition
+                )));
+            }
+            // Storing the segment's first offset as the next offset
+            // redelivers the WHOLE segment after compensation — a batch is
+            // one delivery unit. `store_offsets` keeps the value verbatim
+            // (see `store_next_offset`).
+            store_next_offset(consumer, &self.topic, self.partition, self.segment_start)
                 .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
+            // The periodic auto-commit may already have published the undone
+            // offset to the broker before this compensation ran; rewinding
+            // only the local store leaves a crash window where the group
+            // resumes past the segment. Commit the rewound TPL synchronously
+            // to close it. The commit is an inline blocking call (matching
+            // `fetch_watermarks` in `restore_positions`): the consumer guard
+            // borrows the shared slot, so it cannot move to the blocking
+            // pool, and `rd_kafka_commit` in sync mode blocks its caller —
+            // an error here fails the compensation, which is retryable.
+            let mut tpl = TopicPartitionList::new();
+            tpl.add_partition_offset(
+                &self.topic,
+                self.partition,
+                Offset::Offset(self.segment_start),
+            )
+            .map_err(|error| Error::Process(format!("restore Kafka offset: {error}")))?;
+            consumer.commit(&tpl, CommitMode::Sync).map_err(|error| {
+                Error::Process(format!("commit compensated Kafka offset: {error}"))
+            })?;
         }
         // Rewind the frontier one next-offset at a time down to the segment
         // start, each step guarded by the value it must observe.
