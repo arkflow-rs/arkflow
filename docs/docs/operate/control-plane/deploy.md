@@ -277,9 +277,8 @@ and mTLS, every node sharing `ARKFLOW_DATA_PLANE_SECRET` holds the same
 key material). The value of `ARKFLOW_DATA_PLANE_SECRET` is used **as written**
 — `${secret:...}` / `${env:...}` references are not expanded inside it.
 
-**Upgrade window.** The v2 wire format is not interoperable with v1: in a
-mixed-version fleet the data-plane handshake fails closed. Stop distributed
-jobs, upgrade Hub and every Agent, and restart.
+**Upgrade window.** The v2 wire format is not interoperable with v1. Use the
+[0.6 → 0.7 cutover sequence](#upgrading-a-mixed-fleet); do not run a mixed fleet.
 
 **Optional tuning** — every variable is optional; unset keeps the default:
 
@@ -545,11 +544,12 @@ query parameters.
 
 ## Upgrading a mixed fleet
 
-**The 0.6 → 0.7 transition is not a rolling upgrade for distributed jobs.**
-Polling can work while the v1/v2 data planes cannot interoperate. Stop distributed
-jobs, fence old Hub writers and keep an old-version backup as described in the
-[0.7.0 release notes](/docs/releases/0.7.0). Resume jobs only after the Hub and
-all Agents have been upgraded and are ready.
+**Use a maintenance window for 0.6 → 0.7, not a rolling upgrade.** Stop the
+distributed jobs, then stop every old Agent and prevent it from reconnecting.
+Drain all old Hub writers and keep a restorable 0.6 backup as described in the
+[0.7.0 release notes](/docs/releases/0.7.0). Only then start the new Hub,
+followed by the upgraded Agents. Resume jobs after checking that every expected
+node is on the new version and that a test job produces the expected output.
 
 **Hub replicas sharing a database.** Before serving rollout reads and writes
 on the new release, drain older Hub replicas and make sure none can still
@@ -560,10 +560,8 @@ If you roll back the Hub, reload any open console tabs once traffic has
 switched. The console toolbar's Refresh does not clear cached revisions.
 
 Agents present their session credential only in the `Authorization: Bearer`
-header. The Hub still accepts the legacy query parameter so Agents from older
-releases keep polling after the Hub is upgraded, but an upgraded Agent requires
-a Hub from the same release or later: in a rolling upgrade, upgrade the Hub
-before upgrading any Agent. Agent reconnects use randomized backoff, so a Hub
+header. Protocol compatibility is not a supported mixed-version upgrade path:
+do not connect a 0.6 Agent to the 0.7 Hub. Agent reconnects use randomized backoff, so a Hub
 restart does not produce synchronized re-registration bursts. The Hub
 session TTL (`health_check.agent_session_ttl_ms`, one hour by default) bounds
 how long a leaked session credential can authenticate; Agents re-register

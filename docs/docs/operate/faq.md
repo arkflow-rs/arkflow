@@ -47,9 +47,9 @@ deprecated surfaces.
 
 ### How do I upgrade a fleet?
 
-For 0.6 → 0.7, stop distributed jobs, fence old Hub writers and take a native
-backup restorable by the old version. Upgrade the Hub and every Agent before
-resuming jobs: a mixed v1/v2 data plane is unsupported. See the
+For 0.6 → 0.7, stop distributed jobs, stop every old Agent and prevent it
+from reconnecting. Fence old Hub writers and take a native backup restorable by 0.6.
+Start the new Hub, then only upgraded Agents; verify a test job before resuming. See the
 [0.7.0 release notes](/docs/releases/0.7.0).
 
 ### Is the Python SDK stable?

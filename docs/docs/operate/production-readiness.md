@@ -23,9 +23,9 @@ the evidence to record. A checked box without evidence is not readiness.
 - [ ] **Kubernetes probes and resources set.** Liveness/readiness point at the
   configured paths; container ports match; resource requests/limits are sized.
   See [Kubernetes](/docs/operate/kubernetes) and [Helm](/docs/operate/helm).
-- [ ] **Rehearse the 0.6 → 0.7 maintenance window.** Stop distributed jobs, fence old
-  Hub writers and test an old-version restore. Resume only after upgrading the Hub
-  and all Agents. See the [0.7.0 release notes](/docs/releases/0.7.0).
+- [ ] **Rehearse the 0.6 → 0.7 maintenance window.** Stop distributed jobs, stop and isolate old
+  Agents, fence old Hub writers and test an old-version restore. Start the new Hub,
+  then only upgraded Agents; verify a test job before resuming production. See the [0.7.0 release notes](/docs/releases/0.7.0).
 
 ## Security
 

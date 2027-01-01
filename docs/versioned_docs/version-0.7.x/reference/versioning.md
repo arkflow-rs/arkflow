@@ -78,10 +78,11 @@ For production, pin an image digest.
 4. **Single-node engine:** stop the process gracefully (SIGTERM triggers the
    WAL close-drain path), replace the binary, and start it again; buffered
    input is replayed from the WAL on startup.
-5. **Hub/Agent fleets:** upgrade the Hub first, then agents. Agents report a
-   compatibility status against the Hub; keep an eye on it during the rollout
-   and consult the [control-plane operations guide](../operate/control-plane/operations.md)
-   for drain and maintenance procedures.
+5. **Hub/Agent fleets:** follow the version-specific cutover order. For
+   [0.6 → 0.7](../releases/0.7.0.md), stop and isolate all old Agents and Hub
+   writers before starting the new Hub, then start only upgraded Agents. Check
+   the reported node versions before resuming jobs. See the
+   [control-plane operations guide](../operate/control-plane/operations.md).
 6. **Storage schema migrations** (Hub): run `arkflow-server migrate` when a
    release notes it — see the [CLI reference](./cli.md) for the subcommand
    contract.
