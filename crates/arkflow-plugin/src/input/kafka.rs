@@ -105,7 +105,7 @@ pub struct KafkaInput {
     /// exposes only the contiguous acknowledged run — a maximum observed
     /// offset would silently skip unacknowledged records in a gap.
     frontier: Arc<CommitFrontier>,
-    /// Serialize frontier advancement and broker `store_offset` calls. A
+    /// Serialize frontier advancement and broker `store_offsets` calls. A
     /// concurrent fan-out ack must not issue an older broker write after a
     /// newer one and regress the committed offset.
     ack_lock: Arc<tokio::sync::Mutex<()>>,
@@ -130,7 +130,7 @@ pub struct KafkaInput {
     /// offsets strand as a permanent frontier gap that blocks every later
     /// acknowledgement of those partitions until a rebalance or restart
     /// replays them.
-    pending_decode: tokio::sync::Mutex<Vec<ClaimedRecord>>,
+    pending_decode: tokio::sync::Mutex<Option<PendingDecode>>,
     /// L3 bridge slot: when `transactional_offsets` is enabled, the live
     /// consumer-group metadata lands here for transactional outputs to
     /// commit offsets inside their producer transactions.
@@ -149,6 +149,16 @@ struct ClaimedRecord {
     timestamp: Option<SystemTime>,
     /// Ordered extended-metadata entries (`topic` plus `header_<key>`).
     ext: Vec<(String, String)>,
+}
+
+/// Claimed delivery retained until the read returns successfully. Keep the
+/// original generation and tombstone state as well as records so that a
+/// cancelled transactional read cannot lose or manufacture its direct proof.
+struct PendingDecode {
+    records: Vec<ClaimedRecord>,
+    segments: Vec<AckSegment>,
+    owner: Option<direct::Generation>,
+    saw_tombstone: bool,
 }
 
 /// A tombstone (null payload) claimed from the queue: it carries no data
@@ -220,6 +230,26 @@ impl KafkaInput {
             timestamp,
             ext,
         })
+    }
+
+    /// Before any marker can anchor or acknowledge its own offset, pin
+    /// the first earlier data record per partition, in BOTH offset modes.
+    /// Otherwise an ordinary consumer starting on a mixed batch may
+    /// establish its frontier at the marker and commit past unacked data.
+    fn anchor_before_tombstone(
+        &self,
+        earlier: &[ClaimedRecord],
+        pinned: &mut HashSet<(String, i32)>,
+    ) {
+        for row in earlier {
+            if pinned.insert((row.topic.clone(), row.partition)) {
+                self.frontier.anchor_delivery(&SourcePosition {
+                    topic: Some(row.topic.clone()),
+                    partition: row.partition as u32,
+                    offset: row.offset as u64,
+                });
+            }
+        }
     }
 
     /// Settle a tombstone out-of-band: anchor the frontier and hand the
@@ -576,8 +606,172 @@ impl KafkaInput {
             batch_max_rows,
             batch_max_bytes,
             pending_reconnect: AtomicBool::new(false),
-            pending_decode: tokio::sync::Mutex::new(Vec::new()),
+            pending_decode: tokio::sync::Mutex::new(None),
             txn_metadata,
+        })
+    }
+
+    /// Claim one bounded delivery and anchor its offsets. The caller holds
+    /// the handoff slot; after the first data claim this future never yields.
+    async fn claim_pending(&self) -> Result<PendingDecode, Error> {
+        let consumer_arc = self.consumer.clone();
+        let consumer_guard = consumer_arc.read().await;
+        if consumer_guard.is_none() {
+            return Err(Error::Connection("The input is not connected".to_string()));
+        }
+        let consumer = consumer_guard.as_ref().unwrap();
+
+        // The blocking receive can be cancelled before it claims data.
+        // Once a data record is claimed, the remaining drain, anchor and
+        // return of the owned delivery run synchronously. The caller already
+        // holds the handoff slot, so it can park the result without another
+        // suspension point.
+        // A deletion marker has its own ack, not the batch's direct proof.
+        // Count leading markers too: their asynchronous acks may still be pending.
+        let mut saw_tombstone = false;
+        let mut settle_marker = |site| {
+            saw_tombstone = true;
+            self.settle_tombstone(site, consumer.context());
+        };
+        let first = loop {
+            // A previous drain saw a retryable receive error: before blocking
+            // on `recv()` (which could wait out a dead connection), give
+            // already-buffered messages one non-blocking chance, then surface
+            // the reconnect through the existing Disconnection path. The flag
+            // stays set while buffered messages flow out, so the reconnect
+            // surfaces at the first claim that would otherwise block — the
+            // "queue drained" point the batching contract specifies. Relaxed
+            // ordering suffices: only the single source-loop task calling
+            // `read()` touches the flag — no cross-thread ordering to protect.
+            if self.pending_reconnect.load(Ordering::Relaxed) {
+                match Self::pending_reconnect_first(
+                    || {
+                        let mut stream = consumer.stream();
+                        match stream.next().now_or_never() {
+                            // Pending (or stream end): nothing buffered.
+                            None | Some(None) => None,
+                            Some(Some(outcome)) => {
+                                Some(outcome.map(|message| Self::claim_message(&message)))
+                            }
+                        }
+                    },
+                    &mut settle_marker,
+                ) {
+                    Ok(Some(record)) => break record,
+                    // Nothing buffered: the queue has drained — surface it.
+                    Ok(None) => {
+                        self.pending_reconnect.store(false, Ordering::Relaxed);
+                        return Err(Error::Disconnection);
+                    }
+                    Err(e) => {
+                        self.pending_reconnect.store(false, Ordering::Relaxed);
+                        if Self::retryable_receive_error(&e) {
+                            return Err(Error::Disconnection);
+                        }
+                        return Err(Error::Connection(format!(
+                            "Error receiving Kafka message: {}",
+                            e
+                        )));
+                    }
+                }
+            }
+            let received = tokio::select! {
+                biased;
+                _ = self.close.cancelled() => {
+                    return Err(Error::Connection("The input is not connected".to_string()));
+                }
+                received = consumer.recv() => received,
+            };
+            match received {
+                Ok(kafka_message) => {
+                    // A successful blocking receive proves the connection is
+                    // producing again; a stale reconnect signal no longer
+                    // applies.
+                    self.pending_reconnect.store(false, Ordering::Relaxed);
+                    match Self::claim_message(&kafka_message) {
+                        Claim::Data(record) => break record,
+                        // Compacted topics deliver deletion markers with a null
+                        // payload. They are ordinary Kafka data: settle them here,
+                        // never as a fatal error (a crash loop) and never as a
+                        // silent skip (the frontier would replay it forever).
+                        Claim::Tombstone(site) => settle_marker(site),
+                    }
+                }
+                Err(e) if Self::retryable_receive_error(&e) => return Err(Error::Disconnection),
+                Err(e) => {
+                    return Err(Error::Connection(format!(
+                        "Error receiving Kafka message: {}",
+                        e
+                    )))
+                }
+            }
+        };
+
+        // This single-reader path is the only poller. rdkafka dispatches
+        // rebalance callbacks from poll_queue, not the wakeup task. Sample
+        // the joined member AFTER the successful first fetch (which may
+        // follow the initial assignment), BEFORE polling for another record.
+        // A revoke/reassign during the drain invalidates the whole proof.
+        let owner = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
+            .then(|| direct::Generation::capture(consumer));
+        // At most one early anchor per data partition, only populated
+        // when a tombstone is encountered. Never buffer an unbounded null run.
+        let mut pinned = HashSet::new();
+        let (records, stop) = Self::drain_records(
+            first,
+            self.batch_max_rows,
+            self.batch_max_bytes,
+            || {
+                let mut stream = consumer.stream();
+                match stream.next().now_or_never() {
+                    // Pending: nothing buffered right now — the probe claimed
+                    // nothing out of the consumer's queue.
+                    None => None,
+                    // Kafka streams never terminate; treat it as empty.
+                    Some(None) => None,
+                    Some(Some(outcome)) => {
+                        Some(outcome.map(|message| Self::claim_message(&message)))
+                    }
+                }
+            },
+            |site, earlier| {
+                self.anchor_before_tombstone(earlier, &mut pinned);
+                settle_marker(site);
+            },
+        )
+        .map_err(|e| Error::Connection(format!("Error receiving Kafka message: {}", e)))?;
+        if matches!(stop, DrainStop::Reconnect) {
+            // The drained batch is still returned below (at-least-once); the
+            // next `read()` surfaces the reconnect at its blocking claim
+            // point once the queue has drained.
+            self.pending_reconnect.store(true, Ordering::Relaxed);
+        }
+
+        // Every claim is owned storage now: release the consumer read guard
+        // before the decode and assembly work.
+        drop(consumer_guard);
+
+        // Anchor each segment's frontier BEFORE the decode: decoding awaits
+        // the codec (a Schema Registry fetch is a network round trip), and
+        // the kernel cancels a slow `read` at its idle tick — dropping the
+        // already-claimed records. Anchoring first pins the frontier below
+        // the claimed first offsets even on cancellation, so no later
+        // acknowledgement can pass them; a re-issued read decodes the same
+        // parked delivery instead of claiming those records a second time.
+        let segments = Self::group_ack_segments(&records);
+        for segment in &segments {
+            self.frontier.anchor_delivery(&SourcePosition {
+                topic: Some(segment.topic.clone()),
+                partition: segment.partition as u32,
+                offset: segment.first as u64,
+            });
+        }
+
+        Ok(PendingDecode {
+            records,
+            segments,
+            owner,
+            saw_tombstone,
         })
     }
 
@@ -843,229 +1037,37 @@ impl Input for KafkaInput {
     }
 
     async fn read(&self) -> Result<(MessageBatchRef, Arc<dyn Ack>), Error> {
-        // Flush records parked by a cancelled read BEFORE claiming anything
-        // new: their offsets were already anchored when they were parked
-        // (the park happens right after the anchor), so delivering them
-        // here is what closes the frontier gap a cancellation would
-        // otherwise strand. The flush needs no consumer — decoding parked
-        // payloads is pure data work.
-        let parked = {
-            let mut slot = self.pending_decode.lock().await;
-            if slot.is_empty() {
-                None
-            } else {
-                Some(std::mem::take(&mut *slot))
-            }
-        };
-        if let Some(records) = parked {
-            let segments = Self::group_ack_segments(&records);
-            for segment in &segments {
-                self.frontier.anchor_delivery(&SourcePosition {
-                    topic: Some(segment.topic.clone()),
-                    partition: segment.partition as u32,
-                    offset: segment.first as u64,
-                });
-            }
-            let record_batch = self.decode_and_attach(&records).await?;
-            let mut msg_batch = MessageBatch::new_arrow(record_batch);
-            msg_batch.set_input_name(self.input_name.clone());
-            let ack: Arc<dyn Ack> = if segments.len() == 1 {
-                Arc::new(self.ack_for_segment(&segments[0]))
-            } else {
-                Arc::new(VecAck(
-                    segments
-                        .iter()
-                        .map(|segment| Arc::new(self.ack_for_segment(segment)) as Arc<dyn Ack>)
-                        .collect(),
-                ))
-            };
-            return Ok((Arc::new(msg_batch), ack));
-        }
-
-        let consumer_arc = self.consumer.clone();
-        let consumer_guard = consumer_arc.read().await;
-        if consumer_guard.is_none() {
+        // Take the one-reader slot before claiming anything. With the slot
+        // already locked, a claimed batch can be parked without yielding.
+        let mut slot = self.pending_decode.lock().await;
+        if self.close.is_cancelled() || self.consumer.read().await.is_none() {
             return Err(Error::Connection("The input is not connected".to_string()));
         }
-        let consumer = consumer_guard.as_ref().unwrap();
+        if slot.is_none() {
+            *slot = Some(self.claim_pending().await?);
+        }
 
-        // Cancellation safety: the blocking `recv()` below is the ONLY
-        // suspension point before the batch is returned. Everything between
-        // the first claim and the return runs synchronously — the drain
-        // probes with non-blocking `now_or_never` (see `drain_records`).
-        // The decode await afterwards is cancellable: the claimed records
-        // are parked in `pending_decode` (below) before that await, and the
-        // flush at the top of this method delivers them on the next read.
-        // A deletion marker has its own ack, not the batch's direct proof.
-        // Count leading markers too: their asynchronous acks may still be pending.
-        let mut saw_tombstone = false;
-        let mut settle_marker = |site| {
-            saw_tombstone = true;
-            self.settle_tombstone(site, consumer.context());
-        };
-        let first = loop {
-            // A previous drain saw a retryable receive error: before blocking
-            // on `recv()` (which could wait out a dead connection), give
-            // already-buffered messages one non-blocking chance, then surface
-            // the reconnect through the existing Disconnection path. The flag
-            // stays set while buffered messages flow out, so the reconnect
-            // surfaces at the first claim that would otherwise block — the
-            // "queue drained" point the batching contract specifies. Relaxed
-            // ordering suffices: only the single source-loop task calling
-            // `read()` touches the flag — no cross-thread ordering to protect.
-            if self.pending_reconnect.load(Ordering::Relaxed) {
-                match Self::pending_reconnect_first(
-                    || {
-                        let mut stream = consumer.stream();
-                        match stream.next().now_or_never() {
-                            // Pending (or stream end): nothing buffered.
-                            None | Some(None) => None,
-                            Some(Some(outcome)) => {
-                                Some(outcome.map(|message| Self::claim_message(&message)))
-                            }
-                        }
-                    },
-                    &mut settle_marker,
-                ) {
-                    Ok(Some(record)) => break record,
-                    // Nothing buffered: the queue has drained — surface it.
-                    Ok(None) => {
-                        self.pending_reconnect.store(false, Ordering::Relaxed);
-                        return Err(Error::Disconnection);
-                    }
-                    Err(e) => {
-                        self.pending_reconnect.store(false, Ordering::Relaxed);
-                        if Self::retryable_receive_error(&e) {
-                            return Err(Error::Disconnection);
-                        }
-                        return Err(Error::Connection(format!(
-                            "Error receiving Kafka message: {}",
-                            e
-                        )));
-                    }
-                }
+        // Decode by borrowing the parked batch. A dropped read (even a
+        // second or later cancellation) releases the guard, not the batch.
+        // Do not hold the consumer's read lock over a potentially slow
+        // Schema Registry request: reconnect and ack can still acquire it.
+        let record_batch = tokio::select! {
+            biased;
+            _ = self.close.cancelled() => {
+                return Err(Error::Connection("The input is not connected".to_string()));
             }
-            match consumer.recv().await {
-                Ok(kafka_message) => {
-                    // A successful blocking receive proves the connection is
-                    // producing again; a stale reconnect signal no longer
-                    // applies.
-                    self.pending_reconnect.store(false, Ordering::Relaxed);
-                    match Self::claim_message(&kafka_message) {
-                        Claim::Data(record) => break record,
-                        // Compacted topics deliver deletion markers with a null
-                        // payload. They are ordinary Kafka data: settle them here,
-                        // never as a fatal error (a crash loop) and never as a
-                        // silent skip (the frontier would replay it forever).
-                        Claim::Tombstone(site) => settle_marker(site),
-                    }
-                }
-                Err(e) if Self::retryable_receive_error(&e) => return Err(Error::Disconnection),
-                Err(e) => {
-                    return Err(Error::Connection(format!(
-                        "Error receiving Kafka message: {}",
-                        e
-                    )))
-                }
-            }
+            result = self.decode_and_attach(&slot.as_ref().expect("delivery is parked").records) => result?,
         };
 
-        // This single-reader path is the only poller. rdkafka dispatches
-        // rebalance callbacks from poll_queue, not the wakeup task. Sample
-        // the joined member AFTER the successful first fetch (which may
-        // follow the initial assignment), BEFORE polling for another record.
-        // A revoke/reassign during the drain invalidates the whole proof.
-        let owner = (self.txn_metadata.is_some() && self.config.topics.len() == 1)
-            .then(|| direct::Generation::capture(consumer));
-        // Allocate only for mixed transactional batches, at most one
-        // entry per data partition. Never buffer an unbounded run of nulls.
-        let mut pinned = HashSet::new();
-        let (records, stop) = Self::drain_records(
-            first,
-            self.batch_max_rows,
-            self.batch_max_bytes,
-            || {
-                let mut stream = consumer.stream();
-                match stream.next().now_or_never() {
-                    // Pending: nothing buffered right now — the probe claimed
-                    // nothing out of the consumer's queue.
-                    None => None,
-                    // Kafka streams never terminate; treat it as empty.
-                    Some(None) => None,
-                    Some(Some(outcome)) => {
-                        Some(outcome.map(|message| Self::claim_message(&message)))
-                    }
-                }
-            },
-            |site, earlier| {
-                if self.config.transactional_offsets {
-                    // Pin earlier data before this marker can establish or
-                    // advance the frontier past it on a background task.
-                    for row in earlier {
-                        if pinned.insert((row.topic.clone(), row.partition)) {
-                            self.frontier.anchor_delivery(&SourcePosition {
-                                topic: Some(row.topic.clone()),
-                                partition: row.partition as u32,
-                                offset: row.offset as u64,
-                            });
-                        }
-                    }
-                }
-                settle_marker(site);
-            },
-        )
-        .map_err(|e| Error::Connection(format!("Error receiving Kafka message: {}", e)))?;
-        if matches!(stop, DrainStop::Reconnect) {
-            // The drained batch is still returned below (at-least-once); the
-            // next `read()` surfaces the reconnect at its blocking claim
-            // point once the queue has drained.
-            self.pending_reconnect.store(true, Ordering::Relaxed);
-        }
-
-        // Every claim is owned storage now: release the consumer read guard
-        // before the decode and assembly work.
-        drop(consumer_guard);
-
-        // Anchor each segment's frontier BEFORE the decode: decoding awaits
-        // the codec (a Schema Registry fetch is a network round trip), and
-        // the kernel cancels a slow `read` at its idle tick — dropping the
-        // already-claimed records. Anchoring first pins the frontier below
-        // the claimed first offsets even on cancellation, so no later
-        // acknowledgement can pass them; the replay re-claims and re-anchors
-        // the same records.
-        let segments = Self::group_ack_segments(&records);
-        for segment in &segments {
-            self.frontier.anchor_delivery(&SourcePosition {
-                topic: Some(segment.topic.clone()),
-                partition: segment.partition as u32,
-                offset: segment.first as u64,
-            });
-        }
-
-        // Park the claimed records BEFORE the decode: decoding awaits the
-        // codec (a cold Schema Registry fetch is a network round trip), and
-        // the kernel cancels a slow `read()` at its idle tick or at a
-        // barrier — dropping the future. The parked records survive the
-        // drop; the flush at the top of the next read delivers them first,
-        // so no claimed offset strands as a frontier gap that blocks every
-        // later acknowledgement of these partitions.
-        {
-            let mut slot = self.pending_decode.lock().await;
-            debug_assert!(
-                slot.is_empty(),
-                "single reader: no records may be parked while claiming"
-            );
-            *slot = records;
-        }
-        let decode_result = self
-            .decode_and_attach(self.pending_decode.lock().await.as_slice())
-            .await;
-        let record_batch = decode_result?;
-        // The records stay parked until the batch and its ack are fully
-        // built from them; a cancellation before that point leaves them in
-        // the slot for the next read.
-        let slot_guard = self.pending_decode.lock().await;
-        let records = slot_guard.as_slice();
+        // After successful decoding there are no suspension points left.
+        // Consume exactly once, retaining the original delivery's proof;
+        // in particular, do not recapture a new owner after a rebalance.
+        let PendingDecode {
+            records,
+            segments,
+            owner,
+            saw_tombstone,
+        } = slot.take().expect("delivery is parked");
 
         let mut msg_batch = MessageBatch::new_arrow(record_batch);
         msg_batch.set_input_name(self.input_name.clone());
@@ -1094,14 +1096,13 @@ impl Input for KafkaInput {
                     owner,
                     closed: self.close.clone(),
                     frontier: self.frontier.clone(),
-                    ordered: direct::ordered(records, topic),
+                    ordered: direct::ordered(&records, topic),
                     segments,
                 };
                 Arc::new(direct::DirectAck { inner: ack, proof }) as Arc<dyn Ack>
             }
             _ => ack,
         };
-        drop(slot_guard);
         Ok((batch, ack))
     }
 
@@ -1195,6 +1196,15 @@ impl Input for KafkaInput {
     }
 
     async fn restore_positions(&self, positions: &[SourcePosition]) -> Result<(), Error> {
+        // Restore is a pre-read recovery operation. Seeking while a claimed
+        // delivery is parked could emit pre-restore data, or discarding it
+        // could lose records of a partition not included in the restore.
+        let slot = self.pending_decode.lock().await;
+        if slot.is_some() {
+            return Err(Error::Process(
+                "cannot restore Kafka positions while a delivery is pending".into(),
+            ));
+        }
         let assigned_partition = *self
             .assigned_partition
             .try_read()
@@ -1344,12 +1354,17 @@ impl Input for KafkaInput {
     async fn close(&self) -> Result<(), Error> {
         self.close.cancel();
         self.ack_notify.notify_waiters();
+        // Closing a read wakes the receive/decode select so this lock also
+        // waits for any parked handoff to stop. Use the same lock order as read.
+        let mut slot = self.pending_decode.lock().await;
         let mut consumer_guard = self.consumer.write().await;
         if let Some(consumer) = consumer_guard.take() {
             if let Err(e) = consumer.unassign() {
                 tracing::warn!("Error unassigning Kafka consumer: {}", e);
             }
         }
+        // Nothing parked was acknowledged; the broker may redeliver it.
+        *slot = None;
         Ok(())
     }
 
