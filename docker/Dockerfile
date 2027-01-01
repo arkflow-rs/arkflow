@@ -46,8 +46,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy compiled binary from builder stage
 COPY --from=builder /app/target/release/arkflow /app/arkflow
-# Resolve the binary against the final image without starting the service.
-RUN ["/usr/bin/ld.so", "--list", "/app/arkflow"]
+# Resolve the binary without starting the service. glibc --list can report
+# missing symbol versions to stderr while returning success.
+RUN set -eu; \
+    diagnostics="$(mktemp)"; \
+    if ! /usr/bin/ld.so --list /app/arkflow 2>"$diagnostics" || [ -s "$diagnostics" ]; then \
+        cat "$diagnostics" >&2; exit 1; \
+    fi; \
+    rm -f "$diagnostics"
 
 # Set environment variables
 ENV RUST_LOG=info
