@@ -148,6 +148,8 @@ jobs:
           fi
           PKG="arkflow-${VERSION}-${{ matrix.target }}"
           STAGE="$(mktemp -d)"
+          # Remove the packaging copy before the archive smoke creates a new copy.
+          trap 'rm -rf -- "$STAGE"' EXIT
           mkdir -p "${STAGE}/${PKG}"
           cp target/${{ matrix.target }}/release/arkflow "${STAGE}/${PKG}/"
           cp target/${{ matrix.target }}/release/arkflow-server "${STAGE}/${PKG}/"
@@ -155,6 +157,57 @@ jobs:
           tar -czf "${PKG}.tar.gz" -C "${STAGE}" "${PKG}"
           shasum -a 256 "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256"
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
+
+      # Smoke the actual archived files, not the binaries under target/.
+      # This is the same native build host; it does not establish a clean
+      # installation's runtime dependencies or minimum supported OS.
+      - name: Verify archived binaries (build runner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::Archive ${PKG_NAME}: $*" >&2
+            exit 1
+          }
+          archive="${PKG_NAME}.tar.gz"
+          echo "Verify ${archive} SHA-256"
+          shasum -a 256 -c "${archive}.sha256" || fail "checksum verification failed"
+          smoke="$(mktemp -d)" || fail "cannot create extraction directory"
+          trap 'rm -rf -- "$smoke"' EXIT
+          tar -xzf "$archive" -C "$smoke" || fail "archive extraction failed"
+          cd "${smoke}/${PKG_NAME}" || fail "expected package directory is missing"
+          echo "Smoke test on $(uname -srm) (build host, not a clean user environment)"
+          for binary in arkflow arkflow-server; do
+            [[ -f "$binary" && -x "$binary" ]] || fail "$binary is missing or not executable"
+            echo "ABI metadata for $binary"
+            case "$RUNNER_OS" in
+              Linux)
+                readelf -dW "./$binary" || fail "cannot inspect $binary dynamic libraries"
+                readelf -VW "./$binary" | awk '/^[[:space:]]*Version needs section/ { show = 1 } show' \
+                  || fail "cannot inspect $binary required symbol versions"
+                ;;
+              macOS)
+                otool -L "./$binary" || fail "cannot inspect $binary dynamic libraries"
+                otool -l "./$binary" | awk '
+                  $1 == "cmd" {
+                    deployment = ($2 == "LC_BUILD_VERSION" || $2 == "LC_VERSION_MIN_MACOSX")
+                    if (deployment) print
+                  }
+                  deployment && ($1 == "platform" || $1 == "minos" || $1 == "version" || $1 == "sdk") {
+                    print
+                    if ($1 == "minos" || $1 == "version") found = 1
+                  }
+                  END { if (!found) exit 1 }' || fail "cannot determine $binary macOS deployment target"
+                ;;
+              *)
+                fail "unsupported verification host: $RUNNER_OS"
+                ;;
+            esac
+          done
+          echo "Run archived arkflow --version"
+          ./arkflow --version || fail "arkflow --version failed on the build host"
+          echo "Run archived arkflow-server --help"
+          ./arkflow-server --help || fail "arkflow-server --help failed on the build host"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
