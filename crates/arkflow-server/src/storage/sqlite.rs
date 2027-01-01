@@ -3273,29 +3273,6 @@ impl SqliteBackend {
                 updated_at_ms INTEGER NOT NULL
             );
 
-            -- Exclusivity is enforced by the DATABASE, not the read check:
-            -- two racing initiates can both observe "no active orchestration"
-            -- and both proceed; the partial unique index turns the second
-            -- insert into a hard conflict (mapped to 409). The phase list
-            -- MUST stay in sync with `JobUpgradeRecord::phase_is_terminal`
-            -- and `TERMINAL_JOB_UPGRADE_PHASES_SQL`.
-            UPDATE cp_job_upgrades SET phase = 'failed'
-            WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-              AND upgrade_id IN (
-                SELECT u.upgrade_id FROM cp_job_upgrades u
-                WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-                  AND EXISTS (
-                    SELECT 1 FROM cp_job_upgrades v
-                    WHERE v.job_id = u.job_id
-                      AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-                      AND (v.created_at_ms > u.created_at_ms
-                           OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
-                  )
-              );
-            CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job
-                ON cp_job_upgrades(job_id)
-                WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled');
-
             CREATE TABLE IF NOT EXISTS cp_operations (
                 operation_id TEXT PRIMARY KEY,
                 node_id TEXT NOT NULL,
@@ -3354,6 +3331,38 @@ impl SqliteBackend {
         {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            // Exclusivity is enforced by the database. Repair old duplicate
+            // active rows and install the index under the SAME writer lock;
+            // if index creation fails, the repair must roll back too.
+            let has_upgrade_index: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'cp_job_upgrades_active_job')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_upgrade_index {
+                transaction.execute_batch(
+                    r#"
+            UPDATE cp_job_upgrades
+            SET phase = 'failed', paused_from = NULL,
+                last_error = COALESCE(last_error || '; ', '') || 'duplicate active upgrade superseded during migration'
+            WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+              AND upgrade_id IN (
+                SELECT u.upgrade_id FROM cp_job_upgrades u
+                WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                  AND EXISTS (
+                    SELECT 1 FROM cp_job_upgrades v
+                    WHERE v.job_id = u.job_id
+                      AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
+                      AND (v.created_at_ms > u.created_at_ms
+                           OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
+                  )
+              );
+            CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job
+                ON cp_job_upgrades(job_id)
+                WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled');
+                    "#,
+                )?;
+            }
             let has_rollout_revision = transaction
                 .prepare("PRAGMA table_info(cp_rollouts)")?
                 .query_map([], |row| row.get::<_, String>(1))?

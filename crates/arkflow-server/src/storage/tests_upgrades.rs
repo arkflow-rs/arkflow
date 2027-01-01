@@ -105,104 +105,119 @@ async fn second_active_upgrade_for_a_job_is_a_storage_conflict() {
         .unwrap();
 }
 
-/// Legacy databases may carry more than one non-terminal row per job
-/// (written before the index existed). Schema initialization collapses the
-/// older duplicates to `failed` and the index creation succeeds. This test
-/// runs the exact DDL fragment from the schema init against a legacy-shaped
-/// table (no exclusivity index, duplicate active rows).
+/// Seed exactly what an older database (same schema version, no partial
+/// index) could have persisted. Also cover equal creation times, terminal
+/// history and other Jobs that must not be changed by this migration.
+async fn seed_legacy_duplicates(store: &ControlPlaneStore) {
+    for (id, job, phase, created) in [
+        ("legacy-older", "job-legacy", "verifying", 5),
+        ("legacy-a", "job-legacy", "paused", 6),
+        ("legacy-b", "job-legacy", "saving_savepoint", 6),
+        ("legacy-terminal", "job-legacy", "succeeded", 9),
+        ("legacy-other", "job-other", "applying_commit", 3),
+    ] {
+        let mut record = upgrade_record(id, job, phase, created);
+        if phase == "paused" {
+            record.paused_from = Some("saving_savepoint".into());
+            record.last_error = Some("existing diagnostic".into());
+        }
+        store.upsert_job_upgrade(record).await.unwrap();
+    }
+}
+
+async fn assert_legacy_upgrade_migrated(store: &ControlPlaneStore) {
+    let records = store.list_job_upgrades("job-legacy").await.unwrap();
+    for id in ["legacy-older", "legacy-a"] {
+        let record = records
+            .iter()
+            .find(|record| record.upgrade_id == id)
+            .unwrap();
+        assert_eq!(record.phase, "failed");
+        assert_eq!(record.paused_from, None);
+        let error = record.last_error.as_deref().unwrap();
+        assert!(error.contains("duplicate active upgrade superseded"));
+        if id == "legacy-a" {
+            assert!(error.contains("existing diagnostic"));
+        }
+    }
+    assert!(records
+        .iter()
+        .any(|record| { record.upgrade_id == "legacy-b" && record.phase == "saving_savepoint" }));
+    assert!(records
+        .iter()
+        .any(|record| { record.upgrade_id == "legacy-terminal" && record.phase == "succeeded" }));
+    let active = store.recover_job_upgrades().await.unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.iter().any(|record| {
+        record.upgrade_id == "legacy-other" && record.phase == "applying_commit"
+    }));
+    let error = store
+        .upsert_job_upgrade(upgrade_record("legacy-new", "job-legacy", "verifying", 10))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        StorageError::JobUpgradeActiveConflict { .. }
+    ));
+}
+
 #[tokio::test]
 async fn legacy_duplicate_active_rows_collapse_on_schema_init() {
-    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
-    // The legacy shape: the table WITHOUT the exclusivity index.
-    connection
-        .execute_batch(
-            "CREATE TABLE cp_job_upgrades (
-                upgrade_id TEXT PRIMARY KEY,
-                job_id TEXT NOT NULL,
-                from_version INTEGER NOT NULL,
-                to_version INTEGER NOT NULL,
-                phase TEXT NOT NULL,
-                savepoint_id TEXT,
-                target_spec_json TEXT NOT NULL,
-                phase_deadline_at_ms INTEGER NOT NULL,
-                savepoint_retries INTEGER NOT NULL DEFAULT 0,
-                verify_timeout_ms INTEGER NOT NULL DEFAULT 0,
-                actor TEXT,
-                correlation_id TEXT,
-                last_error TEXT,
-                paused_from TEXT,
-                created_at_ms INTEGER NOT NULL,
-                updated_at_ms INTEGER NOT NULL
-            );",
-        )
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("legacy.sqlite");
+    let path = path.to_str().unwrap();
+    let store = ControlPlaneStore::open(path).await.unwrap();
+    // Simulate a v7 database produced by an older binary; keep all other
+    // tables, indexes, and the real schema-version stamp intact.
+    store
+        .with_connection(|connection| {
+            connection.execute("DROP INDEX cp_job_upgrades_active_job", [])?;
+            Ok(())
+        })
         .unwrap();
-    for (id, phase, created) in [
-        ("job-upgrade-legacy", "verifying", 5),
-        ("job-upgrade-legacy-2", "saving_savepoint", 6),
-    ] {
-        connection
-            .execute(
-                "INSERT INTO cp_job_upgrades (upgrade_id, job_id, from_version, to_version, phase, savepoint_id, target_spec_json, phase_deadline_at_ms, savepoint_retries, verify_timeout_ms, actor, correlation_id, last_error, paused_from, created_at_ms, updated_at_ms) VALUES (?1, 'job-legacy', 1, 2, ?2, NULL, '{}', 0, 0, 0, NULL, NULL, NULL, NULL, ?3, ?3)",
-                rusqlite::params![id, phase, created],
-            )
-            .unwrap();
-    }
-    // Schema-init fragment (kept in sync with sqlite.rs): collapse older
-    // duplicates, then create the partial unique index.
-    connection
-        .execute(
-            "UPDATE cp_job_upgrades SET phase = 'failed'
-             WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-               AND upgrade_id IN (
-                 SELECT u.upgrade_id FROM cp_job_upgrades u
-                 WHERE u.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-                   AND EXISTS (
-                     SELECT 1 FROM cp_job_upgrades v
-                     WHERE v.job_id = u.job_id
-                       AND v.phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')
-                       AND (v.created_at_ms > u.created_at_ms
-                            OR (v.created_at_ms = u.created_at_ms AND v.upgrade_id > u.upgrade_id))
-                   )
-               )",
-            [],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS cp_job_upgrades_active_job ON cp_job_upgrades(job_id) WHERE phase NOT IN ('succeeded', 'aborted', 'failed', 'rolled_back', 'cancelled')",
-            [],
-        )
-        .unwrap();
+    seed_legacy_duplicates(&store).await;
+    drop(store);
 
-    let phase_of = |id: &str| -> String {
-        connection
-            .query_row(
-                "SELECT phase FROM cp_job_upgrades WHERE upgrade_id = ?1",
-                rusqlite::params![id],
-                |row| row.get(0),
-            )
-            .unwrap()
+    // Exercise the actual startup migration (not a copied SQL fragment).
+    for _ in 0..2 {
+        let store = ControlPlaneStore::open(path).await.unwrap();
+        assert!(store.index_exists("cp_job_upgrades_active_job").unwrap());
+        assert_legacy_upgrade_migrated(&store).await;
+    }
+}
+
+#[tokio::test]
+async fn postgres_current_schema_reinstalls_missing_upgrade_exclusivity_index() {
+    // The normal contract suite does not require PostgreSQL; when the
+    // integration database is available, use the same isolated DB harness.
+    if std::env::var("ARKFLOW_TEST_POSTGRES_URL").is_err() {
+        return;
+    }
+    let url = contract_database_url("legacy_upgrade_index").await;
+    let store = ControlPlaneStore::open(&url).await.unwrap();
+    let ControlPlaneStore::Postgres(backend) = &store else {
+        panic!("expected PostgreSQL");
     };
-    assert_eq!(
-        phase_of("job-upgrade-legacy"),
-        "failed",
-        "the older duplicate collapses to failed"
-    );
-    assert_eq!(
-        phase_of("job-upgrade-legacy-2"),
-        "saving_savepoint",
-        "the newest duplicate stays active"
-    );
-    // The rebuilt index rejects a third active row for the job.
-    let error = connection
-        .execute(
-            "INSERT INTO cp_job_upgrades (upgrade_id, job_id, from_version, to_version, phase, savepoint_id, target_spec_json, phase_deadline_at_ms, savepoint_retries, verify_timeout_ms, actor, correlation_id, last_error, paused_from, created_at_ms, updated_at_ms) VALUES ('job-upgrade-legacy-3', 'job-legacy', 1, 2, 'verifying', NULL, '{}', 0, 0, 0, NULL, NULL, NULL, NULL, 7, 7)",
-            [],
-        )
-        .unwrap_err();
-    let message = error.to_string();
-    assert!(
-        message.contains("UNIQUE constraint failed: cp_job_upgrades.job_id"),
-        "the third active row must violate the partial unique index: {message}"
-    );
+    // Keep the current schema stamp. Previously that skipped the entire
+    // PG_DDL batch, so the uniqueness guard never reached upgraded DBs.
+    sqlx::query("DROP INDEX cp_job_upgrades_active_job")
+        .execute(backend.pool())
+        .await
+        .unwrap();
+    seed_legacy_duplicates(&store).await;
+    drop(store);
+
+    for _ in 0..2 {
+        let store = ControlPlaneStore::open(&url).await.unwrap();
+        let ControlPlaneStore::Postgres(backend) = &store else {
+            panic!("expected PostgreSQL");
+        };
+        let installed: bool =
+            sqlx::query_scalar("SELECT to_regclass('cp_job_upgrades_active_job') IS NOT NULL")
+                .fetch_one(backend.pool())
+                .await
+                .unwrap();
+        assert!(installed);
+        assert_legacy_upgrade_migrated(&store).await;
+    }
 }
