@@ -18,7 +18,7 @@
 
 [package]
 name = "arkflow-wasm"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.97"
 description = "Browser WASM sandbox for the ArkFlow engine (L1: parse + validate + DAG export)"
