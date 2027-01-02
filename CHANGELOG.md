@@ -7,6 +7,49 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] — 2027-01-02
+
+### Highlights
+
+- Native release archives are fixed. Linux packages no longer ship ~86% of
+  their size as debug (DWARF) sections and now carry an explicit 384 MiB
+  archive-size budget plus a packaged-engine smoke pipeline (#1703). macOS and
+  Linux packages can bundle a relocatable CPython and PyArrow, so the
+  executables start without a matching system Python or a compatible glibc on
+  the host (#1704).
+- Two engine fixes: eligible watermarks now advance when an input ends,
+  instead of stalling window progress behind a completed input (#1700), and
+  the memory input accepts an omitted `memory` configuration block again
+  (#1667).
+
+### Fixed
+
+- release: strip Linux DWARF debug sections from the distributed archives,
+  leaving dynamic and ordinary symbols intact, and fail the release when a
+  Linux archive exceeds the 384 MiB budget; the packaging job now smoke-runs
+  `arkflow test` against the packaged binary (#1703).
+- release: bundle relocatable CPython and PyArrow for native packages via the
+  opt-in `bundled-python-runtime` feature, with staging, smoke and bundle
+  preflight scripts plus a pinned `python-runtime-lock.json` (#1704). Both
+  READMEs document moving the whole extracted directory so `python/` stays
+  beside the executables.
+- core: advance eligible watermarks when an input ends so windows and
+  accumulators no longer stall on pipelines whose inputs finish (#1700).
+- input: accept an omitted memory configuration and fall back to defaults,
+  matching the documented behavior (#1667).
+
+### Changed
+
+- docs: promote v0.7.0 to the stable release (#1697), clarify v0.7
+  installation and per-node fleet restoration (#1701), align install
+  instructions with the released v0.7.0 assets (#1702), link the fleet
+  rollout example to its recipe (#1611), and archive the v0.7.0 measured
+  benchmark baseline (#1705).
+
+### Security
+
+- rustls 0.23.46 → 0.23.49 (#1672).
+
 ## [0.7.0] — 2027-01-01
 
 ### Highlights
