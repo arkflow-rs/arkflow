@@ -1247,7 +1247,7 @@
   },
   "home.install.dockerHint": {
     "description": "Install tab hint: Docker (the image expects a mounted config)",
-    "message": "用 Linux amd64 发行镜像运行示例（ARM64 需启用 Docker 模拟）。参见{guide}。"
+    "message": "在多架构发行镜像（Linux amd64 + arm64）上运行示例。参见{guide}。"
   },
   "home.install.pythonHint": {
     "description": "Install tab hint: Python SDK (experimental status)",

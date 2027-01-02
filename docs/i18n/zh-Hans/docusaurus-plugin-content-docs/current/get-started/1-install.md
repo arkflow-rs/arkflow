@@ -7,19 +7,44 @@ sidebar_position: 1
 
 # 安装
 
-ArkFlow 以独立可执行程序运行。安装方式两种：在受支持的平台用 Cargo 从源码构建，或拉取已发布的容器镜像。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
+ArkFlow 以独立可执行程序运行。安装方式三种：使用 GitHub 发行页附带预编译包、在受支持的平台用 Cargo 从源码构建，或拉取已发布的容器镜像。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
 
 ## 选稳定版还是 Next？
 
-- **稳定版**：从 [GitHub 最新发布页](https://github.com/arkflow-rs/arkflow/releases/latest)选版本，并在文档版本菜单中选择对应版本。本页命令使用 `v0.6.0`。它提供 Linux amd64 引擎镜像，但 GitHub 发布页没有附加预编译二进制包。
-- **Next**：如需试用未发布功能，固定 `main` 上的某个提交。`v0.6.0` 不包含持久化 split Job 的协调恢复等新功能。请记录源码提交：稳定版和预览构建的 `arkflow --version` 可能显示同一版本号。
+- **稳定版**：从 [GitHub 最新发布页](https://github.com/arkflow-rs/arkflow/releases/latest)选版本，并在文档版本菜单中选择对应版本。本页命令使用 `v0.7.0`。它提供 macOS 与 Linux 的预编译二进制包（见下文）、`linux/amd64` 与 `linux/arm64` 双架构引擎与 Hub server 容器镜像，以及 Python SDK wheel。
+- **Next**：如需试用未发布功能，固定 `main` 上的某个提交。请记录源码提交：稳定版和预览构建的 `arkflow --version` 可能显示同一版本号。
+
+## 安装预编译包
+
+每个发行版都为 macOS（Apple 芯片与 Intel）和 Linux（amd64 与 arm64）发布预编译包。每个包及其 SHA-256 校验文件同名，校验文件带 `.sha256` 后缀：
+
+| 平台 | 归档 |
+| --- | --- |
+| macOS Apple 芯片 | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+下载你平台对应的归档，校验校验和并解压——把文件名替换成你平台对应的名称：
+
+```bash
+VER=0.7.0
+ARCH=aarch64-apple-darwin # x86_64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu
+curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz"
+curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz.sha256"
+shasum -a 256 -c "arkflow-${VER}-${ARCH}.tar.gz.sha256" # Linux 上用 sha256sum -c
+tar -xzf "arkflow-${VER}-${ARCH}.tar.gz"
+./arkflow-${VER}-${ARCH}/arkflow --version
+```
+
+每个归档内含 `arkflow` 引擎二进制与 `arkflow-server` 控制面二进制，并附 `LICENSE` 与 `README.md` 副本。
 
 ## 从源码构建稳定版 CLI
 
-使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)。
+使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.7.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.7.0/docker/Dockerfile)。
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
 ./target/release/arkflow --version
@@ -42,7 +67,7 @@ cargo build --locked --release -p arkflow
 
 ### 构建 profile（特性门禁）
 
-以下构建特性只适用于 **Next**，`v0.6.0` 不提供这些特性。连接器家族由 Cargo 特性控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
+连接器家族由 Cargo 特性控制。默认构建启用全部家族；最小构建只编译核心引擎加轻量组件集——适合自定义镜像和边缘部署。
 
 用 `-p arkflow` 只选 CLI 包。省略它，Cargo 还会构建 Python 包，并在共享插件中启用该包需要的 VRL 和向量功能。
 
@@ -82,8 +107,10 @@ cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 ### 容器镜像
 
+镜像为 `linux/amd64` 与 `linux/arm64` 双架构发布：
+
 ```bash
-docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
+docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
 ```
 
 Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。release 构建用 fat LTO，构建需要充足的磁盘和内存（CI 为此预留了额外内存和 swap）；调试引擎本身请用 debug 构建。
@@ -110,7 +137,7 @@ Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、
 ## 安装期三个高频故障与修复
 
 **一、`cargo build` 期间报 `linker: No such file or directory`。**
-全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——直接拉已发布的镜像。
+全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——改用预编译包或直接拉已发布的镜像。
 
 **二、校验时报 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。**
 二进制是用 `--no-default-features --features engine-minimal` 构建的，而配置引用了被门禁的组件。重建时加上该家族（`--features engine-minimal,connectors-kafka`）或改用默认构建。错误信息会指名特性——没有暗门。
