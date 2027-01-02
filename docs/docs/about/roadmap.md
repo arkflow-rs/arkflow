@@ -30,6 +30,9 @@ wave. Highlights:
   positions; transactional Kafka (L2/L3).
 - **Right-sized builds**: feature-gated connector families, `engine-minimal`
   for edge and custom images.
+- **Benchmarks**: the suite runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87)).
+  The [v0.7.0 measurements](/docs/develop/benchmark) are from one Apple M1 Pro
+  laptop on macOS, not a cross-platform throughput claim.
 
 ## In progress
 
@@ -40,11 +43,6 @@ Signals you can check today — each links its issue:
   batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
   Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
-- **Benchmark disclosure** — the reproducible benchmark suite ships with the
-  repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
-  closed by the suite); publishing measured baseline numbers for the docs
-  (with full environment annotation per the disclosure protocol) remains
-  open work, and until it lands the docs publish **no** estimated numbers.
 - **Community connector proposals** — open enhancement issues, such as
   additional sink targets ([#274](https://github.com/arkflow-rs/arkflow/issues/274)),
   are triaged through the normal issue flow.
