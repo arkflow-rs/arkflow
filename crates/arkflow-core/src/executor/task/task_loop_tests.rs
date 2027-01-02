@@ -990,6 +990,48 @@ async fn window_late_row_counters_surface_into_the_kernel_metrics() {
     assert!(result.is_ok(), "{result:?}");
 }
 
+/// A bounded input can hold back a watermark a still-open sibling already
+/// reported. Ending that input must publish the newly eligible frontier
+/// without waiting for another watermark, or ending the entire chain.
+#[tokio::test]
+async fn eos_releases_an_already_reported_sibling_watermark() {
+    let (mut chain, _senders) = interior_chain(1, vec![], 3);
+    let (tx, rx) = flume::bounded(16);
+    chain
+        .outputs
+        .insert("m".into(), vec![EdgeTarget::Forward(tx)]);
+    let hook = ChainHooks::default();
+    let mut ended = BTreeSet::new();
+    let mut marks = BTreeMap::new();
+    let mut last = None;
+    let started = std::time::Instant::now();
+
+    for (index, input, expected, finished) in [
+        (0, Envelope::Watermark(5), None, false),
+        (1, Envelope::Watermark(50), None, false),
+        (2, Envelope::Watermark(60), Some(5), false),
+        (0, Envelope::Eos, Some(50), false),
+        (2, Envelope::Eos, None, false), // retiring a faster input changes nothing
+        (1, Envelope::Eos, None, true),  // final EOS stays on the normal finish path
+    ] {
+        assert_eq!(
+            handle_envelope(
+                &chain, &hook, index, input, &mut ended, None, &mut marks, started, &mut last,
+            )
+            .await
+            .unwrap(),
+            finished
+        );
+        if let Some(expected) = expected {
+            assert!(
+                matches!(rx.try_recv(), Ok(Envelope::Watermark(actual)) if actual == expected),
+                "expected downstream watermark {expected}"
+            );
+        }
+        assert!(rx.try_recv().is_err(), "unexpected extra control envelope");
+    }
+}
+
 // ---------- interior loop: alignment ----------
 
 /// A channel that closes while another input still aligns a barrier lets

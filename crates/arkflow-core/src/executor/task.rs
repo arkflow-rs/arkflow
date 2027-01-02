@@ -2012,17 +2012,6 @@ async fn handle_envelope(
             }
             Ok(false)
         }
-        Envelope::Eos => {
-            ended_inputs.insert(input_index);
-            // An ended input can no longer contribute data behind its last
-            // watermark. Remove it from the active watermark frontier so one
-            // finite upstream does not pin a multi-input window forever after
-            // the other upstreams continue to advance.
-            upstream_watermarks.remove(&input_index);
-            // The caller drains the worker pool and flushes the chain when
-            // this returns true (ordered end of stream).
-            Ok(ended_inputs.len() == chain.inputs.len())
-        }
         Envelope::Barrier(_) => {
             // Barrier handling lands with the checkpoint task; forward
             // transparently so ordering is preserved. The span keeps a
@@ -2041,8 +2030,20 @@ async fn handle_envelope(
             .instrument(span)
             .await
         }
-        Envelope::Watermark(watermark) => {
-            upstream_watermarks.insert(input_index, (watermark, std::time::Instant::now()));
+        Envelope::Eos | Envelope::Watermark(_) => {
+            let ended = if let Envelope::Watermark(watermark) = envelope {
+                upstream_watermarks.insert(input_index, (watermark, std::time::Instant::now()));
+                false
+            } else {
+                ended_inputs.insert(input_index);
+                upstream_watermarks.remove(&input_index);
+                if ended_inputs.len() == chain.inputs.len() {
+                    return Ok(true); // The caller drains the pool and sends the final EOS.
+                }
+                // Removing a slow or silent input can unblock a watermark already
+                // reported by a sibling. The sibling need not send another one.
+                true
+            };
             // Every still-active, non-idle input must have reported before
             // the first aggregate fires; subsequent values use the slowest
             // such input's progress. Ended inputs were removed above, and an
@@ -2062,6 +2063,9 @@ async fn handle_envelope(
             // A re-joining idle input can carry a stale value; never move
             // the downstream frontier backwards.
             let watermark = clamp_forwarded_watermark(*last_forwarded_watermark, candidate);
+            if ended && *last_forwarded_watermark == Some(watermark) {
+                return Ok(false); // EOS did not advance the frontier.
+            }
             *last_forwarded_watermark = Some(watermark);
             if let Some(pool) = pool {
                 // Watermarks must not overtake data already accepted by the
