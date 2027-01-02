@@ -42,7 +42,7 @@ export function InstallTabs(): ReactNode {
   });
 
   const downloadExample = `curl -fLsS https://raw.githubusercontent.com/arkflow-rs/arkflow/v${ARKFLOW_VERSION}/examples/generate_example.yaml -o generate_example.yaml`;
-  const dockerCommand = `docker run --rm --platform linux/amd64 -v "$PWD/generate_example.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:v${ARKFLOW_VERSION}`;
+  const dockerCommand = `docker run --rm -v "$PWD/generate_example.yaml:/app/etc/config.yaml:ro" ghcr.io/arkflow-rs/arkflow:v${ARKFLOW_VERSION}`;
 
   const tabs: InstallMethod[] = [
     {
@@ -64,7 +64,7 @@ export function InstallTabs(): ReactNode {
             ),
           }}
           description="Install tab hint: Docker (the image expects a mounted config)">
-          {'Runs a sample on the released Linux amd64 image (ARM64 needs Docker emulation). See the {guide}.'}
+          {'Runs a sample on the released multi-arch image (Linux amd64 + arm64). See the {guide}.'}
         </Translate>
       ),
     },

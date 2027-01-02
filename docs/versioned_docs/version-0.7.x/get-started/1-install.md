@@ -6,7 +6,16 @@ sidebar_position: 1
 
 ## Use a prebuilt CLI
 
-From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the `.tar.gz` for your OS and CPU (Linux or macOS, x86_64 or aarch64) and its matching `.sha256` file. In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux x86_64:
+From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the archive for your OS and CPU and its matching `.sha256` file.
+
+| Platform | Archive |
+| --- | --- |
+| macOS Apple silicon | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux amd64:
 
 ```bash
 pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
@@ -16,7 +25,7 @@ shasum -a 256 -c "$pkg.tar.gz.sha256" &&
   arkflow --version
 ```
 
-On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. If the binary cannot load a system library, use the [Docker image](../operate/docker.md) instead.
+On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. The original v0.7.0 archives contain `arkflow` and `arkflow-server` and require the matching Python dynamic library even when the pipeline does not use a Python processor. Linux also requires a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
 
 ## Build from source
 
