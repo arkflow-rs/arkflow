@@ -62,7 +62,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             # Keep cross-crate optimization but avoid a single fat-LTO module
             # on the memory-constrained standard hosted Linux x86 runner.
@@ -110,7 +110,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-bundled-python-3.13.18-${{ matrix.target }}
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -133,12 +133,38 @@ jobs:
           brew install protobuf
           echo "PROTOC=$(which protoc)" >> $GITHUB_ENV
 
+      # Compile and ship the exact same verified CPython runtime, including
+      # stdlib, native extensions, PyArrow and third-party license notices.
+      - name: Stage bundled Python
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/arkflow-release-python"
+          python3 ci/release/stage_python_runtime.py "${{ matrix.target }}" "$runtime" \
+            --pyo3-config "$RUNNER_TEMP/arkflow-pyo3.cfg"
+          echo "ARKFLOW_RELEASE_PYTHON=$runtime" >> "$GITHUB_ENV"
+          echo "PYO3_PYTHON=$runtime/bin/python3" >> "$GITHUB_ENV"
+
       # Release profile is LTO + codegen-units=1 (slow but that is what ships);
       # build every binary the archive carries: the engine and the Hub server.
       - name: Build release binaries
         env:
           CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto || 'fat' }}
-        run: cargo build --release --target ${{ matrix.target }} -p arkflow -p arkflow-server
+        shell: bash
+        run: |
+          export PYO3_CONFIG_FILE="$RUNNER_TEMP/arkflow-pyo3.cfg"
+          case "$RUNNER_OS" in
+            Linux)
+              export RUSTFLAGS='-C link-arg=-Wl,-rpath,$ORIGIN/python/lib'
+              ;;
+            macOS)
+              export RUSTFLAGS='-C link-arg=-Wl,-rpath,@executable_path/python/lib'
+              ;;
+            *)
+              exit 1
+              ;;
+          esac
+          cargo build --locked --release --target ${{ matrix.target }} -p arkflow -p arkflow-server \
+            --features arkflow/bundled-python-runtime,arkflow-server/bundled-python-runtime
 
       - name: Package archive
         run: |
@@ -159,6 +185,8 @@ jobs:
           cp target/${{ matrix.target }}/release/arkflow "${STAGE}/${PKG}/"
           cp target/${{ matrix.target }}/release/arkflow-server "${STAGE}/${PKG}/"
           cp LICENSE README.md "${STAGE}/${PKG}/"
+          cp -a "$ARKFLOW_RELEASE_PYTHON" "${STAGE}/${PKG}/python"
+          du -sm "${STAGE}/${PKG}/python"
           if [[ "$RUNNER_OS" == Linux ]]; then
             # Keep dynamic and ordinary symbols; DWARF alone is ~86% of the
             # v0.7.0 GNU/Linux binaries. Leave the original build untouched.
@@ -204,12 +232,17 @@ jobs:
             echo "ABI metadata for $binary"
             case "$RUNNER_OS" in
               Linux)
-                readelf -dW "./$binary" || fail "cannot inspect $binary dynamic libraries"
+                readelf -dW "./$binary" | python3 "$GITHUB_WORKSPACE/ci/release/check_native_bundle.py" Linux \
+                  || fail "$binary bundled Python link policy failed"
                 readelf -VW "./$binary" | awk '/^[[:space:]]*Version needs section/ { show = 1 } show' \
-                  || fail "cannot inspect $binary required symbol versions"
+                  | python3 "$GITHUB_WORKSPACE/ci/release/check_native_bundle.py" glibc \
+                  || fail "$binary requires unsupported glibc ABI"
                 ;;
               macOS)
-                otool -L "./$binary" || fail "cannot inspect $binary dynamic libraries"
+                otool -L "./$binary" | python3 "$GITHUB_WORKSPACE/ci/release/check_native_bundle.py" macOS \
+                  || fail "$binary bundled Python link policy failed"
+                otool -l "./$binary" | python3 "$GITHUB_WORKSPACE/ci/release/check_native_bundle.py" macOS-rpath \
+                  >/dev/null || fail "$binary bundled Python search path failed"
                 otool -l "./$binary" | awk '
                   $1 == "cmd" {
                     deployment = ($2 == "LC_BUILD_VERSION" || $2 == "LC_VERSION_MIN_MACOSX")
@@ -226,6 +259,9 @@ jobs:
                 ;;
             esac
           done
+          # Do not let the original build-time location satisfy the loader
+          # or Python import. The complete verified copy is in this archive.
+          mv "$ARKFLOW_RELEASE_PYTHON" "${ARKFLOW_RELEASE_PYTHON}.build-only"
           echo "Run archived arkflow --version"
           ./arkflow --version || fail "arkflow --version failed on the build host"
           echo "Run archived arkflow-server --help"
@@ -243,6 +279,8 @@ jobs:
           if row["rows_in"] != 1 or row["rows_out"] != 1 or row["error"] is not None or [json.loads(v) for v in row["outputs"]] != [{"value": 7}]:
               sys.exit("Packaged engine did not preserve the smoke row")
           PY
+          python3 "$GITHUB_WORKSPACE/ci/release/smoke_python_bundle.py" "$PWD" \
+            || fail "relocated archive Python UDF failed"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -322,6 +360,7 @@ jobs:
             --title "${GITHUB_REF_NAME}" \
             --repo "$GITHUB_REPOSITORY" \
             "${release_flags[@]}" \
+            --notes 'Native archives include a pinned CPython 3.13 and PyArrow runtime. Keep the included python/ directory next to arkflow and arkflow-server. The macOS Python wheel targets macOS 12 or later; Linux native archives are built on Ubuntu 24.04 on their named architecture. / 原生包内置 Python 运行时，请保持 python/ 与两个可执行文件同目录。' \
             --generate-notes \
             --verify-tag \
             *.tar.gz *.tar.gz.sha256 *.whl

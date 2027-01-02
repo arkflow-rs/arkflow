@@ -11,6 +11,12 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#[cfg(all(
+    feature = "bundled-python-runtime",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod bundled;
+
 use arkflow_core::component::{register_processor_metadata, ComponentMetadata};
 use arkflow_core::processor::{Processor, ProcessorBuilder};
 use arkflow_core::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource};
@@ -156,6 +162,11 @@ impl Processor for PythonProcessor {
 
 impl PythonProcessor {
     fn new(config: PythonProcessorConfig) -> Result<Self, Error> {
+        #[cfg(all(
+            feature = "bundled-python-runtime",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        bundled::initialize().map_err(Error::Config)?;
         Python::attach(|py| -> Result<Self, Error> {
             Self::setup_sys_path(py, &config.python_path)?;
 
