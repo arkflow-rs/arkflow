@@ -159,7 +159,24 @@ jobs:
           cp target/${{ matrix.target }}/release/arkflow "${STAGE}/${PKG}/"
           cp target/${{ matrix.target }}/release/arkflow-server "${STAGE}/${PKG}/"
           cp LICENSE README.md "${STAGE}/${PKG}/"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # Keep dynamic and ordinary symbols; DWARF alone is ~86% of the
+            # v0.7.0 GNU/Linux binaries. Leave the original build untouched.
+            for binary in arkflow arkflow-server; do
+              strip --strip-debug "${STAGE}/${PKG}/$binary"
+            done
+          fi
           tar -czf "${PKG}.tar.gz" -C "${STAGE}" "${PKG}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            archive_bytes=$(wc -c < "${PKG}.tar.gz")
+            echo "${PKG}: ${archive_bytes} bytes (compressed)" >> "$GITHUB_STEP_SUMMARY"
+            # Generous headroom above both native tools together, but below
+            # the 878–920 MiB archives that accidentally shipped DWARF.
+            if (( archive_bytes > 384 * 1024 * 1024 )); then
+              echo "::error::${PKG}.tar.gz exceeds the 384 MiB Linux archive budget"
+              exit 1
+            fi
+          fi
           shasum -a 256 "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256"
           echo "PKG_NAME=${PKG}" >> "$GITHUB_ENV"
 
@@ -213,6 +230,19 @@ jobs:
           ./arkflow --version || fail "arkflow --version failed on the build host"
           echo "Run archived arkflow-server --help"
           ./arkflow-server --help || fail "arkflow-server --help failed on the build host"
+          # Exercise a built-in pipeline after packaging, without a service or credentials.
+          cat > "$smoke/flow.json" <<'JSON'
+          {"streams":[{"input":{"type":"generate","context":"{}","interval":"1ms","batch_size":1,"count":1},"pipeline":{"thread_num":1,"processors":[]},"output":{"type":"stdout"}}]}
+          JSON
+          printf '%s\n' '{"value":7}' > "$smoke/one.jsonl"
+          ./arkflow test -c "$smoke/flow.json" --input "$smoke/one.jsonl" --format json > "$smoke/result.json"
+          python3 - "$smoke/result.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              [row] = json.load(f)["streams"]
+          if row["rows_in"] != 1 or row["rows_out"] != 1 or row["error"] is not None or [json.loads(v) for v in row["outputs"]] != [{"value": 7}]:
+              sys.exit("Packaged engine did not preserve the smoke row")
+          PY
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
