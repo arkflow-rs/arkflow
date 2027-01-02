@@ -109,7 +109,6 @@ ignore or clamp an explicitly configured `thread_num` on such a chain.
 - **WHEN** a StreamConfig declares a window buffer and leaves `pipeline.thread_num` at its default (CPU count)
 - **THEN** compilation succeeds and the window chain runs single-parallelism, matching the previous clamped behavior
 
-
 ### Requirement: Local jobs field
 
 `EngineConfig` SHALL accept a `jobs` list of JobSpecs (default empty) so local
@@ -143,4 +142,13 @@ fail compilation with an error that names the accepted grammar.
 
 - **WHEN** a migrated Stream config declares a duration as `500us`, `1h30m`, or another form the legacy `humantime` parser accepted
 - **THEN** compilation parses it to the same millisecond value the legacy runtime used instead of rejecting it as unsupported
+
+### Requirement: 最小流宽容编译
+
+流配置编译 SHALL 对省略的空结构字段宽容：`StreamConfig.pipeline` 字段缺省时 SHALL 视为空 pipeline（`#[serde(default)]`），`PipelineConfig.processors` 缺省时 SHALL 视为空算子列表（`#[serde(default)]`）——最小合法流（仅 name + source + sink）SHALL 编译通过，SHALL NOT 要求显式写 `pipeline: {processors: []}`（修体检 P2-2）。既有显式写法的编译行为与语义 SHALL 零变化。
+
+#### Scenario: 最小流直过
+
+- **WHEN** 校验仅含 name/source/sink 三段的流配置（无 pipeline 字段）
+- **THEN** 编译与校验通过，等效于空 processors 管道；既有显式 pipeline 写法行为不变
 
