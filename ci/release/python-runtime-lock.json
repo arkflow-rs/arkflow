@@ -1,0 +1,57 @@
+{
+  "python_version": "3.13.18",
+  "python_majmin": "3.13",
+  "pbs_tag": "20261215",
+  "pbs_source_commit": "e71e6429170678ded6b7c5033cb9a71254df6260",
+  "pyarrow_version": "27.0.0",
+  "targets": {
+    "aarch64-apple-darwin": {
+      "python_sha256": "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8",
+      "wheel_sha256": "6b5e24acc271458145b55a89af2e4bd5dbceec6bd032bb44acd4714b83b0ecce",
+      "wheel_url": "https://files.pythonhosted.org/packages/05/5b/2e2f7ca230ca94997e5a11bff79d228d2a5e6e15e1aff8683ee777b81eb3/pyarrow-27.0.0-cp313-cp313-macosx_12_0_arm64.whl"
+    },
+    "x86_64-apple-darwin": {
+      "python_sha256": "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0",
+      "wheel_sha256": "b877cf3930bad2ee4c4f0526b08cff64ec1a30583787aa15ab541a0650114eda",
+      "wheel_url": "https://files.pythonhosted.org/packages/41/fc/3b27e63f2e3307e2a0c4e1212068b77713f1ff3492fa2e5d9913b0ddafda/pyarrow-27.0.0-cp313-cp313-macosx_12_0_x86_64.whl"
+    },
+    "aarch64-unknown-linux-gnu": {
+      "python_sha256": "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d",
+      "wheel_sha256": "dee9a41dd18eb05c77eb47b1886e3d69f4f9d5f68c20dede0afb53f8b875359f",
+      "wheel_url": "https://files.pythonhosted.org/packages/58/98/6553e126eefbef45e94fb477ed31dd6b5fd8c5903edd82b47c694aa81837/pyarrow-27.0.0-cp313-cp313-manylinux_2_28_aarch64.whl"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "python_sha256": "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7",
+      "wheel_sha256": "21cd19d77ca7c8a448bca363470416e146044a275e979388f403b976fc74817d",
+      "wheel_url": "https://files.pythonhosted.org/packages/ac/48/51672fefef6b7ff63e4c6aee07cc2cfe390cf7e3f04a67d4dcc902a666ca/pyarrow-27.0.0-cp313-cp313-manylinux_2_28_x86_64.whl"
+    }
+  },
+  "pbs_license_git_blobs": {
+    "LICENSE": "a612ad9813b006ce81d1ee438dd784da99a54007",
+    "LICENSE.bdb.txt": "0601b45e01c6bda505d9d6697c77a28edf378722",
+    "LICENSE.bzip2.txt": "a5c4cdbc3f5e894f765d903f3c5939d7aa009615",
+    "LICENSE.cpython.txt": "1007a80520a7ff53a8dd5d8847bd4c0a34d46442",
+    "LICENSE.expat.txt": "ce9e5939291e45f9633f540efc6ae58a26c041ef",
+    "LICENSE.fontconfig.txt": "cd5fca1a03b03a815bfb8c4e8ea40a022b38507d",
+    "LICENSE.freetype.txt": "b9e8cbd66ffff526113350953f4a2f4252a92f49",
+    "LICENSE.libX11.txt": "b065516e4437c493f9cbf32cc7d15db60f68bc74",
+    "LICENSE.libXau.txt": "64492ad8091f917787b14f12ba236e56de7addd2",
+    "LICENSE.libXft.txt": "e506314ae848bec9da14fd7cd461ba27ac1f6a53",
+    "LICENSE.libXrender.txt": "7316ea6cb7618512e9bf6fac5b0d592f352e1c6e",
+    "LICENSE.libedit.txt": "52c8707dc590da3ef3b8a487475e4fe0b191f976",
+    "LICENSE.libffi.txt": "acb2f7a07d7c5093f258ce7f6e8711fa63e68747",
+    "LICENSE.liblzma.txt": "2d7885199716b722b52832f73fa75285459b08ae",
+    "LICENSE.libuuid.txt": "ec87a77f17f3f9415bd05ae1fb21c6009765f8b1",
+    "LICENSE.libxcb.txt": "54bfbe5b02074d0c276959c9140072ccba0dc670",
+    "LICENSE.mpdecimal.txt": "c7688a928cd5292e5c2a729431fab7b30fd44a05",
+    "LICENSE.ncurses.txt": "3a229753681327c4089d8fdaf9293658c7befe4a",
+    "LICENSE.openssl-3.txt": "49cc83d2ee29d13453188217f0e4edd70c7f842f",
+    "LICENSE.sqlite.txt": "68b36ebd1990e92998ca64a30af0a726357ebdea",
+    "LICENSE.tcl.txt": "d8049cd9e7ca055f7e584a76f88861a294b30c9c",
+    "LICENSE.tix.txt": "5323a3fc39f6c196065fc49803b6777410b02c92",
+    "LICENSE.zlib-ng.txt": "e866d7ac18620a2229727e3a0512ab688176cbd8",
+    "LICENSE.zlib.txt": "b7a69d058e616651eae27b3f90c0b7fd36c099b2",
+    "LICENSE.zstd.txt": "75800288cc243f164b9d130f125e2ffae28f8e39"
+  },
+  "pbs_download_manifest_git_blob": "550657f8b313995790f79ef620e0f7f2a4ca851b"
+}

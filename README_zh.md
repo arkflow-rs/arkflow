@@ -8,6 +8,10 @@
 
 [在线试用](https://arkflow-rs.com/zh-Hans/playground/) · [安装](https://arkflow-rs.com/zh-Hans/docs/get-started/install/) · [使用文档](https://arkflow-rs.com/zh-Hans/docs/) · [发布版本](https://github.com/arkflow-rs/arkflow/releases)
 
+> **安装 v0.7.0？** 原版 macOS 和 Linux 预编译程序即使不运行 Python 处理器，启动时也需要与构建时匹配的 Python 动态库。Linux 还需要兼容的 glibc。如果解压后无法启动，请改用 [Docker 镜像](https://arkflow-rs.com/zh-Hans/docs/operate/docker/)，或在本机[从 v0.7.0 源码编译](https://github.com/arkflow-rs/arkflow/tree/v0.7.0)。
+>
+> 如果下载包内有 `python/`，安装时请**整体移动解压目录**，让 `python/` 与 `arkflow`、`arkflow-server` 保持同级，不要只把可执行文件复制到 `PATH` 中的目录。Python 处理器的依赖请用包内的 `python/bin/python3` 管理，而不是系统 Python。
+
 ## 可以用它做什么
 
 - **清洗和分发事件。** 从 Kafka 读取订单事件，用 SQL 筛选记录、整理字段，再写到另一个主题。也可以从 MQTT 或 Modbus 采集读数，按[时间窗口](https://arkflow-rs.com/zh-Hans/docs/solutions/industrial-iot/)汇总。

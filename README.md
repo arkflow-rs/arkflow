@@ -8,6 +8,10 @@ English · [简体中文](README_zh.md)
 
 [Try in the browser](https://arkflow-rs.com/playground/) · [Install](https://arkflow-rs.com/docs/get-started/install/) · [Documentation](https://arkflow-rs.com/docs/) · [Releases](https://github.com/arkflow-rs/arkflow/releases)
 
+> **Installing v0.7.0?** The original macOS and Linux executables require the Python library they were built against, even if your pipeline does not use Python. On Linux they also need a compatible glibc. If the executable fails at startup, use the [Docker image](https://arkflow-rs.com/docs/operate/docker/) or [build v0.7.0 from source](https://github.com/arkflow-rs/arkflow/tree/v0.7.0).
+>
+> If your download includes a `python/` directory, move the **whole extracted directory** when installing. Keep `python/` beside `arkflow` and `arkflow-server`, rather than copying just the executable to your `PATH`. Use the bundled `python/bin/python3`, not the system Python, for Python processor dependencies.
+
 ## What you can build
 
 - **Route or reshape events.** Read orders from Kafka, filter and reshape them with SQL, and send the result to another topic. For telemetry, read MQTT or Modbus and group readings into [time windows](https://arkflow-rs.com/docs/solutions/industrial-iot/).
