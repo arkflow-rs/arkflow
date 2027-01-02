@@ -8,7 +8,7 @@
 - **打包/发布现状**：
   - `crates/arkflow-py/Cargo.toml`：`arkflow-plugin` 固定启用 `engine-minimal`、`ai-vector-rustls`、`processors-vrl`；可选 `kafka = ["arkflow-plugin/connectors-kafka"]`（:51）与 `extension-module`（:47）。`pyproject.toml:34-35` 的 `[tool.maturin] features = ["extension-module"]` 未启用 `kafka`。`test_packaging_gate.py:24-40` 断言默认依赖图不含 `rdkafka` 等重量级家族；`:42-59` 断言 `--features kafka` 可解析。
   - `.github/workflows/python-wheel.yml`：仅 `linux` job（ubuntu-24.04，maturin-action，`--interpreter python3.12`，manylinux auto），上传 `wheels-linux`；顶部注释称 macOS 队列被 runner policy 取消（与 `release.yml:77-84` 现用 `macos-15`/`macos-15-intel` 构建 macOS 二进制的现状不符，需按实际可用性复核）。
-  - `release.yml`：#1679 后 `wheel` job `uses: ./.github/workflows/python-wheel.yml`（:54-56），`release` job `needs: [verify-tag, build, crates-dry-run, wheel]` 并 `download-artifact` merge-multiple 后上传 `*.tar.gz` `*.whl`（:205-220）——多平台 wheel 只需在 `python-wheel.yml` 增加作业与差异化 artifact 名，上传链路无需改结构。
+  - `release.yml`：#1679 后 `wheel` job `uses: ./.github/workflows/python-wheel.yml`（:50-52），`release` job `needs: [verify-tag, build, crates-dry-run, wheel]` 并 `download-artifact` merge-multiple 后上传 `*.tar.gz` `*.whl`（:259-297）——多平台 wheel 只需在 `python-wheel.yml` 增加作业与差异化 artifact 名，上传链路无需改结构。
   - `docs/docs/sdk/python/install-and-wheels.md:16-34`：未上 PyPI；Python 3.9–3.13（wheel 只按单一解释器 3.12 构建）；Linux x86_64 only；macOS 本地构建；Windows 不支持。
 - **Wave 1 依赖**：`ai-native-pipeline-primitives`（批准并计划/已实施）新增 `text_chunk` 处理器；Wave 2 实现时若已合入即可绑定 builder 方法（任务中注明依赖）。`iceberg` 输出、`vector_search` 处理器在当前 main 已存在（`connectors-iceberg` feature、`ai-vector` 家族）。
 
@@ -116,7 +116,7 @@
 
 ### D6：CI 拓扑与发布集成（尊重 #1679 结构）
 
-- 保持 `python-wheel.yml` 为 `workflow_call` + PR 路径过滤（`crates/arkflow-py/**`、workflow 自身）的可复用工作流，不新增 tag 触发的独立发布流程；`release.yml:50-52` 的 `wheel` job 调用它，`release` job 已 `download-artifact(merge-multiple)` 并上传 `*.whl`（:205-220）——新增的每平台 artifact 自动进入 Release 资产。
+- 保持 `python-wheel.yml` 为 `workflow_call` + PR 路径过滤（`crates/arkflow-py/**`、workflow 自身）的可复用工作流，不新增 tag 触发的独立发布流程；`release.yml:50-52` 的 `wheel` job 调用它，`release` job 已 `download-artifact(merge-multiple)` 并上传 `*.whl`（:259-297）——新增的每平台 artifact 自动进入 Release 资产。
 - `python-wheel.yml` 作业布局：`linux-x86_64`（构建 wheel；pytest 矩阵 3.9/3.12/3.13，其中零 pyarrow 环境至少一项）、`linux-aarch64`（ubuntu-24.04-arm，构建 wheel + pytest smoke）、`macos-arm64`（macos-15，构建 wheel + pytest smoke）；artifact 名 `wheels-linux-x86_64`、`wheels-linux-aarch64`、`wheels-macos-arm64`；保留 `--locked` 构建与既有 `pytest` 行为门禁语义（workspace `cargo test` 只编译该 crate，pytest 是唯一行为门禁）。
 - `release.yml` 其余 job 不变；tags 发布 0.8.0 时验证四类资产：二进制归档、wheel（三个平台）、`install.sh`（如 Wave 1 已引入）、校验文件。
 
