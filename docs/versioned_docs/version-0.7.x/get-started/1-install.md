@@ -11,17 +11,14 @@ sidebar_position: 1
 
 ## Build from source
 
-This is the **0.7.x preview**. For a released build today, use [the latest stable release](https://github.com/arkflow-rs/arkflow/releases/latest). To exercise the preview, record the exact commit you build:
+Download a prebuilt binary from the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), or build the same tagged version from source:
 
 ```bash
-git clone --branch main https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
-git rev-parse HEAD
 cargo build --locked --release -p arkflow
 ./target/release/arkflow --version
 ```
-
-To reproduce a preview build, check out that recorded commit before building. **After v0.7.0 is published**, clone with `--branch v0.7.0` instead of `--branch main` to build the final release.
 
 The binary is at `./target/release/arkflow`.
 

@@ -11,42 +11,41 @@ The chart defaults to a single replica and uses the `Recreate` update strategy.
 ## Check chart access
 
 For a published OCI chart, check whether the registry serves the specific
-**chart version** you plan to use. This example checks chart version 0.1.0;
+**chart version** you plan to use. This example checks chart version 0.2.0;
 chart versions are separate from engine image tags.
 
 ```bash
-helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.2.0
 ```
 
 Registry access only confirms that you can read the chart. Before installing,
 verify that the selected chart and image start together and pass both probes
 with your configuration.
 
-### Preview the v0.6.0 manifests without OCI access
+### Preview the v0.7.0 manifests without OCI access
 
-If the OCI lookup fails, you can still render manifests from the v0.6.0
-source tag. The tagged chart defaults to an older engine image, so specify
-`image.tag` explicitly to preview v0.6.0.
+If the OCI lookup fails, you can still render manifests from the v0.7.0
+source tag. The tagged chart (0.2.0) defaults to the matching engine image
+(`appVersion` 0.7.0), so no `image.tag` override is needed.
 
 ```bash
-git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
-git -C arkflow-v0.6.0 sparse-checkout set deploy/charts/arkflow
-chart=./arkflow-v0.6.0/deploy/charts/arkflow
-helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
+git clone --depth 1 --branch v0.7.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.7.0
+git -C arkflow-v0.7.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.7.0/deploy/charts/arkflow
+helm template my-arkflow "$chart"
 ```
 
 This is a **render-only preview**, not an installation fallback. Rendering
-does not contact a cluster or start the image. Do not install this chart and
-image as rendered: the chart overrides the image's startup arguments without
-specifying the executable. The image needs `/app/arkflow` as its command.
-The tagged chart also binds the health listener to `0.0.0.0:8080` without
-a token; the v0.6.0 engine requires credentials for that address by default.
-The [Secrets](#secrets) example shows how to supply a token. It does not
-fix the missing command or establish that an installation is healthy.
+does not contact a cluster or start the image. The rendered default config
+binds the health listener to `0.0.0.0:8080` without a token, and the engine
+refuses a tokenless control API on a non-loopback bind by default. The
+[Secrets](#secrets) example shows how to supply a token; without it, the
+rendered workload is not a healthy installation.
 
 The following sections (including modes, control-plane and TLS guidance)
-describe the chart in the current source tree, not the tagged v0.6.0 preview;
-check those settings against the chart and engine version you intend to use.
+describe the chart in the current source tree, which may be newer than the
+tagged v0.7.0 preview; check those settings against the chart and engine
+version you intend to use.
 
 ## Modes
 

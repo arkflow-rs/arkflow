@@ -57,7 +57,7 @@ export interface ComparisonDimension {
 export const COMPARISON_ACCESS_DATE = '2026-12-13';
 
 export const COMPARISON_VERSIONS: Record<string, string> = {
-  arkflow: '0.7.0-dev (main)',
+  arkflow: '0.7.0',
   redpandaConnect: '4.123.0',
   arroyo: 'docs as of 2026-12-13',
   risingwave: 'docs as of 2026-12-13',

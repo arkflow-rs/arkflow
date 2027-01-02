@@ -13,7 +13,7 @@ description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0
 
 | 版本 | 状态 | 重点 | 升级路径 |
 | --- | --- | --- | --- |
-| **0.7.x** | 下一发布线 | 舰队加固（每节点凭据、mTLS、标签、审批、限流、HA）、特性门控构建、持久 DLQ、Iceberg 输出、pause/resume、split 放置、Python SDK、OpenAPI 生成的 API 参考 | 自 0.6.x——见 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0) |
+| **0.7.x** | 已发布（当前稳定版） | 舰队加固（每节点凭据、mTLS、标签、审批、限流、HA）、特性门控构建、持久 DLQ、Iceberg 输出、pause/resume、split 放置、Python SDK、OpenAPI 生成的 API 参考 | 自 0.6.x——见 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0) |
 | **0.6.x** | 已发布 | 统一执行内核（流编译为 JobSpec）、Job DAG、事件时间窗口、嵌入式 KV 状态、checkpoint/savepoint、本地 + S3 WAL、精确一次 Kafka(L3)、控制面（Hub/Agent/控制台） | 自 0.5.x——文档路由见[路由迁移表](/zh-Hans/docs/migration/routes) |
 | **0.5.x** | 已发布 | WAL 持久化、投递语义加固、背压模型 | 自 0.3.x |
 | **0.3.x** | 已发布（较旧） | 组件目录扩展、元数据列 | 自 0.2.x |

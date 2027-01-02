@@ -3,7 +3,7 @@
 // examples/dlq_structured_example.yaml, docs/docs/sdk/python/overview.md,
 // docs/published-version.json. `pnpm homepage:check` fails when this file is stale.
 
-export const ARKFLOW_VERSION = '0.6.0';
+export const ARKFLOW_VERSION = '0.7.0';
 
 export const PYTHON_EXAMPLE = `import arkflow
 

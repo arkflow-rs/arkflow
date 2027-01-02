@@ -15,7 +15,7 @@ upgrade paths.
 
 | Version | Status | Highlights | Upgrade path |
 | --- | --- | --- | --- |
-| **0.7.x** | Next release line | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
+| **0.7.x** | Released (current stable) | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
 | **0.6.x** | Released | Unified execution kernel (streams compile to JobSpec), Job DAG, event-time windows, embedded KV state, checkpoints/savepoints, WAL with local + S3 backends, exactly-once Kafka (L3), control plane (Hub/Agent/console) | from 0.5.x — see [route migration map](/docs/migration/routes) for docs routes |
 | **0.5.x** | Released | WAL durability, delivery-semantics hardening, backpressure model | from 0.3.x |
 | **0.3.x** | Released (older) | Component catalog expansion, metadata columns | from 0.2.x |
