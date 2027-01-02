@@ -2233,6 +2233,47 @@ async fn mock_read(input: &KafkaInput) -> (MessageBatchRef, Arc<dyn Ack>) {
         .expect("mock read succeeds")
 }
 
+/// Broker offset tests need one delivery spanning offsets 0 through 2.
+/// A producer flush does not guarantee all three records are buffered in
+/// the consumer when read() does its non-blocking drain. Keep the first
+/// real claim (including its frontier anchor and generation), and stage
+/// any remaining real records in that delivery before running read().
+async fn mock_read_three_record_segment(input: &KafkaInput) -> (MessageBatchRef, Arc<dyn Ack>) {
+    let delivery = tokio::time::timeout(Duration::from_secs(30), async {
+        let mut delivery = input.claim_pending().await.expect("claim initial delivery");
+        if delivery.records.len() < 3 {
+            let guard = input.consumer.read().await;
+            let consumer = guard.as_ref().expect("connected mock consumer");
+            while delivery.records.len() < 3 {
+                let message = consumer.recv().await.expect("receive remaining record");
+                let Claim::Data(record) = KafkaInput::claim_message(&message) else {
+                    panic!("expected a data record");
+                };
+                delivery.records.push(record);
+            }
+            delivery.segments = KafkaInput::group_ack_segments(&delivery.records);
+        }
+        assert_eq!(
+            delivery
+                .records
+                .iter()
+                .map(|r| (r.topic.as_str(), r.partition, r.offset))
+                .collect::<Vec<_>>(),
+            [("events", 0, 0), ("events", 0, 1), ("events", 0, 2)],
+        );
+        delivery
+    })
+    .await
+    .expect("receive the three fixture records within 30s");
+    assert!(input
+        .pending_decode
+        .lock()
+        .await
+        .replace(delivery)
+        .is_none());
+    mock_read(input).await
+}
+
 fn committed_now(bootstrap: &str, group: &str, topic: &str, partition: i32) -> Option<i64> {
     let consumer: BaseConsumer = rdkafka::config::ClientConfig::new()
         .set("bootstrap.servers", bootstrap)
@@ -2366,7 +2407,7 @@ async fn ack_batch_advances_the_whole_segment() {
         &bootstrap,
     )
     .await;
-    let (batch, ack) = mock_read(&input).await;
+    let (batch, ack) = mock_read_three_record_segment(&input).await;
     assert_eq!(batch.num_rows(), 3);
     ack.ack().await.expect("ack the segment");
     drop(ack);
@@ -2398,7 +2439,7 @@ async fn undo_rewinds_broker_offset_to_segment_start() {
         &bootstrap,
     )
     .await;
-    let (batch, ack) = mock_read(&input).await;
+    let (batch, ack) = mock_read_three_record_segment(&input).await;
     assert_eq!(batch.num_rows(), 3);
     ack.ack().await.expect("ack the segment");
     wait_committed("undo-broker", &bootstrap, "events", 0, 3).await;
@@ -2644,7 +2685,7 @@ async fn transactional_offsets_never_touch_the_broker() {
         &bootstrap,
     )
     .await;
-    let (batch, ack) = mock_read(&input).await;
+    let (batch, ack) = mock_read_three_record_segment(&input).await;
     assert_eq!(batch.num_rows(), 3);
     ack.ack().await.expect("ack the segment");
     ack.undo().await.expect("compensate the segment");
