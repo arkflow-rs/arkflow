@@ -21,19 +21,19 @@ ArkFlow commit：   712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead（tag v0.7.0）
 
 ## 2. 复现命令（协议 §1 口径）
 
-协议唯一口径：
+以 100,000 行档的一次测量为例（完整三档、每档三进程与中位数命令见[披露协议 §1](./benchmark-protocol.md)）：
 
 ```bash
-cargo run -p arkflow --release --example benchmark -- --json --count <N> --warmup 1 --runs 1
+cargo run -p arkflow --release --example benchmark -- --json --count 100000 --warmup 1 --runs 1
 ```
 
 归档实测以编译产物直跑（与 `cargo run` 包装等价，仅消除 cargo 进程外壳）：
 
 ```bash
-target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
+target/release/examples/benchmark --json --count 100000 --warmup 1 --runs 1
 ```
 
-- 三档规模 `N ∈ {1_000, 100_000, 1_000_000}`，每档 3 个独立进程轮次，
+- 三档规模 `N ∈ {1000, 100000, 1000000}`，每档 3 个独立进程轮次，
   报告取**每场景中位数**（协议 §2「≥3 轮取中位数」）。套件内置的
   `--runs 3` 聚合是 best-of；为满足协议中位数口径，本归档改用
   `--runs 1 --warmup 1` × 3 独立进程。
@@ -84,15 +84,16 @@ target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
 
 ## 4. 观察记录（实测事实，非结论性表述）
 
-1. **1,000 行档的流场景 wall 为 0–1 ms 量级**：JSON 报告的 `wall_ms`
-   是整数毫秒，单批场景计时精度不足，该档吞吐对调度噪声敏感
-   （如 `window-journal-n1` 三轮 63/80/49 ms）。1k 档数字只应作量级参考。
-2. **操作数封顶（clamp）**：`codec-json`/`json-decode`/`sql-hot-cache`
-   的迭代数为 `count/100` 截断到 `[20, 2000]`，`json-decode-w200` 为
-   `count/800` 截断到 `[3, 30]`，`state-backend` 为 `count/50` 截断到
-   `[200, 4000]`。因此这三个场景在 100k 与 1M 档数字几乎持平——这是
-   套件有意的行为（保证整套时长有界），意味着规模维度对它们**不构成
-   独立档位**。
+1. **三条 SQL 流的短耗时对调度波动敏感**：1,000 行档的三个 SQL 场景
+   显示 `wall_ms` 为 0–1 ms，仅此字段向下截断为整数毫秒。吞吐以
+   `operations / wall.as_secs_f64()` 计算，未用 `wall_ms` 作分母。
+   同档的窗口场景并非都在 1 ms 内：`window-journal-n1` 三轮为 63/80/49 ms。
+2. **封顶限制工作量，不固定吞吐**。对比 100,000 与 1,000,000 两档：
+   `codec-json`、`json-decode`、`sql-hot-cache` 按 `(count/100).clamp(20, 2000)`
+   跑 1,000 / 2,000 批；`state-backend` 按 `(count/50).clamp(200, 4000)`
+   跑 2,000 / 4,000 个键，每键一次 put 加一次 get，报告为 4,000 / 8,000 ops。
+   相比之下，`json-decode-w200` 按 `(count/800).clamp(3, 30)`
+   在两档均为 30 批。类似的每秒速率不等于相同的工作量。
 3. **`window-journal-n1k` 在 1M 档单轮 ~19.5 分钟**，是整套时长的大头：
    EOF fire 为每个存活键提交一个 journal 事务（1k 键 = 1000 事务），
    这是套件注释中自文档化的 O(keys) 成本路径。
@@ -106,19 +107,28 @@ target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
 
 | 协议 §2 要求 | 套件现状 | 差异结论 |
 | --- | --- | --- |
-| 管道深度 1/3/5 跳 | 套件无深度维度场景；全部流场景为固定链（decode → 计数 → SQL → drop） | **未覆盖**，归档不虚构深度数据 |
+| 管道深度 1/3/5 跳 | 套件无深度维度场景；SQL 流和日志窗口各用固定配置，不构成深度矩阵 | **未覆盖**，归档不虚构深度数据 |
 | 指标：吞吐 + P50/P95 延迟 + 内存峰值 | 套件仅报吞吐（rows/s、batches/s、ops/s）与 wall | **P50/P95 与内存峰值未覆盖** |
 | 标准链 generate→json_to_arrow→filter→map→输出 | 三个 SQL 流场景覆盖 decode→SQL（聚合 / GROUP BY / filter+projection），无独立的纯 `filter`/`map` 算子链 | 部分映射，SQL 表达式内实现 filter/projection |
 | json_to_arrow 独测 | `json-decode`（窄记录缓存命中路径）、`json-decode-w200`（宽记录）、`codec-json`（往返） | 已覆盖 |
-| 场景配置 YAML 附全文 | 流场景与 window-journal 场景为 YAML 驱动（全文见 §6）；codec/state/sql-hot-cache/avro 为进程内直调组件 API，无 YAML 形态 | 非流水线场景以代码位置代替 YAML |
+| 场景配置 YAML 可粘贴复跑 | §6 列出套件内的 SQL 流和窗口配置；其他场景直调组件 API | YAML 含套件私有计数器，不能直接交给普通 CLI；实际复跑入口见 §2 |
 | ≥3 轮取中位数 | 内置 `--runs 3` 取 best-of；本归档按协议改为 3 独立进程取中位数 | 已按协议执行，见 §2 |
 | Avro 场景 | 依赖 `codecs-protobuf` feature，默认启用 | 无差异 |
 
-## 6. 场景配置 YAML（协议 §2：可粘贴复跑）
+## 6. 场景配置（仅供核对套件工作负载）
+
+下列两段 YAML 由 benchmark 套件构造，均包含仅由其注册的
+`__benchmark_count_rows`。普通 `arkflow` 不识别该处理器；不要将示例当作独立配置运行。
+复跑用 §2 的 benchmark 命令。它执行整套场景，没有按名称只跑一个场景的参数。
+进入协议命令打印的 JSON 输出目录后，可查看其中两个场景：
+
+```bash
+jq '.[] | select(.scenario == "linear-sql" or .scenario == "window-journal-n1")' count-100000-run1.json
+```
 
 ### 6.1 SQL 流场景（linear-sql / groupby-sql / filter-project-sql）
 
-`count` 取 `1_000` / `100_000` / `1_000_000` 三档；`query` 按场景取值见
+`count` 取 `1000` / `100000` / `1000000` 三档；`query` 按场景取值见
 表后注释。源码位置：`crates/arkflow-plugin/src/benchmark.rs` 的
 `stream_workload()`（v0.7.0 @ 712a2bb4a）。
 
@@ -130,7 +140,7 @@ streams:
       context: '{ "value": 10, "sensor": "temp_1" }'
       interval: 1ns
       batch_size: 1000
-      count: 100000            # ← 档位：1_000 / 100_000 / 1_000_000
+      count: 100000            # ← 档位：1000 / 100000 / 1000000
     pipeline:
       thread_num: 1
       processors:
@@ -151,7 +161,7 @@ streams:
 ### 6.2 window-journal 场景（n1 / n100 / n1k）
 
 源码位置：同文件 `window_journal_workload()`。参数化规则：
-`keys ∈ {1, 100, 1000}`；`count`（行预算）同三档规模；`reads = count / keys`；
+`keys ∈ {1, 100, 1000}`；`count`（行预算）同三档规模；`reads = max(1, count / keys)`；
 `batch_size = (1000 / keys).max(1)`；`max_pending_transactions = keys×2 + 64`；
 `max_staged_bytes = count×2048 + 64MiB`。以 n1、1M 档为例：
 

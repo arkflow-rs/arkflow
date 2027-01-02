@@ -39,9 +39,9 @@ rules the matrix obeys:
 - **Neutral phrasing.** Differences are stated; no ranking, no derogatory
   framing — the migration decision needs facts, not cheering.
 - **No self-made numbers.** ArkFlow's own cells cite the repository and its
-  docs; benchmark claims follow the disclosure protocol, and measured
-  baselines are published only with their full environment (pending a
-  dedicated benchmark effort — no estimates in the meantime).
+  docs; benchmark claims follow the disclosure protocol. For example,
+  the [v0.7.0 baseline](/docs/develop/benchmark) describes only the Apple M1 Pro
+  macOS machine on which it was measured. It is not a comparison with other products.
 
 ## Factual boundaries
 

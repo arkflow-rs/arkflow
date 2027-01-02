@@ -43,9 +43,9 @@ rules the matrix obeys:
 - **Neutral phrasing.** Differences are stated; no ranking, no derogatory
   framing — the migration decision needs facts, not cheering.
 - **No self-made numbers.** ArkFlow's own cells cite the repository and its
-  docs; benchmark claims follow the disclosure protocol, and measured
-  baselines are published only with their full environment (pending a
-  dedicated benchmark effort — no estimates in the meantime).
+  docs; benchmark claims follow the disclosure protocol. For example,
+  the [v0.7.0 baseline](/docs/develop/benchmark) describes only the Apple M1 Pro
+  macOS machine on which it was measured. It is not a comparison with other products.
 
 ## Factual boundaries
 
@@ -322,6 +322,9 @@ wave. Highlights:
   positions; transactional Kafka (L2/L3).
 - **Right-sized builds**: feature-gated connector families, `engine-minimal`
   for edge and custom images.
+- **Benchmarks**: the suite runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87)).
+  The [v0.7.0 measurements](/docs/develop/benchmark) are from one Apple M1 Pro
+  laptop on macOS, not a cross-platform throughput claim.
 
 ## In progress
 
@@ -332,11 +335,6 @@ Signals you can check today — each links its issue:
   batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
   Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
-- **Benchmark disclosure** — the reproducible benchmark suite ships with the
-  repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
-  closed by the suite); publishing measured baseline numbers for the docs
-  (with full environment annotation per the disclosure protocol) remains
-  open work, and until it lands the docs publish **no** estimated numbers.
 - **Community connector proposals** — open enhancement issues, such as
   additional sink targets ([#274](https://github.com/arkflow-rs/arkflow/issues/274)),
   are triaged through the normal issue flow.
@@ -10833,8 +10831,8 @@ Rust:             rustc 1.100.0 (0ef1bc386 2026-11-09)
 Build profile:    release (workspace default: lto = true, codegen-units = 1)
 ArkFlow commit:   712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead (tag v0.7.0)
 Date:             2027-01-02
-Command:          target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
-                  (N ∈ {1_000, 100_000, 1_000_000}; equivalent to cargo run -p arkflow --release --example benchmark -- ...)
+Command:          target/release/examples/benchmark --json --count 1000 --warmup 1 --runs 1
+                  (repeat with --count 100000 and --count 1000000; run each scale three times)
 ```
 
 Median throughput (± spread = (max−min)/median over 3 rounds):
@@ -10858,14 +10856,17 @@ Median throughput (± spread = (max−min)/median over 3 rounds):
 
 Reading notes (full detail in the archive report):
 
-- The 1,000-row column runs single-batch streams whose wall time is
-  0–1 ms; the JSON report's integer-millisecond timer cannot resolve that,
-  so treat that column as order-of-magnitude only.
-- `codec-json`, `json-decode`, `sql-hot-cache`, `json-decode-w200`, and
-  `state-backend` cap their operation counts (`count/100` clamped to
-  `[20, 2000]` and so on), so their numbers stay flat across the 100k and
-  1M columns by design — the scale axis does not exercise them past
-  100k rows.
+- At 1,000 rows the three SQL streams report `wall_ms` of 0–1 ms. They
+  are short enough for scheduling noise to matter. Only the displayed wall
+  time is truncated to milliseconds: `per_second` uses the full elapsed
+  duration. The journaled windows take longer; `window-journal-n1` took
+  49–80 ms across the three rounds.
+- From 100,000 to 1,000,000 requested rows, `codec-json`, `json-decode`
+  and `sql-hot-cache` increase from 1,000 to 2,000 batches (their cap).
+  `state-backend` increases from 2,000 to 4,000 keys: one put and one
+  get per key, or 4,000 vs. 8,000 timed operations. Only
+  `json-decode-w200` among these scenarios runs the same 30 batches at
+  both scales. Similar rates do not imply identical amounts of work.
 - `window-journal-n1k` at 1M rows took ~19.5 minutes per round (the EOF
   fire commits one journal transaction per live key — a documented
   O(keys) path); it dominates the suite's wall time at that scale.
@@ -12046,7 +12047,16 @@ Use a prebuilt CLI, build it from source, or run the [Docker image](../operate/d
 
 ## Use a prebuilt CLI
 
-From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the `.tar.gz` for your OS and CPU (Linux or macOS, x86_64 or aarch64) and its matching `.sha256` file. In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux x86_64:
+From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the archive for your OS and CPU and its matching `.sha256` file.
+
+| Platform | Archive |
+| --- | --- |
+| macOS Apple silicon | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux amd64:
 
 ```bash
 pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
@@ -12056,7 +12066,7 @@ shasum -a 256 -c "$pkg.tar.gz.sha256" &&
   arkflow --version
 ```
 
-On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. If the binary cannot load a system library, use the [Docker image](../operate/docker.md) instead.
+On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. The original v0.7.0 archives contain `arkflow` and `arkflow-server` and require the matching Python dynamic library even when the pipeline does not use a Python processor. Linux also requires a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
 
 ## Build the stable CLI from source
 
@@ -12144,6 +12154,8 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 'connectors-kafka' feature)`.
 
 ### Container images
+
+The engine image is published for both `linux/amd64` and `linux/arm64`:
 
 ```bash
 docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0

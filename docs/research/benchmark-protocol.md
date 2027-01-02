@@ -5,7 +5,24 @@
 ## 1. 复现命令（唯一口径）
 
 ```bash
-cargo run -p arkflow --release --example benchmark -- --json --count <N> --warmup <M>
+# 从目标提交的仓库根目录运行。每次调用独立预热，只记录一次测量。
+(
+  set -e
+  out=$(mktemp -d)
+  echo "JSON reports: $out"
+  cargo build --release -p arkflow --example benchmark
+  for n in 1000 100000 1000000; do
+    for run in 1 2 3; do
+      target/release/examples/benchmark --json --count "$n" --warmup 1 --runs 1 \
+        > "$out/count-${n}-run${run}.json"
+    done
+    # 只在同一档内按场景汇总：三个 per_second 排序后的中间值。
+    jq -s 'add | group_by(.scenario) | map({
+      scenario: .[0].scenario, unit: .[0].unit,
+      median_per_second: (map(.per_second) | sort | .[1])
+    })' "$out/count-${n}-run"{1,2,3}.json > "$out/median-${n}.json"
+  done
+)
 ```
 
 - `--json` 机器可读报告为准，Markdown 报告仅作人话转写（数字一对一，不得另行修饰）。
@@ -20,14 +37,14 @@ cargo run -p arkflow --release --example benchmark -- --json --count <N> --warmu
 | 算子组合 | generate→json_to_arrow→filter→map→输出（标准链）；单算子极限（json_to_arrow 独测） |
 | 指标 | 吞吐（rows/s）、P50/P95 端到端延迟、内存峰值 |
 
-- 每场景 SHALL 至少跑 3 轮取中位数，`--warmup` 预热 ≥1 轮。
+- 每档至少启动 3 个独立进程，每个进程固定 `--runs 1` 并至少预热 1 轮；按同档、同场景取吞吐中位数。省略 `--runs` 会在单进程内默认取 3 轮最短耗时，不是本协议的中位数。
 - 场景配置 YAML SHALL 随归档附全文（可粘贴复跑）。
 
 ## 3. 环境标注模板（逐项必填）
 
 ```
 机型/CPU：        （如 Apple M2 Pro / AWS c7g.xtal）
-内存/OS：         
+内存/OS：
 Rust 版本：        rustc 1.xx.x
 构建 profile：     release（注明 lto/codegen-units 若自定义）
 ArkFlow commit：   <sha>（+ tag 若有）

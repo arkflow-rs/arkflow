@@ -1518,24 +1518,9 @@ async fn run_interior_chain_loop(
         }
         let read = tokio::select! {
             _ = cancellation.cancelled() => {
-                // Upstream chains also observe cancellation and close their
-                // senders. Drain all queued envelopes before forwarding EOS so
-                // no receiver task is left behind and bounded producers can
-                // finish their shutdown path. Deliveries parked in the
-                // alignment buffer (or the passthrough slot) are explicit
-                // aborts: they were removed from the input channel, so the
-                // channel drain below cannot reach their acknowledgements.
-                let receipt_deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
-                for (index, envelope) in aligner.release() {
-                    let deadline = chain.first_remote_input
-                        .filter(|start| index >= *start).map(|_| receipt_deadline);
-                    abort_shutdown_envelope(chain, envelope, deadline).await;
-                }
-                if let Some(Envelope::Data(_, ack)) = aligner.take_passthrough() {
-                    let _ = ack.abort().await;
-                }
-                let pool = pool.take();
-                return shutdown_interior_chain(chain, pool).await;
+                return finish_interior_after_envelope(
+                    chain, pool.take(), &mut aligner, Vec::new(), ChainEnd::Cancelled,
+                ).await;
             }
             _ = idle_tick.tick() => {
                 // The tick is a control event that can generate data; fence
@@ -1617,7 +1602,7 @@ async fn run_interior_chain_loop(
                     }
                     Ok(None) => {
                         if let Some(envelope) = aligner.take_passthrough() {
-                            if handle_envelope(
+                            if let Some(reason) = handle_envelope(
                                 chain,
                                 hook,
                                 index,
@@ -1630,11 +1615,14 @@ async fn run_interior_chain_loop(
                             )
                             .await?
                             {
-                                if let Some(pool) = pool.take() {
-                                    pool.drain().await?;
-                                }
-                                finish_chain(chain).await?;
-                                return Ok(());
+                                return finish_interior_after_envelope(
+                                    chain,
+                                    pool.take(),
+                                    &mut aligner,
+                                    Vec::new(),
+                                    reason,
+                                )
+                                .await;
                             }
                         }
                     }
@@ -1673,7 +1661,7 @@ async fn run_interior_chain_loop(
                 // before the snapshot. Post-barrier data is retained inside
                 // the aligner and `take_passthrough` returns None.
                 if let Some(envelope) = aligner.take_passthrough() {
-                    if handle_envelope(
+                    if let Some(reason) = handle_envelope(
                         chain,
                         hook,
                         index,
@@ -1686,11 +1674,14 @@ async fn run_interior_chain_loop(
                     )
                     .await?
                     {
-                        if let Some(pool) = pool.take() {
-                            pool.drain().await?;
-                        }
-                        finish_chain(chain).await?;
-                        return Ok(());
+                        return finish_interior_after_envelope(
+                            chain,
+                            pool.take(),
+                            &mut aligner,
+                            Vec::new(),
+                            reason,
+                        )
+                        .await;
                     }
                 }
             }
@@ -1704,8 +1695,9 @@ async fn run_interior_chain_loop(
                 if let Some(pool) = pool.as_ref() {
                     pool.flush().await?;
                 }
-                for (buffered_index, buffered) in aligner.release() {
-                    if handle_envelope(
+                let mut released = aligner.release().into_iter();
+                while let Some((buffered_index, buffered)) = released.next() {
+                    if let Some(reason) = handle_envelope(
                         chain,
                         hook,
                         buffered_index,
@@ -1718,11 +1710,14 @@ async fn run_interior_chain_loop(
                     )
                     .await?
                     {
-                        if let Some(pool) = pool.take() {
-                            pool.drain().await?;
-                        }
-                        finish_chain(chain).await?;
-                        return Ok(());
+                        return finish_interior_after_envelope(
+                            chain,
+                            pool.take(),
+                            &mut aligner,
+                            released.collect(),
+                            reason,
+                        )
+                        .await;
                     }
                 }
                 tracing::warn!(%error, "barrier alignment overflowed");
@@ -1856,8 +1851,9 @@ async fn handle_completed_barrier_inner(
             send_downstream(chain, Envelope::Barrier(barrier.clone())).await?;
         }
     }
-    for (buffered_index, buffered) in aligner.release() {
-        if handle_envelope(
+    let mut released = aligner.release().into_iter();
+    while let Some((buffered_index, buffered)) = released.next() {
+        if let Some(reason) = handle_envelope(
             chain,
             hook,
             buffered_index,
@@ -1870,10 +1866,8 @@ async fn handle_completed_barrier_inner(
         )
         .await?
         {
-            if let Some(pool) = pool.take() {
-                pool.drain().await?;
-            }
-            finish_chain(chain).await?;
+            finish_interior_after_envelope(chain, pool.take(), aligner, released.collect(), reason)
+                .await?;
             return Ok(true);
         }
     }
@@ -1962,6 +1956,46 @@ fn effective_watermark(
     minimum
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChainEnd {
+    Eos,
+    Cancelled,
+}
+
+/// A normal final EOS drains already submitted work. Cancellation is instead
+/// a replayable cut: settle data still parked by the aligner (including the
+/// tail of a previously released buffer) before the shared shutdown path.
+async fn finish_interior_after_envelope(
+    chain: &Chain,
+    pool: Option<ProcessorWorkerPool>,
+    aligner: &mut super::barrier::Aligner,
+    released: Vec<(usize, Envelope)>,
+    reason: ChainEnd,
+) -> Result<(), Error> {
+    match reason {
+        ChainEnd::Eos => {
+            if let Some(pool) = pool {
+                pool.drain().await?;
+            }
+            finish_chain(chain).await
+        }
+        ChainEnd::Cancelled => {
+            let receipt_deadline = tokio::time::Instant::now() + REMOTE_SHUTDOWN_RECEIPT_BUDGET;
+            for (index, envelope) in released.into_iter().chain(aligner.release()) {
+                let deadline = chain
+                    .first_remote_input
+                    .filter(|start| index >= *start)
+                    .map(|_| receipt_deadline);
+                abort_shutdown_envelope(chain, envelope, deadline).await;
+            }
+            if let Some(Envelope::Data(_, ack)) = aligner.take_passthrough() {
+                let _ = ack.abort().await;
+            }
+            shutdown_interior_chain(chain, pool).await
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_envelope(
     chain: &Chain,
@@ -1973,7 +2007,7 @@ async fn handle_envelope(
     upstream_watermarks: &mut BTreeMap<usize, (i64, std::time::Instant)>,
     chain_started: std::time::Instant,
     last_forwarded_watermark: &mut Option<i64>,
-) -> Result<bool, Error> {
+) -> Result<Option<ChainEnd>, Error> {
     match envelope {
         Envelope::Data(batch, ack) => {
             // Join chains consume multiple inbound edges through one
@@ -2010,18 +2044,7 @@ async fn handle_envelope(
                 )
                 .await?;
             }
-            Ok(false)
-        }
-        Envelope::Eos => {
-            ended_inputs.insert(input_index);
-            // An ended input can no longer contribute data behind its last
-            // watermark. Remove it from the active watermark frontier so one
-            // finite upstream does not pin a multi-input window forever after
-            // the other upstreams continue to advance.
-            upstream_watermarks.remove(&input_index);
-            // The caller drains the worker pool and flushes the chain when
-            // this returns true (ordered end of stream).
-            Ok(ended_inputs.len() == chain.inputs.len())
+            Ok(None)
         }
         Envelope::Barrier(_) => {
             // Barrier handling lands with the checkpoint task; forward
@@ -2036,13 +2059,25 @@ async fn handle_envelope(
                     pool.flush().await?;
                 }
                 send_downstream(chain, envelope).await?;
-                Ok(false)
+                Ok(None)
             }
             .instrument(span)
             .await
         }
-        Envelope::Watermark(watermark) => {
-            upstream_watermarks.insert(input_index, (watermark, std::time::Instant::now()));
+        Envelope::Eos | Envelope::Watermark(_) => {
+            let ended = if let Envelope::Watermark(watermark) = envelope {
+                upstream_watermarks.insert(input_index, (watermark, std::time::Instant::now()));
+                false
+            } else {
+                ended_inputs.insert(input_index);
+                upstream_watermarks.remove(&input_index);
+                if ended_inputs.len() == chain.inputs.len() {
+                    return Ok(Some(ChainEnd::Eos));
+                }
+                // Removing a slow or silent input can unblock a watermark already
+                // reported by a sibling. The sibling need not send another one.
+                true
+            };
             // Every still-active, non-idle input must have reported before
             // the first aggregate fires; subsequent values use the slowest
             // such input's progress. Ended inputs were removed above, and an
@@ -2057,20 +2092,29 @@ async fn handle_envelope(
                 chain_started,
                 WATERMARK_INPUT_IDLE_TIMEOUT,
             ) else {
-                return Ok(false);
+                return Ok(None);
             };
             // A re-joining idle input can carry a stale value; never move
             // the downstream frontier backwards.
             let watermark = clamp_forwarded_watermark(*last_forwarded_watermark, candidate);
-            *last_forwarded_watermark = Some(watermark);
+            if ended && *last_forwarded_watermark == Some(watermark) {
+                return Ok(None); // EOS did not advance the frontier.
+            }
             if let Some(pool) = pool {
                 // Watermarks must not overtake data already accepted by the
                 // worker pool.
-                pool.flush().await?;
+                if ended {
+                    if !pool.flush_until_cancelled().await? {
+                        return Ok(Some(ChainEnd::Cancelled));
+                    }
+                } else {
+                    pool.flush().await?;
+                }
             }
+            *last_forwarded_watermark = Some(watermark);
             dispatch_watermark(chain, watermark).await?;
             send_downstream(chain, Envelope::Watermark(watermark)).await?;
-            Ok(false)
+            Ok(None)
         }
     }
 }
@@ -2459,6 +2503,16 @@ impl ProcessorWorkerPool {
     /// unable to advance its sequence, and an unbounded fence would park the
     /// chain forever with no error, no output, and no checkpoint progress.
     async fn flush(&self) -> Result<(), Error> {
+        if self.flush_until_cancelled().await? {
+            Ok(())
+        } else {
+            Err(Error::Process("processor worker pool was cancelled".into()))
+        }
+    }
+
+    /// Returns false only when cancellation interrupted the wait. Real
+    /// worker failures and timeouts stay errors.
+    async fn flush_until_cancelled(&self) -> Result<bool, Error> {
         let target = self.submitted.load(std::sync::atomic::Ordering::Acquire);
         let deadline = tokio::time::Instant::now() + FLUSH_TIMEOUT;
         loop {
@@ -2476,13 +2530,13 @@ impl ProcessorWorkerPool {
             tokio::pin!(notified);
             notified.as_mut().enable();
             if self.flushed.load(std::sync::atomic::Ordering::Acquire) >= target {
-                return Ok(());
+                return Ok(true);
             }
             let tick = tokio::time::sleep_until(deadline);
             tokio::pin!(tick);
             tokio::select! {
                 _ = self.cancellation.cancelled() => {
-                    return Err(Error::Process("processor worker pool was cancelled".into()));
+                    return Ok(false);
                 }
                 _ = &mut tick => {
                     return Err(Error::Process(format!(

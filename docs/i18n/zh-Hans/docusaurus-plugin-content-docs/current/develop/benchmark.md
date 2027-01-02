@@ -66,8 +66,8 @@ Rust：            rustc 1.100.0 (0ef1bc386 2026-11-09)
 构建 profile：    release（workspace 默认：lto = true, codegen-units = 1）
 ArkFlow commit：  712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead（tag v0.7.0）
 日期：            2027-01-02
-命令：            target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
-                  （N ∈ {1_000, 100_000, 1_000_000}；等价于 cargo run -p arkflow --release --example benchmark -- ...）
+命令：            target/release/examples/benchmark --json --count 1000 --warmup 1 --runs 1
+                  （另取 --count 100000、--count 1000000；每档独立运行三次）
 ```
 
 吞吐中位数（± 离散度 = 3 轮 (max−min)/median）：
@@ -91,8 +91,8 @@ ArkFlow commit：  712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead（tag v0.7.0）
 
 解读注意（完整细节见归档报告）：
 
-- 1,000 行档的流场景是 wall 0–1 ms 的单批运行；JSON 报告的整数毫秒计时器分辨不了这个量级，该档数字只应作量级参考。
-- `codec-json`、`json-decode`、`sql-hot-cache`、`json-decode-w200`、`state-backend` 的操作数有封顶（如 `count/100` 截断到 `[20, 2000]`），因此 100k 与 1M 两档数字持平是设计使然——规模轴对它们超过 100k 行后不再构成区分。
+- 1,000 行档的三个 SQL 流场景显示 `wall_ms` 为 0–1 ms。运行时间短，易受调度波动影响。只有展示的耗时截断为整数毫秒；`per_second` 按完整耗时计算。日志窗口场景更慢，例如 `window-journal-n1` 三轮耗时为 49–80 ms。
+- 输入从 100,000 行增至 1,000,000 行时，`codec-json`、`json-decode`、`sql-hot-cache` 从 1,000 批增至上限 2,000 批；`state-backend` 从 2,000 个键增至 4,000 个，每键各执行一次 put 和 get，即计时操作数从 4,000 增至 8,000。上述场景与 `json-decode-w200` 不同：后者两档均已达到 30 批上限。速率相近不代表工作量相同。
 - `window-journal-n1k` 在 1M 行档每轮约 19.5 分钟（EOF fire 为每个存活键提交一个 journal 事务——套件自文档化的 O(keys) 路径）；该档整套耗时由它主导。
 - 套件没有管道深度（1/3/5 跳）场景，也不报延迟分位数与内存峰值——这些协议维度在归档报告中记为缺口，本页不虚构。
 

@@ -96,8 +96,8 @@ Rust:             rustc 1.100.0 (0ef1bc386 2026-11-09)
 Build profile:    release (workspace default: lto = true, codegen-units = 1)
 ArkFlow commit:   712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead (tag v0.7.0)
 Date:             2027-01-02
-Command:          target/release/examples/benchmark --json --count <N> --warmup 1 --runs 1
-                  (N ∈ {1_000, 100_000, 1_000_000}; equivalent to cargo run -p arkflow --release --example benchmark -- ...)
+Command:          target/release/examples/benchmark --json --count 1000 --warmup 1 --runs 1
+                  (repeat with --count 100000 and --count 1000000; run each scale three times)
 ```
 
 Median throughput (± spread = (max−min)/median over 3 rounds):
@@ -121,14 +121,17 @@ Median throughput (± spread = (max−min)/median over 3 rounds):
 
 Reading notes (full detail in the archive report):
 
-- The 1,000-row column runs single-batch streams whose wall time is
-  0–1 ms; the JSON report's integer-millisecond timer cannot resolve that,
-  so treat that column as order-of-magnitude only.
-- `codec-json`, `json-decode`, `sql-hot-cache`, `json-decode-w200`, and
-  `state-backend` cap their operation counts (`count/100` clamped to
-  `[20, 2000]` and so on), so their numbers stay flat across the 100k and
-  1M columns by design — the scale axis does not exercise them past
-  100k rows.
+- At 1,000 rows the three SQL streams report `wall_ms` of 0–1 ms. They
+  are short enough for scheduling noise to matter. Only the displayed wall
+  time is truncated to milliseconds: `per_second` uses the full elapsed
+  duration. The journaled windows take longer; `window-journal-n1` took
+  49–80 ms across the three rounds.
+- From 100,000 to 1,000,000 requested rows, `codec-json`, `json-decode`
+  and `sql-hot-cache` increase from 1,000 to 2,000 batches (their cap).
+  `state-backend` increases from 2,000 to 4,000 keys: one put and one
+  get per key, or 4,000 vs. 8,000 timed operations. Only
+  `json-decode-w200` among these scenarios runs the same 30 batches at
+  both scales. Similar rates do not imply identical amounts of work.
 - `window-journal-n1k` at 1M rows took ~19.5 minutes per round (the EOF
   fire commits one journal transaction per live key — a documented
   O(keys) path); it dominates the suite's wall time at that scale.

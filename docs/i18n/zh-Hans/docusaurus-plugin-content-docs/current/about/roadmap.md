@@ -16,13 +16,13 @@ description: ArkFlow 的走向——近期已发布、进行中、评估中的�
 - **结构化 DLQ**：算子级 `on_error` 策略、固定死信信封、行级隔离、熔断器、DLQ 指标。
 - **持久化阶梯**：对象存储 WAL 保留与崩溃安全回收；Iceberg 输出（以 Kafka 源位点实现精确一次）；事务型 Kafka（L2/L3）。
 - **合身的构建**：连接器家族特性门禁，`engine-minimal` 面向边缘与自定义镜像。
+- **基准测试**：套件在 CI 运行（[#87](https://github.com/arkflow-rs/arkflow/issues/87)）。[v0.7.0 实测基线](/zh-Hans/docs/develop/benchmark)来自一台运行 macOS 的 Apple M1 Pro 笔记本，不代表其他平台的吞吐。
 
 ## 进行中
 
 今天就能核验的信号——每条附 issue：
 
 - **WASM 编译管道**——浏览器沙盒（[Playground](/zh-Hans/playground)）可检查流水线结构，并回放本地输入源、JSON/CDC 转换、批内 SQL 过滤、聚合与自连接、批处理和临时流窗口。完整 SQL 查询和外部服务仍需原生 ArkFlow（[#88](https://github.com/arkflow-rs/arkflow/issues/88)）。
-- **基准披露**——可复现基准套件随仓库发布并在 CI 运行（[#87](https://github.com/arkflow-rs/arkflow/issues/87)，已由该套件闭环）；为文档发布带完整环境标注的实测基线数字仍是未完成的工作，落地前文档**不**发布任何估计数字。
 - **社区连接器提案**——开放的 enhancement issue（如新增输出端目标 [#274](https://github.com/arkflow-rs/arkflow/issues/274)）走正常的 issue 分诊流程。
 
 ## 评估中
