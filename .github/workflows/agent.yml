@@ -45,11 +45,15 @@ jobs:
             git fetch --no-tags --depth=1 origin "$base" || true
           fi
           relevant=true
+          # Include the graph and component registries used by Hub validation,
+          # not every connector implementation in the two shared crates.
           if git diff --quiet --no-renames "$base" HEAD -- tools/arkflow-agent/ \
             crates/arkflow-server/ crates/{arkflow-core,arkflow-plugin}/Cargo.toml \
             crates/arkflow-core/src/{control,control_plane,config,configuration,job}{.rs,/} \
-            crates/arkflow-core/src/executor/job_runner_adapter.rs \
-            crates/arkflow-plugin/src/{lib.rs,input/generate.rs,output/drop.rs} \
+            crates/arkflow-core/src/{lib.rs,component/,input/,output/} \
+            crates/arkflow-core/src/executor/{mod,graph,job_runner_adapter,stream_adapter}.rs \
+            crates/arkflow-plugin/src/{lib.rs,feature_hints.rs,input/generate.rs,output/drop.rs,time/} \
+            crates/arkflow-plugin/src/{input,output,processor,buffer,temporary,codec,wal}/mod.rs \
             ci/release/ Cargo.toml Cargo.lock .cargo/ \
             rust-toolchain rust-toolchain.toml .github/workflows/agent.yml .github/workflows/release.yml; then
             relevant=false
