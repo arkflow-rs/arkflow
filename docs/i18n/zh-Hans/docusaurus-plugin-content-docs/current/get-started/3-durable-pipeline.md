@@ -15,7 +15,8 @@ description: 用一条带唯一标识的记录验证本地 WAL 在进程崩溃�
 需要原生 [ArkFlow CLI](./1-install.md) 和 Python 3（只用标准库）。下载并查看 [`verify_local_wal_replay.py`](https://github.com/arkflow-rs/arkflow/blob/main/examples/verify_local_wal_replay.py)，用它运行演练：
 
 ```bash
-python3 verify_local_wal_replay.py ./target/release/arkflow
+arkflow --version &&
+  python3 verify_local_wal_replay.py "$(command -v arkflow)"
 ```
 
 如果已经在当前源码仓库根目录，脚本路径为 `examples/verify_local_wal_replay.py`。该脚本可用 `v0.6.0` 引擎运行，不必重新构建 Next。它使用独立的临时目录和本机随机可用端口，仅强制终止自己启动的演练进程，不会接触你的运行实例、真实数据或 WAL。

@@ -57,8 +57,8 @@ streams:
 ## 2. 校验，然后运行
 
 ```bash
-./target/release/arkflow --config durable.yaml --validate
-./target/release/arkflow --config durable.yaml
+arkflow --config durable.yaml --validate
+arkflow --config durable.yaml
 ```
 
 你会在 stdout 上看到源源不断的 JSON 消息，并出现一个 `./data/wal` 目录。该配置的一个变体随仓库以
@@ -70,12 +70,12 @@ streams:
 先按 Ctrl+C 停止上一节前台运行的演练。只在测试目录执行下面的命令，整段用同一个 shell：
 
 ```bash
-./target/release/arkflow --config durable.yaml &
+arkflow --config durable.yaml &
 demo_pid=$!
 sleep 1
 kill -KILL "$demo_pid"
 wait "$demo_pid" || true
-./target/release/arkflow --config durable.yaml
+arkflow --config durable.yaml
 ```
 
 重启时如果有未确认的 WAL 条目，ArkFlow 会记录 `WAL recovery: replaying entries`。这个示例重启后也会生成新样本，看到输出行并不能证明 WAL 重放。要验证同一 ID 在**没有新输入**时重放，请用[可重复的本地 WAL 演练](/zh-Hans/docs/get-started/durable-pipeline)。
