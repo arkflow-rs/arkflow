@@ -192,6 +192,8 @@ connectors-sql = ["dep:datafusion-table-providers", "dep:ballista", "dep:duckdb"
 connectors-kafka = ["dep:rdkafka", "dep:rdkafka-sys", "dep:sasl2-sys"]
 # Python UDF processor: PyO3 + arrow bridge
 connectors-python = ["dep:pyo3", "dep:arrow-pyarrow"]
+# Opt-in only for official native archives that bundle CPython and PyArrow.
+bundled-python-runtime = ["connectors-python"]
 # MongoDB output
 connectors-mongodb = ["dep:mongodb"]
 # Pulsar input/output

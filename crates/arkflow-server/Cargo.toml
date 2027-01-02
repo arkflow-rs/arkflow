@@ -73,6 +73,8 @@ default = [
 connectors-sql = ["arkflow-plugin/connectors-sql"]
 connectors-kafka = ["arkflow-plugin/connectors-kafka"]
 connectors-python = ["arkflow-plugin/connectors-python"]
+# Opt-in only for official native archives that bundle CPython and PyArrow.
+bundled-python-runtime = ["connectors-python", "arkflow-plugin/bundled-python-runtime"]
 connectors-mongodb = ["arkflow-plugin/connectors-mongodb"]
 connectors-pulsar = ["arkflow-plugin/connectors-pulsar"]
 connectors-hdfs = ["arkflow-plugin/connectors-hdfs"]
