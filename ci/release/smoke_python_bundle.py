@@ -56,6 +56,7 @@ def smoke(package: Path):
     import pyarrow as pa
     import pyarrow.compute as pc
     root = pathlib.Path({str(runtime)!r}).resolve()
+    assert sys.flags.isolated == 1
     assert pathlib.Path(sys.prefix).resolve() == root
     assert pathlib.Path(pa.__file__).resolve().is_relative_to(root)
     assert pa.__version__ == {LOCK['pyarrow_version']!r}
@@ -74,8 +75,11 @@ def smoke(package: Path):
     with tempfile.TemporaryDirectory() as temp:
         config_path = Path(temp) / "pipeline.yaml"
         config_path.write_text(json.dumps(config))
+        # A CLI installed as a symlink must still find the extracted runtime.
+        entry = Path(temp) / "arkflow"
+        entry.symlink_to(package / "arkflow")
         wait_for_result(
-            [package / "arkflow", "--config", config_path], Path(temp),
+            [entry, "--config", config_path], Path(temp),
             python_env(), {"doubled": 42},
         )
 

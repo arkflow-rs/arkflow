@@ -28,7 +28,11 @@ pub(super) fn initialize() -> Result<(), String> {
             if unsafe { ffi::Py_IsInitialized() } != 0 {
                 return Ok(());
             }
-            let exe = std::env::current_exe().map_err(|e| format!("locating executable: {e}"))?;
+            // On macOS current_exe may identify the symlink used to launch us.
+            // The runtime belongs to the extracted executable, not the link.
+            let exe = std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .map_err(|e| format!("locating bundled executable: {e}"))?;
             let home = exe.with_file_name("python");
             let marker = match std::fs::read_to_string(home.join(".arkflow-bundled-runtime")) {
                 Ok(value) => value,
