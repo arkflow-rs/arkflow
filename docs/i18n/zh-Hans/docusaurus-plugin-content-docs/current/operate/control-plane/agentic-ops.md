@@ -14,7 +14,7 @@ Codex）能够巡检舰队、校验配置、提交审批请求并观察 rollout 
 Copilot 位于控制台*内部*，为人类起草提案并共享操作员会话；`arkflow-agent`
 姿态相反：一个拥有独立凭据的*外部* Agent 进程，工具目录严格白名单，
 **完全不能改变已部署配置** —— 它只能读取、校验，以及请求人类通过正常的
-[审批门](/docs/operate/control-plane/reconciliation#configuration-approval-gate)
+[审批门](./reconciliation.md#配置审批闸门)
 完成变更。
 
 ## 安装 Agent
