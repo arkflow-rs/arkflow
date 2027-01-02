@@ -18,6 +18,7 @@ glass.
 3. [Web console](./control-plane/console.md) — a tour of every console view.
 4. [Operations](./control-plane/operations.md) — day-2 operator workflows.
 5. [Reconciliation and rollout](./control-plane/reconciliation.md) — how changes propagate safely.
+6. [Agentic Ops](./control-plane/agentic-ops.md) — operate the Hub from external agents via the bounded MCP server.
 
 Every console action is a documented HTTP route — see the
 [API reference](../reference/api.md).

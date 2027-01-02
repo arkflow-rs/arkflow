@@ -1,0 +1,158 @@
+# Gate for the standalone ArkFlow Agent workspace (tools/arkflow-agent).
+# The agent is an independent Cargo workspace, so the root-workspace Rust CI
+# never compiles it; these jobs run its own fmt/clippy/test suite and, on
+# relevant changes, real same-commit Hub acceptance. Use the always-reported
+# Agent compatibility result for branch protection, not a path-filtered job.
+name: Agent (arkflow-agent)
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  changes:
+    name: Detect Agent and Hub changes
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.paths.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        name: Check both ends of the integration
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # For pull_request, HEAD is GitHub's test merge; compare to its
+          # base parent. For a multi-commit push, compare the full push.
+          base=HEAD^1
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then base="$BEFORE"; fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            # Old/forced pushes may not have the previous tip. Fail open
+            # for *running* the tests, never for declaring them successful.
+            git fetch --no-tags --depth=1 origin "$base" || true
+          fi
+          relevant=true
+          # Include the graph and component registries used by Hub validation,
+          # not every connector implementation in the two shared crates.
+          if git diff --quiet --no-renames "$base" HEAD -- tools/arkflow-agent/ \
+            crates/arkflow-server/ crates/{arkflow-core,arkflow-plugin}/Cargo.toml \
+            crates/arkflow-core/src/{control,control_plane,config,configuration,job}{.rs,/} \
+            crates/arkflow-core/src/{lib.rs,component/,input/,output/} \
+            crates/arkflow-core/src/executor/{mod,graph,job_runner_adapter,stream_adapter}.rs \
+            crates/arkflow-plugin/src/{lib.rs,feature_hints.rs,input/generate.rs,output/drop.rs,time/} \
+            crates/arkflow-plugin/src/{input,output,processor,buffer,temporary,codec,wal}/mod.rs \
+            ci/release/ Cargo.toml Cargo.lock .cargo/ \
+            rust-toolchain rust-toolchain.toml .github/workflows/agent.yml .github/workflows/release.yml; then
+            relevant=false
+          fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
+  agent-checks:
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    name: fmt / clippy / test (agent workspace)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/arkflow-agent
+          prefix-key: agent
+
+      - name: Rustfmt
+        working-directory: tools/arkflow-agent
+        run: cargo fmt --check
+
+      - name: Clippy (deny warnings)
+        working-directory: tools/arkflow-agent
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The real-Hub e2e target skips itself when ARKFLOW_SERVER_BIN is
+      # unset; the dedicated e2e job below always runs it.
+      - name: Test (agent workspace)
+        working-directory: tools/arkflow-agent
+        run: cargo test --locked
+
+      # ci/release carries the release version policy (check-version.py)
+      # that the release pipeline runs before any build.
+      - name: Test (release version policy)
+        run: python3 -m unittest discover -s ci/release
+
+  agent-real-hub-e2e:
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    name: Real same-version Hub e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: agent-e2e
+
+      # protoc is required by the root workspace build (arkflow-server).
+      - name: Install system dependencies (protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
+
+      # The e2e launches the same-commit Hub binary, so "agent 0.8.0 ↔ Hub
+      # 0.8.0" is exercised against the exact code under test.
+      - name: Build arkflow-server (same commit)
+        run: cargo build --locked -p arkflow-server --no-default-features
+
+      - name: Build arkflow-agent
+        working-directory: tools/arkflow-agent
+        run: cargo build --locked
+
+      - name: Run real-Hub e2e
+        working-directory: tools/arkflow-agent
+        env:
+          ARKFLOW_SERVER_BIN: ${{ github.workspace }}/target/debug/arkflow-server
+        run: cargo test --locked --test real_hub -- --nocapture
+
+  agent-gate:
+    name: Agent compatibility
+    if: always()
+    needs: [changes, agent-checks, agent-real-hub-e2e]
+    runs-on: ubuntu-latest
+    env:
+      DETECT: ${{ needs.changes.result }}
+      RELEVANT: ${{ needs.changes.outputs.relevant }}
+      CHECKS: ${{ needs.agent-checks.result }}
+      E2E: ${{ needs.agent-real-hub-e2e.result }}
+    steps:
+      - name: Verify required results
+        run: |
+          [[ "$DETECT" == success ]]
+          case "$RELEVANT" in
+            true)  [[ "$CHECKS" == success && "$E2E" == success ]] ;;
+            false) [[ "$CHECKS" == skipped && "$E2E" == skipped ]] ;;
+            *) exit 1 ;;
+          esac

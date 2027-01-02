@@ -1,0 +1,13 @@
+{
+  "_comment": "Claude Code project MCP config (.mcp.json) shape. Replace the placeholders before use; the token comes from the launcher environment/secret store, never from this file.",
+  "mcpServers": {
+    "arkflow": {
+      "command": "<ARKFLOW_AGENT_BIN>",
+      "args": ["stdio"],
+      "env": {
+        "ARKFLOW_HUB_URL": "<ARKFLOW_HUB_URL>",
+        "ARKFLOW_TOKEN": "<ARKFLOW_TOKEN>"
+      }
+    }
+  }
+}

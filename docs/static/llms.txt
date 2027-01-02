@@ -137,6 +137,7 @@
 ## Operate
 
 - [Control Plane](https://arkflow-rs.com/docs/operate/control-plane): Operate a fleet of ArkFlow nodes with the Hub — deployment, the web console, rollout orchestration, and recovery.
+- [Agentic Ops (external agents via MCP)](https://arkflow-rs.com/docs/operate/control-plane/agentic-ops): Operate an ArkFlow Hub from external AI agents — install the arkflow-agent, wire it into Claude Code, Cursor or Codex over stdio MCP, and distinguish inspection, queued diagnostics and opt-in approval requests.
 - [AI Copilot](https://arkflow-rs.com/docs/operate/control-plane/ai-copilot): The Hub's AI Copilot — capabilities, proposal-only safety model, configuration, limits, and audit.
 - [Backup, restore, and disaster recovery](https://arkflow-rs.com/docs/operate/control-plane/backup-restore-dr): Back up, restore, and rehearse disaster recovery for the control plane.
 - [Web console](https://arkflow-rs.com/docs/operate/control-plane/console): Tour of the ArkFlow web console — fleet overview, job DAG editor, rollouts, and runtime views.

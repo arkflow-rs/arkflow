@@ -145,6 +145,7 @@ pub enum Reply {
     Fleet(Fleet),
     Nodes(Page<Node>),
     Jobs(Page<Job>),
+    Approvals(Page<Approval>),
     Validation(JobValidation),
     Operation(Operation),
     Approval(Approval),

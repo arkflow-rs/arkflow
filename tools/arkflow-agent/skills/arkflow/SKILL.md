@@ -53,10 +53,19 @@ or ask for a token in chat. No model API key is required by this client.
    appears, pass it to `get_rollout`. Neither a pending request nor an
    approved request proves deployment. Compare the rollout state and **each
    requested node's** state and `observed_config_version` against the pinned
-   version. List missing or mismatched targets; do not report convergence.
+   version. Require `rollout.state == "converged"` and the exact requested
+   target set (one observation per node) at that version. List missing or
+   mismatched targets; do not report convergence otherwise.
 4. After a timeout, cancellation or lost receipt, do not resubmit. Reconcile
-   by known IDs or ask the operator to check the Hub console. If observation
-   isn't complete, report the last known state and ID rather than looping.
+   read-only: call `list_approvals` without `status`, paging by `page`,
+   `page_size` and `total`; a request may already have been decided. Compare
+   `config_version_id`, the exact target set, `batch_size`, `requester_id`
+   and submission time (`created_at_ms`). The transport error’s client
+   `correlation_id` is not the Hub approval ID. Read `get_approval` and then
+   any linked `get_rollout` only for a uniquely identified request. If the
+   search is incomplete, evidence is insufficient, or several candidates match,
+   report the uncertainty. Do not select a candidate or resubmit, even on an
+   empty list.
 
 ## Read-only example
 

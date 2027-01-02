@@ -166,6 +166,34 @@ jobs:
           cargo build --locked --release --target ${{ matrix.target }} -p arkflow -p arkflow-server \
             --features arkflow/bundled-python-runtime,arkflow-server/bundled-python-runtime
 
+      # The ArkFlow Agent is an independent Cargo workspace with its own
+      # target directory; it needs no bundled Python and no engine features.
+      - name: Build arkflow-agent
+        run: cargo build --locked --release --target ${{ matrix.target }} --manifest-path tools/arkflow-agent/Cargo.toml
+
+      - name: Package agent archive
+        shell: bash
+        run: |
+          WORKSPACE_VERSION="$(awk -F'"' '/^\[workspace.package\]/{in_pkg=1} in_pkg && /^version *=/{print $2; exit}' Cargo.toml)"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${WORKSPACE_VERSION}-dev"
+          fi
+          PKG="arkflow-agent-${VERSION}-${{ matrix.target }}"
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf -- "$STAGE"' EXIT
+          mkdir -p "${STAGE}/${PKG}/skills/arkflow"
+          cp "tools/arkflow-agent/target/${{ matrix.target }}/release/arkflow-agent" "${STAGE}/${PKG}/"
+          cp LICENSE README.md "${STAGE}/${PKG}/"
+          cp tools/arkflow-agent/skills/arkflow/SKILL.md "${STAGE}/${PKG}/skills/arkflow/SKILL.md"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            strip --strip-debug "${STAGE}/${PKG}/arkflow-agent"
+          fi
+          tar -czf "${PKG}.tar.gz" -C "${STAGE}" "${PKG}"
+          shasum -a 256 "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256"
+          echo "PKG_AGENT_NAME=${PKG}" >> "$GITHUB_ENV"
+
       - name: Package archive
         run: |
           WORKSPACE_VERSION="$(awk -F'"' '/^\[workspace.package\]/{in_pkg=1} in_pkg && /^version *=/{print $2; exit}' Cargo.toml)"
@@ -282,6 +310,39 @@ jobs:
           python3 "$GITHUB_WORKSPACE/ci/release/smoke_python_bundle.py" "$PWD" \
             || fail "relocated archive Python UDF failed"
 
+      # Smoke the agent archive the same way the engine archive is smoked:
+      # checksum, extraction, and the two offline entry points used by the
+      # install path (--version never needs configuration; list only needs
+      # well-formed env, never a reachable Hub).
+      - name: Verify archived arkflow-agent (build runner)
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::Archive ${PKG_AGENT_NAME}: $*" >&2
+            exit 1
+          }
+          archive="${PKG_AGENT_NAME}.tar.gz"
+          echo "Verify ${archive} SHA-256"
+          shasum -a 256 -c "${archive}.sha256" || fail "checksum verification failed"
+          smoke="$(mktemp -d)" || fail "cannot create extraction directory"
+          trap 'rm -rf -- "$smoke"' EXIT
+          tar -xzf "$archive" -C "$smoke" || fail "archive extraction failed"
+          cd "${smoke}/${PKG_AGENT_NAME}" || fail "expected package directory is missing"
+          [[ -f LICENSE && -f README.md && -f skills/arkflow/SKILL.md ]] \
+            || fail "archive is missing LICENSE, README.md or skills/arkflow/SKILL.md"
+          echo "Run archived arkflow-agent --version"
+          ./arkflow-agent --version || fail "arkflow-agent --version failed"
+          echo "Run archived arkflow-agent list (offline)"
+          ARKFLOW_HUB_URL=https://smoke.invalid ARKFLOW_TOKEN=smoke-token \
+            ./arkflow-agent list | python3 -c '
+          import json, sys
+          tools = json.load(sys.stdin)["tools"]
+          names = [tool["name"] for tool in tools]
+          assert "request_config_approval" not in names, names
+          assert len(names) == 10, names
+          ' || fail "offline tool list failed"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -289,6 +350,18 @@ jobs:
           path: |
             *.tar.gz
             *.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      # One copy of the installer as a release asset
+      # (releases/latest/download/install.sh). Uploaded from a single matrix
+      # entry so the merge in the release job keeps exactly one file.
+      - name: Upload install.sh artifact
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-sh
+          path: tools/arkflow-agent/install.sh
           if-no-files-found: error
           retention-days: 14
 
@@ -363,4 +436,56 @@ jobs:
             --notes 'Native archives include a pinned CPython 3.13 and PyArrow runtime. Keep the included python/ directory next to arkflow and arkflow-server. The macOS Python wheel targets macOS 12 or later; Linux native archives are built on Ubuntu 24.04 on their named architecture. / 原生包内置 Python 运行时，请保持 python/ 与两个可执行文件同目录。' \
             --generate-notes \
             --verify-tag \
-            *.tar.gz *.tar.gz.sha256 *.whl
+            *.tar.gz *.tar.gz.sha256 *.whl install.sh
+
+  # Render and publish the Homebrew tap formula after a successful stable tag
+  # release (prereleases must not change the stable formula).
+  # The tap repository and the HOMEBREW_TAP_TOKEN secret are not
+  # part of this repository's baseline infrastructure: when the secret is
+  # absent the job skips with a notice, and the release assets plus
+  # install.sh are unaffected (the settled productize-arkflow-agent-mcp
+  # trade-off).
+  homebrew-tap:
+    name: Update homebrew tap formula
+    needs: release
+    if: needs.release.result == 'success' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Skip when the tap infrastructure is not configured
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; skipping the arkflow-rs/homebrew-tap update. Release assets and install.sh are unaffected."
+            exit 0
+          fi
+
+      - name: Download all artifacts
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Render formula and update the tap
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        env:
+          TAP_REPO: arkflow-rs/homebrew-tap
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p Formula
+          python3 ci/release/render_homebrew.py ci/release/homebrew/arkflow-agent.rb.in \
+            "Formula/arkflow-agent.rb" "$VERSION" dist
+          ruby -c "Formula/arkflow-agent.rb" >/dev/null
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
+          install -D -m 0644 "Formula/arkflow-agent.rb" "tap/Formula/arkflow-agent.rb"
+          cd tap
+          git config user.name "arkflow-release-bot"
+          git config user.email "release@arkflow.rs"
+          git add Formula/arkflow-agent.rb
+          git commit -m "arkflow-agent ${GITHUB_REF_NAME}"
+          git push origin HEAD

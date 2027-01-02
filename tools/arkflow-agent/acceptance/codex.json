@@ -1,0 +1,13 @@
+{
+  "_comment": "Codex MCP config (~/.codex/config.toml) shape, mirrored as JSON: the TOML file declares [mcp_servers.arkflow] with command, args and env keys exactly as below. Replace the placeholders before use; the token comes from the launcher environment/secret store, never from this file.",
+  "mcp_servers": {
+    "arkflow": {
+      "command": "<ARKFLOW_AGENT_BIN>",
+      "args": ["stdio"],
+      "env": {
+        "ARKFLOW_HUB_URL": "<ARKFLOW_HUB_URL>",
+        "ARKFLOW_TOKEN": "<ARKFLOW_TOKEN>"
+      }
+    }
+  }
+}

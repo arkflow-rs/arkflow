@@ -1,0 +1,40 @@
+class ArkflowAgent < Formula
+  desc "Bounded operator client, JSON CLI and stdio MCP adapter for ArkFlow Hub"
+  homepage "https://github.com/arkflow-rs/arkflow"
+  url "@URL@"
+  sha256 "@SHA256@"
+  version "@VERSION@"
+  license "Apache-2.0"
+
+  on_macos do
+    if Hardware::CPU.arm?
+      url "@URL_aarch64-apple-darwin@"
+      sha256 "@SHA256_aarch64-apple-darwin@"
+    else
+      url "@URL_x86_64-apple-darwin@"
+      sha256 "@SHA256_x86_64-apple-darwin@"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
+      url "@URL_aarch64-unknown-linux-gnu@"
+      sha256 "@SHA256_aarch64-unknown-linux-gnu@"
+    else
+      url "@URL_x86_64-unknown-linux-gnu@"
+      sha256 "@SHA256_x86_64-unknown-linux-gnu@"
+    end
+  end
+
+  def install
+    bin.install "arkflow-agent"
+    # The bundled skill teaches host agents the same bounded tool set; it is
+    # data, not a program.
+    pkgshare.install "README.md"
+    (pkgshare/"skills/arkflow").install "skills/arkflow/SKILL.md"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/arkflow-agent --version")
+  end
+end

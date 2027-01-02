@@ -13,6 +13,8 @@ Hub 自带可选的 **AI Copilot**：一个由任意 OpenAI 兼容 API 支持的
 入口。若安全策略禁止向外部 LLM 发送舰队元数据，请跳过——它默认关闭，仅在
 配置后启用。
 
+**外部 Agent 是另一个入口：**[Agentic Ops MCP 服务](/docs/operate/control-plane/agentic-ops)让 Claude Code、Cursor、Codex 等工具用自己的最小权限凭据读取舰队、校验草稿并请求审批——默认只读，且无法部署任何东西。Copilot 不会向它们授予任何能力；接入需单独配置 Agent。
+
 ## 安全模型
 
 - **Proposal-only。** 产出配置的工具调用会返回经过校验的 proposal
