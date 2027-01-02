@@ -3,13 +3,13 @@
 ## Context
 
 - **现有 SDK（0.7.0 起，实验性）**：`crates/arkflow-py`（PyO3 0.28 + maturin）把 `Pipeline` 草稿拼成与 YAML 等价的 JSON 并交给 `EngineConfig`/`Engine`；公开面在 `crates/arkflow-py/python/arkflow/__init__.py`（重导出 `Pipeline`/`PipelineHandle`/`PyArrowBatch`/`BatchIterator`/四类异常/`run_yaml`）与 `_arkflow.pyi`。
-- **Builder 现状**：`src/pipeline.rs:129-226`：`from_iter`/`from_kafka`/`from_http`、`sql`/`map_batches`/`embedding`/`llm`、`to_qdrant`/`to_kafka`/`to_stdout`；配置由 `kwargs_to_config` 透传组件配置，`to_yaml`（:228-260）把草稿导出为可部署 YAML 并拒绝 `from_iter`/无 sink，`run_yaml`（:516-560）跑标准 YAML 并注入 `python_processors`。
-- **错误现状**：`src/errors.rs` 以 `type()` 动态创建 `ArkFlowError`→`ConfigError`/`ExecutionError`/`ConnectorError`；`raise()`（:100-122）只传 `error.to_string()`；`classify()`（:86-91）按 `Error` 变体映射异常类。引擎 `Error` 枚举（`crates/arkflow-core/src/lib.rs:89-162`）有 14 个变体（含 `Config`/`Process`/`WindowCapacity`/`Connection`/`Disconnection`/`Timeout`/`RateLimit`/`Authentication`/`InputChannelClosed`/`EOF` 等），无 code 出口。
+- **Builder 现状**：`src/pipeline.rs:129-226`：`from_iter`/`from_kafka`/`from_http`、`sql`/`map_batches`/`embedding`/`llm`、`to_qdrant`/`to_kafka`/`to_stdout`；配置由 `kwargs_to_config` 透传组件配置，`to_yaml`（:240-275）把草稿导出为可部署 YAML 并拒绝 `from_iter`/无 sink，`run_yaml`（:517-560）跑标准 YAML 并注入 `python_processors`。
+- **错误现状**：`src/errors.rs` 以 `type()` 动态创建 `ArkFlowError`→`ConfigError`/`ExecutionError`/`ConnectorError`；`raise()`（:107-128）只传 `error.to_string()`；`classify()`（:92-97）按 `Error` 变体映射异常类。引擎 `Error` 枚举（`crates/arkflow-core/src/lib.rs:89-162`）有 14 个变体（含 `Config`/`Process`/`WindowCapacity`/`Connection`/`Disconnection`/`Timeout`/`RateLimit`/`Authentication`/`InputChannelClosed`/`EOF` 等），无 code 出口。
 - **打包/发布现状**：
-  - `crates/arkflow-py/Cargo.toml`：`arkflow-plugin` 固定启用 `engine-minimal`、`ai-vector-rustls`、`processors-vrl`；可选 `kafka = ["arkflow-plugin/connectors-kafka"]`（:44）与 `extension-module`（:41）。`pyproject.toml:37-39` 的 `[tool.maturin] features = ["extension-module"]` 未启用 `kafka`。`test_packaging_gate.py:24-40` 断言默认依赖图不含 `rdkafka` 等重量级家族；`:42-59` 断言 `--features kafka` 可解析。
-  - `.github/workflows/python-wheel.yml`：仅 `linux` job（ubuntu-24.04，maturin-action，`--interpreter python3.12`，manylinux auto），上传 `wheels-linux`；顶部注释称 macOS 队列被 runner policy 取消（与 `release.yml:66-72` 现用 `macos-15`/`macos-15-intel` 构建 macOS 二进制的现状不符，需按实际可用性复核）。
+  - `crates/arkflow-py/Cargo.toml`：`arkflow-plugin` 固定启用 `engine-minimal`、`ai-vector-rustls`、`processors-vrl`；可选 `kafka = ["arkflow-plugin/connectors-kafka"]`（:51）与 `extension-module`（:47）。`pyproject.toml:34-35` 的 `[tool.maturin] features = ["extension-module"]` 未启用 `kafka`。`test_packaging_gate.py:24-40` 断言默认依赖图不含 `rdkafka` 等重量级家族；`:42-59` 断言 `--features kafka` 可解析。
+  - `.github/workflows/python-wheel.yml`：仅 `linux` job（ubuntu-24.04，maturin-action，`--interpreter python3.12`，manylinux auto），上传 `wheels-linux`；顶部注释称 macOS 队列被 runner policy 取消（与 `release.yml:77-84` 现用 `macos-15`/`macos-15-intel` 构建 macOS 二进制的现状不符，需按实际可用性复核）。
   - `release.yml`：#1679 后 `wheel` job `uses: ./.github/workflows/python-wheel.yml`（:54-56），`release` job `needs: [verify-tag, build, crates-dry-run, wheel]` 并 `download-artifact` merge-multiple 后上传 `*.tar.gz` `*.whl`（:205-220）——多平台 wheel 只需在 `python-wheel.yml` 增加作业与差异化 artifact 名，上传链路无需改结构。
-  - `docs/docs/sdk/python/install-and-wheels.md:16-31`：未上 PyPI；Python 3.9–3.13（wheel 只按单一解释器 3.12 构建）；Linux x86_64 only；macOS 本地构建；Windows 不支持。
+  - `docs/docs/sdk/python/install-and-wheels.md:16-34`：未上 PyPI；Python 3.9–3.13（wheel 只按单一解释器 3.12 构建）；Linux x86_64 only；macOS 本地构建；Windows 不支持。
 - **Wave 1 依赖**：`ai-native-pipeline-primitives`（批准并计划/已实施）新增 `text_chunk` 处理器；Wave 2 实现时若已合入即可绑定 builder 方法（任务中注明依赖）。`iceberg` 输出、`vector_search` 处理器在当前 main 已存在（`connectors-iceberg` feature、`ai-vector` 家族）。
 
 ## Goals / Non-Goals
@@ -112,11 +112,11 @@
 - **Python 版本**：启用 PyO3 `abi3-py39`（`arkflow-py` 特性 `abi3-py39 = ["pyo3/abi3-py39"]`，经 `wheel` 特性随 wheel 构建启用，workspace 门禁默认不启用）产出每平台单个 `cp39-abi3` wheel，覆盖 CPython 3.9–3.13；`requires-python >=3.9` 与 classifiers（3.9–3.13）保持。
   - 验证要求：同一 `cp39-abi3` wheel 在 Linux x86_64 上用 Python 3.9、3.12、3.13 各跑一遍完整 pytest（含零 `pyarrow` 环境）；aarch64 与 macOS arm64 在构建解释器外至少再选一个不同 Python 版本做安装+pytest smoke（runner 可得时 3.9 与 3.12/3.13）。
   - *备选*：逐解释器构建 5 个版本的 cp3x wheel（15 个矩阵项）——发布与验证成本线性增长、下载选择复杂；abi3 若在实现中遇到受限 API 阻塞（如某个 PyO3 调用不兼容 limited API），回退逐版本矩阵并把验证结论写进实现 PR。本设计以 abi3 为首选路径。
-- **Runner 事实核对**：`python-wheel.yml` 顶部「macOS 队列会被取消」的注释来自早先 runner 策略；`release.yml:66-72` 当前在 `macos-15`/`macos-15-intel` 上构建 macOS 二进制且 v0.7.0 已发布——实施第一步先验证 `macos-15` 作业能否正常调度；若策略仍拦截 macOS 作业，则保留「macOS 本地 `maturin build`」回退并把该事实写回 spec/文档（任务中给出判定与分支）。
+- **Runner 事实核对**：`python-wheel.yml` 顶部「macOS 队列会被取消」的注释来自早先 runner 策略；`release.yml:77-84` 当前在 `macos-15`/`macos-15-intel` 上构建 macOS 二进制且 v0.7.0 已发布——实施第一步先验证 `macos-15` 作业能否正常调度；若策略仍拦截 macOS 作业，则保留「macOS 本地 `maturin build`」回退并把该事实写回 spec/文档（任务中给出判定与分支）。
 
 ### D6：CI 拓扑与发布集成（尊重 #1679 结构）
 
-- 保持 `python-wheel.yml` 为 `workflow_call` + PR 路径过滤（`crates/arkflow-py/**`、workflow 自身）的可复用工作流，不新增 tag 触发的独立发布流程；`release.yml:54-56` 的 `wheel` job 调用它，`release` job 已 `download-artifact(merge-multiple)` 并上传 `*.whl`（:205-220）——新增的每平台 artifact 自动进入 Release 资产。
+- 保持 `python-wheel.yml` 为 `workflow_call` + PR 路径过滤（`crates/arkflow-py/**`、workflow 自身）的可复用工作流，不新增 tag 触发的独立发布流程；`release.yml:50-52` 的 `wheel` job 调用它，`release` job 已 `download-artifact(merge-multiple)` 并上传 `*.whl`（:205-220）——新增的每平台 artifact 自动进入 Release 资产。
 - `python-wheel.yml` 作业布局：`linux-x86_64`（构建 wheel；pytest 矩阵 3.9/3.12/3.13，其中零 pyarrow 环境至少一项）、`linux-aarch64`（ubuntu-24.04-arm，构建 wheel + pytest smoke）、`macos-arm64`（macos-15，构建 wheel + pytest smoke）；artifact 名 `wheels-linux-x86_64`、`wheels-linux-aarch64`、`wheels-macos-arm64`；保留 `--locked` 构建与既有 `pytest` 行为门禁语义（workspace `cargo test` 只编译该 crate，pytest 是唯一行为门禁）。
 - `release.yml` 其余 job 不变；tags 发布 0.8.0 时验证四类资产：二进制归档、wheel（三个平台）、`install.sh`（如 Wave 1 已引入）、校验文件。
 
