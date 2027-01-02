@@ -52,7 +52,7 @@ control-plane 模式。
 
 ### 旧版本文档有中文吗？
 
-0.7.x 与 current 树随附 zh-Hans。更早快照（0.6.x 及以前）英文优先；版本页会
+0.7.x、0.8.x 与 current 树随附 zh-Hans。更早快照（0.6.x 及以前）英文优先；版本页会
 说明。参见[发布说明](/zh-Hans/docs/releases/)。
 
 ## 性能

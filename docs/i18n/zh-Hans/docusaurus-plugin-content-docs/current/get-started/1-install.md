@@ -11,38 +11,60 @@ sidebar_position: 1
 
 ## 选稳定版还是 Next？
 
-- **稳定版**：使用 [v0.7.0 发布版](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)，并在文档版本菜单中选择 **0.7.x**。
+- **稳定版**：使用 [v0.8.0 发布版](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0)，并在文档版本菜单中选择 **0.8.x**。
 - **Next**：如需试用未发布的改动，在 `main` 上选择一个具体提交进行构建，记录其 SHA。
 
 ## 使用预编译 CLI
 
-从 [v0.7.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)下载与你的系统和 CPU 匹配的归档及同名的 `.sha256` 文件。
+从 [v0.8.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0)下载与你的系统和 CPU 匹配的归档及同名的 `.sha256` 文件。
 
 | 平台 | 归档 |
 | --- | --- |
-| macOS Apple 芯片 | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
-| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple 芯片 | `arkflow-0.8.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.8.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.8.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.8.0-aarch64-unknown-linux-gnu.tar.gz` |
 
 在下载目录中，将不含 `.tar.gz` 的包名赋给 `pkg`。以 Linux amd64 为例：
 
 ```bash
-pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
+pkg=arkflow-0.8.0-x86_64-unknown-linux-gnu
 shasum -a 256 -c "$pkg.tar.gz.sha256" &&
   tar -xzf "$pkg.tar.gz" &&
   export PATH="$PWD/$pkg:$PATH" &&
   arkflow --version
 ```
 
-Linux 也可用 `sha256sum -c "$pkg.tar.gz.sha256"` 校验。无需安装 Rust 工具链。原版 v0.7.0 归档含 `arkflow` 和 `arkflow-server`，即使不用 Python 处理器，启动时也需要与构建时匹配的 Python 动态库；Linux 还需兼容的 glibc。如果程序无法启动，建议改用 [Docker 镜像](../operate/docker.md) 或在本机从源码构建。
+Linux 也可用 `sha256sum -c "$pkg.tar.gz.sha256"` 校验。无需安装 Rust 工具链，也无需在宿主机预装 Python 动态库。自 v0.8.0 起，每个归档内置 `arkflow`、`arkflow-server` 以及位于 `python/` 目录下的可搬迁 CPython 与 PyArrow 运行时；请保持 `python/` 与二进制位于同一目录（通过符号链接调用时会按真实二进制路径自动定位）。Linux 归档已剥离 DWARF 调试信息以减小体积，运行仍需兼容的 glibc。如果程序无法启动，建议改用 [Docker 镜像](../operate/docker.md) 或在本机从源码构建。
+
+### 安装 `arkflow-agent`（MCP / CLI）
+
+若需从外部编码 Agent（Claude Code、Cursor、Codex）或 CLI 脚本操作 ArkFlow Hub，请安装与 Hub 版本匹配（`0.8.0`）的独立 `arkflow-agent` 二进制。
+
+**安装脚本**（Linux/macOS，x86_64/aarch64；不使用 sudo——请先下载检视脚本再执行）：
+
+```sh
+version=v0.8.0
+curl -fL "https://github.com/arkflow-rs/arkflow/releases/download/$version/install.sh" -o install.sh
+sh install.sh --version "$version" --dir "$HOME/.local/bin" --dry-run
+sh install.sh --version "$version" --dir "$HOME/.local/bin"
+arkflow-agent --version
+```
+
+**Homebrew tap**（tap formula 发布后可用于 macOS/Linux）：
+
+```sh
+brew install arkflow-rs/tap/arkflow-agent
+```
+
+[v0.8.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0)同样附带独立的 `arkflow-agent-0.8.0-<target>.tar.gz` 归档与同名 `.sha256` 校验文件。MCP 宿主接入、所需环境变量与操作手册见 [Agentic Ops 指南](/zh-Hans/docs/operate/control-plane/agentic-ops)。
 
 ## 从源码构建稳定版 CLI
 
-使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.7.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.7.0/docker/Dockerfile)。
+使用 Rust 1.97 或更高版本。Linux 全量构建需要 C/C++ 工具链（含 Clang 与 CMake）、`pkg-config`、`protoc`，以及 OpenSSL、SQLite、Python 和 libcurl 的开发包。发布镜像用到的 Debian 构建依赖见 [v0.8.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.8.0/docker/Dockerfile)。
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.8.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
 export PATH="$PWD/target/release:$PATH"
@@ -109,7 +131,7 @@ cargo build --release -p arkflow --no-default-features --features engine-minimal
 引擎镜像发布了 `linux/amd64` 和 `linux/arm64` 两种架构：
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
+docker pull ghcr.io/arkflow-rs/arkflow:v0.8.0
 ```
 
 Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。从源码构建时，为 release 链接留足内存和磁盘；调试引擎本身请用 debug 构建。

@@ -59,7 +59,7 @@ Full SDK boundary list: [SDK limitations](/docs/sdk/python/limitations).
 ## Documentation-side boundaries
 
 - Versioned snapshots older than 0.7.x are English-first (zh-Hans ships for
-  current + 0.7.x).
+  current, 0.8.x, and 0.7.x).
 - The examples gallery is generated; hand edits between the gallery markers
   are overwritten by the generator.
 

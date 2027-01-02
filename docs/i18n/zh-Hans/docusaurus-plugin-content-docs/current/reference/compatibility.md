@@ -1,6 +1,6 @@
 ---
 sidebar_position: 8
-description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0.7 升级路径。
+description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0.8 升级路径。
 ---
 
 # 兼容与升级矩阵
@@ -13,13 +13,14 @@ description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0
 
 | 版本 | 状态 | 重点 | 升级路径 |
 | --- | --- | --- | --- |
-| **0.7.x** | 已发布（当前稳定版） | 舰队加固（每节点凭据、mTLS、标签、审批、限流、HA）、特性门控构建、持久 DLQ、Iceberg 输出、pause/resume、split 放置、Python SDK、OpenAPI 生成的 API 参考 | 自 0.6.x——见 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0) |
+| **0.8.x** | 已发布（当前稳定版） | `arkflow-agent` MCP 独立发行包与 Agentic Ops、可搬迁内置 CPython/PyArrow 运行时、Linux DWARF 瘦身、输入结束水位线推进、`memory` 输入支持省略配置 | 自 0.7.x——见 [0.8.0 发布说明](/zh-Hans/docs/releases/0.8.0) |
+| **0.7.x** | 已发布 | 舰队加固（每节点凭据、mTLS、标签、审批、限流、HA）、特性门控构建、持久 DLQ、Iceberg 输出、pause/resume、split 放置、Python SDK、OpenAPI 生成的 API 参考 | 自 0.6.x——见 [0.7.0 发布说明](/zh-Hans/docs/releases/0.7.0) |
 | **0.6.x** | 已发布 | 统一执行内核（流编译为 JobSpec）、Job DAG、事件时间窗口、嵌入式 KV 状态、checkpoint/savepoint、本地 + S3 WAL、精确一次 Kafka(L3)、控制面（Hub/Agent/控制台） | 自 0.5.x——文档路由见[路由迁移表](/zh-Hans/docs/migration/routes) |
 | **0.5.x** | 已发布 | WAL 持久化、投递语义加固、背压模型 | 自 0.3.x |
 | **0.3.x** | 已发布（较旧） | 组件目录扩展、元数据列 | 自 0.2.x |
 | **0.2.x** | 已发布（较旧） | 首个稳定的 YAML 配置面 | — |
 
-早于 0.7.x 的快照英文优先；current 树与 0.7.x 随附 zh-Hans。
+早于 0.7.x 的快照英文优先；current 树、0.8.x 与 0.7.x 随附 zh-Hans。
 
 ## 引入与弃用的接口面
 
@@ -37,8 +38,20 @@ description: 版本支持矩阵、引入与弃用的接口面，以及 0.2 → 0
 | 审计访问控制 | 0.7.0 | `GET /audit` 强制 `ReadAudit` + `audit` scope | operator 角色得到 `403` |
 | 向量输出批次语义 | 0.7.0 | 文档化的行级 upsert/幂等契约 | 见 [qdrant 原子性](/zh-Hans/docs/components/outputs/qdrant#batch-atomicity-and-idempotency) |
 | Python SDK | 0.7.0 | 实验性——任何版本都可能破坏 | 固定版本 |
+| `arkflow-agent` MCP 服务与独立包 | 0.8.0 | 四平台独立归档、`install.sh`、Homebrew tap、`list_approvals`、`--version` | 版本与 ArkFlow 发行版一致；见 [Agentic Ops](/zh-Hans/docs/operate/control-plane/agentic-ops) |
+| 原生发行归档 | 0.8.0 | 内置可搬迁 CPython 3.13 与 PyArrow 运行时；Linux 剥离 DWARF 调试信息 | 保持 `python/` 与 `arkflow`/`arkflow-server` 同目录 |
+| 输入结束水位线推进 | 0.8.0 | 输入结束时合格水位线继续推进，打开的窗口得以关闭并冲刷 | 修复有界输入下窗口停滞问题 |
+| `memory` 输入配置 | 0.8.0 | 支持省略配置块 | 向后兼容 |
 
 ## 升级路径
+
+### 0.7.x → 0.8.x
+
+从 0.7.x 升级无破坏性配置或 API 变更。备份状态目录与 Hub 存储，使用
+`arkflow --config <file> --validate` 和 `arkflow-server check-config` 校验配置，
+并参考 [0.8.0 发布说明](/zh-Hans/docs/releases/0.8.0)。使用原生归档时请将随附的
+`python/` 目录保留在 `arkflow` 与 `arkflow-server` 同级目录；将 `arkflow-agent`
+升级到匹配的 `0.8.0`，并将容器镜像更新到 `v0.8.0`、Helm Chart 更新到 `0.3.0`。
 
 ### 0.6.x → 0.7.x
 

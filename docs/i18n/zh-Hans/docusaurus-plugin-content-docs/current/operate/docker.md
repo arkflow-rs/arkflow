@@ -9,7 +9,7 @@ description: 以 Docker 容器方式运行 ArkFlow。
 
 ## 选镜像标签
 
-固定实际发布的镜像标签（例如 `v0.7.0`，不要省略 `v`）或摘要，不要在生产环境使用会变化的 `:latest`。
+固定实际发布的镜像标签（例如 `v0.8.0`，不要省略 `v`）或摘要，不要在生产环境使用会变化的 `:latest`。
 自 `v0.7.0` 起镜像为多架构（linux/amd64 与 linux/arm64）。`v0.6.0` 镜像只有 Linux amd64；ARM64 机器运行它需要启用 Docker 模拟，或者[从源码构建原生镜像](#自行构建镜像)。
 
 ## 运行引擎
@@ -20,7 +20,7 @@ description: 以 Docker 容器方式运行 ArkFlow。
 docker run -d --name arkflow \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:v0.7.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
+  ghcr.io/arkflow-rs/arkflow:v0.8.0   # 固定使用已发布的 tag(或 digest);生产环境不要浮动 :latest
 ```
 
 - **`-v arkflow-data:/app/data`** 只持久化 `/app/data` 下的文件。把本地 WAL、嵌入式状态及本地 checkpoint 存储指向这个卷；写到其他目录的文件不会保留。
@@ -49,7 +49,7 @@ health_check:
 ```bash
 docker run --rm \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
-  ghcr.io/arkflow-rs/arkflow:v0.7.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.8.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -60,7 +60,7 @@ docker run --rm \
 Dockerfile 需要完整的工具链头（clang、protobuf-compiler、OpenSSL、libcurl，以及 Python UDF 处理器所需的 python3-dev）;`cargo-chef` 的 planner/builder 拆分把依赖重编译排除在每次变更的路径之外：
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.8.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 docker build -f docker/Dockerfile -t arkflow:local .
 ```
@@ -77,9 +77,9 @@ release profile 使用 fat LTO；构建需要充足的磁盘与内存（BuildKit
 ```diff
  docker run -d --name arkflow \
     -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
--  ghcr.io/arkflow-rs/arkflow:v0.7.0
+-  ghcr.io/arkflow-rs/arkflow:v0.8.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:v0.7.0
++  ghcr.io/arkflow-rs/arkflow:v0.8.0
 ```
 
 **二、split 放置节点从不宣告 `network_shuffle`。**

@@ -1,6 +1,6 @@
 ---
 sidebar_position: 8
-description: Version support matrix, introduced/deprecated surfaces, and upgrade paths 0.2 → 0.7.
+description: Version support matrix, introduced/deprecated surfaces, and upgrade paths 0.2 → 0.8.
 ---
 
 # Compatibility and upgrade matrix
@@ -15,14 +15,15 @@ upgrade paths.
 
 | Version | Status | Highlights | Upgrade path |
 | --- | --- | --- | --- |
-| **0.7.x** | Released (current stable) | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
+| **0.8.x** | Released (current stable) | `arkflow-agent` MCP packages & Agentic Ops, relocatable bundled CPython/PyArrow runtime, Linux DWARF strip, end-of-input watermark advancement, optional `memory` input config | from 0.7.x — see the [0.8.0 release notes](/docs/releases/0.8.0) |
+| **0.7.x** | Released | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
 | **0.6.x** | Released | Unified execution kernel (streams compile to JobSpec), Job DAG, event-time windows, embedded KV state, checkpoints/savepoints, WAL with local + S3 backends, exactly-once Kafka (L3), control plane (Hub/Agent/console) | from 0.5.x — see [route migration map](/docs/migration/routes) for docs routes |
 | **0.5.x** | Released | WAL durability, delivery-semantics hardening, backpressure model | from 0.3.x |
 | **0.3.x** | Released (older) | Component catalog expansion, metadata columns | from 0.2.x |
 | **0.2.x** | Released (older) | First stable YAML config surface | — |
 
-Snapshots older than 0.7.x are English-first; the current tree and 0.7.x ship
-with zh-Hans.
+Snapshots older than 0.7.x are English-first; the current tree, 0.8.x, and 0.7.x
+ship with zh-Hans.
 
 ## Introduced and deprecated surfaces
 
@@ -40,8 +41,22 @@ table maps the surfaces most likely to affect an upgrade.
 | Audit access control | 0.7.0 | `GET /audit` now enforces `ReadAudit` + `audit` scope | operator role gets `403` |
 | Vector output batch semantics | 0.7.0 | documented row-level upsert/idempotency contract | see [qdrant atomicity](/docs/components/outputs/qdrant#batch-atomicity-and-idempotency) |
 | Python SDK | 0.7.0 | experimental — may break in any release | pin the version |
+| `arkflow-agent` MCP server & packages | 0.8.0 | standalone 4-platform archives, `install.sh`, Homebrew tap, `list_approvals`, `--version` | version matches ArkFlow release; see [Agentic Ops](/docs/operate/control-plane/agentic-ops) |
+| Native release archives | 0.8.0 | bundled relocatable CPython 3.13 + PyArrow runtime; Linux DWARF debug info stripped | keep `python/` alongside `arkflow` / `arkflow-server` |
+| End-of-input watermarks | 0.8.0 | eligible watermarks advance on EOF so open windows close and flush | fixes stalled windows on bounded inputs |
+| `memory` input configuration | 0.8.0 | omitted configuration block is now accepted | backward compatible |
 
 ## Upgrade paths
+
+### 0.7.x → 0.8.x
+
+No breaking configuration or API changes from 0.7.x. Back up state directories
+and the Hub store, validate configs with `arkflow --config <file> --validate`
+and `arkflow-server check-config`, and follow the
+[0.8.0 release notes](/docs/releases/0.8.0). For native archives, keep the
+bundled `python/` directory next to `arkflow` and `arkflow-server`. Match
+`arkflow-agent` `0.8.0` to Hub `0.8.0`, and update container images to `v0.8.0`
+and Helm chart to `0.3.0`.
 
 ### 0.6.x → 0.7.x
 

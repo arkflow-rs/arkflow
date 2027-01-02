@@ -11,27 +11,27 @@ The chart defaults to a single replica and uses the `Recreate` update strategy.
 ## Check chart access
 
 For a published OCI chart, check whether the registry serves the specific
-**chart version** you plan to use. This example checks chart version 0.2.0;
+**chart version** you plan to use. This example checks chart version 0.3.0;
 chart versions are separate from engine image tags.
 
 ```bash
-helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.2.0
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.3.0
 ```
 
 Registry access only confirms that you can read the chart. Before installing,
 verify that the selected chart and image start together and pass both probes
 with your configuration.
 
-### Preview the v0.7.0 manifests without OCI access
+### Preview the v0.8.0 manifests without OCI access
 
-If the OCI lookup fails, you can still render manifests from the v0.7.0
-source tag. The tagged chart (0.2.0) defaults to the matching engine image
-(`appVersion` 0.7.0), so no `image.tag` override is needed.
+If the OCI lookup fails, you can still render manifests from the v0.8.0
+source tag. The tagged chart (0.3.0) defaults to the matching engine image
+(`appVersion` 0.8.0), so no `image.tag` override is needed.
 
 ```bash
-git clone --depth 1 --branch v0.7.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.7.0
-git -C arkflow-v0.7.0 sparse-checkout set deploy/charts/arkflow
-chart=./arkflow-v0.7.0/deploy/charts/arkflow
+git clone --depth 1 --branch v0.8.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.8.0
+git -C arkflow-v0.8.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.8.0/deploy/charts/arkflow
 helm template my-arkflow "$chart"
 ```
 
@@ -44,7 +44,7 @@ rendered workload is not a healthy installation.
 
 The following sections (including modes, control-plane and TLS guidance)
 describe the chart in the current source tree, which may be newer than the
-tagged v0.7.0 preview; check those settings against the chart and engine
+tagged v0.8.0 preview; check those settings against the chart and engine
 version you intend to use.
 
 ## Modes

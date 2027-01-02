@@ -60,8 +60,8 @@ version and read the changelog before upgrading. See
 
 ### Are old documentation versions translated?
 
-0.7.x and the current tree ship with zh-Hans. Older snapshots (0.6.x and
-earlier) are English-first; the version page states this. See
+0.7.x, 0.8.x, and the current tree ship with zh-Hans. Older snapshots (0.6.x
+and earlier) are English-first; the version page states this. See
 [Release notes](/docs/releases/).
 
 ## Performance

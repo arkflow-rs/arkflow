@@ -69,6 +69,7 @@ const sidebars: SidebarsConfig = {
     ]},
     {type: 'category', label: 'Release Notes', items: [
       'releases/index',
+      'releases/0.8.0',
       'releases/0.7.0',
     ]},
     {type: 'category', label: 'About', link: {type: 'doc', id: 'about/product-overview'}, items: [

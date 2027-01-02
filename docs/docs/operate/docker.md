@@ -12,7 +12,7 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a published image tag (for example `v0.7.0`, including the `v`) or a
+Pin a published image tag (for example `v0.8.0`, including the `v`) or a
 digest. Avoid floating `:latest` in production. Images from `v0.7.0` onward
 are multi-arch (linux/amd64 and linux/arm64). The `v0.6.0` image is Linux
 amd64 only; on ARM64, run it with Docker emulation enabled or
@@ -27,7 +27,7 @@ your configuration at that path is all a single-node deployment needs:
 docker run -d --name arkflow \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:v0.7.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.8.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-v arkflow-data:/app/data`** persists only files under `/app/data`.
@@ -72,7 +72,7 @@ before it enters orchestration:
 ```bash
 docker run --rm \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
-  ghcr.io/arkflow-rs/arkflow:v0.7.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.8.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -88,7 +88,7 @@ OpenSSL, libcurl, python3-dev for the Python UDF processor); the
 per-change path:
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.8.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 docker build -f docker/Dockerfile -t arkflow:local .
 ```
@@ -110,9 +110,9 @@ durable paths inside it:
 ```diff
  docker run -d --name arkflow \
     -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
--  ghcr.io/arkflow-rs/arkflow:v0.7.0
+-  ghcr.io/arkflow-rs/arkflow:v0.8.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:v0.7.0
++  ghcr.io/arkflow-rs/arkflow:v0.8.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**
