@@ -38,32 +38,27 @@ or you want the console and API to describe targets by environment and tier.
 
 ## Steps
 
-1. **Inspect current labels** for a node:
+1. In the signed-in console, open **Overview**, expand the intended node by ID,
+   and choose **Labels**. The editor opens with that node's current labels.
+2. Keep every label that should remain, and add or update `tier=edge` on its
+   own line. Select **Confirm** to replace the complete label map. Reopen
+   **Labels** for the same node and check the saved values.
+3. In **Rollouts**, choose **Label selector** and enter the label pairs. For API
+   requests, supply the selector instead of `node_ids`. If you must specify exact
+   IDs before submitting, use **Pick nodes** instead. An empty match is rejected.
+4. Submit according to the approval policy:
+   - **Approval off:** select **Create rollout**.
+   - **Approval required:** select **Submit for approval**. This creates a pending
+     request, not a rollout. In **Approvals → Pending**, a different authorized
+     approver (not the requester) checks the pinned IDs against the intended
+     nodes. Do not approve a mismatch.
+     If they match, select **Approve** and confirm. Once the rollout is created,
+     the approved request under **All** shows its rollout ID.
+5. After creation, open that rollout in **Rollouts** and verify the node IDs and
+   convergence in its detail view.
 
-   ```bash
-   curl -s -H "Authorization: Bearer $TOKEN" \
-     http://hub:8080/api/v1/nodes | jq '.items[] | {node_id, labels}'
-   ```
-
-2. **Replace a node's labels** (full map):
-
-   ```bash
-   curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{"labels":{"env":"prod","tier":"edge"}}' \
-     http://hub:8080/api/v1/nodes/node-a/labels
-   ```
-
-3. **Create a rollout with a selector.** In the console, choose "label
-   selector" and enter the pairs; through the API, send the selector in place of
-   `node_ids`. The response shows the resolved node set.
-4. **Review the resolved set before applying.** An empty set is rejected; a
-   smaller set than expected usually means a typo or a node that has not been
-   labelled yet.
-5. If `approval_required` is on, submit for approval; the approver sees the
-   pinned node set.
-
-After setting labels, switch the target method to Label selector. Check the matched nodes before creating the rollout; other nodes will not be changed.
+The selector preview counts currently registered nodes; it does not list every
+ID that can match the stored labels.
 
 <ControlPlaneScreenshot step="rollout-targets" alt="Rollout form with the staging and edge label selector and matched node" />
 
@@ -89,7 +84,7 @@ After setting labels, switch the target method to Label selector. Check the matc
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `no_matching_nodes` | Selector matches no durable node | Check label spelling and that nodes are labelled. |
-| Fewer nodes than expected | Node not labelled or re-registered without labels | Label it, then create a new rollout. |
+| A target is missing from a created rollout | Its stored labels did not match when the target list was fixed. Re-registration does not clear labels. | Check the node ID and saved labels. For a new rollout, correct the labels or pick the intended nodes by ID. |
 | Rollout targets a drained node | Matching reads durable records by design | Drain state does not remove labels; use an explicit list or wait. |
 | Label update had no effect on a rollout | Selector resolved earlier | Create a new rollout. |
 
