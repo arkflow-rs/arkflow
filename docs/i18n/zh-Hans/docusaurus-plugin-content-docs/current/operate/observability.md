@@ -40,6 +40,12 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据�
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | 处理错误。 |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | 停留在链路出边上的信封（积压）。 |
 | `arkflow_job_chain_mean_latency_us` | gauge | `job`, `chain` | 平均每批处理时间（µs）。 |
+| `arkflow_job_chain_ai_requests_total` / `_ai_retries_total` / `_ai_errors_total` | counter | `job`, `chain` | AI 逻辑调用数（`llm`/`embedding`，含结构化校验纠正重试）、暂态 HTTP 重试次数与最终失败数。 |
+| `arkflow_job_chain_ai_tokens_in_total` / `_ai_tokens_out_total` | counter | `job`, `chain` | AI 调用累计输入 / 输出 Token 数（优先响应 `usage`，缺失时按 `ceil(chars / 4)` 估算）。 |
+| `arkflow_job_chain_ai_latency_us_total` | counter | `job`, `chain` | AI 逻辑调用端到端累计耗时（µs）。 |
+| `arkflow_job_chain_ai_rate_limit_wait_us_total` / `_ai_rate_limit_timeouts_total` | counter | `job`, `chain` | AI 限流与 Token 预算累计等待时长（µs）及等待超时次数。 |
+| `arkflow_job_chain_ai_circuit_open_total` / `_ai_circuit_rejected_total` | counter | `job`, `chain` | AI 熔断器进入 open 的次数，以及 open / 半开饱和期间快速拒绝的请求数。 |
+| `arkflow_job_chain_ai_validation_failures_total` | counter | `job`, `chain` | `llm` 的 `output_schema` 结构化输出校验失败次数（含触发纠正重试的尝试）。 |
 | `arkflow_job_checkpoint_duration_ms` | gauge | `job` | 最近一次检查点耗时。 |
 | `arkflow_job_checkpoint_failures_total` | counter | `job` | 失败的检查点。 |
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | 各源中最大的水位线滞后。 |
@@ -51,6 +57,9 @@ Job 位于 `arkflow_job_*`。所有序列都携带 `# HELP`/`# TYPE` 元数据�
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | 旧版 Stream 计数器（名称不变）。 |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Stream 输入 WAL 的后台刷盘失败次数（未启用持久化时为 0）。 |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | 旧版 Stream gauge 指标。 |
+| `arkflow_stream_ai_requests_total` / `_ai_tokens_in_total` / `_ai_tokens_out_total` / `_ai_errors_total` | counter | `stream_id` | Stream 级聚合 AI 调用数、输入/输出 Token 与错误数（对 `kernel_chains` 求和）。 |
+| `arkflow_stream_ai_rate_limit_wait_us_total` / `_ai_circuit_rejected_total` | counter | `stream_id` | Stream 级聚合 AI 限流等待时长（µs）与熔断拒绝次数。 |
+| `arkflow_stream_ai_mean_latency_us` | gauge | `stream_id` | Stream 级 AI 调用平均端到端耗时（µs，`ai_latency_us_total / ai_requests_total`，0 请求时为 0）。 |
 
 标签使用固定词表——作业/链路/Stream 标识符，外加可选的 `node` 标签。消息内容、关联 ID
 与错误文本绝不会成为标签，因此基数受限于所配置的负载规模（每个进程 O（作业数 × 链路数））。

@@ -1,0 +1,362 @@
+/*
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *        http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use arkflow_core::executor::metrics::ChainMetrics;
+use arkflow_core::Error;
+use serde_json::json;
+
+use super::circuit_breaker::AiCircuitBreaker;
+use super::clock::MockClock;
+use super::rate_limit::AiRateLimiter;
+use super::usage::{estimate_tokens, RawUsage, SettledUsage};
+use super::validation::{build_correction_message, OutputValidator};
+use super::{
+    validate_circuit_breaker, validate_rate_limit, AiCircuitBreakerConfig, AiRateLimitConfig,
+};
+
+#[test]
+fn usage_prefers_provider_counts_and_falls_back_to_ceil_div_4() {
+    assert_eq!(estimate_tokens(0), 0);
+    assert_eq!(estimate_tokens(1), 1);
+    assert_eq!(estimate_tokens(4), 1);
+    assert_eq!(estimate_tokens(5), 2);
+    assert_eq!(estimate_tokens(9), 3);
+
+    // Provider usage present (llm).
+    let settled = SettledUsage::from_raw(
+        Some(RawUsage {
+            prompt_tokens: Some(100),
+            completion_tokens: Some(40),
+            total_tokens: Some(140),
+        }),
+        4,
+        4,
+        true,
+    );
+    assert_eq!(
+        settled,
+        SettledUsage {
+            tokens_in: 100,
+            tokens_out: 40,
+            budget_tokens: 140,
+        }
+    );
+
+    // Provider usage absent (llm): ceil(chars/4) for both legs.
+    let est_llm = SettledUsage::from_raw(None, 13, 9, true);
+    assert_eq!(
+        est_llm,
+        SettledUsage {
+            tokens_in: 4,
+            tokens_out: 3,
+            budget_tokens: 7,
+        }
+    );
+
+    // Provider usage present (embedding, even when only total_tokens is set).
+    let emb_total_only = SettledUsage::from_raw(
+        Some(RawUsage {
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: Some(12),
+        }),
+        100,
+        0,
+        false,
+    );
+    assert_eq!(
+        emb_total_only,
+        SettledUsage {
+            tokens_in: 12,
+            tokens_out: 0,
+            budget_tokens: 12,
+        }
+    );
+
+    // Provider usage absent (embedding).
+    let est_emb = SettledUsage::from_raw(None, 9, 0, false);
+    assert_eq!(
+        est_emb,
+        SettledUsage {
+            tokens_in: 3,
+            tokens_out: 0,
+            budget_tokens: 3,
+        }
+    );
+}
+
+#[tokio::test]
+async fn rpm_burst_waits_for_refill_and_enforces_max_wait() {
+    let clock = MockClock::manual();
+    let limiter = AiRateLimiter::new(Some(60), None, 1500, clock.clone());
+
+    // Initial burst equals capacity (60) with zero wait.
+    for _ in 0..60 {
+        let waited = limiter.acquire("LLM API").await.unwrap();
+        assert_eq!(waited, Duration::ZERO);
+    }
+
+    // 61st request must wait ~1s (60 rpm = 1 req/s); dropping the future while
+    // waiting must NOT consume a token (cancel safety).
+    let cancel_clock = clock.clone();
+    tokio::select! {
+        _ = limiter.acquire("LLM API") => panic!("must park while bucket is empty"),
+        _ = tokio::task::yield_now() => {}
+    }
+    assert_eq!(limiter.available_request_tokens(), 0.0);
+    let _ = cancel_clock;
+
+    // Spawn a waiter, advance clock by 1s, verify it succeeds and records 1s wait.
+    let limiter = Arc::new(limiter);
+    let waiter_limiter = Arc::clone(&limiter);
+    let handle = tokio::spawn(async move { waiter_limiter.acquire("LLM API").await });
+    tokio::task::yield_now().await;
+    clock.advance(Duration::from_secs(1));
+    let waited = handle.await.unwrap().unwrap();
+    assert_eq!(waited, Duration::from_secs(1));
+    assert!(limiter.available_request_tokens() < 1.0);
+
+    // Now bucket is empty again, and max_wait_ms is 1500ms while 60 rpm needs
+    // 1000ms; advance only 500ms (total 1000ms fits) — instead test timeout
+    // with a tight max_wait_ms=500ms.
+    let tight = AiRateLimiter::new(Some(60), None, 500, clock.clone());
+    for _ in 0..60 {
+        tight.acquire("LLM API").await.unwrap();
+    }
+    let err = tight.acquire("LLM API").await.unwrap_err();
+    let msg = err.error.to_string();
+    assert!(msg.contains("rate limit timeout"), "{msg}");
+    assert!(msg.contains("max_wait_ms=500"), "{msg}");
+    assert!(msg.contains("requests_per_minute=60"), "{msg}");
+}
+
+#[tokio::test]
+async fn tpm_negative_balance_waits_until_non_negative() {
+    let clock = MockClock::manual();
+    // 600 tokens/min = 10 tokens/sec; capacity 600.
+    let limiter = Arc::new(AiRateLimiter::new(None, Some(600), 120_000, clock.clone()));
+
+    // Spend 700 tokens -> balance becomes -100 (deficit 100 -> 10s wait at 10 tok/s).
+    limiter.settle_tokens(700);
+    assert!((limiter.token_balance() - (-100.0)).abs() < 1e-6);
+
+    // Immediate wait with max_wait_ms=5000ms would time out.
+    let short = AiRateLimiter::new(None, Some(600), 5_000, clock.clone());
+    short.settle_tokens(700);
+    let err = short.acquire("LLM API").await.unwrap_err();
+    assert!(
+        err.error.to_string().contains("token budget exhausted"),
+        "{}",
+        err.error
+    );
+
+    // Sufficient max_wait_ms: parks until +10s, then passes with waited == 10s.
+    let waiter_limiter = Arc::clone(&limiter);
+    let handle = tokio::spawn(async move { waiter_limiter.acquire("LLM API").await });
+    tokio::task::yield_now().await;
+    clock.advance(Duration::from_secs(5));
+    assert!(!handle.is_finished(), "still negative at +5s (-50 tokens)");
+    clock.advance(Duration::from_secs(5));
+    let waited = handle.await.unwrap().unwrap();
+    assert_eq!(waited, Duration::from_secs(10));
+    assert!(limiter.token_balance().abs() < 1e-6);
+}
+
+#[tokio::test]
+async fn circuit_breaker_lifecycle_threshold_4xx_cooldown_half_open_and_metrics() {
+    let clock = MockClock::manual();
+    let metrics = ChainMetrics::default();
+    let breaker = Arc::new(AiCircuitBreaker::new(
+        &AiCircuitBreakerConfig {
+            failure_threshold: 2,
+            cooldown_ms: 10_000,
+            half_open_max_calls: 2,
+        },
+        clock.clone(),
+    ));
+
+    // 4xx / deterministic failures never increment or trip the breaker.
+    for _ in 0..5 {
+        let permit = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+        permit.record_deterministic_failure();
+    }
+    assert_eq!(breaker.state_name(), "closed");
+    assert_eq!(metrics.ai_circuit_open_total.load(Ordering::Relaxed), 0);
+
+    // 1st transient failure -> still closed.
+    let p1 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    p1.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "closed");
+    assert_eq!(metrics.ai_circuit_open_total.load(Ordering::Relaxed), 0);
+
+    // 2nd consecutive transient failure -> opens circuit.
+    let p2 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    p2.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "open");
+    assert_eq!(metrics.ai_circuit_open_total.load(Ordering::Relaxed), 1);
+
+    // During cooldown: fast-fails without letting calls through.
+    clock.advance(Duration::from_millis(9_999));
+    let err = breaker
+        .acquire_permit("LLM API", Some(&metrics))
+        .err()
+        .expect("open breaker must reject");
+    assert!(err.to_string().contains("circuit breaker is open"), "{err}");
+    assert_eq!(metrics.ai_circuit_rejected_total.load(Ordering::Relaxed), 1);
+
+    // Cooldown elapsed -> half-open allows at most `half_open_max_calls = 2` probes.
+    clock.advance(Duration::from_millis(1));
+    let probe1 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let probe2 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    assert_eq!(breaker.state_name(), "half_open");
+    let err = breaker
+        .acquire_permit("LLM API", Some(&metrics))
+        .err()
+        .expect("3rd concurrent probe must be rejected");
+    assert!(err.to_string().contains("half-open"), "{err}");
+    assert_eq!(metrics.ai_circuit_rejected_total.load(Ordering::Relaxed), 2);
+
+    // Probe 1 fails transiently -> immediately re-opens and restarts cooldown!
+    probe1.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "open");
+    assert_eq!(metrics.ai_circuit_open_total.load(Ordering::Relaxed), 2);
+    // Completing probe 2 afterwards must not overwrite Open state.
+    probe2.record_success();
+    assert_eq!(breaker.state_name(), "open");
+
+    // Wait full cooldown again -> both probes succeed -> closes and resets count!
+    clock.advance(Duration::from_millis(10_000));
+    let probe_a = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let probe_b = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    probe_a.record_success();
+    assert_eq!(breaker.state_name(), "half_open");
+    probe_b.record_success();
+    assert_eq!(breaker.state_name(), "closed");
+
+    // Failure counter was reset: 1 more transient failure stays closed.
+    let p3 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    p3.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "closed");
+}
+
+#[test]
+fn validation_rejects_bad_schemas_and_summarizes_up_to_3_errors() {
+    // Non-object and illegal meta-schema rejected at compile time.
+    assert!(OutputValidator::compile(&json!("not-an-object")).is_err());
+    let bad = OutputValidator::compile(&json!({"type": "not_a_real_type"}))
+        .err()
+        .expect("invalid schema must fail");
+    assert!(bad.to_string().contains("output_schema"), "{bad}");
+
+    let validator = OutputValidator::compile(&json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "category": {"type": "string", "enum": ["billing", "ops"]},
+            "urgency": {"type": "integer", "minimum": 1, "maximum": 5},
+            "tags": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["category", "urgency", "tags"]
+    }))
+    .unwrap();
+
+    // Valid JSON passes.
+    assert!(validator
+        .validate_json_text(r#"{"category":"billing","urgency":3,"tags":["a"]}"#)
+        .is_ok());
+
+    // Markdown fenced JSON MUST be rejected (strict standard JSON only).
+    let fenced = "```json\n{\"category\":\"billing\",\"urgency\":3,\"tags\":[]}\n```";
+    let err = validator.validate_json_text(fenced).unwrap_err();
+    assert!(err.contains("invalid JSON"), "{err}");
+
+    // Schema violation includes JSON paths and bounds error summary to <= 500 chars.
+    let missing_and_bad = r#"{"category":"unknown","urgency":"high","tags":[123,456]}"#;
+    let err = validator.validate_json_text(missing_and_bad).unwrap_err();
+    assert!(err.contains("/category"), "{err}");
+    assert!(err.contains("/urgency"), "{err}");
+    assert!(err.contains("/tags/0"), "{err}");
+    assert!(
+        err.chars().count() <= 500,
+        "summary too long: {}",
+        err.len()
+    );
+
+    // Correction prompt embeds summary without exceeding cap.
+    let prompt = build_correction_message(&"x".repeat(800));
+    assert!(prompt.contains("Return ONLY valid raw JSON"));
+    assert!(prompt.contains(&"x".repeat(500)));
+    assert!(!prompt.contains(&"x".repeat(501)));
+}
+
+#[test]
+fn config_validation_rejects_out_of_domain_values() {
+    let ok_rl = AiRateLimitConfig::default();
+    assert!(validate_rate_limit("llm processor", &ok_rl).is_ok());
+
+    for bad in [
+        AiRateLimitConfig {
+            requests_per_minute: Some(0),
+            ..Default::default()
+        },
+        AiRateLimitConfig {
+            tokens_per_minute: Some(0),
+            ..Default::default()
+        },
+        AiRateLimitConfig {
+            max_wait_ms: 300_001,
+            ..Default::default()
+        },
+    ] {
+        let err = validate_rate_limit("llm processor", &bad).unwrap_err();
+        assert!(matches!(err, Error::Config(_)), "{err:?}");
+    }
+
+    let ok_cb = AiCircuitBreakerConfig::default();
+    assert!(validate_circuit_breaker("llm processor", &ok_cb).is_ok());
+
+    for bad in [
+        AiCircuitBreakerConfig {
+            failure_threshold: 0,
+            ..Default::default()
+        },
+        AiCircuitBreakerConfig {
+            failure_threshold: 101,
+            ..Default::default()
+        },
+        AiCircuitBreakerConfig {
+            cooldown_ms: 999,
+            ..Default::default()
+        },
+        AiCircuitBreakerConfig {
+            cooldown_ms: 3_600_001,
+            ..Default::default()
+        },
+        AiCircuitBreakerConfig {
+            half_open_max_calls: 0,
+            ..Default::default()
+        },
+        AiCircuitBreakerConfig {
+            half_open_max_calls: 11,
+            ..Default::default()
+        },
+    ] {
+        let err = validate_circuit_breaker("llm processor", &bad).unwrap_err();
+        assert!(matches!(err, Error::Config(_)), "{err:?}");
+    }
+}

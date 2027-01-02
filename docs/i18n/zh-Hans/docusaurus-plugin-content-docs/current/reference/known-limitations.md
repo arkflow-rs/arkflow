@@ -17,6 +17,10 @@ description: 汇总的已知限制，含版本边界与替代方案。
 | Job DAG 连接中的时间（lookup）连接、非等值连接、跨节点 shuffle 连接 | current | 补全用 `lookup` processor；连接保持同节点；经 topic 重分区 |
 | WAL 的跨节点 HA（复制 WAL / 共识） | current | 对象存储 WAL，或前置可重放的持久 source(Kafka) |
 | 多输入 `sliding_window` / `join` 旧式缓冲 | 0.6 起编译期拒绝 | Job DAG window/join 算子 |
+| AI `rate_limit` 与 `circuit_breaker` 作用域（`llm` / `embedding`） | current（单处理器实例级，不跨流/跨节点共享） | 在模型网关层实施全局硬配额；参见[实战配方：带 Token 预算与熔断降级的在线 RAG 问答](/zh-Hans/docs/build/recipes/governed-rag-qa) |
+| AI Token 预算记账口径（`tokens_per_minute`） | current（客户端近似：优先响应 `usage`，缺失按 `ceil(chars / 4)` 估算；并发在途允许有限瞬时超支） | 在供应商/网关侧配置严格 Token 配额 |
+| `text_chunk` 分块粒度 | current（Unicode 字符窗口 + 分隔符递归，不含分词器或跨批语义会话切分） | 配置 `separators`，或用 Python UDF 处理器接入精确分词器 |
+| 向量检索处理器（`vector_search` / `milvus_search` / `pgvector_search`）AI 治理层 | current（保留既有 `concurrency` 与 `retry_count`，本批未迁移至 `rate_limit` / `circuit_breaker`） | 调整 `concurrency`/`retry_count` 或在向量库前放置限流代理 |
 
 ## 连接器
 

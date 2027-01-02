@@ -25,7 +25,10 @@
 - [Case: IoT telemetry with windowed aggregation](https://arkflow-rs.com/docs/build/recipes/case-telemetry-windows): End-to-end case — IoT sensor telemetry batched into windows and aggregated per sensor.
 - [Case: durable webhook collection](https://arkflow-rs.com/docs/build/recipes/case-webhook-durable): End-to-end case — collect third-party webhooks durably and forward them to Kafka.
 - [How to: ingest CDC with Debezium](https://arkflow-rs.com/docs/build/recipes/cdc-debezium): Ingest database change events with Debezium, JSON or Schema Registry encoded.
+- [Recipe: event structured extraction and semantic routing](https://arkflow-rs.com/docs/build/recipes/event-structured-extraction): Extract schema-validated JSON from Kafka events with llm (output_schema + validation_retries), route with SQL, alert via webhook, and isolate failures to DLQ.
+- [Recipe: governed RAG Q&A with token budget and circuit breaker](https://arkflow-rs.com/docs/build/recipes/governed-rag-qa): Build an online RAG Q&A pipeline protected by RPM/TPM rate limits, circuit breaking, DLQ degradation, and Prometheus AI observability metrics.
 - [How to: ingest over HTTP](https://arkflow-rs.com/docs/build/recipes/http-ingestion): Receive HTTP webhooks and events with the HTTP input server.
+- [Recipe: incremental document indexing](https://arkflow-rs.com/docs/build/recipes/incremental-doc-indexing): Split streaming Kafka JSON documents with text_chunk, embed concurrently with dimensions, and upsert idempotently into Qdrant (with Milvus/pgvector variants).
 - [How to: consume Kafka and write to SQL](https://arkflow-rs.com/docs/build/recipes/kafka-to-sql): Consume JSON messages from Kafka and append them into a SQL database.
 - [Recipe: semantic search](https://arkflow-rs.com/docs/build/recipes/semantic-search): Retrieval-only semantic search with vector_search and pgvector_search, including threshold tuning.
 - [Recipe: vector RAG pipeline](https://arkflow-rs.com/docs/build/recipes/vector-rag-pipeline): End-to-end vector RAG — embed documents, store in Qdrant/Milvus/pgvector, and answer with retrieval.
@@ -111,6 +114,7 @@
 - [Protobuf](https://arkflow-rs.com/docs/components/processors/protobuf): ArkFlow documentation page.
 - [Python](https://arkflow-rs.com/docs/components/processors/python): ArkFlow documentation page.
 - [SQL](https://arkflow-rs.com/docs/components/processors/sql): ArkFlow documentation page.
+- [Text Chunk](https://arkflow-rs.com/docs/components/processors/text_chunk): Split a UTF-8 text column into overlapping chunks and expand each input row into one row per chunk.
 - [Vector Search](https://arkflow-rs.com/docs/components/processors/vector-search): ArkFlow documentation page.
 - [VRL](https://arkflow-rs.com/docs/components/processors/vrl): ArkFlow documentation page.
 - [Redis](https://arkflow-rs.com/docs/components/temporary/redis)

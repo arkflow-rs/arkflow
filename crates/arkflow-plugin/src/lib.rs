@@ -12,6 +12,8 @@
  *    limitations under the License.
  */
 
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
+pub(crate) mod ai_runtime;
 pub mod benchmark;
 pub mod buffer;
 pub mod codec;

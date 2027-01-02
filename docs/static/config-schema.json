@@ -8067,6 +8067,7 @@
             "protobuf_to_arrow",
             "python",
             "sql",
+            "text_chunk",
             "vector_search",
             "vrl"
           ],
@@ -8941,6 +8942,18 @@
               "type": "integer",
               "description": "Maximum rows per HTTP request. Defaults to 32."
             },
+            "concurrency": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64,
+              "default": 1,
+              "description": "Maximum in-flight batch requests (1..=64). Defaults to 1 (sequential)."
+            },
+            "dimensions": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Optional output vector dimensions forwarded as 'dimensions' in the request body (e.g. Matryoshka truncation). Omitted when unset."
+            },
             "timeout_ms": {
               "type": "integer",
               "description": "HTTP request timeout in milliseconds. Defaults to 30000."
@@ -8955,6 +8968,58 @@
                 "type": "string"
               },
               "description": "Extra HTTP headers, e.g. Azure's 'api-key'."
+            },
+            "rate_limit": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional per-instance request-rate and token-budget rate limiter.",
+              "properties": {
+                "requests_per_minute": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Maximum HTTP attempts per minute (initial burst equals this quota). Omit for unlimited."
+                },
+                "tokens_per_minute": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Approximate token budget per minute settled from response usage (or ceil(chars/4) fallback). Omit for unlimited."
+                },
+                "max_wait_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 300000,
+                  "default": 30000,
+                  "description": "Maximum wait time in milliseconds when rate-limit or token-budget capacity is exhausted (0..=300000; 0 fails immediately). Defaults to 30000."
+                }
+              }
+            },
+            "circuit_breaker": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout).",
+              "properties": {
+                "failure_threshold": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "default": 5,
+                  "description": "Consecutive transient logical-call failures required to open the circuit (1..=100). Defaults to 5."
+                },
+                "cooldown_ms": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 3600000,
+                  "default": 30000,
+                  "description": "Cooldown duration in milliseconds while open before half-open probing (1000..=3600000). Defaults to 30000."
+                },
+                "half_open_max_calls": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "default": 1,
+                  "description": "Number of probe calls allowed in half-open state; all must succeed to close the circuit (1..=10). Defaults to 1."
+                }
+              }
             }
           },
           "required": [
@@ -9441,6 +9506,69 @@
             },
             "response_format": {
               "description": "OpenAI response_format specification passed through verbatim to the request body for structured output."
+            },
+            "output_schema": {
+              "type": "object",
+              "description": "Optional JSON Schema object validated locally against each row's completion text (strict JSON parsing without Markdown fences)."
+            },
+            "validation_retries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5,
+              "default": 0,
+              "description": "Maximum structured-output correction retries per row when output_schema validation fails (0..=5). Defaults to 0; values > 0 require 'output_schema'."
+            },
+            "rate_limit": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional per-instance request-rate and token-budget rate limiter.",
+              "properties": {
+                "requests_per_minute": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Maximum HTTP attempts per minute (initial burst equals this quota). Omit for unlimited."
+                },
+                "tokens_per_minute": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Approximate token budget per minute settled from response usage (or ceil(chars/4) fallback). Omit for unlimited."
+                },
+                "max_wait_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 300000,
+                  "default": 30000,
+                  "description": "Maximum wait time in milliseconds when rate-limit or token-budget capacity is exhausted (0..=300000; 0 fails immediately). Defaults to 30000."
+                }
+              }
+            },
+            "circuit_breaker": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout).",
+              "properties": {
+                "failure_threshold": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100,
+                  "default": 5,
+                  "description": "Consecutive transient logical-call failures required to open the circuit (1..=100). Defaults to 5."
+                },
+                "cooldown_ms": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 3600000,
+                  "default": 30000,
+                  "description": "Cooldown duration in milliseconds while open before half-open probing (1000..=3600000). Defaults to 30000."
+                },
+                "half_open_max_calls": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "default": 1,
+                  "description": "Number of probe calls allowed in half-open state; all must succeed to close the circuit (1..=10). Defaults to 1."
+                }
+              }
             }
           },
           "required": [
@@ -11052,6 +11180,270 @@
           "examples": [
             {
               "query": "SELECT *, __meta_source AS source FROM flow"
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "title": "text_chunk",
+          "description": "Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns.",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "text_chunk",
+              "description": "Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns."
+            },
+            "name": {
+              "type": "string",
+              "description": "Optional logical name for this instance."
+            },
+            "codec": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "title": "debezium_json",
+                  "description": "Decodes Debezium CDC Envelope JSON (before/after/op/source/ts_ms) into a columnar Arrow batch; attach to a Kafka input consuming a Debezium topic. CDC offset is the Kafka input's ack-gated offset.",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "debezium_json"
+                    },
+                    "on_error": {
+                      "type": "string",
+                      "enum": [
+                        "fail",
+                        "dlq",
+                        "drop"
+                      ],
+                      "default": "fail",
+                      "description": "Decode-error policy: `fail` (default) fails the batch on the first bad message; `dlq` carries bad messages as marker rows the kernel routes to error_output; `drop` discards bad messages and decodes the rest. The legacy value `skip` is accepted as an alias of `drop`. Applies to input decoding only."
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "title": "json",
+                  "description": "Encodes/decodes Arrow RecordBatches as JSON byte payloads.",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "json"
+                    },
+                    "on_error": {
+                      "type": "string",
+                      "enum": [
+                        "fail",
+                        "dlq",
+                        "drop"
+                      ],
+                      "default": "fail",
+                      "description": "Decode-error policy: `fail` (default) fails the batch on the first bad message; `dlq` carries bad messages as marker rows the kernel routes to error_output; `drop` discards bad messages and decodes the rest. The legacy value `skip` is accepted as an alias of `drop`. Applies to input decoding only."
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "title": "protobuf",
+                  "description": "Encodes/decodes Arrow RecordBatches using a Protobuf descriptor.",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "protobuf"
+                    },
+                    "on_error": {
+                      "type": "string",
+                      "enum": [
+                        "fail",
+                        "dlq",
+                        "drop"
+                      ],
+                      "default": "fail",
+                      "description": "Decode-error policy: `fail` (default) fails the batch on the first bad message; `dlq` carries bad messages as marker rows the kernel routes to error_output; `drop` discards bad messages and decodes the rest. The legacy value `skip` is accepted as an alias of `drop`. Applies to input decoding only."
+                    },
+                    "message_type": {
+                      "type": "string",
+                      "description": "Fully-qualified Protobuf message type name."
+                    },
+                    "proto_inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Paths to .proto files."
+                    },
+                    "proto_includes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Include paths for proto resolution."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "message_type",
+                    "proto_inputs"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "title": "schema_registry",
+                  "description": "Decodes Confluent wire-format Protobuf and Avro messages by resolving the schema id from a Schema Registry, with an optional subject compatibility gate.",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "schema_registry"
+                    },
+                    "on_error": {
+                      "type": "string",
+                      "enum": [
+                        "fail",
+                        "dlq",
+                        "drop"
+                      ],
+                      "default": "fail",
+                      "description": "Decode-error policy: `fail` (default) fails the batch on the first bad message; `dlq` carries bad messages as marker rows the kernel routes to error_output; `drop` discards bad messages and decodes the rest. The legacy value `skip` is accepted as an alias of `drop`. Applies to input decoding only."
+                    },
+                    "registry_url": {
+                      "type": "string",
+                      "description": "Confluent Schema Registry base URL."
+                    },
+                    "message_type": {
+                      "type": "string",
+                      "description": "Fully-qualified Protobuf message type. Required for Protobuf schemas; omit for Avro."
+                    },
+                    "subject": {
+                      "type": "string",
+                      "description": "Registry subject for the compatibility gate."
+                    },
+                    "min_compatibility": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "backward",
+                        "forward",
+                        "full"
+                      ],
+                      "description": "Minimum subject compatibility level enforced on the first decoded message. Requires `subject`."
+                    },
+                    "auth": {
+                      "type": "object",
+                      "description": "Optional registry authentication.",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "basic",
+                            "bearer"
+                          ]
+                        },
+                        "username": {
+                          "type": "string"
+                        },
+                        "password": {
+                          "type": "string"
+                        },
+                        "token": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "registry_url"
+                  ]
+                }
+              ]
+            },
+            "on_error": {
+              "type": "string",
+              "enum": [
+                "fail",
+                "dlq",
+                "drop",
+                "error_column"
+              ],
+              "description": "Error policy. Omit for the legacy behavior (route the failed batch to error_output when one is configured, otherwise fail). `fail` forces failure even with an error_output; `dlq` routes failed records to error_output; `drop` discards them; `error_column` passes failed rows downstream with an `__error` column (row-error protocol processors only)."
+            },
+            "field": {
+              "type": "string",
+              "description": "Name of the input UTF-8 text column to split."
+            },
+            "chunk_field": {
+              "type": "string",
+              "description": "Name of the appended chunk text column. Defaults to 'chunk'."
+            },
+            "index_field": {
+              "type": "string",
+              "description": "Name of the appended 0-based UInt32 chunk index column. Defaults to 'chunk_index'."
+            },
+            "count_field": {
+              "type": "string",
+              "description": "Name of the appended UInt32 total chunk count column for the source row. Defaults to 'chunk_count'."
+            },
+            "chunk_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1000,
+              "description": "Maximum characters (Unicode scalar values) per chunk, 1..=100000. Defaults to 1000."
+            },
+            "chunk_overlap": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 100,
+              "description": "Number of overlapping characters between adjacent chunks; must be strictly less than chunk_size. Defaults to 100."
+            },
+            "strategy": {
+              "type": "string",
+              "enum": [
+                "fixed",
+                "recursive"
+              ],
+              "description": "Chunking strategy: 'fixed' (character window) or 'recursive' (separator-priority recursive split). Defaults to 'recursive'."
+            },
+            "separators": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "description": "Ordered separator priority list used by the 'recursive' strategy. Defaults to [\"\\n\\n\", \"\\n\", \"。\", \". \", \" \"]."
+            },
+            "trim": {
+              "type": "boolean",
+              "default": true,
+              "description": "Trim leading/trailing whitespace on chunks and drop chunks that become empty. Defaults to true."
+            },
+            "max_chunks_per_row": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "default": 1024,
+              "description": "Maximum number of chunks a single input row may emit before triggering a row-level error, 1..=100000. Defaults to 1024."
+            }
+          },
+          "required": [
+            "type",
+            "field"
+          ],
+          "examples": [
+            {
+              "field": "text",
+              "chunk_size": 800,
+              "chunk_overlap": 80,
+              "strategy": "recursive"
             }
           ]
         },

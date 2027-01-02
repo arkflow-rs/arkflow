@@ -1,0 +1,40 @@
+# Streaming text chunking: split UTF-8 documents into overlapping chunks
+# and expand each input row into one row per chunk while preserving all
+# input columns.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/text_chunk_example.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: text-chunk-demo
+    input:
+      type: memory
+      messages:
+        - |
+          {"doc_id": "doc-1", "text": "ArkFlow is a high-performance Rust stream processing engine.\n\nIt supports AI-native primitives such as streaming text chunking, governed LLM/embedding calls, and structured output validation."}
+          {"doc_id": "doc-2", "text": "Short documents whose length is at or below chunk_size pass through as a single chunk with chunk_index=0 and chunk_count=1."}
+
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: text_chunk
+          field: text
+          chunk_field: chunk
+          index_field: chunk_index
+          count_field: chunk_count
+          chunk_size: 80
+          chunk_overlap: 16
+          strategy: recursive
+          trim: true
+          max_chunks_per_row: 128
+          on_error: dlq
+
+    output:
+      type: stdout
+
+    error_output:
+      type: stdout

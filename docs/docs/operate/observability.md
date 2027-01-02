@@ -49,6 +49,12 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | Processing errors. |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | Envelopes parked on the chain's outbound edges (backlog). |
 | `arkflow_job_chain_mean_latency_us` | gauge | `job`, `chain` | Mean per-batch processing time (µs). |
+| `arkflow_job_chain_ai_requests_total` / `_ai_retries_total` / `_ai_errors_total` | counter | `job`, `chain` | Logical AI calls started (`llm`/`embedding`, incl. validation retries), transient HTTP retries, and terminal AI call failures. |
+| `arkflow_job_chain_ai_tokens_in_total` / `_ai_tokens_out_total` | counter | `job`, `chain` | Cumulative input / output tokens (`usage` preferred, `ceil(chars / 4)` fallback). |
+| `arkflow_job_chain_ai_latency_us_total` | counter | `job`, `chain` | Cumulative end-to-end logical AI call latency (µs). |
+| `arkflow_job_chain_ai_rate_limit_wait_us_total` / `_ai_rate_limit_timeouts_total` | counter | `job`, `chain` | Time spent waiting for AI rate-limit / token-budget tokens (µs) and wait timeout count. |
+| `arkflow_job_chain_ai_circuit_open_total` / `_ai_circuit_rejected_total` | counter | `job`, `chain` | AI circuit-breaker transitions to open and requests rejected while open or half-open saturated. |
+| `arkflow_job_chain_ai_validation_failures_total` | counter | `job`, `chain` | `llm` `output_schema` validation failures (including attempts retried via `validation_retries`). |
 | `arkflow_job_checkpoint_duration_ms` | gauge | `job` | Last checkpoint duration. |
 | `arkflow_job_checkpoint_failures_total` | counter | `job` | Failed checkpoints. |
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | Max watermark lag across sources. |
@@ -60,6 +66,9 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | Legacy Stream counters (names unchanged). |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Background flush failures of the Stream's input WAL (0 without durability). |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | Legacy Stream gauges. |
+| `arkflow_stream_ai_requests_total` / `_ai_tokens_in_total` / `_ai_tokens_out_total` / `_ai_errors_total` | counter | `stream_id` | Stream-level aggregated AI call, token, and error counters summed across `kernel_chains`. |
+| `arkflow_stream_ai_rate_limit_wait_us_total` / `_ai_circuit_rejected_total` | counter | `stream_id` | Stream-level aggregated AI rate-limit wait time (µs) and circuit-breaker rejections. |
+| `arkflow_stream_ai_mean_latency_us` | gauge | `stream_id` | Stream-level mean end-to-end AI call latency in µs (`ai_latency_us_total / ai_requests_total`, `0` when no calls completed). |
 
 Labels use fixed vocabularies — Job/chain/Stream identifiers plus an optional
 `node` label. Message content, correlation IDs, and error text never become

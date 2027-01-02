@@ -3209,6 +3209,18 @@
             "type": "integer",
             "description": "Maximum rows per HTTP request. Defaults to 32."
           },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 1,
+            "description": "Maximum in-flight batch requests (1..=64). Defaults to 1 (sequential)."
+          },
+          "dimensions": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional output vector dimensions forwarded as 'dimensions' in the request body (e.g. Matryoshka truncation). Omitted when unset."
+          },
           "timeout_ms": {
             "type": "integer",
             "description": "HTTP request timeout in milliseconds. Defaults to 30000."
@@ -3223,6 +3235,58 @@
               "type": "string"
             },
             "description": "Extra HTTP headers, e.g. Azure's 'api-key'."
+          },
+          "rate_limit": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional per-instance request-rate and token-budget rate limiter.",
+            "properties": {
+              "requests_per_minute": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum HTTP attempts per minute (initial burst equals this quota). Omit for unlimited."
+              },
+              "tokens_per_minute": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Approximate token budget per minute settled from response usage (or ceil(chars/4) fallback). Omit for unlimited."
+              },
+              "max_wait_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 300000,
+                "default": 30000,
+                "description": "Maximum wait time in milliseconds when rate-limit or token-budget capacity is exhausted (0..=300000; 0 fails immediately). Defaults to 30000."
+              }
+            }
+          },
+          "circuit_breaker": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout).",
+            "properties": {
+              "failure_threshold": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 5,
+                "description": "Consecutive transient logical-call failures required to open the circuit (1..=100). Defaults to 5."
+              },
+              "cooldown_ms": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 3600000,
+                "default": 30000,
+                "description": "Cooldown duration in milliseconds while open before half-open probing (1000..=3600000). Defaults to 30000."
+              },
+              "half_open_max_calls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "default": 1,
+                "description": "Number of probe calls allowed in half-open state; all must succeed to close the circuit (1..=10). Defaults to 1."
+              }
+            }
           }
         },
         "required": [
@@ -3367,6 +3431,69 @@
           },
           "response_format": {
             "description": "OpenAI response_format specification passed through verbatim to the request body for structured output."
+          },
+          "output_schema": {
+            "type": "object",
+            "description": "Optional JSON Schema object validated locally against each row's completion text (strict JSON parsing without Markdown fences)."
+          },
+          "validation_retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 0,
+            "description": "Maximum structured-output correction retries per row when output_schema validation fails (0..=5). Defaults to 0; values > 0 require 'output_schema'."
+          },
+          "rate_limit": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional per-instance request-rate and token-budget rate limiter.",
+            "properties": {
+              "requests_per_minute": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum HTTP attempts per minute (initial burst equals this quota). Omit for unlimited."
+              },
+              "tokens_per_minute": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Approximate token budget per minute settled from response usage (or ceil(chars/4) fallback). Omit for unlimited."
+              },
+              "max_wait_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 300000,
+                "default": 30000,
+                "description": "Maximum wait time in milliseconds when rate-limit or token-budget capacity is exhausted (0..=300000; 0 fails immediately). Defaults to 30000."
+              }
+            }
+          },
+          "circuit_breaker": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout).",
+            "properties": {
+              "failure_threshold": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 5,
+                "description": "Consecutive transient logical-call failures required to open the circuit (1..=100). Defaults to 5."
+              },
+              "cooldown_ms": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 3600000,
+                "default": 30000,
+                "description": "Cooldown duration in milliseconds while open before half-open probing (1000..=3600000). Defaults to 30000."
+              },
+              "half_open_max_calls": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10,
+                "default": 1,
+                "description": "Number of probe calls allowed in half-open state; all must succeed to close the circuit (1..=10). Defaults to 1."
+              }
+            }
           }
         },
         "required": [
@@ -3971,6 +4098,100 @@
         "窗口聚合"
       ],
       "minimal_yaml": "processors:\n  - type: sql\n    query: \"SELECT *, __meta_source AS source FROM flow\""
+    },
+    {
+      "kind": "processor",
+      "name": "text_chunk",
+      "description": "Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns.",
+      "config_optional": false,
+      "config_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "Name of the input UTF-8 text column to split."
+          },
+          "chunk_field": {
+            "type": "string",
+            "description": "Name of the appended chunk text column. Defaults to 'chunk'."
+          },
+          "index_field": {
+            "type": "string",
+            "description": "Name of the appended 0-based UInt32 chunk index column. Defaults to 'chunk_index'."
+          },
+          "count_field": {
+            "type": "string",
+            "description": "Name of the appended UInt32 total chunk count column for the source row. Defaults to 'chunk_count'."
+          },
+          "chunk_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1000,
+            "description": "Maximum characters (Unicode scalar values) per chunk, 1..=100000. Defaults to 1000."
+          },
+          "chunk_overlap": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 100,
+            "description": "Number of overlapping characters between adjacent chunks; must be strictly less than chunk_size. Defaults to 100."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "recursive"
+            ],
+            "description": "Chunking strategy: 'fixed' (character window) or 'recursive' (separator-priority recursive split). Defaults to 'recursive'."
+          },
+          "separators": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "description": "Ordered separator priority list used by the 'recursive' strategy. Defaults to [\"\\n\\n\", \"\\n\", \"。\", \". \", \" \"]."
+          },
+          "trim": {
+            "type": "boolean",
+            "default": true,
+            "description": "Trim leading/trailing whitespace on chunks and drop chunks that become empty. Defaults to true."
+          },
+          "max_chunks_per_row": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000,
+            "default": 1024,
+            "description": "Maximum number of chunks a single input row may emit before triggering a row-level error, 1..=100000. Defaults to 1024."
+          }
+        },
+        "required": [
+          "field"
+        ]
+      },
+      "config_example": {
+        "field": "text",
+        "chunk_size": 800,
+        "chunk_overlap": 80,
+        "strategy": "recursive"
+      },
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Text Chunk",
+        "分块",
+        "文本分块",
+        "切分"
+      ],
+      "minimal_yaml": "processors:\n  - type: text_chunk\n    field: text\n    chunk_size: 800\n    chunk_overlap: 80\n    strategy: recursive"
     },
     {
       "kind": "processor",

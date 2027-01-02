@@ -56,6 +56,7 @@ const HINTS: &[(&str, &str)] = &[
     ("pgvector", "requires the 'ai-vector' feature"),
     ("embedding", "requires the 'ai-vector' feature"),
     ("llm", "requires the 'ai-vector' feature"),
+    ("text_chunk", "requires the 'ai-vector' feature"),
     ("vector_search", "requires the 'ai-vector' feature"),
     ("milvus_search", "requires the 'ai-vector' feature"),
     ("pgvector_search", "requires the 'ai-vector' feature"),
@@ -108,6 +109,32 @@ mod tests {
         let message = format!("{error}");
         assert!(
             message.contains("connectors-kafka"),
+            "unknown-type error must name the missing feature, got: {message}"
+        );
+    }
+
+    #[cfg(not(any(feature = "ai-vector", feature = "ai-vector-rustls")))]
+    #[test]
+    fn text_chunk_absent_and_hinted_without_ai_vector_feature() {
+        crate::initialize().expect("plugin initialize");
+        assert!(
+            !arkflow_core::processor::registered_names().contains(&"text_chunk".to_string()),
+            "text_chunk must not be registered without ai-vector"
+        );
+        let config: arkflow_core::processor::ProcessorConfig =
+            serde_json::from_str(r#"{"type":"text_chunk","config":{"field":"text"}}"#)
+                .expect("processor config parses");
+        let resource = arkflow_core::Resource {
+            temporary: std::collections::HashMap::new(),
+            input_names: std::cell::RefCell::new(Vec::new()),
+        };
+        let error = match config.build(&resource) {
+            Err(error) => error,
+            Ok(_) => panic!("text_chunk must be absent without ai-vector"),
+        };
+        let message = format!("{error}");
+        assert!(
+            message.contains("ai-vector"),
             "unknown-type error must name the missing feature, got: {message}"
         );
     }

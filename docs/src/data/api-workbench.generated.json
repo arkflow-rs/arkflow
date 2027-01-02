@@ -747,6 +747,30 @@
         },
         "wal_flush_failures": {
           "type": "integer"
+        },
+        "ai_requests_total": {
+          "type": "integer"
+        },
+        "ai_errors_total": {
+          "type": "integer"
+        },
+        "ai_tokens_in_total": {
+          "type": "integer"
+        },
+        "ai_tokens_out_total": {
+          "type": "integer"
+        },
+        "ai_latency_us_total": {
+          "type": "integer"
+        },
+        "ai_mean_latency_us": {
+          "type": "integer"
+        },
+        "ai_rate_limit_wait_us_total": {
+          "type": "integer"
+        },
+        "ai_circuit_rejected_total": {
+          "type": "integer"
         }
       }
     },

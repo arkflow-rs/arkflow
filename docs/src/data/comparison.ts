@@ -233,10 +233,10 @@ export const COMPARISON_DIMENSIONS: ComparisonDimension[] = [
     },
     cells: {
       arkflow: {
-        chip: {en: '53 components', zh: '53 个组件'},
+        chip: {en: '54 components', zh: '54 个组件'},
         detail: {
-          en: '53 registered components in the generated inventory: 14 inputs, 16 outputs, 14 processors, 4 buffers, 4 codecs, 1 temporary source. The inventory is machine-exported from the binary registry (`arkflow components list`), so the count is reproducible from any build.',
-          zh: '生成的组件清单含 53 个注册组件：输入 14、输出 16、处理器 14、缓冲 4、编解码器 4、临时源 1。清单由二进制注册中心机器导出（`arkflow components list`），任何构建都能复现这个数。',
+          en: '54 registered components in the generated inventory: 14 inputs, 16 outputs, 15 processors, 4 buffers, 4 codecs, 1 temporary source. The inventory is machine-exported from the binary registry (`arkflow components list`), so the count is reproducible from any build.',
+          zh: '生成的组件清单含 54 个注册组件：输入 14、输出 16、处理器 15、缓冲 4、编解码器 4、临时源 1。清单由二进制注册中心机器导出（`arkflow components list`），任何构建都能复现这个数。',
         },
         source: {
           label: 'ArkFlow component inventory (generated)',

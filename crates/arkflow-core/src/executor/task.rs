@@ -492,6 +492,11 @@ async fn run_chain_inner(
     hook: &ChainHooks,
     cancellation: &CancellationToken,
 ) -> Result<(), Error> {
+    if let Some(chain_metrics) = &hook.chain_metrics {
+        for processor in &chain.processors {
+            processor.set_metrics(Arc::clone(chain_metrics));
+        }
+    }
     match (&chain.source, chain.inputs.len()) {
         (Some(source), 0) => run_source_chain(chain, source, hook, cancellation).await,
         (None, _) if !chain.inputs.is_empty() => {

@@ -19,6 +19,14 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New Agentic Ops documentation (EN + zh-Hans) covering installation, MCP
   host wiring for Claude Code/Cursor/Codex, the tool catalogue, the safety
   model, and three end-to-end runbooks.
+- New AI-native pipeline primitives: `text_chunk` processor (`fixed` and
+  `recursive` chunking with row expansion and DLQ row-error protocol), shared
+  per-instance `rate_limit` (RPM + client-side approximate TPM) and
+  `circuit_breaker` governance on `llm` and `embedding`, `embedding`
+  `concurrency` and `dimensions`, `llm` local JSON Schema validation
+  (`output_schema` + `validation_retries`), Prometheus AI token/latency metrics
+  (`arkflow_job_chain_ai_*` / `arkflow_stream_ai_*`), and three new end-to-end
+  AI recipes (EN + zh-Hans).
 
 ## [0.7.0] — 2027-01-01
 
