@@ -99,14 +99,19 @@ and probed. See [`health_check.observability`](../reference/configuration.md#hea
 
 ### Hub fleet export
 
-The Hub re-exports the data-plane vocabulary reported by its Agents on its own
-`/metrics` endpoint, with an extra `node` label distinguishing reporters.
-Job/stream series are exported only for Agents with a live lease — an Agent
-that stops reporting (expired lease or deregistration) drops out of the
-exposition; the raw `arkflow_node_metric` series keep their last reported
-values. When an operator token is configured the endpoint requires it
-(`Authorization: Bearer <operator token>`); a token-less Hub exists only in
-the `ARKFLOW_HUB_INSECURE_LOCAL` loopback development mode — a production
+The Hub re-exports the kernel Job data-plane vocabulary (`arkflow_job_*`) reported
+by its Agents on its own `/metrics` endpoint, with an extra `node` label
+distinguishing reporters. Stream-level series (`arkflow_stream_*`) are exported
+only by the engine node running the Stream — scrape engine nodes directly for
+Stream metrics (and note the dedicated observability port `8081` applies only
+when the local API server is disabled or in agent mode; otherwise `/metrics` is
+served on the API address, default `127.0.0.1:8080`). Job series are exported
+only for Agents with a live lease — an Agent that stops reporting (expired lease
+or deregistration) drops out of the exposition; the raw `arkflow_node_metric`
+series keep their last reported values. When an operator token is configured
+the endpoint requires it (`Authorization: Bearer <operator token>`); a
+token-less Hub exists only in the `ARKFLOW_HUB_INSECURE_LOCAL` loopback
+development mode — a production
 Hub always has credentials and always authenticates this endpoint.
 
 Hub-side metric families:

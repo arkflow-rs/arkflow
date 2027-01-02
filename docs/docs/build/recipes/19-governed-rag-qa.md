@@ -13,7 +13,7 @@ description: Build an online RAG Q&A pipeline protected by RPM/TPM rate limits, 
 
 - Documents already indexed in Qdrant (follow [Recipe: incremental document indexing](./17-incremental-doc-indexing.md) or [Recipe: vector RAG pipeline](./13-vector-rag-pipeline.md)).
 - OpenAI-compatible embeddings and chat completions endpoints.
-- Optional: Prometheus scraping ArkFlow's `/metrics` endpoint (default observability listener `127.0.0.1:8081`).
+- Optional: Prometheus scraping ArkFlow's `/metrics` endpoint (`http://127.0.0.1:8080/metrics` with the default local API server enabled, or `http://127.0.0.1:8081/metrics` when `server.enabled: false` or in agent mode).
 
 ## How governance protects an online RAG stream
 
@@ -125,7 +125,9 @@ For Job deployments, `arkflow_job_chain_ai_circuit_open_total` and `arkflow_job_
    ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
    ```
 2. Send test questions and scrape `/metrics` to verify `arkflow_stream_ai_requests_total`, `arkflow_stream_ai_tokens_in_total`, `arkflow_stream_ai_tokens_out_total`, and `arkflow_stream_ai_mean_latency_us`.
-3. Simulate upstream 503 outages with **more than 5 questions** (e.g. >5 messages in `memory`, a `generate` input, or repeated HTTP POSTs — the single-message `memory` example exits after 1 call and cannot reach `failure_threshold: 5`) or set a low `tokens_per_minute` to verify fast-fail degradation into `error_output` and increment of `arkflow_stream_ai_circuit_rejected_total` (and `metrics.kernel_chains.<chain>.ai_circuit_open_total` / `.ai_rate_limit_timeouts_total` in Stream status).
+3. Test the two degradation paths independently:
+   - **Circuit breaker**: simulate upstream 503 outages with **more than 5 questions** (e.g. >5 messages in `memory`, a `generate` input, or repeated HTTP POSTs — the single-message `memory` example exits after 1 call and cannot reach `failure_threshold: 5`) and confirm fast-fail degradation into `error_output`, increment of `arkflow_stream_ai_circuit_rejected_total`, and `metrics.kernel_chains.<chain>.ai_circuit_open_total > 0` in Stream status.
+   - **Quota wait timeout**: keep the upstream healthy, lower `tokens_per_minute` / `max_wait_ms`, and confirm rate-limit timeout degradation into `error_output` with `metrics.kernel_chains.<chain>.ai_rate_limit_timeouts_total > 0` (quota timeouts do not trip the circuit breaker, so `arkflow_stream_ai_circuit_rejected_total` stays unchanged).
 
 ## Related pages
 

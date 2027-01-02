@@ -32,7 +32,7 @@ description: ArkFlow Embedding 处理器组件。
 
 - **保序并发**：`concurrency: 1`（默认）时单个工作线程内按分块顺序逐批请求（整个管道在途请求数至多 `pipeline.thread_num`）；`concurrency > 1` 时每个工作线程至多 `concurrency` 个分块并发在途（整个管道至多 `thread_num × concurrency` 个在途请求，所有工作线程共享同一个处理器实例的 `rate_limit` 与 `circuit_breaker`），结果严格按分块下标回填，保持输出行序与输入一一对应。
 - **可截断维度（`dimensions`）**：配置 `dimensions`（如 `256`、`512`）时，请求体携带 `"dimensions": <N>`；未配置时不出现该键。请确保目标向量库 collection 维度与模型实际输出维度一致。
-- **限流、Token 预算与熔断**：`embedding` 与 [`llm`](/zh-Hans/docs/components/processors/llm) 共用同一套实例级 `rate_limit`（`requests_per_minute`、`tokens_per_minute`、`max_wait_ms`）与 `circuit_breaker`（`failure_threshold`、`cooldown_ms`、`half_open_max_calls`）运行时。响应包含 `usage.prompt_tokens`/`usage.total_tokens` 时按实际用量结算；缺失时按客户端近似 `ceil(chars / 4)`（Unicode 标量值）估算。多工作线程与并发在途分块共享同一个 Token 预算桶，在结算前可能产生最多 `thread_num × concurrency × 单块最大用量` 的瞬时超支，且配额作用域为单个处理器实例（不跨流共享）。
+- **限流、Token 预算与熔断**：`embedding` 与 [`llm`](/zh-Hans/docs/components/processors/llm) 共用同一套实例级 `rate_limit`（`requests_per_minute`、`tokens_per_minute`、`max_wait_ms`）与 `circuit_breaker`（`failure_threshold`、`cooldown_ms`、`half_open_max_calls`）运行时。响应包含 `usage.prompt_tokens`/`usage.total_tokens` 时按实际用量结算；缺失时按客户端近似 `ceil(chars / 4)`（Unicode 标量值）估算。多工作线程与并发嵌入批次请求（每批最多含 `batch_size` 个分块）共享同一个 Token 预算桶，在结算前可能产生最多 `thread_num × concurrency × 单次批请求最大用量` 的瞬时超支，且配额作用域为单个处理器实例（不跨流共享）。
 - **可观测指标**：每次分块调用均更新 Prometheus AI 指标——Job 导出全部 11 项 `arkflow_job_chain_ai_*` 计数器（标签 `job`/`chain`，Hub 导出附带 `node`）；Stream 导出 7 项 `arkflow_stream_ai_*` 聚合序列（`requests_total`、`tokens_in_total`、`tokens_out_total`、`errors_total`、`mean_latency_us` gauge、`rate_limit_wait_us_total`、`circuit_rejected_total`；每条链路的 retries、rate_limit_timeouts、circuit_open、validation_failures 等明细计数同时暴露在 Stream 状态 API 的 `metrics.kernel_chains` 中）。详见[可观测性](/zh-Hans/docs/operate/observability)。
 
 :::note
@@ -43,7 +43,7 @@ description: ArkFlow Embedding 处理器组件。
 
 暂态 HTTP 失败（429、5xx、连接错误）会按封顶指数退避重试（`retry_count`，默认 3）；认证与其他 4xx 拒绝立即失败，解析/校验失败从不重试。限流等待超时与熔断打开拒绝会立即失败且不触发 `retry_count` 重试（确定性 4xx 与解析错误不计入熔断计数）。
 
-重试或治理拒绝导致的 API 调用失败，或响应不一致（向量数量或维度不匹配、输入文本为 null）都会以处理错误的形式暴露，因此在配置了 `error_output` 的流中，该批次会流向 `error_output`（见[死信队列](/zh-Hans/docs/build/dead-letter-queues)）。需要单次尝试、不放大 API 开销时，设置 `retry_count: 0` 即可。
+重试或治理拒绝导致的 API 调用失败，或响应不一致（向量数量或维度不匹配、输入文本为 null）都会以处理错误的形式暴露：省略 `on_error` 时，失败批次流向已配置的 `error_output`；显式配置 `on_error: fail` 时算子直接失败且不路由到 `error_output`；显式配置 `on_error: dlq` 或 `drop` 时，内核通过对半拆分批次（重调处理器）实现行级隔离（见[死信队列](/zh-Hans/docs/build/dead-letter-queues)）。需要单次尝试、不放大 API 开销时，设置 `retry_count: 0` 即可。
 
 ## 示例
 

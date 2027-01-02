@@ -103,7 +103,13 @@ where
             Ok(response) => {
                 let status = response.status();
                 match response.text().await {
-                    Err(e) => Err((format!("{component} response read failed: {e}"), true)),
+                    Err(e) => {
+                        // Preserve deterministic 4xx classification even if reading
+                        // the error response body fails (e.g. truncated body), so a
+                        // 400/401/403/404 is never retried or counted by the breaker.
+                        let retryable = status.is_success() || is_retryable_status(status.as_u16());
+                        Err((format!("{component} response read failed: {e}"), retryable))
+                    }
                     Ok(body) => {
                         if !status.is_success() {
                             Err((

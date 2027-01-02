@@ -13,7 +13,7 @@ description: 构建带 RPM/TPM 限流、熔断降级到 DLQ 与 Prometheus AI �
 
 - 已完成向量入库的 Qdrant 集合（参见[实战配方：实时文档增量索引](./17-incremental-doc-indexing.md)或[实战配方：向量 RAG 管道](./13-vector-rag-pipeline.md)）。
 - OpenAI 兼容的 embeddings 与 chat completions 端点。
-- 可选：抓取 ArkFlow `/metrics` 端点的 Prometheus 采集器（默认可观测监听 `127.0.0.1:8081`）。
+- 可选：抓取 ArkFlow `/metrics` 端点的 Prometheus 采集器（默认启用本地 API 服务时为 `http://127.0.0.1:8080/metrics`；当 `server.enabled: false` 或以 Agent 模式运行时为独立可观测端口 `http://127.0.0.1:8081/metrics`）。
 
 ## 治理层如何保护在线 RAG 问答流
 
@@ -125,7 +125,9 @@ increase(arkflow_stream_ai_circuit_rejected_total[5m]) > 0
    ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
    ```
 2. 发送测试问题并抓取 `/metrics`，确认导出 `arkflow_stream_ai_requests_total`、`arkflow_stream_ai_tokens_in_total`、`arkflow_stream_ai_tokens_out_total` 与 `arkflow_stream_ai_mean_latency_us`。
-3. 模拟上游持续返回 503 时，请提供**超过 5 条问题**（例如在 `memory` 中放入 >5 条消息、改用 `generate` 输入或连续 HTTP POST——示例中仅 1 条消息的 `memory` 输入执行完 1 次调用即结束，无法达到 `failure_threshold: 5`），或调低 `tokens_per_minute`，验证请求快速降级进入 `error_output` 且 `arkflow_stream_ai_circuit_rejected_total`（以及 Stream 状态中 `metrics.kernel_chains.<chain>.ai_circuit_open_total` / `.ai_rate_limit_timeouts_total`）正确递增。
+3. 分别验证两条降级路径：
+   - **熔断降级**：模拟上游持续返回 503 并提供**超过 5 条问题**（例如在 `memory` 中放入 >5 条消息、改用 `generate` 输入或连续 HTTP POST——示例中仅 1 条消息的 `memory` 输入执行完 1 次调用即结束，无法达到 `failure_threshold: 5`），确认请求快速降级进入 `error_output`，`arkflow_stream_ai_circuit_rejected_total` 递增且 Stream 状态中 `metrics.kernel_chains.<chain>.ai_circuit_open_total > 0`。
+   - **配额等待超时**：保持上游健康并调低 `tokens_per_minute` / `max_wait_ms`，确认限流等待超时降级进入 `error_output` 且 Stream 状态中 `metrics.kernel_chains.<chain>.ai_rate_limit_timeouts_total > 0`（限流超时不计入熔断失败，因此 `arkflow_stream_ai_circuit_rejected_total` 不会增长）。
 
 ## 相关页面
 

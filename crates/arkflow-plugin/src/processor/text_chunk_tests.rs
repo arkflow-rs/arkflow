@@ -801,6 +801,17 @@ fn recursive_enforces_chunk_budget_during_hard_split_without_oom() {
     // Valid row right at the boundary (1000 + (2 - 1) * 1 = 1001 chars) still succeeds.
     let ok = super::split_recursive(&"a".repeat(1_001), 1_000, 999, &[], true, 2);
     assert_eq!(ok.as_ref().map(Vec::len), Some(2));
+
+    // Long discarded whitespace runs under trim=true must NOT trigger a false
+    // max_chunks_per_row rejection or unbounded memory growth.
+    let default_seps: Vec<Vec<char>> = ["\n\n", "\n", "。", ". ", " "]
+        .iter()
+        .map(|s| s.chars().collect())
+        .collect();
+    let spaced = format!("a{}b", " ".repeat(400));
+    let chunks = super::split_recursive(&spaced, 4, 0, &default_seps, true, 2)
+        .expect("discarded whitespace pieces must not trip max_chunks_per_row");
+    assert_eq!(chunks, vec!["a", "b"]);
 }
 
 #[tokio::test]

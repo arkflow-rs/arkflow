@@ -44,7 +44,7 @@ description: ArkFlow LLM 处理器组件。
 |---------------|------|-------------|------|
 | `rate_limit.requests_per_minute` | integer | `>= 1`（缺省不限） | 连续补充令牌桶（容量 = 配额，按 `rpm / 60` 每秒补充）。每次 HTTP 尝试（含 `retry_count` 重试）发送前获取 1 个请求令牌。 |
 | `rate_limit.tokens_per_minute` | integer | `>= 1`（缺省不限） | 客户端近似 Token 预算桶（容量 = 配额、初始满，按 `tpm / 60` 每秒补充）。每次成功响应后优先按 `usage.total_tokens` 扣减，缺失 `usage` 时按 `ceil(chars / 4)` 估算输入+输出 Token；余额可为负，下一次调用前若余额 < 0 则等待至恢复非负。 |
-| `rate_limit.max_wait_ms` | integer | `0..=300000`，默认 `30000` | 限流或 Token 预算不足时的最长等待时间（`0` 表示不足即失败）。等待超时返回 `Error::Process`，且不触发 `retry_count` 重试。 |
+| `rate_limit.max_wait_ms` | integer | `0..=300000`，默认 `30000` | 单次 HTTP 尝试在限流或 Token 预算不足时的最长等待时间（`0` 表示不足即失败；每次 `retry_count` 重试均重新获取令牌并计时）。等待超时返回 `Error::Process`，且不触发 `retry_count` 重试。 |
 | `circuit_breaker.failure_threshold` | integer | `1..=100`，默认 `5` | 连续多少个逻辑调用在暂态重试（429/5xx/传输错误/超时）耗尽后仍失败则打开熔断器。确定性 4xx 与解析/校验错误不计入熔断。 |
 | `circuit_breaker.cooldown_ms` | integer | `1000..=3600000`，默认 `30000` | 熔断打开后快速失败（不发 HTTP、不等限流、不重试）的冷却时长，到期后进入半开探测。 |
 | `circuit_breaker.half_open_max_calls` | integer | `1..=10`，默认 `1` | 半开状态允许的探测调用数；全部成功则关闭熔断并清零连续失败计数，任一暂态失败则立即重新打开并重新计时。 |
@@ -52,7 +52,7 @@ description: ArkFlow LLM 处理器组件。
 :::caution 客户端近似 Token 预算说明
 Token 预算属于客户端近似控制，不能替代模型网关的硬配额：
 - 响应不含 `usage` 时按 `ceil(chars / 4)`（Unicode 标量值）估算输入/输出 Token，不内置分词器词表。
-- 并发工作线程（`pipeline.thread_num`）共享同一个处理器实例的限流器与 Token 桶；整个管道最多可有 `thread_num × concurrency` 个请求同时在途，在结算回写前可能带来最多 `thread_num × concurrency × 单次最大用量` 的瞬时超支。
+- 并发工作线程（`pipeline.thread_num`）共享同一个处理器实例的限流器与 Token 桶；整个管道最多可有 `thread_num × concurrency` 个请求同时在途，在结算回写前可能带来最多 `thread_num × concurrency × 单次最大用量` 的瞬时超支。此外，若请求在供应商已处理计费后于客户端超时，本地无法结算该笔用量。
 - 配额作用域为单个处理器实例（不跨流或跨节点共享）；如需全组织硬限额请在供应商网关侧配置。
 :::
 

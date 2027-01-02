@@ -110,7 +110,7 @@ streams:
 
 ### Milvus 变体
 
-将 `output` 替换为以下配置即可写入以 `chunk_id`（`VARCHAR`）为主键、向量字段为 `embedding`（`FLOAT_VECTOR(1536)`）的 Milvus 集合：
+将 `output` 替换为以下配置即可写入以 `chunk_id`（`VARCHAR`）为主键、向量字段为 `embedding`（`FLOAT_VECTOR(1536)`），且 schema 包含 JSON 类型 `payload` 字段（默认 `payload_field: payload`，或启用 Milvus 动态字段——参见 [Milvus 输出](/zh-Hans/docs/components/outputs/milvus)）的 Milvus 集合：
 
 ```yaml validate=fragment wrap=output
 output:
@@ -138,7 +138,7 @@ output:
 
 - **不可变文档 vs 缩减更新**：确定性主键 `chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8')` 仅对**只追加/不可变文档**（或分块数不变的覆盖更新）保证幂等收敛。由于 `qdrant`/`milvus`/`pgvector` 输出只执行 upsert，**若可变文档更新后从 3 块缩减为 1 块，旧的索引 1 和 2 仍会残留在向量库中**。处理可变缩减文档时，需在重索引前按 `doc_id` 过滤删除旧点位，或在哈希前缀中引入文档版本（如 `md5(concat(doc_version, '#', doc_id, '#', cast(chunk_index as varchar)))`）并异步清理旧版本。
 - **展开规模控制**：在 `strategy: fixed` 下，文档会展开为 `ceil((chars - overlap) / (chunk_size - overlap))` 行；而在 `strategy: recursive` 下，按分隔符切分可能产生更短的块，因此实际行数可能多于该固定窗口估算值（受 `max_chunks_per_row` 封顶）。请据此合理设置 `max_chunks_per_row` 兜底，避免异常超大载荷打爆内存或预算。
-- **Token 预算口径**：`tokens_per_minute` 优先按供应商返回的 `usage.total_tokens` 结算，缺失时按客户端近似 `ceil(chars / 4)` 估算；多线程并发下可能产生最多 `thread_num × concurrency × 单块最大用量` 的瞬时超支。
+- **Token 预算口径**：`tokens_per_minute` 优先按供应商返回的 `usage.total_tokens` 结算，缺失时按客户端近似 `ceil(chars / 4)` 估算；多工作线程与并发嵌入批次请求（每批最多含 `batch_size` 个分块）可能产生最多 `thread_num × concurrency × 单次批请求最大用量` 的瞬时超支。
 
 ## 验证步骤
 

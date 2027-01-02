@@ -450,16 +450,25 @@ impl RecursiveState<'_> {
             }
         }
         let has_content = !self.trim || piece.chars.iter().any(|c| !c.is_whitespace());
-        self.merged.push(piece);
-        if has_content {
-            self.non_empty_merged += 1;
-            if self.non_empty_merged > self.max_chunks {
-                return false;
+        if !has_content {
+            // Under `trim: true`, whitespace-only pieces are discarded before
+            // overlap and never count toward `max_chunks_per_row`. Collapse
+            // consecutive whitespace-only pieces into a single placeholder so
+            // arbitrarily long whitespace runs use O(1) memory and never cause
+            // false chunk-limit rejections.
+            if self
+                .merged
+                .last()
+                .is_some_and(|last| !last.chars.iter().any(|c| !c.is_whitespace()))
+            {
+                return true;
             }
+            self.merged.push(piece);
+            return true;
         }
-        // Also cap whitespace-only accumulation so pathological all-whitespace
-        // inputs cannot grow unboundedly when `trim == true`.
-        self.merged.len() <= self.max_chunks.saturating_mul(4).saturating_add(64)
+        self.merged.push(piece);
+        self.non_empty_merged += 1;
+        self.non_empty_merged <= self.max_chunks
     }
 
     fn split(&mut self, chars: &[char]) -> Option<()> {

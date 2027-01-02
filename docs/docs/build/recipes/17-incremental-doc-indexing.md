@@ -110,7 +110,7 @@ streams:
 
 ### Milvus variant
 
-Swap the `output` block to target a Milvus collection whose primary key is `chunk_id` (`VARCHAR`) and vector field is `embedding` (`FLOAT_VECTOR(1536)`):
+Swap the `output` block to target a Milvus collection whose primary key is `chunk_id` (`VARCHAR`), vector field is `embedding` (`FLOAT_VECTOR(1536)`), and schema includes the JSON `payload` field (default `payload_field: payload`, or enable Milvus dynamic fields — see [Milvus output](/docs/components/outputs/milvus)):
 
 ```yaml validate=fragment wrap=output
 output:
@@ -138,7 +138,7 @@ output:
 
 - **Append-only / immutable documents vs shrinking updates**: deterministic `chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8')` guarantees idempotent convergence for immutable documents (and updates whose chunk count stays the same). Because `qdrant` / `milvus` / `pgvector` outputs only upsert the incoming rows, **if a mutable document shrinks from 3 chunks to 1 chunk, old chunks at index 1 and 2 remain in the store** unless cleaned up separately. For mutable shrinking documents, either delete existing points by `doc_id` filter before re-indexing, or add a document revision/version prefix (`md5(concat(doc_version, '#', doc_id, '#', cast(chunk_index as varchar)))`) and garbage-collect older versions out of band.
 - **Expansion sizing**: under `strategy: fixed`, a document expands to `ceil((chars - overlap) / (chunk_size - overlap))` chunks. Under `strategy: recursive`, separator boundaries can yield shorter chunks and therefore more rows than the fixed-window estimate (bounded by `max_chunks_per_row`). Size `max_chunks_per_row` accordingly so pathological payloads route to DLQ instead of exhausting memory or API budget.
-- **Token budgeting**: `tokens_per_minute` settles from provider `usage.total_tokens` when returned, or falls back to client-side `ceil(chars / 4)` estimation; concurrent workers and chunks can cause bounded transient overspend up to `thread_num × concurrency × max_chunk_tokens`.
+- **Token budgeting**: `tokens_per_minute` settles from provider `usage.total_tokens` when returned, or falls back to client-side `ceil(chars / 4)` estimation; concurrent workers and embedding batch requests (each carrying up to `batch_size` chunks) can cause bounded transient overspend up to `thread_num × concurrency × max_request_tokens`.
 
 ## Verify
 

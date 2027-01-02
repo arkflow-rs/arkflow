@@ -44,7 +44,7 @@ Both blocks are optional and scoped to each processor instance (omitting both pr
 |---------------|------|------------------|-------------|
 | `rate_limit.requests_per_minute` | integer | `>= 1` (unset = unlimited) | Continuous token bucket (capacity = quota, refills at `rpm / 60` per second). Every HTTP attempt — including `retry_count` retries — acquires 1 request token before sending. |
 | `rate_limit.tokens_per_minute` | integer | `>= 1` (unset = unlimited) | Client-side approximate token budget (capacity = quota, starts full, refills at `tpm / 60` per second). Deducted after each successful response from provider `usage.total_tokens`, or `ceil(chars / 4)` input + output estimation when `usage` is absent. Balance may go negative; subsequent calls wait until balance refills to `>= 0`. |
-| `rate_limit.max_wait_ms` | integer | `0..=300000`, default `30000` | Upper bound on waiting for rate-limit or token-budget capacity (`0` fails immediately when capacity is unavailable). Wait timeouts return `Error::Process` and never trigger `retry_count`. |
+| `rate_limit.max_wait_ms` | integer | `0..=300000`, default `30000` | Upper bound on waiting for rate-limit or token-budget capacity per HTTP attempt (`0` fails immediately when capacity is unavailable; each `retry_count` retry acquires anew). Wait timeouts return `Error::Process` and never trigger `retry_count`. |
 | `circuit_breaker.failure_threshold` | integer | `1..=100`, default `5` | Consecutive logical calls whose transient retries (429/5xx/transport/timeout) are exhausted before opening the circuit. Deterministic 4xx and parse/validation errors never count toward the breaker. |
 | `circuit_breaker.cooldown_ms` | integer | `1000..=3600000`, default `30000` | Time spent failing fast (no HTTP, no rate-limit wait, no retries) before transitioning to half-open. |
 | `circuit_breaker.half_open_max_calls` | integer | `1..=10`, default `1` | Probe calls allowed in half-open state; all must succeed to close and reset the failure counter, while any transient failure immediately re-opens and restarts cooldown. |
@@ -52,7 +52,7 @@ Both blocks are optional and scoped to each processor instance (omitting both pr
 :::caution Client-side token budget approximation
 Token budgeting is a client-side approximation, not a hard gateway quota:
 - When a provider omits `usage`, ArkFlow estimates input and output tokens as `ceil(chars / 4)` (Unicode scalar values, no embedded tokenizer files).
-- Concurrent pipeline workers (`pipeline.thread_num`) share the processor instance's rate limiter and token bucket; up to `thread_num × concurrency` calls can be in flight simultaneously, causing transient overspend of up to `thread_num × concurrency × max_single_call_tokens` before responses settle back into the bucket.
+- Concurrent pipeline workers (`pipeline.thread_num`) share the processor instance's rate limiter and token bucket; up to `thread_num × concurrency` calls can be in flight simultaneously, causing transient overspend of up to `thread_num × concurrency × max_single_call_tokens` before responses settle back into the bucket. Requests that time out after the provider already processed them may also be billed upstream without being settled locally.
 - Quotas are per processor instance (not shared across streams or nodes); enforce hard organization-wide limits at your model gateway.
 :::
 

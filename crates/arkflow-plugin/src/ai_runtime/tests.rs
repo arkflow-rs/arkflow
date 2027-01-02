@@ -495,3 +495,87 @@ fn extract_raw_usage_reads_json_and_sse_bodies() {
 
     assert!(super::usage::extract_raw_usage("not json").is_none());
 }
+
+#[tokio::test]
+async fn http_4xx_truncated_body_is_deterministic_and_does_not_trip_breaker() {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_ref = hits.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let hits_ref = hits_ref.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                hits_ref.fetch_add(1, Ordering::SeqCst);
+                // Advertise 100 bytes but close after 5 bytes -> body read error on HTTP 400.
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort",
+                );
+                let _ = stream.flush();
+            });
+        }
+    });
+
+    let clock = MockClock::auto_advance();
+    let runtime = super::AiRuntime::build_with_clock(
+        "test",
+        5_000,
+        &format!("http://{addr}"),
+        None,
+        Some(&AiCircuitBreakerConfig {
+            failure_threshold: 1,
+            cooldown_ms: 10_000,
+            half_open_max_calls: 1,
+        }),
+        clock,
+    )
+    .unwrap();
+    let retry_config = crate::retry::RetryConfig {
+        max_attempts: 3, // retry_count = 2
+        ..Default::default()
+    };
+    let metrics = ChainMetrics::default();
+
+    let err = runtime
+        .execute_call(
+            "Test API",
+            "test op",
+            &retry_config,
+            Some(&metrics),
+            4,
+            true,
+            |client| {
+                client
+                    .post(format!("http://{addr}/v1"))
+                    .json(&json!({"x": 1}))
+            },
+            |_body| Ok(((), None)),
+            |_| 0,
+        )
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("response read failed"), "{err}");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "400 with truncated body must not be retried"
+    );
+    assert_eq!(
+        metrics.ai_circuit_open_total.load(Ordering::Relaxed),
+        0,
+        "400 with truncated body must not open circuit breaker"
+    );
+    assert!(
+        matches!(
+            runtime.circuit_breaker.as_ref().unwrap().state_name(),
+            "closed"
+        ),
+        "breaker must remain closed after 400 truncated body"
+    );
+}
