@@ -15576,10 +15576,11 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a published image tag (for example `v0.6.0`, including the `v`) or a
-digest. Avoid floating `:latest` in production. The `v0.6.0` image is Linux
-amd64 only. On ARM64, run the commands below with Docker emulation enabled
-or [build a native image from source](#build-your-own-image).
+Pin a published image tag (for example `v0.7.0`, including the `v`) or a
+digest. Avoid floating `:latest` in production. Images from `v0.7.0` onward
+are multi-arch (linux/amd64 and linux/arm64). The `v0.6.0` image is Linux
+amd64 only; on ARM64, run it with Docker emulation enabled or
+[build a native image from source](#build-your-own-image).
 
 ## Run the engine
 
@@ -15587,10 +15588,10 @@ The default image command is `/app/arkflow --config /app/etc/config.yaml`, so mo
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run --platform linux/amd64 -d --name arkflow \
+docker run -d --name arkflow \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.7.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-v arkflow-data:/app/data`** persists only files under `/app/data`.
@@ -15633,9 +15634,9 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm --platform linux/amd64 \
+docker run --rm \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
-  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.7.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -15651,7 +15652,7 @@ OpenSSL, libcurl, python3-dev for the Python UDF processor); the
 per-change path:
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 docker build -f docker/Dockerfile -t arkflow:local .
 ```
@@ -15671,11 +15672,11 @@ recreated container loses all of it. Mount one volume and point the
 durable paths inside it:
 
 ```diff
- docker run --platform linux/amd64 -d --name arkflow \
+ docker run -d --name arkflow \
     -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
--  ghcr.io/arkflow-rs/arkflow:v0.6.0
+-  ghcr.io/arkflow-rs/arkflow:v0.7.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:v0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.7.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**
@@ -15860,42 +15861,41 @@ The chart defaults to a single replica and uses the `Recreate` update strategy.
 ## Check chart access
 
 For a published OCI chart, check whether the registry serves the specific
-**chart version** you plan to use. This example checks chart version 0.1.0;
+**chart version** you plan to use. This example checks chart version 0.2.0;
 chart versions are separate from engine image tags.
 
 ```bash
-helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.1.0
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.2.0
 ```
 
 Registry access only confirms that you can read the chart. Before installing,
 verify that the selected chart and image start together and pass both probes
 with your configuration.
 
-### Preview the v0.6.0 manifests without OCI access
+### Preview the v0.7.0 manifests without OCI access
 
-If the OCI lookup fails, you can still render manifests from the v0.6.0
-source tag. The tagged chart defaults to an older engine image, so specify
-`image.tag` explicitly to preview v0.6.0.
+If the OCI lookup fails, you can still render manifests from the v0.7.0
+source tag. The tagged chart (0.2.0) defaults to the matching engine image
+(`appVersion` 0.7.0), so no `image.tag` override is needed.
 
 ```bash
-git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.6.0
-git -C arkflow-v0.6.0 sparse-checkout set deploy/charts/arkflow
-chart=./arkflow-v0.6.0/deploy/charts/arkflow
-helm template my-arkflow "$chart" --set-string image.tag=v0.6.0
+git clone --depth 1 --branch v0.7.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.7.0
+git -C arkflow-v0.7.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.7.0/deploy/charts/arkflow
+helm template my-arkflow "$chart"
 ```
 
 This is a **render-only preview**, not an installation fallback. Rendering
-does not contact a cluster or start the image. Do not install this chart and
-image as rendered: the chart overrides the image's startup arguments without
-specifying the executable. The image needs `/app/arkflow` as its command.
-The tagged chart also binds the health listener to `0.0.0.0:8080` without
-a token; the v0.6.0 engine requires credentials for that address by default.
-The [Secrets](#secrets) example shows how to supply a token. It does not
-fix the missing command or establish that an installation is healthy.
+does not contact a cluster or start the image. The rendered default config
+binds the health listener to `0.0.0.0:8080` without a token, and the engine
+refuses a tokenless control API on a non-loopback bind by default. The
+[Secrets](#secrets) example shows how to supply a token; without it, the
+rendered workload is not a healthy installation.
 
 The following sections (including modes, control-plane and TLS guidance)
-describe the chart in the current source tree, not the tagged v0.6.0 preview;
-check those settings against the chart and engine version you intend to use.
+describe the chart in the current source tree, which may be newer than the
+tagged v0.7.0 preview; check those settings against the chart and engine
+version you intend to use.
 
 ## Modes
 
@@ -19016,7 +19016,7 @@ upgrade paths.
 
 | Version | Status | Highlights | Upgrade path |
 | --- | --- | --- | --- |
-| **0.7.x** | Next release line | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
+| **0.7.x** | Released (current stable) | Fleet hardening (per-node credentials, mTLS, labels, approvals, rate limits, HA), feature-gated builds, durable DLQ, Iceberg output, pause/resume, split placement, Python SDK, OpenAPI-generated API reference | from 0.6.x — see the [0.7.0 release notes](/docs/releases/0.7.0) |
 | **0.6.x** | Released | Unified execution kernel (streams compile to JobSpec), Job DAG, event-time windows, embedded KV state, checkpoints/savepoints, WAL with local + S3 backends, exactly-once Kafka (L3), control plane (Hub/Agent/console) | from 0.5.x — see [route migration map](/docs/migration/routes) for docs routes |
 | **0.5.x** | Released | WAL durability, delivery-semantics hardening, backpressure model | from 0.3.x |
 | **0.3.x** | Released (older) | Component catalog expansion, metadata columns | from 0.2.x |

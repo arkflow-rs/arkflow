@@ -12,10 +12,11 @@ building your own image.
 
 ## Choosing the image tag
 
-Pin a published image tag (for example `v0.6.0`, including the `v`) or a
-digest. Avoid floating `:latest` in production. The `v0.6.0` image is Linux
-amd64 only. On ARM64, run the commands below with Docker emulation enabled
-or [build a native image from source](#build-your-own-image).
+Pin a published image tag (for example `v0.7.0`, including the `v`) or a
+digest. Avoid floating `:latest` in production. Images from `v0.7.0` onward
+are multi-arch (linux/amd64 and linux/arm64). The `v0.6.0` image is Linux
+amd64 only; on ARM64, run it with Docker emulation enabled or
+[build a native image from source](#build-your-own-image).
 
 ## Run the engine
 
@@ -23,10 +24,10 @@ The default image command is `/app/arkflow --config /app/etc/config.yaml`, so mo
 your configuration at that path is all a single-node deployment needs:
 
 ```bash
-docker run --platform linux/amd64 -d --name arkflow \
+docker run -d --name arkflow \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
   -v arkflow-data:/app/data \
-  ghcr.io/arkflow-rs/arkflow:v0.6.0   # pin a released tag (or digest); do not float :latest in production
+  ghcr.io/arkflow-rs/arkflow:v0.7.0   # pin a released tag (or digest); do not float :latest in production
 ```
 
 - **`-v arkflow-data:/app/data`** persists only files under `/app/data`.
@@ -69,9 +70,9 @@ The image carries the full binary, so a misconfigured deployment can be caught
 before it enters orchestration:
 
 ```bash
-docker run --rm --platform linux/amd64 \
+docker run --rm \
   -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
-  ghcr.io/arkflow-rs/arkflow:v0.6.0 \
+  ghcr.io/arkflow-rs/arkflow:v0.7.0 \
   /app/arkflow --config /app/etc/config.yaml --validate
 ```
 
@@ -87,7 +88,7 @@ OpenSSL, libcurl, python3-dev for the Python UDF processor); the
 per-change path:
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 docker build -f docker/Dockerfile -t arkflow:local .
 ```
@@ -107,11 +108,11 @@ recreated container loses all of it. Mount one volume and point the
 durable paths inside it:
 
 ```diff
- docker run --platform linux/amd64 -d --name arkflow \
+ docker run -d --name arkflow \
     -v "$PWD/config.yaml:/app/etc/config.yaml:ro" \
--  ghcr.io/arkflow-rs/arkflow:v0.6.0
+-  ghcr.io/arkflow-rs/arkflow:v0.7.0
 +  -v arkflow-data:/app/data \
-+  ghcr.io/arkflow-rs/arkflow:v0.6.0
++  ghcr.io/arkflow-rs/arkflow:v0.7.0
 ```
 
 **2. Split-placement node never advertises `network_shuffle`.**
