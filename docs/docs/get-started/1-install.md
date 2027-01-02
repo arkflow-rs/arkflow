@@ -7,22 +7,16 @@ sidebar_position: 1
 
 # Install
 
-ArkFlow runs as a standalone executable. Install it from a prebuilt archive
-attached to the GitHub release, by building from source (Cargo on a supported
-platform), or by pulling a published container image. This page gets you a
-working binary, verifies it against a real pipeline, and covers the deployment
-shapes production uses.
+Use a prebuilt CLI, build it from source, or run the [Docker image](../operate/docker.md).
 
 ## Stable or Next?
 
-- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.7.0`. It ships prebuilt binary archives for macOS and Linux (below), engine and Hub server container images for `linux/amd64` and `linux/arm64`, and a Python SDK wheel.
-- **Next**: build a specific commit from `main` to try unreleased features. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
+- **Stable**: use the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0) and select **0.7.x** in the documentation version menu.
+- **Next**: to try an unreleased change, build a specific commit from `main` and record its SHA.
 
-## Install a prebuilt archive
+## Use a prebuilt CLI
 
-Every release publishes archives for macOS (Apple silicon and Intel) and Linux
-(amd64 and arm64). Each archive and its SHA-256 checksum file carry the same
-name plus a `.sha256` suffix:
+From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the archive for your OS and CPU and its matching `.sha256` file.
 
 | Platform | Archive |
 | --- | --- |
@@ -31,21 +25,17 @@ name plus a `.sha256` suffix:
 | Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
 | Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
 
-Download the archive for your platform, verify the checksum, and unpack —
-substitute the file names that match your platform:
+In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux amd64:
 
 ```bash
-VER=0.7.0
-ARCH=aarch64-apple-darwin # x86_64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu
-curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz"
-curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz.sha256"
-shasum -a 256 -c "arkflow-${VER}-${ARCH}.tar.gz.sha256" # sha256sum -c on Linux
-tar -xzf "arkflow-${VER}-${ARCH}.tar.gz"
-./arkflow-${VER}-${ARCH}/arkflow --version
+pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
+shasum -a 256 -c "$pkg.tar.gz.sha256" &&
+  tar -xzf "$pkg.tar.gz" &&
+  export PATH="$PWD/$pkg:$PATH" &&
+  arkflow --version
 ```
 
-Each archive contains the `arkflow` engine binary and the `arkflow-server`
-control-plane binary next to a copy of `LICENSE` and `README.md`.
+On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. The original v0.7.0 archives contain `arkflow` and `arkflow-server` and require the matching Python dynamic library even when the pipeline does not use a Python processor. Linux also requires a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
 
 ## Build the stable CLI from source
 
@@ -58,7 +48,8 @@ for the Debian build dependencies used by the published image.
 git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
-./target/release/arkflow --version
+export PATH="$PWD/target/release:$PATH"
+arkflow --version
 ```
 
 If you build an unreleased commit instead, check out that exact commit before
@@ -67,11 +58,11 @@ building and record `git rev-parse HEAD` with your deployment.
 ## Verify with the four-stage pipeline
 
 Copy `readings-sql.yaml` from the [terminal quickstart](./2-quickstart.md#run-the-same-filter-from-a-terminal).
-Run these commands from the checkout:
+Run these commands in the directory where you saved the file:
 
 ```bash
-./target/release/arkflow --config readings-sql.yaml --validate
-./target/release/arkflow --config readings-sql.yaml
+arkflow --config readings-sql.yaml --validate
+arkflow --config readings-sql.yaml
 ```
 
 The filter should print the `north` and `south` readings, but not `west`.
@@ -133,7 +124,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 
 ### Container images
 
-Images are published for `linux/amd64` and `linux/arm64`:
+The engine image is published for both `linux/amd64` and `linux/arm64`:
 
 ```bash
 docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
@@ -141,9 +132,7 @@ docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
 resource limits — is covered in [Docker](../operate/docker.md) and
-[Kubernetes](../operate/kubernetes.md). Release builds use fat LTO, so build
-with headroom (CI reserves extra memory/swap for exactly this reason); debug
-builds are the right tool for iterating on the engine itself.
+[Kubernetes](../operate/kubernetes.md). When building from source, allow extra memory and disk space for release linking; use a debug build to iterate on the engine.
 
 ### Component discovery & schema
 
@@ -152,15 +141,15 @@ this powers editor autocompletion and saves a round trip to the docs:
 
 ```bash
 # List every input / output / processor / buffer / codec
-./target/release/arkflow components list
-./target/release/arkflow components list --kind input
+arkflow components list
+arkflow components list --kind input
 
 # Print the config schema for one component (text or JSON)
-./target/release/arkflow components show input kafka
-./target/release/arkflow components show processor sql --format json
+arkflow components show input kafka
+arkflow components show processor sql --format json
 
 # Emit a complete JSON Schema for the whole engine config
-./target/release/arkflow schema > arkflow.schema.json
+arkflow schema > arkflow.schema.json
 ```
 
 Point your editor's YAML language server at the generated schema for
@@ -172,8 +161,7 @@ field-level completion and validation.
 A fresh container or minimal image lacks a C toolchain; the build needs a
 linker plus OpenSSL/libcurl headers. Install the system packages your
 distro's Rust guide names (on Debian: `build-essential pkg-config libssl-dev`),
-or skip source builds entirely and use a prebuilt archive or the published
-image.
+or skip source builds entirely and pull the published image.
 
 **2. `Unknown input type: kafka (requires the 'connectors-kafka' feature)` at validation.**
 The binary was built with `--no-default-features --features engine-minimal`

@@ -7,16 +7,16 @@ sidebar_position: 1
 
 # 安装
 
-ArkFlow 以独立可执行程序运行。安装方式三种：使用 GitHub 发行页附带预编译包、在受支持的平台用 Cargo 从源码构建，或拉取已发布的容器镜像。本页带你拿到一个可用的二进制，用一条真实管道验证它，并覆盖生产使用的部署形态。
+可以下载预编译 CLI、从源码构建，或运行 [Docker 镜像](../operate/docker.md)。
 
 ## 选稳定版还是 Next？
 
-- **稳定版**：从 [GitHub 最新发布页](https://github.com/arkflow-rs/arkflow/releases/latest)选版本，并在文档版本菜单中选择对应版本。本页命令使用 `v0.7.0`。它提供 macOS 与 Linux 的预编译二进制包（见下文）、`linux/amd64` 与 `linux/arm64` 双架构引擎与 Hub server 容器镜像，以及 Python SDK wheel。
-- **Next**：如需试用未发布功能，固定 `main` 上的某个提交。请记录源码提交：稳定版和预览构建的 `arkflow --version` 可能显示同一版本号。
+- **稳定版**：使用 [v0.7.0 发布版](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)，并在文档版本菜单中选择 **0.7.x**。
+- **Next**：如需试用未发布的改动，在 `main` 上选择一个具体提交进行构建，记录其 SHA。
 
-## 安装预编译包
+## 使用预编译 CLI
 
-每个发行版都为 macOS（Apple 芯片与 Intel）和 Linux（amd64 与 arm64）发布预编译包。每个包及其 SHA-256 校验文件同名，校验文件带 `.sha256` 后缀：
+从 [v0.7.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)下载与你的系统和 CPU 匹配的归档及同名的 `.sha256` 文件。
 
 | 平台 | 归档 |
 | --- | --- |
@@ -25,19 +25,17 @@ ArkFlow 以独立可执行程序运行。安装方式三种：使用 GitHub 发�
 | Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
 | Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
 
-下载你平台对应的归档，校验校验和并解压——把文件名替换成你平台对应的名称：
+在下载目录中，将不含 `.tar.gz` 的包名赋给 `pkg`。以 Linux amd64 为例：
 
 ```bash
-VER=0.7.0
-ARCH=aarch64-apple-darwin # x86_64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu
-curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz"
-curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz.sha256"
-shasum -a 256 -c "arkflow-${VER}-${ARCH}.tar.gz.sha256" # Linux 上用 sha256sum -c
-tar -xzf "arkflow-${VER}-${ARCH}.tar.gz"
-./arkflow-${VER}-${ARCH}/arkflow --version
+pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
+shasum -a 256 -c "$pkg.tar.gz.sha256" &&
+  tar -xzf "$pkg.tar.gz" &&
+  export PATH="$PWD/$pkg:$PATH" &&
+  arkflow --version
 ```
 
-每个归档内含 `arkflow` 引擎二进制与 `arkflow-server` 控制面二进制，并附 `LICENSE` 与 `README.md` 副本。
+Linux 也可用 `sha256sum -c "$pkg.tar.gz.sha256"` 校验。无需安装 Rust 工具链。原版 v0.7.0 归档含 `arkflow` 和 `arkflow-server`，即使不用 Python 处理器，启动时也需要与构建时匹配的 Python 动态库；Linux 还需兼容的 glibc。如果程序无法启动，建议改用 [Docker 镜像](../operate/docker.md) 或在本机从源码构建。
 
 ## 从源码构建稳定版 CLI
 
@@ -47,18 +45,19 @@ tar -xzf "arkflow-${VER}-${ARCH}.tar.gz"
 git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
-./target/release/arkflow --version
+export PATH="$PWD/target/release:$PATH"
+arkflow --version
 ```
 
 如果要构建未发布版本，先切换到选定的提交，并把 `git rev-parse HEAD` 的结果记入部署记录。
 
 ## 用四阶段管道验收
 
-从[终端快速上手](./2-quickstart.md#run-the-same-filter-from-a-terminal)复制 `readings-sql.yaml`。在源码仓库根目录运行：
+从[终端快速上手](./2-quickstart.md#run-the-same-filter-from-a-terminal)复制 `readings-sql.yaml`。在保存该文件的目录中运行：
 
 ```bash
-./target/release/arkflow --config readings-sql.yaml --validate
-./target/release/arkflow --config readings-sql.yaml
+arkflow --config readings-sql.yaml --validate
+arkflow --config readings-sql.yaml
 ```
 
 过滤后应只输出 `north` 和 `south`，不输出 `west`。按 Ctrl+C 停止。校验以你安装的二进制检查配置，但不能确认消息代理可连通、存储目录有权限，或结果能送达真实目标。容器用法见 [Docker 指南](../operate/docker.md)。
@@ -107,13 +106,13 @@ cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 ### 容器镜像
 
-镜像为 `linux/amd64` 与 `linux/arm64` 双架构发布：
+引擎镜像发布了 `linux/amd64` 和 `linux/arm64` 两种架构：
 
 ```bash
 docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
 ```
 
-Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。release 构建用 fat LTO，构建需要充足的磁盘和内存（CI 为此预留了额外内存和 swap）；调试引擎本身请用 debug 构建。
+Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、资源限制——见 [Docker](/zh-Hans/docs/operate/docker) 与 [Kubernetes](/zh-Hans/docs/operate/kubernetes)。从源码构建时，为 release 链接留足内存和磁盘；调试引擎本身请用 debug 构建。
 
 ### 组件发现与 schema
 
@@ -121,15 +120,15 @@ Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、
 
 ```bash
 # 列出所有输入 / 输出 / 处理器 / 缓冲 / 编解码器
-./target/release/arkflow components list
-./target/release/arkflow components list --kind input
+arkflow components list
+arkflow components list --kind input
 
 # 打印单个组件的配置 schema（文本或 JSON）
-./target/release/arkflow components show input kafka
-./target/release/arkflow components show processor sql --format json
+arkflow components show input kafka
+arkflow components show processor sql --format json
 
 # 输出整个引擎配置的完整 JSON Schema
-./target/release/arkflow schema > arkflow.schema.json
+arkflow schema > arkflow.schema.json
 ```
 
 把生成的 schema 指给你的编辑器 YAML language server，即可获得字段级补全与校验。
@@ -137,7 +136,7 @@ Docker 或 Kubernetes 上的部署——WAL/状态的卷挂载、健康检查、
 ## 安装期三个高频故障与修复
 
 **一、`cargo build` 期间报 `linker: No such file or directory`。**
-全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——改用预编译包或直接拉已发布的镜像。
+全新容器或精简镜像缺少 C 工具链；构建需要链接器和 OpenSSL/libcurl 头文件。安装发行版 Rust 指南里点名的系统包（Debian 上是 `build-essential pkg-config libssl-dev`），或者干脆不玩源码构建——直接拉已发布的镜像。
 
 **二、校验时报 `Unknown input type: kafka (requires the 'connectors-kafka' feature)`。**
 二进制是用 `--no-default-features --features engine-minimal` 构建的，而配置引用了被门禁的组件。重建时加上该家族（`--features engine-minimal,connectors-kafka`）或改用默认构建。错误信息会指名特性——没有暗门。

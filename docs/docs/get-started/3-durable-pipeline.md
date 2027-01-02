@@ -20,7 +20,8 @@ library only). Download and review [`verify_local_wal_replay.py`](https://github
 then run it against your CLI:
 
 ```bash
-python3 verify_local_wal_replay.py ./target/release/arkflow
+arkflow --version &&
+  python3 verify_local_wal_replay.py "$(command -v arkflow)"
 ```
 
 In a current source checkout, the script is at

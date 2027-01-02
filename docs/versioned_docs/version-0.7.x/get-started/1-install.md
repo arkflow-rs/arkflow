@@ -4,23 +4,41 @@ sidebar_position: 1
 
 # Install
 
-## Prerequisites
+## Use a prebuilt CLI
 
-- **Rust ≥ 1.97**, a C/C++ toolchain (including Clang and CMake), and `pkg-config`.
-- For a full Linux build, install `protoc` (Debian: `protobuf-compiler`) and development packages for OpenSSL, SQLite, Python and libcurl. The Protobuf codec uses `protox` at runtime; this does **not** remove the full build's tool requirements.
+From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the archive for your OS and CPU and its matching `.sha256` file.
+
+| Platform | Archive |
+| --- | --- |
+| macOS Apple silicon | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux amd64:
+
+```bash
+pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
+shasum -a 256 -c "$pkg.tar.gz.sha256" &&
+  tar -xzf "$pkg.tar.gz" &&
+  export PATH="$PWD/$pkg:$PATH" &&
+  arkflow --version
+```
+
+On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. The original v0.7.0 archives contain `arkflow` and `arkflow-server` and require the matching Python dynamic library even when the pipeline does not use a Python processor. Linux also requires a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
 
 ## Build from source
 
-Download a prebuilt binary from the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), or build the same tagged version from source:
+- **Rust ≥ 1.97**, a C/C++ toolchain (including Clang and CMake), and `pkg-config`.
+- For a full Linux build, install `protoc` (Debian: `protobuf-compiler`) and development packages for OpenSSL, SQLite, Python and libcurl. The Protobuf codec uses `protox` at runtime; this does **not** remove the full build's tool requirements.
 
 ```bash
 git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
-./target/release/arkflow --version
+export PATH="$PWD/target/release:$PATH"
+arkflow --version
 ```
-
-The binary is at `./target/release/arkflow`.
 
 ## Build profiles (feature gating)
 
@@ -50,15 +68,15 @@ component set — useful for custom images and edge deployments.
 ```bash
 # Default build: every family enabled (identical behavior to a build
 # without the feature layer)
-cargo build --release
+cargo build --release -p arkflow
 
 # Minimal build: core engine + light components only.
 # Cargo features are additive, so engine-minimal removes anything only
 # together with --no-default-features.
-cargo build --release --no-default-features --features engine-minimal
+cargo build --release -p arkflow --no-default-features --features engine-minimal
 
 # Minimal build plus one family
-cargo build --release --no-default-features --features engine-minimal,connectors-kafka
+cargo build --release -p arkflow --no-default-features --features engine-minimal,connectors-kafka
 ```
 
 Always compiled regardless of features: `file` / `generate` / `http` /
@@ -73,10 +91,10 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 
 ```bash
 # Run with a config file
-./target/release/arkflow --config config.yaml
+arkflow --config config.yaml
 
 # Validate a config without starting the engine
-./target/release/arkflow --config config.yaml --validate
+arkflow --config config.yaml --validate
 ```
 
 ## Component discovery & schema
@@ -87,15 +105,15 @@ writing a config.
 
 ```bash
 # List every input / output / processor / buffer / codec
-./target/release/arkflow components list
-./target/release/arkflow components list --kind input
+arkflow components list
+arkflow components list --kind input
 
 # Print the config schema for one component (text or JSON)
-./target/release/arkflow components show input kafka
-./target/release/arkflow components show processor sql --format json
+arkflow components show input kafka
+arkflow components show processor sql --format json
 
 # Emit a complete JSON Schema for the whole engine config
-./target/release/arkflow schema > arkflow.schema.json
+arkflow schema > arkflow.schema.json
 ```
 
 Point your editor's YAML language server at the generated schema for

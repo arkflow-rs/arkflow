@@ -6,6 +6,8 @@ sidebar_position: 2
 
 本指南运行一条小小的流水线：生成模拟 JSON 读数，用 SQL 过滤，然后把结果打印到控制台。
 
+先按[安装指南](./1-install.md)将下载或自行编译的 CLI 加入 PATH，再在同一终端中执行以下步骤。
+
 ## 1. 创建配置
 
 将以下内容保存为 `config.yaml`:
@@ -44,13 +46,13 @@ streams:
 ## 2. 校验
 
 ```bash
-./target/release/arkflow --config config.yaml --validate
+arkflow --config config.yaml --validate
 ```
 
 ## 3. 运行
 
 ```bash
-./target/release/arkflow --config config.yaml
+arkflow --config config.yaml
 ```
 
 ## 接下来去哪里
