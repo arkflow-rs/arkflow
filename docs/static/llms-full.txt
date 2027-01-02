@@ -2739,8 +2739,11 @@ deep-validated by CI — the config you read is the config that runs.
 
 ## AI / vector
 
-5. [Vector RAG pipeline](./recipes/13-vector-rag-pipeline.md) — chunk, embed, and upsert into a vector database
+5. [Vector RAG pipeline](./recipes/13-vector-rag-pipeline.md) — embed documents and answer questions with retrieval
 6. [Semantic search](./recipes/14-semantic-search.md) — embed a query and retrieve the nearest neighbors
+7. [Incremental document indexing](./recipes/17-incremental-doc-indexing.md) — chunk documents with `text_chunk`, embed with concurrency/dimensions, and upsert idempotently
+8. [Event structured extraction & routing](./recipes/18-event-structured-extraction.md) — extract validated JSON with `llm` (`output_schema` + `validation_retries`), route via SQL, and isolate failures to DLQ
+9. [Governed RAG Q&A](./recipes/19-governed-rag-qa.md) — protect online RAG with `rate_limit` (RPM + TPM), `circuit_breaker`, and DLQ degradation
 
 ## End-to-end cases
 
@@ -3302,6 +3305,280 @@ example, UPSERT keyed on the primary key). See
 
 ---
 
+# Recipe: event structured extraction and semantic routing
+URL: https://arkflow-rs.com/docs/build/recipes/event-structured-extraction
+
+<TrackMark track="ai-rag" />
+
+# Recipe: event structured extraction and semantic routing
+
+**Goal.** Consume free-text operational or support events from Kafka, extract a strictly validated JSON structure (`{category, urgency, summary}`) with local JSON Schema validation and bounded correction retries, route high-urgency events with SQL to a webhook, and isolate unrecoverable rows to a dead-letter queue without stalling the stream.
+
+**Prerequisites.**
+
+- Kafka topic (`support.events`) with JSON events containing `event_id` and `text`.
+- An OpenAI-compatible chat completions endpoint (`api_base` + `${env:OPENAI_API_KEY}`).
+- An alerting webhook endpoint accepting JSON `POST` requests.
+
+## How structured validation works
+
+1. **Provider hint + local enforcement**: `response_format: { type: json_object }` is forwarded verbatim to the model API (`output_schema` is never auto-injected into the request body).
+2. **Deterministic local validation**: `llm` compiles `output_schema` at build time via pure-Rust `jsonschema` and parses every completion strictly as standard JSON (Markdown fences or surrounding prose fail validation).
+3. **Bounded correction retries**: on validation failure with `validation_retries: 2`, ArkFlow sends a follow-up turn containing the previous raw assistant response and a concise user correction prompt (up to 3 validation errors with JSON paths, bounded to 500 characters, without repeating the schema). Each correction attempt counts as a full logical call under `concurrency`, `rate_limit`, `circuit_breaker`, and metrics.
+4. **Row-level DLQ isolation**: if a row still fails after `1 + validation_retries` attempts — or hits a rate-limit timeout or open circuit breaker — `on_error: dlq` routes only that row to `error_output` while all other events continue uninterrupted, up to the configured DLQ safety cap (`dlq.max_consecutive_errors: 100`; if 100 consecutive rows dead-letter, for example during a sustained outage while the circuit stays open, the DLQ breaker trips and fails the operator). (Omitting `on_error` fails the entire batch on the first unrecoverable row.)
+
+## Complete configuration
+
+The full offline-validated config lives in
+[`examples/recipe_18_event_structured_extraction.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_18_event_structured_extraction.yaml)
+(registered as `recipe-18-event-structured-extraction`).
+
+```yaml validate=full
+logging:
+  level: info
+
+streams:
+  - id: event-structured-triage
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - support.events
+      consumer_group: arkflow-event-triage
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: llm
+          api_base: "http://localhost:9997/v1"
+          model: "gpt-4o-mini"
+          api_key: "${env:OPENAI_API_KEY:-}"
+          field: text
+          target_field: extracted
+          system_prompt: >-
+            Extract category (billing, outage, security, or other), integer urgency
+            (1 to 5), and a concise one-sentence summary as a JSON object matching the
+            schema. Return raw JSON only.
+          response_format:
+            type: json_object
+          output_schema:
+            type: object
+            additionalProperties: false
+            properties:
+              category:
+                type: string
+                enum: [billing, outage, security, other]
+              urgency:
+                type: integer
+                minimum: 1
+                maximum: 5
+              summary:
+                type: string
+            required: [category, urgency, summary]
+          validation_retries: 2
+          concurrency: 4
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 150000
+            max_wait_ms: 15000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+          on_error: dlq
+        - type: sql
+          query: >-
+            SELECT event_id,
+                   json_get_str(extracted, 'category') AS category,
+                   json_get_int(extracted, 'urgency') AS urgency,
+                   json_get_str(extracted, 'summary') AS summary
+            FROM flow
+            WHERE json_get_str(extracted, 'category') IN ('outage', 'security')
+               OR json_get_int(extracted, 'urgency') >= 4
+        - type: arrow_to_json
+    output:
+      type: http
+      url: "https://alerts.example.com/webhook"
+      method: POST
+      timeout_ms: 5000
+      retry_count: 3
+      headers:
+        Content-Type: "application/json"
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+```
+
+To route non-urgent events to a separate summary log instead of dropping them in the SQL `WHERE` filter, emit all rows with their extracted columns from SQL and fan out to a Kafka topic or `stdout` sink via downstream Job DAG edges.
+
+## Cost and retry guidance
+
+- Keep `validation_retries` small (typically `1` or `2`) and always pair `output_schema` with `response_format` so the first attempt succeeds most of the time.
+- Because this config declares a Stream, monitor `arkflow_stream_ai_errors_total` on `/metrics` and inspect `metrics.kernel_chains.<chain>.ai_validation_failures_total` in the Stream status API (or deploy as a Job to scrape `arkflow_job_chain_ai_validation_failures_total` and `arkflow_job_chain_ai_errors_total` directly — Streams do not currently export a dedicated `arkflow_stream_ai_validation_failures_total` series). A spike in validation failures usually means the prompt or schema needs tightening.
+
+## Verify
+
+1. Validate offline:
+   ```bash
+   ./target/release/arkflow --config examples/recipe_18_event_structured_extraction.yaml --validate
+   ```
+2. Publish both an outage event (`urgency >= 4`) and a low-urgency billing question to `support.events`.
+3. Confirm only the high-urgency / outage / security event hits the webhook, while malformed model outputs route cleanly to `error_output` as structured DLQ envelopes.
+
+## Related pages
+
+- [LLM processor](/docs/components/processors/llm)
+- [SQL scalar functions (`json_get_str` / `json_get_int`)](/docs/sql/scalar_functions)
+- [Dead Letter Queues](/docs/build/dead-letter-queues)
+- [Observability](/docs/operate/observability)
+
+---
+
+# Recipe: governed RAG Q&A with token budget and circuit breaker
+URL: https://arkflow-rs.com/docs/build/recipes/governed-rag-qa
+
+<TrackMark track="ai-rag" />
+
+# Recipe: governed RAG Q&A with token budget and circuit breaker
+
+**Goal.** Serve online retrieval-augmented Q&A over a stream of incoming questions (`embedding` → `vector_search` → `sql` → `llm`) while enforcing per-instance request-rate and token-budget bounds, tripping a circuit breaker on sustained upstream failures, degrading rejected rows cleanly to DLQ, and exporting AI token/latency metrics to Prometheus.
+
+**Prerequisites.**
+
+- Documents already indexed in Qdrant (follow [Recipe: incremental document indexing](./17-incremental-doc-indexing.md) or [Recipe: vector RAG pipeline](./13-vector-rag-pipeline.md)).
+- OpenAI-compatible embeddings and chat completions endpoints.
+- Optional: Prometheus scraping ArkFlow's `/metrics` endpoint (`http://127.0.0.1:8080/metrics` with the default local API server enabled, or `http://127.0.0.1:8081/metrics` when `server.enabled: false` or in agent mode).
+
+## How governance protects an online RAG stream
+
+- **Rate limiting (`rate_limit`)**: both `embedding` and `llm` enforce `requests_per_minute` (1 request token per HTTP attempt, including retries) and client-side approximate `tokens_per_minute` (settled from provider `usage.total_tokens` or `ceil(chars / 4)` fallback; negative balance waits until refilled to `>= 0`). Setting a tight `max_wait_ms` (e.g. `5000` on the interactive `llm` stage) bounds how long a single attempt may wait for rate-limit or token-budget capacity — note that `max_wait_ms` limits only rate-limit acquisition, not HTTP round-trip time (`timeout_ms`, default `30000`) or transient retry backoff (`retry_count`). Tune `timeout_ms` and `retry_count` together with `max_wait_ms` to bound end-to-end call latency; when quota wait times out, the call fails immediately without burning `retry_count`.
+- **Circuit breaking (`circuit_breaker`)**: after `failure_threshold: 5` consecutive logical calls exhaust their transient retries (429/5xx/transport/timeout), the breaker opens for `cooldown_ms: 30000`. While open, incoming questions fail fast with zero HTTP traffic and zero rate-limit wait until a half-open probe succeeds. Deterministic 4xx and parse errors never trip the breaker.
+- **DLQ degradation (`on_error: dlq` + `error_output`)**: on `llm`, rate-limit timeouts, circuit-open rejections, and API errors isolate per row into `error_output` so downstream alerting, fallback answers, or replay workers can handle degraded questions cleanly.
+- **Observability**: every logical call updates low-cardinality Prometheus series with fixed labels (`job`/`chain`, `stream_id`, and `node` on Hub export — never model names or prompts). Streams export `arkflow_stream_ai_*` aggregates; Jobs export the full 11-metric `arkflow_job_chain_ai_*` family (all 11 per-chain counters are also available on Stream status under `metrics.kernel_chains`).
+
+## Complete configuration
+
+The full offline-validated config lives in
+[`examples/recipe_19_governed_rag_qa.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_19_governed_rag_qa.yaml)
+(registered as `recipe-19-governed-rag-qa`). To ingest questions over HTTP asynchronously, replace `input.type: memory` with `input.type: http` (see [HTTP ingestion](./4-http-ingestion.md)). Note that ArkFlow's `http` input returns `200 OK` once a question is enqueued and does not return the generated answer synchronously in the HTTP response; write answers to a client-readable sink (such as Kafka, a database, or a callback webhook) correlated by `question_id`.
+
+```yaml validate=full
+logging:
+  level: info
+
+streams:
+  - id: governed-rag-qa
+    input:
+      type: memory
+      messages:
+        - |
+          {"question_id": "q-1", "text": "How does ArkFlow handle AI rate limits and circuit breaking?"}
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "${env:EMBEDDING_API_KEY:-}"
+          field: text
+          batch_size: 16
+          concurrency: 2
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 200000
+            max_wait_ms: 10000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+        - type: vector_search
+          url: "http://localhost:6333"
+          collection: doc_chunks
+          vector_field: embedding
+          top_k: 5
+          target_field: matches
+          concurrency: 4
+        - type: sql
+          query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
+        - type: llm
+          api_base: "http://localhost:9997/v1"
+          model: "gpt-4o-mini"
+          api_key: "${env:OPENAI_API_KEY:-}"
+          field: rag_prompt
+          target_field: answer
+          system_prompt: "Answer the user's question using only the provided passages."
+          concurrency: 4
+          rate_limit:
+            requests_per_minute: 120
+            tokens_per_minute: 100000
+            max_wait_ms: 5000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+          on_error: dlq
+        - type: arrow_to_json
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 50
+```
+
+## Monitoring AI cost, latency, and degradation
+
+Because this configuration declares a Stream, scrape `GET /metrics` and query the `arkflow_stream_ai_*` series (if you deploy the same pipeline as a Job, use the `arkflow_job_chain_ai_*` series — see [Observability](/docs/operate/observability) for the full table):
+
+```promql
+# Token throughput per minute (input + output; rate() is per second, so multiply by 60)
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_in_total[5m])) * 60
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_out_total[5m])) * 60
+
+# Stream-level AI mean latency (µs), rate-limit wait, errors, and circuit rejections
+arkflow_stream_ai_mean_latency_us
+rate(arkflow_stream_ai_rate_limit_wait_us_total[5m])
+increase(arkflow_stream_ai_errors_total[5m]) > 0
+increase(arkflow_stream_ai_circuit_rejected_total[5m]) > 0
+```
+
+For Job deployments, `arkflow_job_chain_ai_circuit_open_total` and `arkflow_job_chain_ai_rate_limit_timeouts_total` are also exported directly on `/metrics`. Stream Prometheus exports do not currently include dedicated `circuit_open` or `rate_limit_timeouts` series — inspect those per-chain counters via the Stream status API (`metrics.kernel_chains.<chain>.ai_circuit_open_total` and `.ai_rate_limit_timeouts_total`).
+
+## Operational boundaries
+
+- **Client-side approximation**: `tokens_per_minute` uses provider `usage` when present and falls back to `ceil(chars / 4)` otherwise; concurrent workers and in-flight calls can cause bounded transient overspend (`<= thread_num × concurrency × max_single_call_tokens`).
+- **Per-instance scope**: `rate_limit` and `circuit_breaker` are scoped per processor instance (not shared across streams or nodes). Enforce organization-wide hard quotas at your provider gateway.
+- **Retrieval processors**: `vector_search` and `milvus_search` retain their existing `concurrency` and `retry_count` settings, and `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms`; retrieval processors are not part of the AI governance layer in this release.
+
+## Verify
+
+1. Validate offline:
+   ```bash
+   ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
+   ```
+2. Send test questions and scrape `/metrics` to verify `arkflow_stream_ai_requests_total`, `arkflow_stream_ai_tokens_in_total`, `arkflow_stream_ai_tokens_out_total`, and `arkflow_stream_ai_mean_latency_us`.
+3. Test the two degradation paths independently:
+   - **Circuit breaker**: simulate upstream 503 outages with **more than 5 questions** (e.g. >5 messages in `memory`, a `generate` input, or repeated HTTP POSTs — the single-message `memory` example exits after 1 call and cannot reach `failure_threshold: 5`) and confirm fast-fail degradation into `error_output`, increment of `arkflow_stream_ai_circuit_rejected_total`, and `metrics.kernel_chains.<chain>.ai_circuit_open_total > 0` in Stream status.
+   - **Quota wait timeout**: keep the upstream healthy, lower `tokens_per_minute` / `max_wait_ms`, and confirm rate-limit timeout degradation into `error_output` with `metrics.kernel_chains.<chain>.ai_rate_limit_timeouts_total > 0` (quota timeouts do not trip the circuit breaker, so `arkflow_stream_ai_circuit_rejected_total` stays unchanged).
+
+## Related pages
+
+- [LLM processor](/docs/components/processors/llm)
+- [Embedding processor](/docs/components/processors/embedding)
+- [Recipe: incremental document indexing](./17-incremental-doc-indexing.md)
+- [Observability](/docs/operate/observability)
+- [Dead Letter Queues](/docs/build/dead-letter-queues)
+
+---
+
 # How to: ingest over HTTP
 URL: https://arkflow-rs.com/docs/build/recipes/http-ingestion
 
@@ -3376,6 +3653,165 @@ persisted before processing — the validated end-to-end version is
 - **404 on POST** — the path must match exactly (`path: "/events"` ≠ `/`).
 - **Messages lost on restart** — that is the non-replayable input without
   `durability`; add the WAL block as in the case study.
+
+---
+
+# Recipe: incremental document indexing
+URL: https://arkflow-rs.com/docs/build/recipes/incremental-doc-indexing
+
+<TrackMark track="ai-rag" />
+
+# Recipe: incremental document indexing
+
+**Goal.** Turn a Kafka stream of raw documents (`{doc_id, title, text}`) into overlapping, retrieval-ready chunks embedded and upserted into a vector store — with deterministic chunk IDs for idempotent replay and per-row DLQ isolation for malformed or oversized inputs.
+
+**Prerequisites.**
+
+- Kafka topic carrying JSON documents with `doc_id`, `title`, and `text` fields.
+- An OpenAI-compatible embeddings endpoint (`api_base` + `${env:EMBEDDING_API_KEY}`).
+- A running vector store (Qdrant on `:6333`, or Milvus / PostgreSQL + pgvector) with a collection/table matching the configured embedding `dimensions` (e.g. `1536`).
+
+## Pipeline architecture
+
+```text
+Kafka (json codec -> Arrow columns, on_error: dlq)
+  -> text_chunk (field: text, chunk_size: 800, chunk_overlap: 80, on_error: dlq)
+  -> sql (chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8'))
+  -> embedding (field: chunk, concurrency: 2, dimensions: 1536, rate_limit, circuit_breaker)
+  -> qdrant (id_field: chunk_id, payload_fields: [doc_id, title, chunk_index, chunk_count, chunk])
+```
+
+Key primitives exercised:
+
+- **Kafka JSON codec** decodes JSON messages directly into Arrow columns (`doc_id`, `title`, `text`) with row-level decode error isolation (`codec.on_error: dlq`), so no `json_to_arrow` processor is needed. (Add `json_to_arrow` only when the input delivers raw binary payloads without a codec, such as `memory` or codec-less Kafka.)
+- **`text_chunk`** expands each document into 1..=`max_chunks_per_row` chunk rows while preserving `doc_id`, `title`, and `__meta_*` columns, appending `chunk`, `chunk_index`, and `chunk_count`. Null text or rows exceeding `max_chunks_per_row` route to `error_output` under `on_error: dlq`.
+- **Deterministic Qdrant-compatible UUID `chunk_id`**: Qdrant accepts only unsigned 64-bit integers or UUID strings as point IDs, and the `qdrant` output requires a `Utf8`/`LargeUtf8` Arrow column. Hashing `(doc_id, chunk_index)` with `md5(...)` and casting from `Utf8View` to `Utf8` produces a deterministic 32-character hex UUID string accepted by Qdrant so Kafka replays or restarts overwrite the same point rather than creating duplicates.
+- **`embedding`** runs with `concurrency: 2` per worker (order-preserving concurrent chunk requests), forwards `dimensions: 1536` for truncatable embedding models, and protects upstream quotas with `rate_limit` + `circuit_breaker`.
+
+## Complete configuration
+
+The full offline-validated config lives in
+[`examples/recipe_17_incremental_doc_indexing.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_17_incremental_doc_indexing.yaml)
+(registered as `recipe-17-incremental-doc-indexing`).
+
+```yaml validate=full
+logging:
+  level: info
+
+streams:
+  - id: doc-incremental-index
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - docs.articles
+      consumer_group: arkflow-doc-indexer
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: text_chunk
+          field: text
+          chunk_field: chunk
+          index_field: chunk_index
+          count_field: chunk_count
+          chunk_size: 800
+          chunk_overlap: 80
+          strategy: recursive
+          trim: true
+          max_chunks_per_row: 1024
+          on_error: dlq
+        - type: sql
+          query: "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "${env:EMBEDDING_API_KEY:-}"
+          field: chunk
+          batch_size: 32
+          concurrency: 2
+          dimensions: 1536
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 200000
+            max_wait_ms: 30000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+    output:
+      type: qdrant
+      url: "http://localhost:6333"
+      collection: doc_chunks
+      vector_field: embedding
+      id_field: chunk_id
+      payload_fields:
+        - doc_id
+        - title
+        - chunk_index
+        - chunk_count
+        - chunk
+    error_output:
+      type: stdout
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100
+```
+
+## Vector store variants
+
+### Milvus variant
+
+Swap the `output` block to target a Milvus collection whose primary key is `chunk_id` (`VARCHAR`), vector field is `embedding` (`FLOAT_VECTOR(1536)`), and schema includes the JSON `payload` field (default `payload_field: payload`, or enable Milvus dynamic fields — see [Milvus output](/docs/components/outputs/milvus)):
+
+```yaml validate=fragment wrap=output
+output:
+  type: milvus
+  url: "http://localhost:19530"
+  collection: doc_chunks
+  vector_field: embedding
+  id_field: chunk_id
+```
+
+### pgvector variant
+
+Swap the `output` block to upsert into a PostgreSQL table `(chunk_id TEXT PRIMARY KEY, embedding vector(1536), payload JSONB)`:
+
+```yaml validate=fragment wrap=output
+output:
+  type: pgvector
+  url: "postgres://arkflow:${env:PGPASSWORD:-}@localhost:5432/rag"
+  table: doc_chunks
+  vector_field: embedding
+  id_field: chunk_id
+```
+
+## Idempotent replay, updates, and sizing notes
+
+- **Append-only / immutable documents vs shrinking updates**: deterministic `chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8')` guarantees idempotent convergence for immutable documents (and updates whose chunk count stays the same). Because `qdrant` / `milvus` / `pgvector` outputs only upsert the incoming rows, **if a mutable document shrinks from 3 chunks to 1 chunk, old chunks at index 1 and 2 remain in the store** unless cleaned up separately. For mutable shrinking documents, either delete existing points by `doc_id` filter before re-indexing, or add a document revision/version prefix (`md5(concat(doc_version, '#', doc_id, '#', cast(chunk_index as varchar)))`) and garbage-collect older versions out of band.
+- **Expansion sizing**: under `strategy: fixed`, a document expands to `ceil((chars - overlap) / (chunk_size - overlap))` chunks. Under `strategy: recursive`, separator boundaries can yield shorter chunks and therefore more rows than the fixed-window estimate (bounded by `max_chunks_per_row`). Size `max_chunks_per_row` accordingly so pathological payloads route to DLQ instead of exhausting memory or API budget.
+- **Token budgeting**: `tokens_per_minute` settles from provider `usage.total_tokens` when returned, or falls back to client-side `ceil(chars / 4)` estimation; concurrent workers and embedding batch requests (each carrying up to `batch_size` chunks) can cause bounded transient overspend up to `thread_num × concurrency × max_request_tokens`.
+
+## Verify
+
+1. Validate offline:
+   ```bash
+   ./target/release/arkflow --config examples/recipe_17_incremental_doc_indexing.yaml --validate
+   ```
+2. Publish a multi-paragraph JSON document to `docs.articles`.
+3. Inspect Qdrant points (or query with [vector_search](/docs/components/processors/vector-search)) and confirm each point carries `chunk_id`, `doc_id`, `title`, `chunk_index`, `chunk_count`, and `chunk`.
+
+## Related pages
+
+- [Text Chunk processor](/docs/components/processors/text_chunk)
+- [Embedding processor](/docs/components/processors/embedding)
+- [Qdrant output](/docs/components/outputs/qdrant)
+- [Recipe: vector RAG pipeline](./13-vector-rag-pipeline.md)
+- [Recipe: governed RAG Q&A](./19-governed-rag-qa.md)
 
 ---
 
@@ -3696,11 +4132,14 @@ complete runnable query config is
 | --- | --- | --- |
 | Dimension mismatch 4xx | Model and collection dims differ | Recreate the collection or change the model. |
 | Empty `matches` | Collection empty or wrong `vector_field` | Run ingestion first; check column names. |
-| `llm`/`embedding` 429 | Rate limits | Raise `retry_count`, lower `batch_size`, or set `concurrency` on the search processor. |
+| `llm`/`embedding` 429 | Rate limits | Configure `rate_limit` + `circuit_breaker` (see [Recipe: governed RAG Q&A](./19-governed-rag-qa.md)), lower `batch_size` / `concurrency`, or tune `retry_count`. |
 | Batch routed to `error_output` | Exhausted retries / null input text | Inspect the DLQ; see [dead letter queues](/docs/build/dead-letter-queues). |
 
 ## Related pages
 
+- [Text Chunk processor](/docs/components/processors/text_chunk) — split long documents before embedding
+- [Recipe: incremental document indexing](./17-incremental-doc-indexing.md) — full chunking + concurrent embedding + idempotent upsert
+- [Recipe: governed RAG Q&A](./19-governed-rag-qa.md) — rate limiting, token budget, circuit breaker, and AI metrics
 - [Recipe: semantic search](/docs/build/recipes/semantic-search)
 - [Embedding processor](/docs/components/processors/embedding)
 - [Vector search processor](/docs/components/processors/vector-search)
@@ -4088,7 +4527,7 @@ a correctness one ([backpressure](backpressure.md)).
 ## Next steps
 
 - [Streaming jobs](jobs.md) — multi-step DAGs with event time and state.
-- [Components](/docs/components) — browse all 53 registered components.
+- [Components](/docs/components) — browse all 54 registered components.
 - [Top-level configuration](/docs/reference/configuration) — every engine option.
 
 ---
@@ -4623,7 +5062,7 @@ URL: https://arkflow-rs.com/docs/components
 
 # Components
 
-ArkFlow ships 53 registered components across six kinds. Every page in this
+ArkFlow ships 54 registered components across six kinds. Every page in this
 section is machine-checked against the live component registry: the type
 names, configuration schemas, and examples you see here cannot silently
 drift from the binary.
@@ -8752,7 +9191,7 @@ URL: https://arkflow-rs.com/docs/components/processors/embedding
 
 The `embedding` processor batch-embeds a text column of the incoming batch through an OpenAI-compatible embeddings API and appends the vectors as a `FixedSizeList(Float32, dim)` column. Any endpoint that speaks the OpenAI `/embeddings` protocol works: OpenAI, Azure OpenAI (via `headers`), vLLM, Ollama, or TEI-compatible gateways.
 
-It pairs with the [Qdrant output](../3-outputs/qdrant.md) to form a streaming RAG / semantic-search ingestion pipeline.
+It pairs with the [text_chunk processor](./text_chunk.md) and the [Qdrant output](../3-outputs/qdrant.md) (as well as [Milvus](../3-outputs/milvus.md) and [pgvector](../3-outputs/pgvector.md)) to form a streaming RAG / semantic-search ingestion pipeline.
 
 ## Configuration
 
@@ -8765,9 +9204,20 @@ It pairs with the [Qdrant output](../3-outputs/qdrant.md) to form a streaming RA
 | field | string | yes | — | Input UTF-8 column to embed. Rows must be non-null. |
 | target_field | string | no | `embedding` | Name of the appended vector column. |
 | batch_size | integer | no | `32` | Maximum rows per HTTP request. |
+| concurrency | integer | no | `1` | Maximum in-flight batch requests (`1..=64`). Default `1` keeps sequential chunk requests; `> 1` issues chunk requests concurrently and reassembles vectors strictly in input row order. |
+| dimensions | integer | no | — | Optional positive integer sent as `dimensions` in the `/embeddings` request body (for Matryoshka / truncatable embedding models). Omitted from the request body when unset. |
 | timeout_ms | integer | no | `30000` | HTTP request timeout. |
 | retry_count | integer | no | `3` | Retries for transient failures (429/5xx/transport). `0` disables retrying. |
 | headers | map | no | — | Extra HTTP headers (e.g. Azure's `api-key`). |
+| rate_limit | object | no | — | Optional per-instance request-rate and client-side token-budget limiter (`requests_per_minute`, `tokens_per_minute`, `max_wait_ms`). |
+| circuit_breaker | object | no | — | Optional per-instance circuit breaker (`failure_threshold`, `cooldown_ms`, `half_open_max_calls`). |
+
+### Concurrency, dimensions, usage, and governance
+
+- **Order-preserving concurrency**: with `concurrency: 1` (default), chunks execute sequentially per worker with at most `thread_num` HTTP requests in flight across the pipeline. With `concurrency > 1`, each pipeline worker may keep up to `concurrency` chunks in flight simultaneously (up to `pipeline.thread_num × concurrency` total in-flight requests across workers, all sharing the processor instance's `rate_limit` and `circuit_breaker`), and results are stitched back strictly by chunk index so output rows match input order.
+- **Matryoshka dimensions**: when `dimensions` is set (e.g. `dimensions: 256` or `512`), the request body includes `"dimensions": <N>`; when omitted, the key is not sent. Ensure your target vector collection uses the matching dimension.
+- **Rate limit, token budget, and circuit breaker**: `embedding` shares the same per-instance `rate_limit` (`requests_per_minute`, `tokens_per_minute`, `max_wait_ms`) and `circuit_breaker` (`failure_threshold`, `cooldown_ms`, `half_open_max_calls`) runtime as [`llm`](./llm.md). Response `usage.prompt_tokens` / `usage.total_tokens` are extracted when present; when `usage` is omitted, input tokens are estimated client-side as `ceil(chars / 4)` (Unicode scalar values). Concurrent pipeline workers and in-flight batch requests (each carrying up to `batch_size` chunks) share the token bucket and can cause transient overspend up to `thread_num × concurrency × max_request_tokens`; quotas are scoped per processor instance (not shared across streams).
+- **Metrics**: every chunk call updates Prometheus AI series — Jobs export all 11 `arkflow_job_chain_ai_*` counters (`job`/`chain`, plus `node` on Hub export), while Streams export the 7 `arkflow_stream_ai_*` aggregate series (`requests_total`, `tokens_in_total`, `tokens_out_total`, `errors_total`, `mean_latency_us` gauge, `rate_limit_wait_us_total`, `circuit_rejected_total`; per-chain retries, rate-limit timeouts, circuit-open, and validation-failure counters are also exposed in Stream status under `metrics.kernel_chains`). See [Observability](/docs/operate/observability).
 
 :::note
 Requests to loopback endpoints (a local vLLM/Ollama instance, for example)
@@ -8779,9 +9229,11 @@ always bypass the system proxy.
 Transient HTTP failures (429, 5xx, connection errors) are retried with
 capped exponential backoff (`retry_count`, default 3); authentication and
 other 4xx rejections fail immediately, and parse/validation failures are
-not retried.
+not retried. Rate-limit wait timeouts and open circuit-breaker rejections
+fail immediately without triggering `retry_count` (and deterministic 4xx /
+parse errors never count toward the circuit breaker).
 
-A failed API call after retries are exhausted (non-2xx), an inconsistent response (vector count or dimension mismatch, null input text) surfaces as a processing error, so the batch flows to the stream's `error_output` when configured (see [Dead Letter Queues](/docs/build/dead-letter-queues)). Set `retry_count: 0` when you need single-attempt behavior without API-spend multiplication.
+A failed API call after retries or governance rejection, or an inconsistent response (vector count or dimension mismatch, null input text), surfaces as a processing error: with `on_error` omitted, the failed batch flows to the stream's `error_output` when configured; with explicit `on_error: fail`, the operator fails directly without routing to `error_output`; with explicit `on_error: dlq` or `drop`, the kernel bisects the batch (re-invoking the processor on halves) to isolate failing rows (see [Dead Letter Queues](/docs/build/dead-letter-queues)). Set `retry_count: 0` when you need single-attempt behavior without API-spend multiplication.
 
 ## Example
 
@@ -8790,8 +9242,18 @@ A failed API call after retries are exhausted (non-2xx), an inconsistent respons
   api_base: "https://api.openai.com/v1"
   model: "text-embedding-3-small"
   api_key: "${env:OPENAI_API_KEY:-}"
-  field: "text"
+  field: "chunk"
   batch_size: 32
+  concurrency: 2
+  dimensions: 512
+  rate_limit:
+    requests_per_minute: 300
+    tokens_per_minute: 200000
+    max_wait_ms: 30000
+  circuit_breaker:
+    failure_threshold: 5
+    cooldown_ms: 30000
+    half_open_max_calls: 1
 ```
 
 ### Complete Pipeline Example
@@ -8814,14 +9276,28 @@ streams:
       thread_num: 4
       processors:
         - type: json_to_arrow
+        - type: text_chunk
+          field: text
+          chunk_size: 800
+          chunk_overlap: 80
         - type: embedding
           api_base: "https://api.openai.com/v1"
           model: "text-embedding-3-small"
           api_key: "${env:OPENAI_API_KEY:-}"
-          field: "text"
+          field: "chunk"
+          batch_size: 32
+          concurrency: 2
     output:
       type: stdout
 ```
+
+## Related pages
+
+- [Text Chunk processor](./text_chunk.md)
+- [LLM processor](./llm.md)
+- [Recipe: incremental document indexing](/docs/build/recipes/incremental-doc-indexing)
+- [Recipe: governed RAG Q&A](/docs/build/recipes/governed-rag-qa)
+- [Observability](/docs/operate/observability)
 
 ---
 
@@ -9082,7 +9558,7 @@ URL: https://arkflow-rs.com/docs/components/processors/llm
 
 The `llm` processor sends each row of a text column to an OpenAI-compatible chat completions API and appends the completion as a Utf8 column. Use it for in-stream summarization, translation, rewriting, classification, or structured extraction. Any endpoint that speaks the OpenAI `/chat/completions` protocol works: OpenAI, Azure OpenAI (via `headers`), vLLM, or Ollama gateways.
 
-It pairs naturally with [SQL](/docs/components/processors/sql) (prepare the prompt column first) and the [embedding processor](embedding.md) (embed what the model produced).
+It pairs naturally with [text_chunk](./text_chunk.md), [SQL](/docs/components/processors/sql) (prepare the prompt column first), and the [embedding processor](embedding.md) (embed what the model produced).
 
 ## Configuration
 
@@ -9106,26 +9582,43 @@ It pairs naturally with [SQL](/docs/components/processors/sql) (prepare the prom
 | tools | array | no | — | OpenAI [tools definition](https://platform.openai.com/docs/guides/function-calling) passed through verbatim for function calling. |
 | tool_calls_column | string | no | — | When set, appends this column with the response's tool calls as JSON text (empty string when there are none). Streamed tool-call deltas are merged by index. |
 | response_format | object | no | — | OpenAI [response_format](https://platform.openai.com/docs/guides/structured-outputs) specification passed through verbatim for structured output. |
+| output_schema | object | no | — | JSON Schema object compiled at build time and validated locally against each row's completion text (strict JSON parsing, no Markdown fences). |
+| validation_retries | integer | no | `0` | Maximum structured-output correction retries per row (`0..=5`). Values `> 0` require `output_schema`. |
+| rate_limit | object | no | — | Optional per-instance request-rate and token-budget limiter (`requests_per_minute`, `tokens_per_minute`, `max_wait_ms`). |
+| circuit_breaker | object | no | — | Optional per-instance circuit breaker (`failure_threshold`, `cooldown_ms`, `half_open_max_calls`). |
 
-:::note
-Each row is one request (the chat protocol has no batch form). Without an
-`on_error` policy (or with `fail`), the first deterministic row failure (4xx,
-parse errors — or retries exhausted) short-circuits the batch — in-flight
-requests are dropped rather than awaited — and the batch flows to
-`error_output` as a whole. Under [`on_error: dlq`/`drop`/`error_column`](/docs/build/dead-letter-queues)
-the processor implements the row-error protocol: every row is attempted and
-failing rows are marked with their reason (`__arkflow_row_error`) instead of
-failing the batch — the kernel routes or annotates them per the policy.
-Configuration-level failures (the `field` column missing or not UTF-8) fail
-the batch under every policy. Transient failures retry per `retry_count`
-(default 3; `retry_count: 0` disables retrying); size `concurrency` and
-upstream batches to stay within rate limits. Requests to loopback endpoints
-always bypass the system proxy.
+### Governance: `rate_limit` and `circuit_breaker`
+
+Both blocks are optional and scoped to each processor instance (omitting both preserves existing behavior unchanged):
+
+| Block / Field | Type | Domain / Default | Description |
+|---------------|------|------------------|-------------|
+| `rate_limit.requests_per_minute` | integer | `>= 1` (unset = unlimited) | Continuous token bucket (capacity = quota, refills at `rpm / 60` per second). Every HTTP attempt — including `retry_count` retries — acquires 1 request token before sending. |
+| `rate_limit.tokens_per_minute` | integer | `>= 1` (unset = unlimited) | Client-side approximate token budget (capacity = quota, starts full, refills at `tpm / 60` per second). Deducted after each successful response from provider `usage.total_tokens`, or `ceil(chars / 4)` input + output estimation when `usage` is absent. Balance may go negative; subsequent calls wait until balance refills to `>= 0`. |
+| `rate_limit.max_wait_ms` | integer | `0..=300000`, default `30000` | Upper bound on waiting for rate-limit or token-budget capacity per HTTP attempt (`0` fails immediately when capacity is unavailable; each `retry_count` retry acquires anew). Wait timeouts return `Error::Process` and never trigger `retry_count`. |
+| `circuit_breaker.failure_threshold` | integer | `1..=100`, default `5` | Consecutive logical calls whose transient retries (429/5xx/transport/timeout) are exhausted before opening the circuit. Deterministic 4xx and parse/validation errors never count toward the breaker. |
+| `circuit_breaker.cooldown_ms` | integer | `1000..=3600000`, default `30000` | Time spent failing fast (no HTTP, no rate-limit wait, no retries) before transitioning to half-open. |
+| `circuit_breaker.half_open_max_calls` | integer | `1..=10`, default `1` | Probe calls allowed in half-open state; all must succeed to close and reset the failure counter, while any transient failure immediately re-opens and restarts cooldown. |
+
+:::caution Client-side token budget approximation
+Token budgeting is a client-side approximation, not a hard gateway quota:
+- When a provider omits `usage`, ArkFlow estimates input and output tokens as `ceil(chars / 4)` (Unicode scalar values, no embedded tokenizer files).
+- Concurrent pipeline workers (`pipeline.thread_num`) share the processor instance's rate limiter and token bucket; up to `thread_num × concurrency` calls can be in flight simultaneously, causing transient overspend of up to `thread_num × concurrency × max_single_call_tokens` before responses settle back into the bucket. Requests that time out after the provider already processed them may also be billed upstream without being settled locally.
+- Quotas are per processor instance (not shared across streams or nodes); enforce hard organization-wide limits at your model gateway.
 :::
 
-Transient HTTP failures (429, 5xx, connection errors) are retried with
-capped exponential backoff (`retry_count`, default 3); 4xx rejections and
-parse/validation failures fail immediately without retrying.
+### Structured output validation and correction retries
+
+Pair `response_format` (passed through verbatim to the provider — `output_schema` is never auto-injected into the request body) with `output_schema` and `validation_retries`:
+
+- When `output_schema` is configured, ArkFlow compiles the JSON Schema at build time (invalid schemas fail fast with a config error) and validates every row's final text — including assembled SSE output when `stream: true` — as strict JSON (Markdown code fences or surrounding prose are rejected).
+- On validation failure with retries remaining, ArkFlow issues a new logical call appending the previous raw response as `assistant` and a `user` correction turn containing up to 3 validation errors (JSON path + message, bounded to 500 characters, without repeating the schema).
+- Each correction call counts as a full logical call (concurrency slot, rate-limit/tokens, circuit breaker, `retry_count` for transient HTTP errors, and metrics). Keep `validation_retries` small (1–2) and pair with `response_format` to control token spend.
+- If all `1 + validation_retries` attempts fail validation, the row fails: under `on_error: dlq|drop|error_column` only that row is marked in `__arkflow_row_error` while other rows succeed; without a row-isolation policy the batch fails with `Error::Process`.
+
+### Observability metrics
+
+Every logical call (including validation correction calls) updates low-cardinality Prometheus series (`job`/`chain` or `stream_id`, never model name or endpoint): Jobs export all 11 `arkflow_job_chain_ai_*` counters, while Streams export the 7 `arkflow_stream_ai_*` aggregate series (`requests_total`, `tokens_in_total`, `tokens_out_total`, `errors_total`, `mean_latency_us` gauge, `rate_limit_wait_us_total`, `circuit_rejected_total`; per-chain retries, rate-limit timeouts, circuit-open, and validation-failure counters are also exposed in Stream status under `metrics.kernel_chains`). See [Observability](/docs/operate/observability).
 
 ## Example
 
@@ -9135,9 +9628,34 @@ parse/validation failures fail immediately without retrying.
   model: "gpt-4o-mini"
   api_key: "${env:OPENAI_API_KEY:-}"
   field: "text"
-  system_prompt: "Translate the text to French. Reply with the translation only."
-  prompt_template: "{{value}}"
+  target_field: "extracted"
+  system_prompt: "Extract category (billing|outage|other), urgency (1-5), and summary as JSON."
+  response_format:
+    type: json_object
+  output_schema:
+    type: object
+    additionalProperties: false
+    properties:
+      category:
+        type: string
+        enum: [billing, outage, other]
+      urgency:
+        type: integer
+        minimum: 1
+        maximum: 5
+      summary:
+        type: string
+    required: [category, urgency, summary]
+  validation_retries: 2
   concurrency: 4
+  rate_limit:
+    requests_per_minute: 300
+    tokens_per_minute: 150000
+    max_wait_ms: 15000
+  circuit_breaker:
+    failure_threshold: 5
+    cooldown_ms: 30000
+    half_open_max_calls: 1
 ```
 
 ### Complete Pipeline Example
@@ -9165,6 +9683,13 @@ streams:
     output:
       type: stdout
 ```
+
+## Related pages
+
+- [Recipe: event structured extraction & semantic routing](/docs/build/recipes/event-structured-extraction)
+- [Recipe: governed RAG Q&A with token budget and circuit breaker](/docs/build/recipes/governed-rag-qa)
+- [Observability](/docs/operate/observability)
+- [Dead Letter Queues](/docs/build/dead-letter-queues)
 
 ---
 
@@ -9964,6 +10489,104 @@ column instead:
 
 - [SQL language reference](/docs/sql) — the full DataFusion dialect.
 - [temporary_list joins](#temporary_list-item) — per-batch dimension lookups.
+
+---
+
+# Text Chunk
+URL: https://arkflow-rs.com/docs/components/processors/text_chunk
+
+# Text Chunk
+
+The `text_chunk` processor splits a UTF-8 (or LargeUtf8) text column into chunks and expands each incoming row into one output row per chunk. All input columns — including source metadata columns (`__meta_*`) — are copied verbatim onto every emitted chunk row, and three columns are appended: `chunk` (`Utf8`), `chunk_index` (`UInt32`, 0-based), and `chunk_count` (`UInt32`, total chunks for that row).
+
+It pairs directly with the [embedding processor](./embedding.md) and vector outputs such as [Qdrant](../3-outputs/qdrant.md), [Milvus](../3-outputs/milvus.md), or [pgvector](../3-outputs/pgvector.md) so long documents can be indexed at controllable retrieval granularity without an offline pre-chunking step.
+
+## Configuration
+
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| type | string | yes | — | `text_chunk` |
+| field | string | yes | — | Name of the input UTF-8 / LargeUtf8 column to split. |
+| chunk_field | string | no | `chunk` | Name of the appended chunk text column (`Utf8`). |
+| index_field | string | no | `chunk_index` | Name of the appended 0-based chunk index column (`UInt32`). |
+| count_field | string | no | `chunk_count` | Name of the appended total chunk count column (`UInt32`). |
+| chunk_size | integer | no | `1000` | Maximum characters (Unicode scalar values) per chunk, `1..=100000`. |
+| chunk_overlap | integer | no | `100` | Overlapping character count between adjacent chunks; must satisfy `0 <= chunk_overlap < chunk_size`. |
+| strategy | string | no | `recursive` | Splitting strategy: `recursive` (separator priority) or `fixed` (character window). |
+| separators | string[] | no | `["\n\n", "\n", "。", ". ", " "]` | Ordered separator list for `recursive` splitting. Must be non-empty and contain no empty strings when set. |
+| trim | boolean | no | `true` | Trim leading/trailing whitespace on chunks and discard chunks that become empty. |
+| max_chunks_per_row | integer | no | `1024` | Upper bound on chunks emitted per input row (`1..=100000`). Exceeding this triggers a row-level error to prevent runaway expansion. |
+
+## Splitting strategies
+
+- **`recursive` (default)**: splits by `separators` in priority order (retaining each separator at the tail of its preceding segment), greedily merges adjacent pieces up to `chunk_size`, descends to the next separator whenever a single segment still exceeds `chunk_size`, falls back to a character window once separators are exhausted, and finally applies `chunk_overlap` from the preceding chunk's tail while guaranteeing every chunk stays within `chunk_size`.
+- **`fixed`**: slides a character window of length `chunk_size` across the Unicode scalar values of the input, stepping forward by `chunk_size - chunk_overlap` characters each time (always advancing by at least 1 character).
+
+All slicing operates on Unicode scalar values (`char`), never raw byte offsets — CJK text and multi-byte emoji are never split mid-codepoint. Note that `text_chunk` is character- and separator-based, not tokenizer- or semantic-boundary-based.
+
+## Row expansion and error semantics
+
+- **Short text** (`chars <= chunk_size`): emits 1 row with `chunk_index = 0`, `chunk_count = 1`.
+- **Empty rows**: empty strings — and whitespace-only strings when `trim: true` — emit 0 rows (equivalent to filtering that row out).
+- **Null rows and `max_chunks_per_row` overflow**: follow the structured-DLQ row-error protocol (`__arkflow_row_error`, injected by the kernel via `on_error`):
+  - Under `on_error: dlq`, `drop`, or `error_column`, the offending input row emits no chunks and is marked once in `__arkflow_row_error` (with null chunk columns) so the kernel routes, drops, or annotates it while other rows continue unaffected.
+  - Without `on_error` (or with `on_error: fail`), the batch fails immediately with `Error::Process` naming the row index and reason.
+- **Configuration / schema errors**: a missing `field` column or non-UTF-8 column fails the entire batch under every policy.
+- **Stateless & backpressure**: pure in-batch transformation returning `ProcessResult::Single`; carries no cross-batch state and settles source acknowledgements through the standard kernel path.
+
+## Example
+
+```yaml validate=fragment wrap=processors
+- type: "text_chunk"
+  field: "text"
+  chunk_field: "chunk"
+  index_field: "chunk_index"
+  count_field: "chunk_count"
+  chunk_size: 800
+  chunk_overlap: 80
+  strategy: "recursive"
+  trim: true
+  max_chunks_per_row: 1024
+```
+
+### Complete Pipeline Example
+
+```yaml validate=full
+logging:
+  level: info
+
+streams:
+  - id: text-chunk-demo
+    input:
+      type: memory
+      messages:
+        - |
+          {"doc_id": "doc-1", "text": "ArkFlow is a high-performance Rust stream processing engine.\n\nIt supports AI-native primitives such as streaming text chunking, governed LLM/embedding calls, and structured output validation."}
+          {"doc_id": "doc-2", "text": "Short documents pass through as a single chunk."}
+    pipeline:
+      thread_num: 2
+      processors:
+        - type: json_to_arrow
+        - type: text_chunk
+          field: text
+          chunk_size: 80
+          chunk_overlap: 16
+          strategy: recursive
+          on_error: dlq
+    output:
+      type: stdout
+    error_output:
+      type: stdout
+```
+
+The runnable example lives in [`examples/text_chunk_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/text_chunk_example.yaml).
+
+## Related pages
+
+- [Recipe: incremental document indexing](/docs/build/recipes/incremental-doc-indexing)
+- [Embedding processor](./embedding.md)
+- [LLM processor](./llm.md)
+- [Dead Letter Queues](/docs/build/dead-letter-queues)
 
 ---
 
@@ -16851,6 +17474,12 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_job_chain_errors_total` | counter | `job`, `chain` | Processing errors. |
 | `arkflow_job_chain_in_flight` | gauge | `job`, `chain` | Envelopes parked on the chain's outbound edges (backlog). |
 | `arkflow_job_chain_mean_latency_us` | gauge | `job`, `chain` | Mean per-batch processing time (µs). |
+| `arkflow_job_chain_ai_requests_total` / `_ai_retries_total` / `_ai_errors_total` | counter | `job`, `chain` | Logical AI calls started (`llm`/`embedding`, incl. validation retries), transient HTTP retries, and terminal AI call failures. |
+| `arkflow_job_chain_ai_tokens_in_total` / `_ai_tokens_out_total` | counter | `job`, `chain` | Cumulative input / output tokens (`usage` preferred, `ceil(chars / 4)` fallback). |
+| `arkflow_job_chain_ai_latency_us_total` | counter | `job`, `chain` | Cumulative end-to-end logical AI call latency (µs). |
+| `arkflow_job_chain_ai_rate_limit_wait_us_total` / `_ai_rate_limit_timeouts_total` | counter | `job`, `chain` | Time spent waiting for AI rate-limit / token-budget tokens (µs) and wait timeout count. |
+| `arkflow_job_chain_ai_circuit_open_total` / `_ai_circuit_rejected_total` | counter | `job`, `chain` | AI circuit-breaker transitions to open and requests rejected while open or half-open saturated. |
+| `arkflow_job_chain_ai_validation_failures_total` | counter | `job`, `chain` | `llm` `output_schema` validation failures (including attempts retried via `validation_retries`). |
 | `arkflow_job_checkpoint_duration_ms` | gauge | `job` | Last checkpoint duration. |
 | `arkflow_job_checkpoint_failures_total` | counter | `job` | Failed checkpoints. |
 | `arkflow_job_watermark_lag_ms` | gauge | `job` | Max watermark lag across sources. |
@@ -16862,6 +17491,9 @@ carry `# HELP`/`# TYPE` metadata; monotonically increasing counters are typed
 | `arkflow_stream_input_messages` / `_output_messages` / `_restarts` / `_checkpoint_failures` / `_late_events` | counter | `stream_id` | Legacy Stream counters (names unchanged). |
 | `arkflow_stream_wal_flush_failures_total` | counter | `stream_id` | Background flush failures of the Stream's input WAL (0 without durability). |
 | `arkflow_stream_in_flight` / `_mean_latency_us` / `_checkpoint_duration_ms` / `_watermark_lag_ms` | gauge | `stream_id` | Legacy Stream gauges. |
+| `arkflow_stream_ai_requests_total` / `_ai_tokens_in_total` / `_ai_tokens_out_total` / `_ai_errors_total` | counter | `stream_id` | Stream-level aggregated AI call, token, and error counters summed across `kernel_chains`. |
+| `arkflow_stream_ai_rate_limit_wait_us_total` / `_ai_circuit_rejected_total` | counter | `stream_id` | Stream-level aggregated AI rate-limit wait time (µs) and circuit-breaker rejections. |
+| `arkflow_stream_ai_mean_latency_us` | gauge | `stream_id` | Stream-level mean end-to-end AI call latency in µs (`ai_latency_us_total / ai_requests_total`, `0` when no calls completed). |
 
 Labels use fixed vocabularies — Job/chain/Stream identifiers plus an optional
 `node` label. Message content, correlation IDs, and error text never become
@@ -16892,14 +17524,19 @@ and probed. See [`health_check.observability`](../reference/configuration.md#hea
 
 ### Hub fleet export
 
-The Hub re-exports the data-plane vocabulary reported by its Agents on its own
-`/metrics` endpoint, with an extra `node` label distinguishing reporters.
-Job/stream series are exported only for Agents with a live lease — an Agent
-that stops reporting (expired lease or deregistration) drops out of the
-exposition; the raw `arkflow_node_metric` series keep their last reported
-values. When an operator token is configured the endpoint requires it
-(`Authorization: Bearer <operator token>`); a token-less Hub exists only in
-the `ARKFLOW_HUB_INSECURE_LOCAL` loopback development mode — a production
+The Hub re-exports the kernel Job data-plane vocabulary (`arkflow_job_*`) reported
+by its Agents on its own `/metrics` endpoint, with an extra `node` label
+distinguishing reporters. Stream-level series (`arkflow_stream_*`) are exported
+only by the engine node running the Stream — scrape engine nodes directly for
+Stream metrics (and note the dedicated observability port `8081` applies only
+when the local API server is disabled or in agent mode; otherwise `/metrics` is
+served on the API address, default `127.0.0.1:8080`). Job series are exported
+only for Agents with a live lease — an Agent that stops reporting (expired lease
+or deregistration) drops out of the exposition; the raw `arkflow_node_metric`
+series keep their last reported values. When an operator token is configured
+the endpoint requires it (`Authorization: Bearer <operator token>`); a
+token-less Hub exists only in the `ARKFLOW_HUB_INSECURE_LOCAL` loopback
+development mode — a production
 Hub always has credentials and always authenticates this endpoint.
 
 Hub-side metric families:
@@ -19572,6 +20209,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | processor | `protobuf_to_arrow` | `codecs-protobuf` | Decodes Protobuf wire-format bytes into Arrow RecordBatches. | [reference](../components/processors/protobuf) |
 | processor | `python` | `connectors-python` | Runs a user-defined Python function (with PyArrow) against each batch. | [reference](../components/processors/python) |
 | processor | `sql` | `connectors-sql` | Runs a DataFusion SQL query against each batch. Supports window functions and joins against temporary tables. | [reference](../components/processors/sql) |
+| processor | `text_chunk` | `ai-vector` | Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns. | [reference](../components/processors/text_chunk) |
 | processor | `vector_search` | `ai-vector` | Searches a Qdrant collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column. | [reference](../components/processors/vector-search) |
 | processor | `vrl` | `processors-vrl` | Runs a Vector Remap Language (VRL) program against each batch for safe transformation and enrichment. | [reference](../components/processors/vrl) |
 | temporary | `redis` | `connectors-redis` | Redis-backed temporary lookup store (single node or cluster) read through a codec. | [reference](../components/temporary/redis) |
@@ -20094,7 +20732,7 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 
 <!-- EXAMPLES_GALLERY:START -->
 
-66 examples are registered in `docs/reference/example-manifest.json`. Every YAML under `examples/` must be registered there — an unregistered file is a gate failure. "Validated offline" means the registered example is deep-validated through the real engine parser by a workspace test; exceptions carry an explicit reason in the manifest.
+70 examples are registered in `docs/reference/example-manifest.json`. Every YAML under `examples/` must be registered there — an unregistered file is a gate failure. "Validated offline" means the registered example is deep-validated through the real engine parser by a workspace test; exceptions carry an explicit reason in the manifest.
 
 | Name | File | Validation |
 | --- | --- | --- |
@@ -20148,6 +20786,9 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 | `python-processor` | [`python_processor_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/python_processor_example.yaml) | validated offline |
 | `quickstart` | [`generate_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/generate_example.yaml) | validated offline |
 | `rag-query-pipeline` | [`rag_query_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/rag_query_pipeline.yaml) | validated offline |
+| `recipe-17-incremental-doc-indexing` | [`recipe_17_incremental_doc_indexing.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_17_incremental_doc_indexing.yaml) | validated offline |
+| `recipe-18-event-structured-extraction` | [`recipe_18_event_structured_extraction.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_18_event_structured_extraction.yaml) | validated offline |
+| `recipe-19-governed-rag-qa` | [`recipe_19_governed_rag_qa.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_19_governed_rag_qa.yaml) | validated offline |
 | `redis-input` | [`redis_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_input_example.yaml) | validated offline |
 | `redis-output` | [`redis_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_output_example.yaml) | validated offline |
 | `redis-temporary` | [`redis_temporary_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_temporary_example.yaml) | validated offline |
@@ -20162,6 +20803,7 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 | `sql-sessionization` | [`sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml) | validated offline |
 | `sql-temporal-join` | [`sql_temporal_join.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_temporal_join.yaml) | validated offline |
 | `sql-top-n-per-key` | [`sql_top_n_per_key.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_top_n_per_key.yaml) | validated offline |
+| `text-chunk` | [`text_chunk_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/text_chunk_example.yaml) | validated offline |
 | `vrl` | [`vrl_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/vrl_example.yaml) | validated offline |
 | `websocket-input` | [`websocket_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/websocket_input_example.yaml) | validated offline |
 
@@ -20332,6 +20974,10 @@ limitation is removed, this page and the owning component page change together.
 | Temporal (lookup) joins, non-equi joins, cross-node shuffle joins in the Job DAG join | current | `lookup` processor for enrichment; colocated join; repartition via a topic |
 | HA across nodes for the WAL (replicated WAL / consensus) | current | object-store WAL, or a durable replayable source (Kafka) in front |
 | Multi-input `sliding_window` / `join` legacy buffers | rejected at compile time since 0.6 | Job DAG window/join operators |
+| AI `rate_limit` and `circuit_breaker` scope (`llm` / `embedding`) | current (per processor instance, not shared across streams/nodes) | enforce organization-wide hard quotas at the model gateway; see [Recipe: governed RAG Q&A](/docs/build/recipes/governed-rag-qa) |
+| AI token budget accounting (`tokens_per_minute`) | current (client-side approximation: `usage` preferred, `ceil(chars / 4)` fallback; concurrent workers and in-flight calls allow bounded overspend up to `thread_num × concurrency × max_single_call_tokens`) | enforce strict token quotas at the provider/gateway layer |
+| `text_chunk` splitting granularity | current (Unicode scalar character windows + separator recursion; no tokenizer or cross-batch semantic session chunking) | configure `separators` or use a custom Python UDF processor for tokenizer-exact splitting |
+| Vector retrieval processors (`vector_search` / `milvus_search` / `pgvector_search`) AI governance | current (not migrated to `rate_limit` / `circuit_breaker`; `vector_search` and `milvus_search` retain `concurrency` and `retry_count`, while `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms` without `retry_count`) | tune `concurrency`/`retry_count` (or `max_connections`/`timeout_ms` for `pgvector_search`) or front the vector database with a rate-limiting proxy |
 
 ## Connectors
 

@@ -1,0 +1,77 @@
+# Recipe 19 — Governed online RAG Q&A with token budget and circuit-breaker degradation:
+# Question stream -> embedding -> vector_search -> prompt assembly -> llm
+# (rate_limit + circuit_breaker + on_error: dlq) -> stdout.
+# When provider quotas are exhausted (rate-limit wait timeout) or upstream fails
+# repeatedly (circuit open), affected rows degrade cleanly to `error_output`
+# without stalling the pipeline or burning retry budgets.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: governed-rag-qa
+    input:
+      type: memory
+      messages:
+        - |
+          {"question_id": "q-1", "text": "How does ArkFlow handle AI rate limits and circuit breaking?"}
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: json_to_arrow
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "${env:EMBEDDING_API_KEY:-}"
+          field: text
+          batch_size: 16
+          concurrency: 2
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 200000
+            max_wait_ms: 10000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+        - type: vector_search
+          url: "http://localhost:6333"
+          collection: doc_chunks
+          vector_field: embedding
+          top_k: 5
+          target_field: matches
+          concurrency: 4
+        - type: sql
+          query: "SELECT *, concat('Question: ', text, ' | Passages: ', matches) AS rag_prompt FROM flow"
+        - type: llm
+          api_base: "http://localhost:9997/v1"
+          model: "gpt-4o-mini"
+          api_key: "${env:OPENAI_API_KEY:-}"
+          field: rag_prompt
+          target_field: answer
+          system_prompt: "Answer the user's question using only the provided passages."
+          concurrency: 4
+          rate_limit:
+            requests_per_minute: 120
+            tokens_per_minute: 100000
+            max_wait_ms: 5000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+          on_error: dlq
+        - type: arrow_to_json
+
+    output:
+      type: stdout
+
+    error_output:
+      type: stdout
+
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 50

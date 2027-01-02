@@ -213,6 +213,12 @@ const CONFIG_TYPES: &[(&str, &str, &str, &str)] = &[
     ("processor", "sql", "processor/sql.rs", "SqlProcessorConfig"),
     (
         "processor",
+        "text_chunk",
+        "processor/text_chunk.rs",
+        "TextChunkProcessorConfig",
+    ),
+    (
+        "processor",
         "vector_search",
         "processor/vector_search.rs",
         "VectorSearchProcessorConfig",

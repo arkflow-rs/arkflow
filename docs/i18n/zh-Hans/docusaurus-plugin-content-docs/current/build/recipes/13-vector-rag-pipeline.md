@@ -109,11 +109,14 @@ processor 读取的表形状一致，因此摄入与检索共用一张表。**Mi
 | --- | --- | --- |
 | 维度不匹配 4xx | 模型与集合维度不同 | 重建集合或更换模型。 |
 | `matches` 为空 | 集合为空或 `vector_field` 错误 | 先跑摄入；检查列名。 |
-| `llm`/`embedding` 429 | 速率限制 | 提高 `retry_count`、降低 `batch_size`，或在检索 processor 上调 `concurrency`。 |
+| `llm`/`embedding` 429 | 速率限制 | 配置 `rate_limit` 与 `circuit_breaker`（见[实战配方：带 Token 预算与熔断降级的在线 RAG 问答](./19-governed-rag-qa.md)），或调低 `batch_size` / `concurrency`、调整 `retry_count`。 |
 | 批次进入 `error_output` | 重试耗尽 / 输入文本为空 | 检查 DLQ；参见[死信队列](/zh-Hans/docs/build/dead-letter-queues)。 |
 
 ## 相关页面
 
+- [Text Chunk 处理器](/zh-Hans/docs/components/processors/text_chunk)——向量化前切分长文档
+- [实战配方：实时文档增量索引](./17-incremental-doc-indexing.md)——文档分块 + 并发向量化 + 幂等入库
+- [实战配方：带 Token 预算与熔断降级的在线 RAG 问答](./19-governed-rag-qa.md)——限流、Token 预算、熔断降级与 AI 指标
 - [实战配方：语义检索](/zh-Hans/docs/build/recipes/semantic-search)
 - [Embedding processor](/zh-Hans/docs/components/processors/embedding)
 - [Vector search processor](/zh-Hans/docs/components/processors/vector-search)

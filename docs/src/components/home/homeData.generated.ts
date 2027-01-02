@@ -720,6 +720,21 @@ export const HOME_COMPONENT_GROUPS: HomeComponentGroup[] = [
     query: "SELECT *, __meta_source AS source FROM flow"`,
       },
       {
+        name: 'text_chunk',
+        route: '/docs/components/processors/text_chunk',
+        description: `Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns.`,
+        feature: 'ai-vector',
+        capabilities: ['job_ok', 'stream_ok'],
+        scenarios: ['ai'],
+        aliases: ['Text Chunk', '分块', '文本分块', '切分'],
+        minimalYaml: `processors:
+  - type: text_chunk
+    field: text
+    chunk_size: 800
+    chunk_overlap: 80
+    strategy: recursive`,
+      },
+      {
         name: 'vector_search',
         route: '/docs/components/processors/vector-search',
         description: `Searches a Qdrant collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column.`,

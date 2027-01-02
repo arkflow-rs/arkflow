@@ -107,6 +107,30 @@ pub struct StreamMetricsSnapshot {
     /// control-plane payloads decodable.
     #[serde(default)]
     pub wal_flush_failures: u64,
+    /// Aggregated logical AI calls across `kernel_chains`.
+    #[serde(default)]
+    pub ai_requests_total: u64,
+    /// Aggregated terminal AI call failures across `kernel_chains`.
+    #[serde(default)]
+    pub ai_errors_total: u64,
+    /// Aggregated input tokens consumed by AI calls across `kernel_chains`.
+    #[serde(default)]
+    pub ai_tokens_in_total: u64,
+    /// Aggregated output tokens produced by AI calls across `kernel_chains`.
+    #[serde(default)]
+    pub ai_tokens_out_total: u64,
+    /// Aggregated end-to-end AI call latency in microseconds across `kernel_chains`.
+    #[serde(default)]
+    pub ai_latency_us_total: u64,
+    /// Mean end-to-end AI call latency in microseconds (`ai_latency_us_total / ai_requests_total`, 0 when no requests).
+    #[serde(default)]
+    pub ai_mean_latency_us: u64,
+    /// Aggregated AI rate-limit / token-budget wait time in microseconds across `kernel_chains`.
+    #[serde(default)]
+    pub ai_rate_limit_wait_us_total: u64,
+    /// Aggregated AI circuit-breaker rejections across `kernel_chains`.
+    #[serde(default)]
+    pub ai_circuit_rejected_total: u64,
 }
 
 /// Public snapshot for one Stream.

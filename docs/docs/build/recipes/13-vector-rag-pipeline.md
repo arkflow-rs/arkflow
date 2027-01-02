@@ -116,11 +116,14 @@ complete runnable query config is
 | --- | --- | --- |
 | Dimension mismatch 4xx | Model and collection dims differ | Recreate the collection or change the model. |
 | Empty `matches` | Collection empty or wrong `vector_field` | Run ingestion first; check column names. |
-| `llm`/`embedding` 429 | Rate limits | Raise `retry_count`, lower `batch_size`, or set `concurrency` on the search processor. |
+| `llm`/`embedding` 429 | Rate limits | Configure `rate_limit` + `circuit_breaker` (see [Recipe: governed RAG Q&A](./19-governed-rag-qa.md)), lower `batch_size` / `concurrency`, or tune `retry_count`. |
 | Batch routed to `error_output` | Exhausted retries / null input text | Inspect the DLQ; see [dead letter queues](/docs/build/dead-letter-queues). |
 
 ## Related pages
 
+- [Text Chunk processor](/docs/components/processors/text_chunk) — split long documents before embedding
+- [Recipe: incremental document indexing](./17-incremental-doc-indexing.md) — full chunking + concurrent embedding + idempotent upsert
+- [Recipe: governed RAG Q&A](./19-governed-rag-qa.md) — rate limiting, token budget, circuit breaker, and AI metrics
 - [Recipe: semantic search](/docs/build/recipes/semantic-search)
 - [Embedding processor](/docs/components/processors/embedding)
 - [Vector search processor](/docs/components/processors/vector-search)

@@ -20,19 +20,27 @@
 //! references (`${env:...}`), resolved at configuration load time.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use arkflow_core::component::{register_processor_metadata, ComponentMetadata};
 use arkflow_core::error_helpers::parse_config;
+use arkflow_core::executor::metrics::ChainMetrics;
 use arkflow_core::processor::{register_processor_builder, Processor, ProcessorBuilder};
 use arkflow_core::{Error, MessageBatch, MessageBatchRef, ProcessResult, Resource};
 use async_trait::async_trait;
 use datafusion::arrow::array::{Array, ArrayRef, FixedSizeListArray, Float32Array, StringArray};
 use datafusion::arrow::datatypes::{DataType, Field, Schema};
 use datafusion::arrow::record_batch::RecordBatch;
-use reqwest::Client;
+use futures_util::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ai_runtime::{
+    circuit_breaker_schema, rate_limit_schema, AiCircuitBreakerConfig, AiRateLimitConfig,
+    AiRuntime, RawUsage,
+};
+
+const MAX_EMBEDDING_CONCURRENCY: usize = 64;
 
 pub fn init() -> Result<(), Error> {
     register_processor_builder("embedding", Arc::new(EmbeddingProcessorBuilder))?;
@@ -49,9 +57,13 @@ pub fn init() -> Result<(), Error> {
                 "field": {"type": "string", "description": "Name of the input UTF-8 column to embed."},
                 "target_field": {"type": "string", "description": "Name of the appended vector column. Defaults to 'embedding'."},
                 "batch_size": {"type": "integer", "description": "Maximum rows per HTTP request. Defaults to 32."},
+                "concurrency": {"type": "integer", "minimum": 1, "maximum": MAX_EMBEDDING_CONCURRENCY, "default": default_concurrency(), "description": "Maximum in-flight batch requests (1..=64). Defaults to 1 (sequential)."},
+                "dimensions": {"type": "integer", "minimum": 1, "description": "Optional output vector dimensions forwarded as 'dimensions' in the request body (e.g. Matryoshka truncation). Omitted when unset."},
                 "timeout_ms": {"type": "integer", "description": "HTTP request timeout in milliseconds. Defaults to 30000."},
                 "retry_count": {"type": "integer", "description": "Retries for transient failures (429/5xx/transport). Defaults to 3; 0 disables retrying."},
-                "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra HTTP headers, e.g. Azure's 'api-key'."}
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Extra HTTP headers, e.g. Azure's 'api-key'."},
+                "rate_limit": rate_limit_schema(),
+                "circuit_breaker": circuit_breaker_schema()
             },
             "required": ["api_base", "model", "field"]
         }),
@@ -77,6 +89,10 @@ struct EmbeddingProcessorConfig {
     target_field: String,
     #[serde(default = "default_batch_size")]
     batch_size: usize,
+    #[serde(default = "default_concurrency")]
+    concurrency: usize,
+    #[serde(default)]
+    dimensions: Option<usize>,
     #[serde(default = "default_timeout_ms")]
     timeout_ms: u64,
     /// Retries for transient failures (429/5xx/transport). 0 = single
@@ -85,6 +101,10 @@ struct EmbeddingProcessorConfig {
     retry_count: u32,
     #[serde(default)]
     headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    rate_limit: Option<AiRateLimitConfig>,
+    #[serde(default)]
+    circuit_breaker: Option<AiCircuitBreakerConfig>,
 }
 
 fn default_retry_count() -> u32 {
@@ -97,18 +117,24 @@ fn default_target_field() -> String {
 fn default_batch_size() -> usize {
     32
 }
+fn default_concurrency() -> usize {
+    1
+}
 fn default_timeout_ms() -> u64 {
     30000
 }
 
 struct EmbeddingProcessor {
     config: EmbeddingProcessorConfig,
-    client: Client,
+    runtime: AiRuntime,
+    metrics: RwLock<Option<Arc<ChainMetrics>>>,
 }
 
 #[derive(serde::Deserialize)]
 struct EmbeddingsResponse {
     data: Vec<EmbeddingItem>,
+    #[serde(default)]
+    usage: Option<RawUsage>,
 }
 
 #[derive(serde::Deserialize)]
@@ -125,8 +151,12 @@ impl Processor for EmbeddingProcessor {
             return Ok(ProcessResult::None);
         }
 
-        let texts = extract_string_column(&msg_batch, &self.config.field)?;
-        let vectors = self.embed_all(&texts).await?;
+        let metrics = self.metrics.read().unwrap().clone();
+        let texts: Vec<String> = extract_string_column(&msg_batch, &self.config.field)?
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let vectors = self.embed_all(&texts, metrics).await?;
         let batch = append_vector_column(&msg_batch, &self.config.target_field, &vectors)?;
         Ok(ProcessResult::Single(Arc::new(batch)))
     }
@@ -134,99 +164,219 @@ impl Processor for EmbeddingProcessor {
     async fn close(&self) -> Result<(), Error> {
         Ok(())
     }
+
+    fn set_metrics(&self, metrics: Arc<ChainMetrics>) {
+        *self.metrics.write().unwrap() = Some(metrics);
+    }
 }
 
 impl EmbeddingProcessor {
-    async fn embed_all(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, Error> {
-        let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(self.config.batch_size) {
-            let response = self.embed_chunk(chunk).await?;
-            vectors.extend(response);
+    async fn embed_all(
+        &self,
+        texts: &[String],
+        metrics: Option<Arc<ChainMetrics>>,
+    ) -> Result<Vec<Vec<f32>>, Error> {
+        if self.config.concurrency <= 1 {
+            let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(texts.len());
+            for chunk in texts.chunks(self.config.batch_size) {
+                let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                let response = self.embed_chunk(&refs, metrics.as_deref()).await?;
+                vectors.extend(response);
+            }
+            return Ok(vectors);
+        }
+
+        let chunks: Vec<Vec<String>> = texts
+            .chunks(self.config.batch_size)
+            .map(|chunk| chunk.to_vec())
+            .collect();
+        let mut chunk_results: Vec<Vec<Vec<f32>>> =
+            futures_util::stream::iter(chunks.into_iter().map(|chunk| {
+                let metrics = metrics.clone();
+                async move {
+                    let refs: Vec<&str> = chunk.iter().map(String::as_str).collect();
+                    self.embed_chunk(&refs, metrics.as_deref()).await
+                }
+            }))
+            .buffered(self.config.concurrency)
+            .try_collect()
+            .await?;
+
+        let mut vectors = Vec::with_capacity(texts.len());
+        for chunk_vecs in chunk_results.drain(..) {
+            vectors.extend(chunk_vecs);
         }
         Ok(vectors)
     }
 
-    async fn embed_chunk(&self, chunk: &[&str]) -> Result<Vec<Vec<f32>>, Error> {
+    async fn embed_chunk(
+        &self,
+        chunk: &[&str],
+        metrics: Option<&ChainMetrics>,
+    ) -> Result<Vec<Vec<f32>>, Error> {
         let url = format!("{}/embeddings", self.config.api_base.trim_end_matches('/'));
         let retry_config = crate::retry::RetryConfig {
             max_attempts: self.config.retry_count.saturating_add(1),
             ..Default::default()
         };
+        let mut payload = serde_json::json!({
+            "model": self.config.model,
+            "input": chunk,
+        });
+        if let Some(dimensions) = self.config.dimensions {
+            payload["dimensions"] = serde_json::json!(dimensions);
+        }
+        let prompt_chars: usize = chunk.iter().map(|text| text.chars().count()).sum();
+        let api_key = self.config.api_key.clone();
+        let headers = self.config.headers.clone();
+
         // send/read/status share the classified retry (429/5xx + transport
         // are transient); parsing/validation below is deterministic.
-        let body = crate::http_util::send_with_retry(
-            || {
-                let mut request = self.client.post(&url).json(&serde_json::json!({
-                    "model": self.config.model,
-                    "input": chunk,
-                }));
-                if let Some(key) = &self.config.api_key {
-                    request = request.bearer_auth(key);
-                }
-                crate::http_util::apply_headers(request, self.config.headers.as_ref())
-            },
-            &retry_config,
-            "embedding batch",
-            "Embedding API",
-        )
-        .await?;
-
-        let parsed: EmbeddingsResponse = serde_json::from_str(&body)
-            .map_err(|e| Error::Process(format!("Embedding API response parse failed: {}", e)))?;
-        if parsed.data.len() != chunk.len() {
-            return Err(Error::Process(format!(
-                "Embedding API returned {} vectors for {} inputs",
-                parsed.data.len(),
-                chunk.len()
-            )));
-        }
-        // The API contract returns items in input order; honour explicit
-        // indices when present so out-of-order responses stay correct.
-        let mut items = parsed.data;
-        let indexed = items.iter().filter(|item| item.index.is_some()).count();
-        if indexed == items.len() {
-            // Indices must be a permutation of 0..N; duplicates or
-            // out-of-range values would attach wrong embeddings to rows.
-            let mut seen = std::collections::BTreeSet::new();
-            for item in &items {
-                let index = item.index.unwrap_or_default();
-                if index >= chunk.len() {
-                    return Err(Error::Process(format!(
-                        "Embedding API returned out-of-range index {index} for {} inputs",
-                        chunk.len()
-                    )));
-                }
-                if !seen.insert(index) {
-                    return Err(Error::Process(format!(
-                        "Embedding API returned duplicate index {index}"
-                    )));
-                }
-            }
-            items.sort_by_key(|item| item.index.unwrap_or(0));
-        } else if indexed > 0 {
-            return Err(Error::Process(
-                "Embedding API returned a mix of indexed and unindexed vectors".to_string(),
-            ));
-        }
-        let dim = items[0].embedding.len();
-        for item in &items {
-            if item.embedding.is_empty() {
-                return Err(Error::Process(
-                    "Embedding API returned an empty vector".to_string(),
-                ));
-            }
-            if item.embedding.len() != dim {
-                return Err(Error::Process(format!(
-                    "Embedding API returned inconsistent vector dimensions ({dim} and {})",
-                    item.embedding.len()
-                )));
-            }
-        }
-        Ok(items.into_iter().map(|item| item.embedding).collect())
+        self.runtime
+            .execute_call(
+                "Embedding API",
+                "embedding batch",
+                &retry_config,
+                metrics,
+                prompt_chars,
+                false,
+                |client| {
+                    let mut request = client.post(&url).json(&payload);
+                    if let Some(key) = &api_key {
+                        request = request.bearer_auth(key);
+                    }
+                    crate::http_util::apply_headers(request, headers.as_ref())
+                },
+                |body| parse_embeddings_response(body, chunk.len()),
+                |_| 0,
+            )
+            .await
     }
 }
 
+fn parse_embeddings_response(
+    body: &str,
+    expected_len: usize,
+) -> Result<(Vec<Vec<f32>>, Option<RawUsage>), Error> {
+    let parsed: EmbeddingsResponse = serde_json::from_str(body)
+        .map_err(|e| Error::Process(format!("Embedding API response parse failed: {}", e)))?;
+    if parsed.data.len() != expected_len {
+        return Err(Error::Process(format!(
+            "Embedding API returned {} vectors for {} inputs",
+            parsed.data.len(),
+            expected_len
+        )));
+    }
+    // The API contract returns items in input order; honour explicit
+    // indices when present so out-of-order responses stay correct.
+    let mut items = parsed.data;
+    let indexed = items.iter().filter(|item| item.index.is_some()).count();
+    if indexed == items.len() {
+        // Indices must be a permutation of 0..N; duplicates or
+        // out-of-range values would attach wrong embeddings to rows.
+        let mut seen = std::collections::BTreeSet::new();
+        for item in &items {
+            let index = item.index.unwrap_or_default();
+            if index >= expected_len {
+                return Err(Error::Process(format!(
+                    "Embedding API returned out-of-range index {index} for {} inputs",
+                    expected_len
+                )));
+            }
+            if !seen.insert(index) {
+                return Err(Error::Process(format!(
+                    "Embedding API returned duplicate index {index}"
+                )));
+            }
+        }
+        items.sort_by_key(|item| item.index.unwrap_or(0));
+    } else if indexed > 0 {
+        return Err(Error::Process(
+            "Embedding API returned a mix of indexed and unindexed vectors".to_string(),
+        ));
+    }
+    let dim = items[0].embedding.len();
+    for item in &items {
+        if item.embedding.is_empty() {
+            return Err(Error::Process(
+                "Embedding API returned an empty vector".to_string(),
+            ));
+        }
+        if item.embedding.len() != dim {
+            return Err(Error::Process(format!(
+                "Embedding API returned inconsistent vector dimensions ({dim} and {})",
+                item.embedding.len()
+            )));
+        }
+    }
+    Ok((
+        items.into_iter().map(|item| item.embedding).collect(),
+        parsed.usage,
+    ))
+}
+
 struct EmbeddingProcessorBuilder;
+impl EmbeddingProcessorBuilder {
+    #[cfg(test)]
+    pub(crate) fn build_with_clock(
+        config: &Option<Value>,
+        clock: Arc<dyn crate::ai_runtime::Clock>,
+    ) -> Result<Arc<dyn Processor>, Error> {
+        let config: EmbeddingProcessorConfig = parse_config(config, "embedding processor")?;
+        build_embedding_from_config(config, clock)
+    }
+}
+
+fn build_embedding_from_config(
+    config: EmbeddingProcessorConfig,
+    clock: Arc<dyn crate::ai_runtime::Clock>,
+) -> Result<Arc<dyn Processor>, Error> {
+    if config.api_base.trim().is_empty() {
+        return Err(Error::Config(
+            "embedding processor: 'api_base' must not be empty".to_string(),
+        ));
+    }
+    if config.model.trim().is_empty() {
+        return Err(Error::Config(
+            "embedding processor: 'model' must not be empty".to_string(),
+        ));
+    }
+    if config.field.trim().is_empty() {
+        return Err(Error::Config(
+            "embedding processor: 'field' must not be empty".to_string(),
+        ));
+    }
+    if config.batch_size == 0 {
+        return Err(Error::Config(
+            "embedding processor: 'batch_size' must be at least 1".to_string(),
+        ));
+    }
+    if config.concurrency == 0 || config.concurrency > MAX_EMBEDDING_CONCURRENCY {
+        return Err(Error::Config(format!(
+            "embedding processor: 'concurrency' must be between 1 and {MAX_EMBEDDING_CONCURRENCY}, got {}",
+            config.concurrency
+        )));
+    }
+    if config.dimensions == Some(0) {
+        return Err(Error::Config(
+            "embedding processor: 'dimensions' must be greater than 0".to_string(),
+        ));
+    }
+    let runtime = AiRuntime::build_with_clock(
+        "embedding processor",
+        config.timeout_ms,
+        &config.api_base,
+        config.rate_limit.as_ref(),
+        config.circuit_breaker.as_ref(),
+        clock,
+    )?;
+    Ok(Arc::new(EmbeddingProcessor {
+        config,
+        runtime,
+        metrics: RwLock::new(None),
+    }))
+}
+
 impl ProcessorBuilder for EmbeddingProcessorBuilder {
     fn build(
         &self,
@@ -235,28 +385,7 @@ impl ProcessorBuilder for EmbeddingProcessorBuilder {
         _resource: &Resource,
     ) -> Result<Arc<dyn Processor>, Error> {
         let config: EmbeddingProcessorConfig = parse_config(config, "embedding processor")?;
-        if config.api_base.trim().is_empty() {
-            return Err(Error::Config(
-                "embedding processor: 'api_base' must not be empty".to_string(),
-            ));
-        }
-        if config.model.trim().is_empty() {
-            return Err(Error::Config(
-                "embedding processor: 'model' must not be empty".to_string(),
-            ));
-        }
-        if config.field.trim().is_empty() {
-            return Err(Error::Config(
-                "embedding processor: 'field' must not be empty".to_string(),
-            ));
-        }
-        if config.batch_size == 0 {
-            return Err(Error::Config(
-                "embedding processor: 'batch_size' must be at least 1".to_string(),
-            ));
-        }
-        let client = crate::http_util::build_http_client(config.timeout_ms, &config.api_base)?;
-        Ok(Arc::new(EmbeddingProcessor { config, client }))
+        build_embedding_from_config(config, Arc::new(crate::ai_runtime::SystemClock::new()))
     }
 }
 
@@ -363,6 +492,10 @@ fn append_vector_column(
         .map_err(|e| Error::Process(format!("embedding processor: batch rebuild failed: {e}")))?;
     Ok(MessageBatch::new_arrow(record_batch))
 }
+
+#[cfg(test)]
+#[path = "embedding_tests.rs"]
+mod ai_tests;
 
 #[cfg(test)]
 mod tests {

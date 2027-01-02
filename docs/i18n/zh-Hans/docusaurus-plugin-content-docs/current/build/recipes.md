@@ -18,8 +18,11 @@ sidebar_position: 8
 
 ## AI / 向量
 
-5. [向量 RAG 管道](./recipes/13-vector-rag-pipeline.md)——分块、向量化并写入向量数据库
+5. [向量 RAG 管道](./recipes/13-vector-rag-pipeline.md)——向量化文档并结合检索生成回答
 6. [语义检索](./recipes/14-semantic-search.md)——向量化查询并召回最近邻
+7. [实时文档增量索引](./recipes/17-incremental-doc-indexing.md)——用 `text_chunk` 分块、并发向量化并幂等写入向量库
+8. [实时事件结构化抽取与语义路由](./recipes/18-event-structured-extraction.md)——用 `llm`（`output_schema` + `validation_retries`）抽取并校验 JSON、按 SQL 路由、失败行隔离进 DLQ
+9. [带 Token 预算与熔断降级的在线 RAG 问答](./recipes/19-governed-rag-qa.md)——配置 `rate_limit`（RPM/TPM）、`circuit_breaker` 与 DLQ 降级并观测 AI 指标
 
 ## 端到端案例
 

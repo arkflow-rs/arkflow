@@ -39,6 +39,8 @@ pub mod protobuf;
 pub mod python;
 pub mod sql;
 #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
+pub mod text_chunk;
+#[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
 pub mod vector_search;
 #[cfg(feature = "processors-vrl")]
 pub mod vrl;
@@ -66,6 +68,8 @@ fn register_components() -> Result<(), Error> {
     steps.push(vector_search::init);
     #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
     steps.push(milvus_search::init);
+    #[cfg(any(feature = "ai-vector", feature = "ai-vector-rustls"))]
+    steps.push(text_chunk::init);
     crate::init_steps(&COMPLETED, &steps)
 }
 

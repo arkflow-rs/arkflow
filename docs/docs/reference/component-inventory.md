@@ -60,6 +60,7 @@ This page is generated from [`component-inventory.json`](https://github.com/arkf
 | processor | `protobuf_to_arrow` | `codecs-protobuf` | Decodes Protobuf wire-format bytes into Arrow RecordBatches. | [reference](../components/processors/protobuf) |
 | processor | `python` | `connectors-python` | Runs a user-defined Python function (with PyArrow) against each batch. | [reference](../components/processors/python) |
 | processor | `sql` | `connectors-sql` | Runs a DataFusion SQL query against each batch. Supports window functions and joins against temporary tables. | [reference](../components/processors/sql) |
+| processor | `text_chunk` | `ai-vector` | Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns. | [reference](../components/processors/text_chunk) |
 | processor | `vector_search` | `ai-vector` | Searches a Qdrant collection for the top-k nearest neighbors of each row's vector and appends the matches as a JSON array text column. | [reference](../components/processors/vector-search) |
 | processor | `vrl` | `processors-vrl` | Runs a Vector Remap Language (VRL) program against each batch for safe transformation and enrichment. | [reference](../components/processors/vrl) |
 | temporary | `redis` | `connectors-redis` | Redis-backed temporary lookup store (single node or cluster) read through a codec. | [reference](../components/temporary/redis) |

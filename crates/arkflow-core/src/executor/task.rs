@@ -492,6 +492,11 @@ async fn run_chain_inner(
     hook: &ChainHooks,
     cancellation: &CancellationToken,
 ) -> Result<(), Error> {
+    if let Some(chain_metrics) = &hook.chain_metrics {
+        for processor in &chain.processors {
+            processor.set_metrics(Arc::clone(chain_metrics));
+        }
+    }
     match (&chain.source, chain.inputs.len()) {
         (Some(source), 0) => run_source_chain(chain, source, hook, cancellation).await,
         (None, _) if !chain.inputs.is_empty() => {
@@ -3237,30 +3242,30 @@ async fn split_codec_marker_rows(
     Ok((main_batch, main_ack))
 }
 
-/// Rebuild a batch without the internal codec marker columns.
+/// Rebuild a batch without the internal codec/row-error marker columns.
 fn project_out_marker_columns(record: &RecordBatch) -> Result<RecordBatch, Error> {
+    let is_marker = |name: &str| {
+        name == crate::codec::ROW_PAYLOAD_COLUMN
+            || name == crate::codec::ROW_ERROR_COLUMN
+            || name == crate::codec::ROW_INDEX_COLUMN
+    };
     let kept: Vec<Arc<dyn Array>> = record
         .schema()
         .fields()
         .iter()
         .enumerate()
-        .filter(|(_, field)| {
-            field.name() != crate::codec::ROW_PAYLOAD_COLUMN
-                && field.name() != crate::codec::ROW_ERROR_COLUMN
-        })
+        .filter(|(_, field)| !is_marker(field.name()))
         .map(|(index, _)| record.column(index).clone())
         .collect();
-    let schema = Arc::new(Schema::new(
+    let schema = Arc::new(Schema::new_with_metadata(
         record
             .schema()
             .fields()
             .iter()
-            .filter(|field| {
-                field.name() != crate::codec::ROW_PAYLOAD_COLUMN
-                    && field.name() != crate::codec::ROW_ERROR_COLUMN
-            })
+            .filter(|field| !is_marker(field.name()))
             .map(|field| field.as_ref().clone())
             .collect::<Vec<_>>(),
+        record.schema().metadata().clone(),
     ));
     if schema.fields().is_empty() {
         // Every message in the batch was bad: the projected batch has no
@@ -4490,7 +4495,11 @@ async fn absorb_processor_result(
         let marked = output
             .record_batch()
             .column_by_name(crate::codec::ROW_ERROR_COLUMN)
-            .is_some();
+            .is_some()
+            || output
+                .record_batch()
+                .column_by_name(crate::codec::ROW_INDEX_COLUMN)
+                .is_some();
         if !marked {
             outputs.push(ProcessedBatch {
                 batch: output,
@@ -4533,15 +4542,22 @@ async fn absorb_processor_result(
             }
             _ => {}
         }
-        let Some(split) = split_marked_output(output.record_batch()).map_err(|error| {
-            ProcessChainError::Fatal(FatalFailure {
-                error,
-                acknowledgements: vec![output_ack.clone()],
-            })
-        })?
+        let Some(split) =
+            split_marked_output(output.record_batch(), input.num_rows()).map_err(|error| {
+                ProcessChainError::Fatal(FatalFailure {
+                    error,
+                    acknowledgements: vec![output_ack.clone()],
+                })
+            })?
         else {
+            let cleaned = project_out_marker_columns(output.record_batch()).map_err(|error| {
+                ProcessChainError::Fatal(FatalFailure {
+                    error,
+                    acknowledgements: vec![output_ack.clone()],
+                })
+            })?;
             outputs.push(ProcessedBatch {
-                batch: output,
+                batch: Arc::new(crate::MessageBatch::new_arrow(cleaned)),
                 ack: output_ack,
             });
             continue;
@@ -4683,12 +4699,31 @@ struct MarkedSplit {
     reasons: Vec<String>,
 }
 
-fn split_marked_output(record: &RecordBatch) -> Result<Option<MarkedSplit>, Error> {
+fn split_marked_output(
+    record: &RecordBatch,
+    input_rows: usize,
+) -> Result<Option<MarkedSplit>, Error> {
     let Some(column) = record
         .column_by_name(crate::codec::ROW_ERROR_COLUMN)
         .and_then(|column| column.as_any().downcast_ref::<StringArray>())
     else {
         return Ok(None);
+    };
+    let row_index_col = match record.column_by_name(crate::codec::ROW_INDEX_COLUMN) {
+        Some(col) => {
+            let typed = col
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::UInt32Array>()
+                .ok_or_else(|| {
+                    Error::Process(format!(
+                        "row-error protocol: {} must be UInt32, got {:?}",
+                        crate::codec::ROW_INDEX_COLUMN,
+                        col.data_type()
+                    ))
+                })?;
+            Some(typed)
+        }
+        None => None,
     };
     let mut good_indices = Vec::new();
     let mut indices = Vec::new();
@@ -4697,7 +4732,24 @@ fn split_marked_output(record: &RecordBatch) -> Result<Option<MarkedSplit>, Erro
         if column.is_null(row) {
             good_indices.push(row as u32);
         } else {
-            indices.push(row);
+            let source_index = if let Some(index_col) = row_index_col {
+                if index_col.is_null(row) {
+                    return Err(Error::Process(format!(
+                        "row-error protocol: {} is null on marked row {row}",
+                        crate::codec::ROW_INDEX_COLUMN
+                    )));
+                }
+                index_col.value(row) as usize
+            } else {
+                row
+            };
+            if source_index >= input_rows {
+                return Err(Error::Process(format!(
+                    "row-error protocol: mapped input row index {source_index} out of bounds \
+                     for {input_rows} input row(s)"
+                )));
+            }
+            indices.push(source_index);
             reasons.push(column.value(row).to_string());
         }
     }
@@ -4738,7 +4790,9 @@ fn rename_marker_to_error(record: &RecordBatch, reasons: &[String]) -> Result<Re
             fields.push(Field::new("__error", DataType::Utf8, true));
             columns.push(Arc::new(StringArray::from_iter(reasons.iter().map(Some))));
             renamed = true;
-        } else if field.name() == crate::codec::ROW_PAYLOAD_COLUMN {
+        } else if field.name() == crate::codec::ROW_PAYLOAD_COLUMN
+            || field.name() == crate::codec::ROW_INDEX_COLUMN
+        {
             continue;
         } else {
             fields.push(field.as_ref().clone());
@@ -4749,7 +4803,11 @@ fn rename_marker_to_error(record: &RecordBatch, reasons: &[String]) -> Result<Re
         fields.push(Field::new("__error", DataType::Utf8, true));
         columns.push(Arc::new(StringArray::from_iter(reasons.iter().map(Some))));
     }
-    RecordBatch::try_new(Arc::new(Schema::new(fields)), columns)
+    let schema = Arc::new(Schema::new_with_metadata(
+        fields,
+        record.schema().metadata().clone(),
+    ));
+    RecordBatch::try_new(schema, columns)
         .map_err(|error| Error::Process(format!("error_column rename: {error}")))
 }
 

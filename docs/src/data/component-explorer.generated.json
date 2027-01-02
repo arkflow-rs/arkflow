@@ -2222,6 +2222,19 @@
           "desc": "Maximum rows per HTTP request"
         },
         {
+          "name": "concurrency",
+          "type": "integer",
+          "required": false,
+          "default": 1,
+          "desc": "Maximum in-flight batch requests (1..=64)"
+        },
+        {
+          "name": "dimensions",
+          "type": "integer",
+          "required": false,
+          "desc": "Optional output vector dimensions forwarded as 'dimensions' in the request body (e.g"
+        },
+        {
           "name": "timeout_ms",
           "type": "integer",
           "required": false,
@@ -2238,6 +2251,18 @@
           "type": "object",
           "required": false,
           "desc": "Extra HTTP headers, e.g"
+        },
+        {
+          "name": "rate_limit",
+          "type": "object",
+          "required": false,
+          "desc": "Optional per-instance request-rate and token-budget rate limiter."
+        },
+        {
+          "name": "circuit_breaker",
+          "type": "object",
+          "required": false,
+          "desc": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout)."
         }
       ],
       "href": "/docs/components/processors/embedding"
@@ -2404,6 +2429,31 @@
           "type": "any",
           "required": false,
           "desc": "OpenAI response_format specification passed through verbatim to the request body for structured output."
+        },
+        {
+          "name": "output_schema",
+          "type": "object",
+          "required": false,
+          "desc": "Optional JSON Schema object validated locally against each row's completion text (strict JSON parsing without Markdown fences)."
+        },
+        {
+          "name": "validation_retries",
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "desc": "Maximum structured-output correction retries per row when output_schema validation fails (0..=5)"
+        },
+        {
+          "name": "rate_limit",
+          "type": "object",
+          "required": false,
+          "desc": "Optional per-instance request-rate and token-budget rate limiter."
+        },
+        {
+          "name": "circuit_breaker",
+          "type": "object",
+          "required": false,
+          "desc": "Optional per-instance circuit breaker tripping on consecutive transient failures (429/5xx/transport/timeout)."
         }
       ],
       "href": "/docs/components/processors/llm"
@@ -2872,6 +2922,99 @@
         }
       ],
       "href": "/docs/components/processors/sql"
+    },
+    {
+      "kind": "processor",
+      "name": "text_chunk",
+      "description": "Splits a UTF-8 text column into chunks and expands each input row into one row per chunk, preserving all input columns and appending chunk, chunk_index, and chunk_count columns.",
+      "feature": "ai-vector",
+      "capabilities": [
+        "job_ok",
+        "stream_ok"
+      ],
+      "scenarios": [
+        "ai"
+      ],
+      "aliases": [
+        "Text Chunk",
+        "分块",
+        "文本分块",
+        "切分"
+      ],
+      "minimalYaml": "processors:\n  - type: text_chunk\n    field: text\n    chunk_size: 800\n    chunk_overlap: 80\n    strategy: recursive",
+      "example": {
+        "field": "text",
+        "chunk_size": 800,
+        "chunk_overlap": 80,
+        "strategy": "recursive"
+      },
+      "props": [
+        {
+          "name": "field",
+          "type": "string",
+          "required": true,
+          "desc": "Name of the input UTF-8 text column to split."
+        },
+        {
+          "name": "chunk_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended chunk text column"
+        },
+        {
+          "name": "index_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended 0-based UInt32 chunk index column"
+        },
+        {
+          "name": "count_field",
+          "type": "string",
+          "required": false,
+          "desc": "Name of the appended UInt32 total chunk count column for the source row"
+        },
+        {
+          "name": "chunk_size",
+          "type": "integer",
+          "required": false,
+          "default": 1000,
+          "desc": "Maximum characters (Unicode scalar values) per chunk, 1..=100000"
+        },
+        {
+          "name": "chunk_overlap",
+          "type": "integer",
+          "required": false,
+          "default": 100,
+          "desc": "Number of overlapping characters between adjacent chunks; must be strictly less than chunk_size"
+        },
+        {
+          "name": "strategy",
+          "type": "string",
+          "required": false,
+          "desc": "Chunking strategy: 'fixed' (character window) or 'recursive' (separator-priority recursive split)"
+        },
+        {
+          "name": "separators",
+          "type": "array",
+          "required": false,
+          "desc": "Ordered separator priority list used by the 'recursive' strategy"
+        },
+        {
+          "name": "trim",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "desc": "Trim leading/trailing whitespace on chunks and drop chunks that become empty"
+        },
+        {
+          "name": "max_chunks_per_row",
+          "type": "integer",
+          "required": false,
+          "default": 1024,
+          "desc": "Maximum number of chunks a single input row may emit before triggering a row-level error, 1..=100000"
+        }
+      ],
+      "href": "/docs/components/processors/text_chunk"
     },
     {
       "kind": "processor",

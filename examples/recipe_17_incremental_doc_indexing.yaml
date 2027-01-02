@@ -1,0 +1,81 @@
+# Recipe 17 — Incremental document indexing:
+# Kafka JSON documents -> text_chunk -> deterministic chunk_id ->
+# embedding (with concurrency, dimensions, rate_limit, circuit_breaker) ->
+# Qdrant upsert (payload carries doc_id/title/chunk_index/chunk_count/chunk).
+#
+# Swap the output block for Milvus (`type: milvus`) or pgvector
+# (`type: pgvector`) to target other vector stores; deterministic `chunk_id`
+# makes replays idempotent across all three.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/recipe_17_incremental_doc_indexing.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: doc-incremental-index
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - docs.articles
+      consumer_group: arkflow-doc-indexer
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: text_chunk
+          field: text
+          chunk_field: chunk
+          index_field: chunk_index
+          count_field: chunk_count
+          chunk_size: 800
+          chunk_overlap: 80
+          strategy: recursive
+          trim: true
+          max_chunks_per_row: 1024
+          on_error: dlq
+        - type: sql
+          query: "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
+        - type: embedding
+          api_base: "http://localhost:9997/v1"
+          model: "text-embedding-3-small"
+          api_key: "${env:EMBEDDING_API_KEY:-}"
+          field: chunk
+          batch_size: 32
+          concurrency: 2
+          dimensions: 1536
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 200000
+            max_wait_ms: 30000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+
+    output:
+      type: qdrant
+      url: "http://localhost:6333"
+      collection: doc_chunks
+      vector_field: embedding
+      id_field: chunk_id
+      payload_fields:
+        - doc_id
+        - title
+        - chunk_index
+        - chunk_count
+        - chunk
+
+    error_output:
+      type: stdout
+
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100

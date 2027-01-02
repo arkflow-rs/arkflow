@@ -17,7 +17,7 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 
 <!-- EXAMPLES_GALLERY:START -->
 
-66 examples are registered in `docs/reference/example-manifest.json`. Every YAML under `examples/` must be registered there — an unregistered file is a gate failure. "Validated offline" means the registered example is deep-validated through the real engine parser by a workspace test; exceptions carry an explicit reason in the manifest.
+70 examples are registered in `docs/reference/example-manifest.json`. Every YAML under `examples/` must be registered there — an unregistered file is a gate failure. "Validated offline" means the registered example is deep-validated through the real engine parser by a workspace test; exceptions carry an explicit reason in the manifest.
 
 | Name | File | Validation |
 | --- | --- | --- |
@@ -71,6 +71,9 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 | `python-processor` | [`python_processor_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/python_processor_example.yaml) | validated offline |
 | `quickstart` | [`generate_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/generate_example.yaml) | validated offline |
 | `rag-query-pipeline` | [`rag_query_pipeline.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/rag_query_pipeline.yaml) | validated offline |
+| `recipe-17-incremental-doc-indexing` | [`recipe_17_incremental_doc_indexing.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_17_incremental_doc_indexing.yaml) | validated offline |
+| `recipe-18-event-structured-extraction` | [`recipe_18_event_structured_extraction.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_18_event_structured_extraction.yaml) | validated offline |
+| `recipe-19-governed-rag-qa` | [`recipe_19_governed_rag_qa.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_19_governed_rag_qa.yaml) | validated offline |
 | `redis-input` | [`redis_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_input_example.yaml) | validated offline |
 | `redis-output` | [`redis_output_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_output_example.yaml) | validated offline |
 | `redis-temporary` | [`redis_temporary_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/redis_temporary_example.yaml) | validated offline |
@@ -85,6 +88,7 @@ the configuration shape. The three end-to-end cases walk a whole flow:
 | `sql-sessionization` | [`sql_sessionization.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_sessionization.yaml) | validated offline |
 | `sql-temporal-join` | [`sql_temporal_join.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_temporal_join.yaml) | validated offline |
 | `sql-top-n-per-key` | [`sql_top_n_per_key.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/sql_top_n_per_key.yaml) | validated offline |
+| `text-chunk` | [`text_chunk_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/text_chunk_example.yaml) | validated offline |
 | `vrl` | [`vrl_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/vrl_example.yaml) | validated offline |
 | `websocket-input` | [`websocket_input_example.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/websocket_input_example.yaml) | validated offline |
 
