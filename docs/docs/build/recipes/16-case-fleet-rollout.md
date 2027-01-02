@@ -29,7 +29,12 @@ the local tutorial already gives you a registered node and a saved configuration
 ## Steps
 
 1. **Identify the target nodes** in the fleet overview. Record which node IDs
-   should receive this rollout and which should remain unchanged.
+   should receive this rollout and which should remain unchanged. For each target,
+   record its node ID and **currently observed configuration version ID** before
+   changing anything. In the stream detail, read the observed (right-hand)
+   version, not the desired one. Confirm it is in that node’s Hub publication
+   history. If streams on the same node disagree, or you cannot identify a saved
+   version for a target, stop before submitting.
 2. **Choose how to target the rollout.** In **Rollouts**, enter the configuration version:
    - **Fresh, isolated demo with only `node-a` ever registered:** use the
      [node-label guide](/docs/operate/control-plane/node-labels-and-targeting)
@@ -62,11 +67,14 @@ demo, the rollout detail lists only `node-a`.
 
 - Verify: `GET /api/v1/rollouts/{id}` shows all nodes converged; a test
   command (pause/resume) executes on one node.
-- After convergence, the rollout detail no longer offers **Rollback**. To restore
-  a previous configuration, create a new rollout with its saved version ID. Use
-  **Pick nodes** and select the exact IDs from the original rollout detail;
-  do not re-evaluate a label selector that may now match different nodes. Follow
-  the same approval policy and verify those nodes report the restored version.
+- After convergence, the rollout detail no longer offers **Rollback**. Group the
+  original target IDs by their recorded pre-rollout version. Create one rollout
+  per group: enter that version and use **Pick nodes** to select only that
+  group’s exact IDs. For example, if A was on v1 and B on v2, restore v1 to A
+  and v2 to B, not v1 to both. Do not re-evaluate the label selector.
+- Follow the same approval policy for each group. In its rollout detail,
+  verify the exact node IDs and each node’s reported version against your
+  pre-rollout record.
 
 ## Related pages
 

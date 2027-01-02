@@ -7,6 +7,8 @@ sidebar_position: 2
 This guide runs a tiny pipeline that generates synthetic JSON readings, filters
 them with SQL, and prints the result to the console.
 
+Use the [install guide](./1-install.md) to put the downloaded or source-built CLI on your PATH. Run the following steps in the same terminal.
+
 ## 1. Create a config
 
 Save this as `config.yaml`:
@@ -45,13 +47,13 @@ What this does:
 ## 2. Validate
 
 ```bash
-./target/release/arkflow --config config.yaml --validate
+arkflow --config config.yaml --validate
 ```
 
 ## 3. Run
 
 ```bash
-./target/release/arkflow --config config.yaml
+arkflow --config config.yaml
 ```
 
 ## Where to go next

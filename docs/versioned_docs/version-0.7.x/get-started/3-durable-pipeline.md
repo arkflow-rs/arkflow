@@ -68,8 +68,8 @@ immediately).
 ## 2. Validate, then run
 
 ```bash
-./target/release/arkflow --config durable.yaml --validate
-./target/release/arkflow --config durable.yaml
+arkflow --config durable.yaml --validate
+arkflow --config durable.yaml
 ```
 
 You should see a steady stream of JSON messages on stdout, and a `./data/wal`
@@ -83,12 +83,12 @@ Press Ctrl+C to stop the foreground demo from the previous step. In a test
 directory, run the following in one shell:
 
 ```bash
-./target/release/arkflow --config durable.yaml &
+arkflow --config durable.yaml &
 demo_pid=$!
 sleep 1
 kill -KILL "$demo_pid"
 wait "$demo_pid" || true
-./target/release/arkflow --config durable.yaml
+arkflow --config durable.yaml
 ```
 
 If there are unacknowledged WAL entries, startup logs
