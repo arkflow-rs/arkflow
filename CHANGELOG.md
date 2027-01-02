@@ -7,6 +7,15 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Native Linux release packaging strips debug sections from the distributed
+  executables without stripping the original build outputs (#1703).
+- Native macOS and Linux release packaging bundles CPython and PyArrow beside
+  the executables instead of relying on a host Python installation. When
+  installing or moving a bundle, keep its `python/` directory alongside
+  `arkflow` and `arkflow-server` (#1704).
+
 ## [0.7.0] — 2027-01-01
 
 ### Highlights
