@@ -833,6 +833,7 @@ for (const locale of ['zh-Hans']) {
 
 const ZH_PUNCT_TREES = [
   'i18n/zh-Hans/docusaurus-plugin-content-docs/current',
+  'i18n/zh-Hans/docusaurus-plugin-content-docs/version-0.8.x',
   'i18n/zh-Hans/docusaurus-plugin-content-docs/version-0.7.x',
   'i18n/zh-Hans/docusaurus-plugin-content-blog',
 ];

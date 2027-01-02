@@ -14,14 +14,15 @@ is the complete record; these pages are the task-oriented summary.
 
 | Version | What's new | Documentation snapshot |
 | --- | --- | --- |
-| [0.7.0 (current stable)](/docs/releases/0.7.0) | Fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
+| [0.8.0 (current stable)](/docs/releases/0.8.0) | `arkflow-agent` MCP packages, relocatable bundled Python runtime, Linux DWARF strip, watermark end-of-input fix | [0.8.x](/docs/0.8.x/) |
+| [0.7.0](/docs/releases/0.7.0) | Previous release line — fleet hardening, per-node identity, feature-gated builds, durable DLQ, Iceberg output | [0.7.x](/docs/0.7.x/) |
 | 0.6.x | Previous release line | [0.6.x](/docs/0.6.x/) |
 | 0.5.x | Historical | 0.5.x |
 | 0.3.x | Historical | 0.3.x |
 | 0.2.x | Historical | 0.2.x |
 
-Older snapshots are English-first. The current tree and 0.7.x ship with the
-zh-Hans translations from this release onward.
+Older snapshots (0.6.x and earlier) are English-first. The current tree, 0.8.x,
+and 0.7.x ship with zh-Hans translations.
 
 ## Reading a release page
 

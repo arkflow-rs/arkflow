@@ -11,41 +11,63 @@ Use a prebuilt CLI, build it from source, or run the [Docker image](../operate/d
 
 ## Stable or Next?
 
-- **Stable**: use the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0) and select **0.7.x** in the documentation version menu.
+- **Stable**: use the [v0.8.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0) and select **0.8.x** in the documentation version menu.
 - **Next**: to try an unreleased change, build a specific commit from `main` and record its SHA.
 
 ## Use a prebuilt CLI
 
-From the [v0.7.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0), download the archive for your OS and CPU and its matching `.sha256` file.
+From the [v0.8.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0), download the archive for your OS and CPU and its matching `.sha256` file.
 
 | Platform | Archive |
 | --- | --- |
-| macOS Apple silicon | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
-| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple silicon | `arkflow-0.8.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.8.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.8.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.8.0-aarch64-unknown-linux-gnu.tar.gz` |
 
 In the download directory, use the archive name without `.tar.gz` for `pkg`. For example, on Linux amd64:
 
 ```bash
-pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
+pkg=arkflow-0.8.0-x86_64-unknown-linux-gnu
 shasum -a 256 -c "$pkg.tar.gz.sha256" &&
   tar -xzf "$pkg.tar.gz" &&
   export PATH="$PWD/$pkg:$PATH" &&
   arkflow --version
 ```
 
-On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain is required. The original v0.7.0 archives contain `arkflow` and `arkflow-server` and require the matching Python dynamic library even when the pipeline does not use a Python processor. Linux also requires a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
+On Linux, `sha256sum -c "$pkg.tar.gz.sha256"` also works. No Rust toolchain or host Python library is required. Starting in v0.8.0, each archive bundles `arkflow`, `arkflow-server`, and a relocatable CPython + PyArrow runtime under `python/`; keep `python/` alongside the binaries (symlinks to the executables resolve relative to the real binary path). Linux archives strip DWARF debug info for smaller downloads and still require a compatible glibc. If the executable cannot start, use the [Docker image](../operate/docker.md) or build from source on your machine.
+
+### Install `arkflow-agent` (MCP / CLI)
+
+To operate an ArkFlow Hub from external coding agents (Claude Code, Cursor, Codex) or CLI scripts, install the standalone `arkflow-agent` binary matching your Hub version (`0.8.0`).
+
+**Install script** (Linux/macOS, x86_64/aarch64; no sudo — download and inspect first):
+
+```sh
+version=v0.8.0
+curl -fL "https://github.com/arkflow-rs/arkflow/releases/download/$version/install.sh" -o install.sh
+sh install.sh --version "$version" --dir "$HOME/.local/bin" --dry-run
+sh install.sh --version "$version" --dir "$HOME/.local/bin"
+arkflow-agent --version
+```
+
+**Homebrew tap** (macOS/Linux when the tap formula is published):
+
+```sh
+brew install arkflow-rs/tap/arkflow-agent
+```
+
+Standalone `arkflow-agent-0.8.0-<target>.tar.gz` archives and matching `.sha256` checksums are also attached to the [v0.8.0 release](https://github.com/arkflow-rs/arkflow/releases/tag/v0.8.0). See [Agentic Ops](/docs/operate/control-plane/agentic-ops) for MCP host wiring, required environment variables, and runbooks.
 
 ## Build the stable CLI from source
 
 Use Rust 1.97 or later. A full Linux build needs a C/C++ toolchain (including
 Clang and CMake), `pkg-config`, `protoc`, and development packages for OpenSSL, SQLite,
-Python, and libcurl. See the [v0.7.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.7.0/docker/Dockerfile)
+Python, and libcurl. See the [v0.8.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.8.0/docker/Dockerfile)
 for the Debian build dependencies used by the published image.
 
 ```bash
-git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.8.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
 export PATH="$PWD/target/release:$PATH"
@@ -127,7 +149,7 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 The engine image is published for both `linux/amd64` and `linux/arm64`:
 
 ```bash
-docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
+docker pull ghcr.io/arkflow-rs/arkflow:v0.8.0
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,

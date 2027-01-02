@@ -14,13 +14,14 @@ description: ArkFlow 的发布说明与升级指引。
 
 | 版本 | 新特性 | 文档快照 |
 | --- | --- | --- |
-| [0.7.0（当前稳定版）](/zh-Hans/docs/releases/0.7.0) | 舰队加固、每节点身份、特性门控构建、持久 DLQ、Iceberg 输出 | [0.7.x](/zh-Hans/docs/0.7.x/) |
+| [0.8.0（当前稳定版）](/zh-Hans/docs/releases/0.8.0) | `arkflow-agent` MCP 独立发行包、可搬迁内置 Python 运行时、Linux DWARF 瘦身、输入结束水位线修复 | [0.8.x](/zh-Hans/docs/0.8.x/) |
+| [0.7.0](/zh-Hans/docs/releases/0.7.0) | 上一发行系列——舰队加固、每节点身份、特性门控构建、持久 DLQ、Iceberg 输出 | [0.7.x](/zh-Hans/docs/0.7.x/) |
 | 0.6.x | 上一发行系列 | [0.6.x](/zh-Hans/docs/0.6.x/) |
 | 0.5.x | 历史版本 | 0.5.x |
 | 0.3.x | 历史版本 | 0.3.x |
 | 0.2.x | 历史版本 | 0.2.x |
 
-旧快照以英文优先。从本版本起，current 树与 0.7.x 随附 zh-Hans 译文。
+更早的快照（0.6.x 及以前）以英文优先。current 树、0.8.x 与 0.7.x 随附 zh-Hans 译文。
 
 ## 如何阅读发布页
 
