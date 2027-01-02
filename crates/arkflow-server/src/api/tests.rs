@@ -3718,26 +3718,17 @@ async fn hub_tls_listener_survives_a_failed_handshake() {
     use axum::serve::Listener as _;
     use tokio::io::AsyncWriteExt;
     let (_dir, cert_path, key_path) = isolated_tls_material();
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let cert_pem = std::fs::read_to_string(&cert_path).unwrap();
-    let key_pem = std::fs::read_to_string(&key_path).unwrap();
-    let chain = rustls_pemfile::certs(&mut cert_pem.as_bytes())
-        .map(|item| item.unwrap())
-        .collect::<Vec<_>>();
-    let key = rustls_pemfile::private_key(&mut key_pem.as_bytes())
-        .unwrap()
-        .unwrap();
-    let server_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(chain, key)
-        .unwrap();
+    let (acceptor, _) = build_hub_tls_acceptor(&ServerConfig {
+        tls_cert: Some(cert_path.to_string_lossy().into_owned()),
+        tls_key: Some(key_path.to_string_lossy().into_owned()),
+        tls_ca: None,
+        tls_client_auth: Some("none".into()),
+        ..ServerConfig::default()
+    })
+    .unwrap();
     let inner = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = inner.local_addr().unwrap();
-    let mut listener = HubTlsListener::spawn(
-        inner,
-        tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config)),
-    )
-    .unwrap();
+    let mut listener = HubTlsListener::spawn(inner, acceptor.unwrap()).unwrap();
     assert!(listener.local_addr().is_ok());
 
     let accept_task = tokio::spawn(async move {
