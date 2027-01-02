@@ -80,7 +80,7 @@ SELECT sensor, value AS reading FROM flow WHERE value >= 10
 
 ## 在终端运行相同的过滤条件 {#run-the-same-filter-from-a-terminal}
 
-**这一步可选。** 按[安装指南](./1-install.md)编译原生程序，把下面的配置保存到仓库根目录，文件名为 `readings-sql.yaml`。它在 `json_to_arrow` 之后应用相同的过滤条件，和第 1 步一样将读数列命名为 `reading`。
+**这一步可选。** 按[安装指南](./1-install.md)将下载或自行编译的 CLI 加入 PATH。在同一终端的工作目录中，把下面的配置保存为 `readings-sql.yaml`。它在 `json_to_arrow` 之后应用相同的过滤条件，和第 1 步一样将读数列命名为 `reading`。
 
 ```yaml validate=full title="readings-sql.yaml"
 streams:
@@ -104,8 +104,8 @@ streams:
 ```
 
 ```bash
-./target/release/arkflow --config readings-sql.yaml --validate &&
-  ./target/release/arkflow --config readings-sql.yaml
+arkflow --config readings-sql.yaml --validate &&
+  arkflow --config readings-sql.yaml
 ```
 
 第一条命令校验通过后，第二条才会运行。JSON 输出中应有 `north`（21.5）和 `south`（14.2），顺序不固定。看到两条记录后按 `Ctrl+C` 停止。这次 `west`（9.8）是**被条件过滤**，不是解析失败。[SQL 处理器](/docs/components/processors/sql) 把当前这批 Arrow 数据当作 `flow` 表。如果找不到 `value` 列，检查 `json_to_arrow` 是否在 `sql` 之前。

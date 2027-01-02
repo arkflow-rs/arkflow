@@ -989,7 +989,14 @@ pub(crate) fn build_hub_tls_acceptor(
     match (cert_path, key_path) {
         (None, None) => Ok((None, false)),
         (Some(cert_path), Some(key_path)) => {
+            // Keep the existing ring fallback; honor a provider installed by the application.
+            #[allow(
+                deprecated,
+                reason = "retain the existing ring fallback for this patch release"
+            )]
             let _ = rustls::crypto::ring::default_provider().install_default();
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .expect("a process-wide rustls provider has been installed");
             let cert_pem = std::fs::read_to_string(cert_path).map_err(|error| {
                 format!("hub TLS certificate '{cert_path}' could not be read: {error}")
             })?;
@@ -1007,9 +1014,12 @@ pub(crate) fn build_hub_tls_acceptor(
             let key = rustls_pemfile::private_key(&mut key_pem.as_bytes())
                 .map_err(|error| format!("hub TLS key parse failed: {error}"))?
                 .ok_or("hub TLS key contains no PEM private key")?;
+            let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions()
+                .map_err(|error| format!("hub TLS config rejected: {error}"))?;
             let (server_config, mtls_enforced) = if effective_mode == "none" {
                 (
-                    rustls::ServerConfig::builder()
+                    builder
                         .with_no_client_auth()
                         .with_single_cert(chain, key)
                         .map_err(|error| format!("hub TLS config rejected: {error}"))?,
@@ -1032,8 +1042,10 @@ pub(crate) fn build_hub_tls_acceptor(
                 if loaded == 0 {
                     return Err("hub TLS CA contains no PEM certificates".into());
                 }
-                let verifier_builder =
-                    rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots));
+                let verifier_builder = rustls::server::WebPkiClientVerifier::builder_with_provider(
+                    std::sync::Arc::new(roots),
+                    provider.clone(),
+                );
                 let verifier = if effective_mode == "agent_required" {
                     verifier_builder
                         .allow_unauthenticated()
@@ -1045,7 +1057,7 @@ pub(crate) fn build_hub_tls_acceptor(
                         .map_err(|error| format!("hub mTLS verifier build failed: {error}"))?
                 };
                 (
-                    rustls::ServerConfig::builder()
+                    builder
                         .with_client_cert_verifier(verifier)
                         .with_single_cert(chain, key)
                         .map_err(|error| format!("hub mTLS config rejected: {error}"))?,
