@@ -11970,24 +11970,55 @@ URL: https://arkflow-rs.com/docs/get-started/install
 
 # Install
 
-ArkFlow runs as a standalone executable. Install it by building from source
-(Cargo on a supported platform) or by pulling a published container image. This page gets you a working binary, verifies it against a real
-pipeline, and covers the deployment shapes production uses.
+ArkFlow runs as a standalone executable. Install it from a prebuilt archive
+attached to the GitHub release, by building from source (Cargo on a supported
+platform), or by pulling a published container image. This page gets you a
+working binary, verifies it against a real pipeline, and covers the deployment
+shapes production uses.
 
 ## Stable or Next?
 
-- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.6.0`. This release has a Linux amd64 engine image, but no prebuilt binary archives attached to GitHub Releases.
-- **Next**: build a specific commit from `main` to try unreleased features. Newer features such as coordinated recovery for durable split Jobs are not in `v0.6.0`. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
+- **Stable**: use the [latest GitHub release](https://github.com/arkflow-rs/arkflow/releases/latest), and read the matching version of the docs in the version menu. The commands on this page use `v0.7.0`. It ships prebuilt binary archives for macOS and Linux (below), engine and Hub server container images for `linux/amd64` and `linux/arm64`, and a Python SDK wheel.
+- **Next**: build a specific commit from `main` to try unreleased features. Record the source commit: `arkflow --version` alone may show the same version string on both builds.
+
+## Install a prebuilt archive
+
+Every release publishes archives for macOS (Apple silicon and Intel) and Linux
+(amd64 and arm64). Each archive and its SHA-256 checksum file carry the same
+name plus a `.sha256` suffix:
+
+| Platform | Archive |
+| --- | --- |
+| macOS Apple silicon | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+Download the archive for your platform, verify the checksum, and unpack —
+substitute the file names that match your platform:
+
+```bash
+VER=0.7.0
+ARCH=aarch64-apple-darwin # x86_64-apple-darwin | x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu
+curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz"
+curl -fLO "https://github.com/arkflow-rs/arkflow/releases/download/v${VER}/arkflow-${VER}-${ARCH}.tar.gz.sha256"
+shasum -a 256 -c "arkflow-${VER}-${ARCH}.tar.gz.sha256" # sha256sum -c on Linux
+tar -xzf "arkflow-${VER}-${ARCH}.tar.gz"
+./arkflow-${VER}-${ARCH}/arkflow --version
+```
+
+Each archive contains the `arkflow` engine binary and the `arkflow-server`
+control-plane binary next to a copy of `LICENSE` and `README.md`.
 
 ## Build the stable CLI from source
 
 Use Rust 1.97 or later. A full Linux build needs a C/C++ toolchain (including
 Clang and CMake), `pkg-config`, `protoc`, and development packages for OpenSSL, SQLite,
-Python, and libcurl. See the [v0.6.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.6.0/docker/Dockerfile)
+Python, and libcurl. See the [v0.7.0 Dockerfile](https://github.com/arkflow-rs/arkflow/blob/v0.7.0/docker/Dockerfile)
 for the Debian build dependencies used by the published image.
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
+git clone --branch v0.7.0 --depth 1 https://github.com/arkflow-rs/arkflow.git
 cd arkflow
 cargo build --locked --release -p arkflow
 ./target/release/arkflow --version
@@ -12015,7 +12046,6 @@ a real destination. For containers, see the [Docker guide](../operate/docker.md)
 
 ### Build profiles (feature gating)
 
-These build features are **Next only**; `v0.6.0` does not provide them.
 Connector families are gated behind Cargo features. A default build enables
 every family; a minimal build compiles only the core engine plus the light
 component set — useful for custom images and edge deployments.
@@ -12066,8 +12096,10 @@ names the missing feature, e.g. `Unknown input type: kafka (requires the
 
 ### Container images
 
+Images are published for `linux/amd64` and `linux/arm64`:
+
 ```bash
-docker pull --platform linux/amd64 ghcr.io/arkflow-rs/arkflow:v0.6.0
+docker pull ghcr.io/arkflow-rs/arkflow:v0.7.0
 ```
 
 Deployment on Docker or Kubernetes — volumes for WAL/state, health checks,
@@ -12103,7 +12135,8 @@ field-level completion and validation.
 A fresh container or minimal image lacks a C toolchain; the build needs a
 linker plus OpenSSL/libcurl headers. Install the system packages your
 distro's Rust guide names (on Debian: `build-essential pkg-config libssl-dev`),
-or skip source builds entirely and pull the published image.
+or skip source builds entirely and use a prebuilt archive or the published
+image.
 
 **2. `Unknown input type: kafka (requires the 'connectors-kafka' feature)` at validation.**
 The binary was built with `--no-default-features --features engine-minimal`
