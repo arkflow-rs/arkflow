@@ -336,12 +336,12 @@ jobs:
           echo "Run archived arkflow-agent list (offline)"
           ARKFLOW_HUB_URL=https://smoke.invalid ARKFLOW_TOKEN=smoke-token \
             ./arkflow-agent list | python3 -c '
-import json, sys
-tools = json.load(sys.stdin)["tools"]
-names = [tool["name"] for tool in tools]
-assert "request_config_approval" not in names, names
-assert len(names) == 10, names
-' || fail "offline tool list failed"
+          import json, sys
+          tools = json.load(sys.stdin)["tools"]
+          names = [tool["name"] for tool in tools]
+          assert "request_config_approval" not in names, names
+          assert len(names) == 10, names
+          ' || fail "offline tool list failed"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -438,8 +438,9 @@ assert len(names) == 10, names
             --verify-tag \
             *.tar.gz *.tar.gz.sha256 *.whl install.sh
 
-  # Render and publish the Homebrew tap formula after a successful tag
-  # release. The tap repository and the HOMEBREW_TAP_TOKEN secret are not
+  # Render and publish the Homebrew tap formula after a successful stable tag
+  # release (prereleases must not change the stable formula).
+  # The tap repository and the HOMEBREW_TAP_TOKEN secret are not
   # part of this repository's baseline infrastructure: when the secret is
   # absent the job skips with a notice, and the release assets plus
   # install.sh are unaffected (the settled productize-arkflow-agent-mcp
@@ -447,7 +448,7 @@ assert len(names) == 10, names
   homebrew-tap:
     name: Update homebrew tap formula
     needs: release
-    if: needs.release.result == 'success'
+    if: needs.release.result == 'success' && !contains(github.ref_name, '-')
     runs-on: ubuntu-latest
     env:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -476,11 +477,12 @@ assert len(names) == 10, names
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p Formula
           python3 ci/release/render_homebrew.py ci/release/homebrew/arkflow-agent.rb.in \
             "Formula/arkflow-agent.rb" "$VERSION" dist
           ruby -c "Formula/arkflow-agent.rb" >/dev/null
           git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP_REPO}.git" tap
-          cp "Formula/arkflow-agent.rb" "tap/Formula/arkflow-agent.rb"
+          install -D -m 0644 "Formula/arkflow-agent.rb" "tap/Formula/arkflow-agent.rb"
           cd tap
           git config user.name "arkflow-release-bot"
           git config user.email "release@arkflow.rs"

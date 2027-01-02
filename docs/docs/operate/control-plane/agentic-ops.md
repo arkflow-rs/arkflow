@@ -1,11 +1,11 @@
 ---
 sidebar_position: 17
-description: Operate an ArkFlow Hub from external AI agents — install the arkflow-agent, wire it into Claude Code, Cursor or Codex over stdio MCP, and keep every action read-only by default.
+description: Operate an ArkFlow Hub from external AI agents — install the arkflow-agent, wire it into Claude Code, Cursor or Codex over stdio MCP, and distinguish inspection, queued diagnostics and opt-in approval requests.
 ---
 
 # Agentic Ops (external agents via MCP)
 
-The Hub exposes a **bounded MCP server** so external coding agents — Claude
+The local client exposes a **bounded stdio MCP server** so external coding agents — Claude
 Code, Cursor, Codex — can inspect a fleet, validate configurations, submit
 approval requests, and watch a rollout converge. The entry point is the
 `arkflow-agent` binary: a standalone Rust client (JSON CLI + stdio MCP
@@ -28,9 +28,12 @@ talks to a Hub 0.8.0.
 **1. Install script** (Linux/macOS, x86_64/aarch64; no sudo):
 
 ```sh
-curl -fsSL https://github.com/arkflow-rs/arkflow/releases/latest/download/install.sh | sh
-# or pin a version and target directory:
-sh install.sh --version v0.8.0 --dir /usr/local/bin --dry-run
+# For a release that ships the agent, download and inspect its installer first.
+version=v0.8.0
+curl -fL "https://github.com/arkflow-rs/arkflow/releases/download/$version/install.sh" -o install.sh
+# After inspecting install.sh, preview the target, then install:
+sh install.sh --version "$version" --dir "$HOME/.local/bin" --dry-run
+sh install.sh --version "$version" --dir "$HOME/.local/bin"
 ```
 
 **2. Homebrew tap** (formula published by the release pipeline when the tap
@@ -65,7 +68,10 @@ command line, never in a config file checked into git.
 All three hosts run the agent as a newline-delimited **stdio MCP** subprocess
 (the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk)
 handles framing and version negotiation, including `2025-11-25`). Point the
-command at the installed binary with the single argument `stdio`.
+command at the installed binary with the single argument `stdio`. Replace
+`/absolute/path/to/arkflow-agent` below with the real path. For the script
+install above, run `printf '%s\n' "$HOME/.local/bin/arkflow-agent"` in your
+shell and copy its output; do not rely on the host expanding `~` or `$HOME`.
 
 **Claude Code** — project-scoped `.mcp.json`:
 
@@ -73,7 +79,7 @@ command at the installed binary with the single argument `stdio`.
 {
   "mcpServers": {
     "arkflow": {
-      "command": "/usr/local/bin/arkflow-agent",
+      "command": "/absolute/path/to/arkflow-agent",
       "args": ["stdio"],
       "env": {
         "ARKFLOW_HUB_URL": "https://hub.example.com",
@@ -90,7 +96,7 @@ command at the installed binary with the single argument `stdio`.
 {
   "mcpServers": {
     "arkflow": {
-      "command": "/usr/local/bin/arkflow-agent",
+      "command": "/absolute/path/to/arkflow-agent",
       "args": ["stdio"],
       "env": {
         "ARKFLOW_HUB_URL": "https://hub.example.com",
@@ -105,7 +111,7 @@ command at the installed binary with the single argument `stdio`.
 
 ```toml
 [mcp_servers.arkflow]
-command = "/usr/local/bin/arkflow-agent"
+command = "/absolute/path/to/arkflow-agent"
 args = ["stdio"]
 
 [mcp_servers.arkflow.env]
@@ -115,7 +121,8 @@ ARKFLOW_TOKEN = "from-your-secret-store"
 
 Ready-made fixture files for all three shapes (placeholders only, no real
 tokens) live in the repository under `tools/arkflow-agent/acceptance/`, and
-CI starts a real agent subprocess with each shape on every pull request.
+the Agent CI gate starts a real agent subprocess with each shape. These are
+protocol fixtures, not runs inside the named host applications.
 
 ## Tool catalogue and permissions
 
@@ -126,13 +133,15 @@ credentials.
 
 | Tool | Reads/does | Hub permission | Annotations |
 | --- | --- | --- | --- |
-| `fleet_status` | Hub state, version, stream counters | `Read` | read-only, idempotent |
-| `list_nodes`, `list_jobs` | One page of nodes / desired+observed job state | `Read` | read-only, idempotent |
+| `fleet_status` | Hub state, version, stream counters | `Read` on the `node` collection | read-only, idempotent |
+| `list_nodes`, `list_jobs` | One page of nodes / desired+observed job state | `Read` on the `node` / `job` collection respectively | read-only, idempotent |
 | `list_approvals` | One page of approval-request metadata, filterable by status | `Read` + `config_approval` scope | read-only, idempotent |
-| `get_operation`, `get_approval`, `get_rollout` | Operation receipts, approval requests, rollout progress | `Read` | read-only, idempotent |
-| `validate_job` | Validate a Job spec against explicit targets without starting it | `Configure` | read-only |
-| `validate_node_config`, `diff_node_config` | Queue a **read-only** diagnostic on one node; fetch the receipt via `get_operation` | `Configure` | not read-only (queues work), not destructive |
-| `request_config_approval` *(opt-in)* | Submit one approval request pinning a stored Hub version, explicit node list and batch size | `manage_rollouts` + Hub approval policy | not read-only, never decides |
+| `get_operation` | One operation receipt | `Read` on the operation ID or its owning node | read-only, idempotent |
+| `get_approval` | One approval request | `Read` on that `config_approval` | read-only, idempotent |
+| `get_rollout` | One rollout with its targets | `Read` on that `rollout` | read-only, idempotent |
+| `validate_job` | Validate a Job spec against explicit targets without starting it | `Configure` on the `job` collection | read-only, idempotent |
+| `validate_node_config`, `diff_node_config` | Queue a **read-only** diagnostic on one node; fetch the receipt via `get_operation` | `Configure` on that node’s `configuration` | not read-only (queues work), not destructive |
+| `request_config_approval` *(opt-in)* | Submit one approval request pinning a stored Hub version, explicit node list and batch size | `manage_rollouts` on the `config_approval` collection + Hub approval policy | not read-only, never decides |
 
 Responses are **projected**: only allowlisted fields (ids, states, counts,
 version observations, warning text) are relayed. Raw configuration bodies,
@@ -142,9 +151,10 @@ with `[redacted]`.
 
 ## Safety model
 
-- **Default read-only.** Without `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` the
-  agent cannot create anything; the approval-request tool is not merely
-  disabled, it does not exist in `tools/list`.
+- **No deployment or approval submission by default.** Inspections read state;
+  node validation and diff may create diagnostic operations, but do not apply
+  a configuration. Without `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` the approval
+  request tool is absent from `tools/list`.
 - **Request-only, never decision.** Even opt-in, the agent can only submit an
   approval request for a **pre-existing Hub config version**, explicit node
   ids (1–256, deduplicated) and a batch size (1–256). Approval, rejection and
@@ -172,7 +182,7 @@ status; only `get_rollout` shows deployment truth, per target:
 - Rollout progress: `state`, `batch_size`, `current_batch`, `total_targets`.
 - Per-target `state` plus **`observed_config_version`** — the node's own
   report of the version it is running.
-- **Convergence** means: rollout state is terminal success **and** every
+- **Convergence** means: `rollout.state == "converged"` **and** every
   requested target reports the pinned version. An `approved` request, a
   created rollout, or the fact that you requested a version is not evidence
   of anything.
@@ -184,36 +194,39 @@ status; only `get_rollout` shows deployment truth, per target:
 
 If a submission timed out or the receipt was lost, reconcile read-only:
 
-1. `list_approvals` with `{"status": "pending"}` (plus `page`/`page_size`
-   when the list is long) — this is what the new tool is for.
-2. Match the known `config_version_id`, targets and submission time.
-3. `get_approval` on the matched request, then `get_rollout` on its
-   `rollout_id` when one appears.
-4. Report the matched `request_id` and state — and **do not resubmit**.
+1. Call `list_approvals` without a status filter, starting with
+   `{"page":1,"page_size":25}`. Follow pages (use `total`); the request
+   may already have been approved, rejected or expired.
+2. Compare the pinned `config_version_id`, exact target set, `batch_size`,
+   requester identity (`requester_id`) and submission time (`created_at_ms`).
+   The error’s client `correlation_id` is not the Hub’s approval identifier.
+3. Only follow a uniquely identified `request_id` with `get_approval`, then
+   `get_rollout` if a `rollout_id` appears. If evidence is missing, the
+   search is incomplete, or multiple candidates fit, report an unconfirmed
+   or ambiguous match. **Do not pick one or resubmit**, even on an empty list.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| `transport_error` + `correlation_id` | Hub unreachable or request timed out | Check `ARKFLOW_HUB_URL`; reconcile read-only before any retry. |
-| `hub_http_error` with `http_status: 401` | Token missing/wrong | Fix the launcher environment; the token never appears in output. |
-| `hub_http_error` with `http_status: 403` | Credential lacks the action (e.g. viewer calling a diagnostic) | Issue a least-privileged credential with the right action (see [users and credentials](/docs/operate/control-plane/users-and-credentials)). |
+| `transport_error` + `correlation_id` | Hub unreachable or request timed out | Check `ARKFLOW_HUB_URL`; reconcile ambiguous submissions read-only. Do not resubmit. |
+| `http_status: 401` | Token missing/wrong | Fix the launcher environment; the token never appears in output. |
+| `http_status: 403` | Credential lacks the action (e.g. viewer calling a diagnostic) | Issue a least-privileged credential with the right action (see [users and credentials](/docs/operate/control-plane/users-and-credentials)). |
 | `unknown_tool` on `request_config_approval` | Launcher did not set the opt-in | Set `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` in the launcher, not inside the agent session. |
 | `rate_limited` | More than 30 stdio calls in 30 seconds | Wait; the budget refills with wall time. |
 | `invalid_hub_response` / `response_too_large` | Hub returned something outside the projection or beyond 4 MiB | Report it; the agent never relays raw bodies. |
-| Hub rejects submission with `invalid_request` | Approval policy off, or version/targets invalid | The Hub's message is authoritative; enable the policy or fix the pinned triple. |
+| `http_status: 400`, e.g. `invalid_approval_request` | The Hub rejected the request (such as a disabled approval policy or an unknown stored version) | Inspect the safe error code and status; the agent does not return the Hub’s raw error message. Ask the operator to check policy and inputs. |
 
 ## Host acceptance matrix
 
-External hosts evolve; the protocol layer is exercised in CI on every PR,
-while host binaries are verified at release candidates against fixed versions
-and recorded here.
+Agent CI verifies the stdio protocol and configuration shapes, not the host
+applications themselves. The pinned-host release checks below are still pending.
 
-| Host | Mechanism | Last verified version | Evidence |
+| Host | Mechanism | Last verified version | Required release evidence |
 | --- | --- | --- | --- |
-| Claude Code | stdio MCP, `.mcp.json` project config | recorded at release candidates | scripted headless run, transcript kept |
-| Codex | stdio MCP, `config.toml` tables | recorded at release candidates | scripted headless run, transcript kept |
-| Cursor | stdio MCP, `mcp.json` | recorded at release candidates | fixed-version manual checklist (GUI-only host) |
+| Claude Code | stdio MCP, `.mcp.json` project config | not recorded | fixed-version headless run and transcript |
+| Codex | stdio MCP, `config.toml` tables | not recorded | fixed-version headless run and transcript |
+| Cursor | stdio MCP, `mcp.json` | not recorded | fixed-version manual checklist (GUI host) |
 
 Each verification walks the same path: tool discovery matches the catalogue
 above, a read-only call succeeds, the approval-request tool is absent without
@@ -253,14 +266,16 @@ version; the request is not an approval.
 
 ```sh
 printf '%s\n' '{"rollout_id":"rollout-example"}' | arkflow-agent call get_rollout
-# Repeat with a bounded loop until every target's observed_config_version
-# equals the pinned version. Then reconcile the paper trail:
+# Poll within a deadline. Success requires rollout.state == "converged"
+# AND each requested node appears once with the pinned observed_config_version.
+# To inspect the ledger of known approved requests (not a lost receipt):
 printf '%s\n' '{"status":"approved","page":1,"page_size":25}' \
   | arkflow-agent call list_approvals
 ```
 
-Convergence is per-target: list every target whose `observed_config_version`
-is missing or different — do not summarize.
+Report the actual rollout state and list missing or mismatched targets. A
+failed/cancelled rollout or a polling deadline is not success, even when some
+observations match.
 
 ## Limits
 

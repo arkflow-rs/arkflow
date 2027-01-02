@@ -39,7 +39,7 @@ limitation is removed, this page and the owning component page change together.
 | Malicious-admin self-approval prevention (admin holds `ManageUsers`) | current (by design) | external review/alerting on the audit trail |
 | Node fleet cap of 256 agents per Hub | current | multiple Hubs with agent multi-Hub discovery |
 | Central secret store | planned (Hub references resolve node-local `${secret:}`) | `${secret:}`/`${env:}` references resolved at dispatch |
-| Agentic Ops MCP adapter is stdio-only with no mutation tools | current — no HTTP MCP endpoint, no resources/prompts, no long-running tasks; the external agent never decides approvals | [Agentic Ops](/docs/operate/control-plane/agentic-ops) documents the bounded catalogue; humans decide in the console |
+| Agentic Ops is stdio-only; no direct deploy, rollback or approval decision | Node diagnostics can enqueue operations; opt-in submission can create an approval request. Neither changes deployed configuration | [Agentic Ops](/docs/operate/control-plane/agentic-ops) documents the bounded catalogue; humans decide in the console |
 
 ## Python SDK
 

@@ -12,7 +12,7 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -616,6 +616,16 @@ fn agent_drives_a_real_same_version_hub_end_to_end() {
     let node_a = RegisteredNode::online(&phase_a, &credentials, "node-a");
     let node_b = RegisteredNode::online(&phase_a, &credentials, "node-b");
     seed_hub_config_version(&phase_a, &node_a);
+    // Agent opt-in does not override a Hub with approval policy disabled.
+    let off = call_tool(
+        &phase_a,
+        ADMIN_TOKEN,
+        "request_config_approval",
+        json!({"config_version": COMMAND_VERSION, "node_ids": ["node-a"], "batch_size": 1}),
+        true,
+    );
+    assert_eq!(off["error"]["http_status"], 400, "{off}");
+    assert_eq!(off["error"]["code"], "invalid_approval_request", "{off}");
     node_a.stop();
     node_b.stop();
     drop(node_a);
@@ -680,6 +690,30 @@ fn agent_drives_a_real_same_version_hub_end_to_end() {
     );
     assert_eq!(check["missing_node_ids"], json!(["ghost"]));
     assert_eq!(check["all_requested_compatible"], false);
+
+    // A present node lacking the required execution capabilities is a
+    // successful validation read with valid:false, not an error envelope.
+    hub.operator(
+        ADMIN_TOKEN,
+        "POST",
+        "/api/v1/agent/register",
+        Some(json!({
+            "node_id": "diagnostics-only", "boot_id": "diagnostics-only-boot",
+            "protocol_version": "v1", "node_token": NODE_TOKEN, "capabilities": ["configuration"]
+        })),
+    );
+    let incompatible = call_tool(
+        &hub,
+        ADMIN_TOKEN,
+        "validate_job",
+        json!({"spec": spec, "node_ids": ["diagnostics-only"]}),
+        false,
+    );
+    assert_eq!(incompatible["valid"], false, "{incompatible}");
+    assert_eq!(incompatible["all_requested_compatible"], false);
+    assert_eq!(incompatible["missing_node_ids"], json!([]));
+    assert_eq!(incompatible["nodes"][0]["node_id"], "diagnostics-only");
+    assert_eq!(incompatible["nodes"][0]["compatible"], false);
 
     // Node diagnostics queue a read-only command and settle through
     // get_operation.
@@ -827,9 +861,15 @@ fn agent_drives_a_real_same_version_hub_end_to_end() {
             let targets = reply["targets"].as_array()?;
             // Convergence is per-target: every requested node reports the
             // pinned version. A summary state alone is not evidence.
-            let all_observed = targets
+            let mut ids: Vec<_> = targets
                 .iter()
-                .all(|target| target["observed_config_version"] == json!(COMMAND_VERSION));
+                .map(|target| target["node_id"].as_str())
+                .collect();
+            ids.sort_unstable();
+            let all_observed = ids == [Some("node-a"), Some("node-b")]
+                && targets
+                    .iter()
+                    .all(|target| target["observed_config_version"] == COMMAND_VERSION);
             (state == "converged" && all_observed).then_some(reply)
         },
         "the rollout to converge on both targets",
@@ -909,16 +949,21 @@ fn real_hub_error_paths_stay_structured() {
     let stall_addr = stall.local_addr().unwrap();
     let stopping = Arc::new(AtomicBool::new(false));
     let halt = Arc::clone(&stopping);
-    thread::spawn(move || {
-        while !halt.load(Ordering::SeqCst) {
-            // Accept and hold each connection so the agent's 0.1s budget
-            // expires against a live socket, then drop it.
-            let _ = accept_and_hold(&stall);
-            for _ in 0..25 {
-                if halt.load(Ordering::SeqCst) {
-                    return;
+    stall.set_nonblocking(true).unwrap();
+    let stalled_peer = thread::spawn(move || {
+        let mut held = Vec::new();
+        loop {
+            match stall.accept() {
+                // Keep sockets alive without answering until the process
+                // exits. A dropped connection would exercise a different error.
+                Ok((stream, _)) => held.push(stream),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if halt.load(Ordering::SeqCst) {
+                        return held.len();
+                    }
+                    thread::sleep(Duration::from_millis(5));
                 }
-                thread::sleep(Duration::from_millis(10));
+                Err(e) => panic!("accept stalled connection: {e}"),
             }
         }
     });
@@ -935,11 +980,16 @@ fn real_hub_error_paths_stay_structured() {
         &json!({"config_version": COMMAND_VERSION, "node_ids": ["node-a"], "batch_size": 1})
             .to_string(),
     );
+    stopping.store(true, Ordering::SeqCst);
+    assert_eq!(
+        stalled_peer.join().unwrap(),
+        1,
+        "expected one submission attempt"
+    );
     assert!(!ok, "an ambiguous submission must exit nonzero");
     let reply: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(reply["error"]["code"], "transport_error");
     assert!(reply["error"]["correlation_id"].is_string(), "{reply}");
-    stopping.store(true, Ordering::SeqCst);
 
     // The Hub never received a submission, and the read-only reconciliation
     // confirms it: no duplicate, nothing pending.
@@ -953,10 +1003,4 @@ fn real_hub_error_paths_stay_structured() {
     assert_eq!(pending["total"], 0, "{pending}");
     let approvals = call_tool(&hub, ADMIN_TOKEN, "list_approvals", json!({}), false);
     assert_eq!(approvals["total"], 0, "{approvals}");
-}
-
-/// Accept one connection and keep it open (no response) so the caller's
-/// request times out against a live socket.
-fn accept_and_hold(listener: &TcpListener) -> Option<TcpStream> {
-    listener.accept().ok().map(|(stream, _)| stream)
 }

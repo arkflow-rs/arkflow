@@ -2,14 +2,14 @@
 
 ### Requirement: ArkFlow Agent 独立 workspace CI 门禁
 
-CI SHALL 为独立 Cargo workspace 的 `tools/arkflow-agent` 提供门禁作业：在触及 `tools/arkflow-agent/**`、`ci/release/**` 或门禁 workflow 本身的变更上运行 `cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings` 与 `cargo test --locked`（含 MCP stdio 协议一致性测试与真实同版本 Hub 端到端测试）。真实 Hub 端到端测试 SHALL 由 CI 构建同提交的 `arkflow-server` 并以环境变量提供其路径，测试使用临时数据目录与测试凭据并在结束后清理。该作业 SHALL 纳入合并前必过状态检查。
+每个目标为 main 的 PR SHALL 报告固定的 `Agent compatibility` 汇总状态。Agent、Hub 服务端、共享构建配置或发布策略变更（`tools/arkflow-agent/**`、`crates/arkflow-server/**`、`ci/release/**`、Hub 使用的 Core 控制/配置/Job 模型、Job 验证入口、fixture 使用的插件注册与 generate/drop 组件、相关 Cargo 清单/根锁文件、Cargo 配置、Rust 工具链或 agent workflow）SHALL 运行独立 workspace 的 fmt、严格 Clippy、锁定依赖的测试与同提交真实 Hub 端到端验收。真实 Hub 测试使用临时数据与测试凭据，并清理进程和目录。无法确知路径时 SHALL 执行而非跳过测试。合并规则应要求该汇总状态；仓库代码不修改或证明 GitHub 分支保护设置。
 
-#### Scenario: 触及 agent 目录的 PR 触发门禁
+#### Scenario: 触及 Agent 或 Hub 的 PR 触发门禁
 
-- **WHEN** PR 修改 `tools/arkflow-agent/src/tools.rs`
-- **THEN** CI 运行 agent 的 fmt/clippy/test 与真实 Hub 端到端作业；任一步失败则该 PR 的必过检查为失败
+- **WHEN** PR 修改 Agent 工具实现或 Hub 的配置审批接口
+- **THEN** 两项重作业必须成功；路径判定失败、应跑作业跳过或任何应跑作业失败，汇总状态不得通过
 
 #### Scenario: 无关 PR 不被拖慢
 
-- **WHEN** PR 仅修改 `docs/` 或根 workspace 其他 crate
-- **THEN** agent 门禁作业不触发（路径过滤），既有根 workspace 门禁照常运行
+- **WHEN** PR 仅修改产品文档或无关 crate
+- **THEN** 轻量路径判定及汇总仍报告，跳过 Agent 的编译和真实 Hub 验收；既有根 workspace 门禁不变
