@@ -144,6 +144,12 @@ pub trait Processor: Send + Sync {
             _ => Ok(()),
         }
     }
+
+    /// Inject this chain's runtime metrics handle after build (data-plane
+    /// observability). Processors that issue AI calls record per-call token,
+    /// latency, rate-limit, circuit-breaker, and validation counters into this
+    /// handle. The default implementation is a no-op.
+    fn set_metrics(&self, _metrics: Arc<crate::executor::metrics::ChainMetrics>) {}
 }
 
 impl ProcessorOnError {

@@ -78,6 +78,8 @@ sqlx = { workspace = true, optional = true }
 mongodb = { workspace = true, optional = true }
 # Deterministic point-id derivation for the qdrant output (ai-vector family).
 sha2 = { workspace = true, optional = true }
+# Pure-Rust JSON Schema validation for llm structured output (ai-vector family).
+jsonschema = { workspace = true, optional = true }
 
 # Websocket
 tokio-tungstenite = { version = "0.30", optional = true, features = ["native-tls"] }
@@ -214,15 +216,15 @@ connectors-redis = ["dep:redis"]
 connectors-websocket = ["dep:tokio-tungstenite"]
 # Modbus input
 connectors-modbus = ["dep:tokio-modbus"]
-# AI/vector processors (embedding/llm/vector_search/milvus_search/pgvector_search)
+# AI/vector processors (text_chunk/embedding/llm/vector_search/milvus_search/pgvector_search)
 # and vector outputs (qdrant/milvus/pgvector); shares sqlx via pgvector.
-ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls", "dep:sha2"]
+ai-vector = ["dep:sqlx", "sqlx?/tls-native-tls", "dep:sha2", "dep:jsonschema"]
 # rustls twin for embedded hosts whose build graph has no OpenSSL (the Python
 # SDK wheel): enables the same AI/vector components as `ai-vector` (cfg guards
 # accept either feature) but selects sqlx TLS through rustls. Never enabled
 # together with `ai-vector` by any default set (sqlx prefers native when both
 # are unified, keeping default binary behavior unchanged).
-ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls", "dep:sha2"]
+ai-vector-rustls = ["dep:sqlx", "sqlx?/tls-rustls", "dep:sha2", "dep:jsonschema"]
 # VRL processor
 processors-vrl = ["dep:vrl"]
 # Protobuf & schema_registry codecs + arrow<->protobuf processors

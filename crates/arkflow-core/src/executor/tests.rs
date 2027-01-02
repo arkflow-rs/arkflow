@@ -1620,6 +1620,417 @@ async fn processor_drop_discards_without_routing() {
     assert_eq!(acknowledgements.load(Ordering::SeqCst), 1);
 }
 
+/// Expanding + filtering processor implementing the row-error protocol with
+/// `__arkflow_row_index`: verifies the kernel maps marked rows back to their
+/// exact originating input rows across expansion and empty-row filtering for
+/// `dlq`, `drop`, `error_column`, and consecutive-error breaker folding.
+#[tokio::test]
+async fn expanding_processor_row_error_protocol_preserves_source_row_identity() {
+    use datafusion::arrow::array::{Array, StringArray, UInt32Array};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+
+    struct ExpandingMarkingProcessor {
+        policy: std::sync::atomic::AtomicU8,
+    }
+
+    #[async_trait]
+    impl Processor for ExpandingMarkingProcessor {
+        async fn process(&self, batch: MessageBatchRef) -> Result<ProcessResult, Error> {
+            let record = batch.record_batch();
+            let ids = record
+                .column_by_name("id")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let texts = record
+                .column_by_name("text")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let fail_fast = self.policy.load(Ordering::SeqCst) == 0;
+
+            let mut row_indices = Vec::new();
+            let mut out_ids = Vec::new();
+            let mut out_chunks = Vec::new();
+            let mut out_errors = Vec::new();
+            let mut any_error = false;
+
+            for row in 0..record.num_rows() {
+                let id = ids.value(row);
+                if texts.is_null(row) {
+                    let reason = format!("null text at input row {row}");
+                    if fail_fast {
+                        return Err(Error::Process(reason));
+                    }
+                    row_indices.push(row as u32);
+                    out_ids.push(id);
+                    out_chunks.push(None);
+                    out_errors.push(Some(reason));
+                    any_error = true;
+                    continue;
+                }
+                let text = texts.value(row);
+                if text.is_empty() {
+                    // Filtered empty row: emits 0 output rows.
+                    continue;
+                }
+                // Expand each non-empty row into 2 chunks.
+                for part in 0..2 {
+                    row_indices.push(row as u32);
+                    out_ids.push(id);
+                    out_chunks.push(Some(format!("{text}#{part}")));
+                    out_errors.push(None);
+                }
+            }
+
+            let indices = UInt32Array::from(row_indices.clone());
+            let taken_ids = datafusion::arrow::compute::take(
+                record.column_by_name("id").unwrap().as_ref(),
+                &indices,
+                None,
+            )
+            .map_err(|error| Error::Process(format!("take failed: {error}")))?;
+            let mut fields = vec![
+                Field::new("id", DataType::Int64, false),
+                Field::new("chunk", DataType::Utf8, true),
+            ];
+            let mut cols: Vec<Arc<dyn Array>> = vec![
+                taken_ids,
+                Arc::new(StringArray::from_iter(
+                    out_chunks.iter().map(|v| v.as_deref()),
+                )),
+            ];
+            if any_error {
+                fields.push(Field::new(
+                    crate::codec::ROW_ERROR_COLUMN,
+                    DataType::Utf8,
+                    true,
+                ));
+                cols.push(Arc::new(StringArray::from_iter(
+                    out_errors.iter().map(|v| v.as_deref()),
+                )));
+                fields.push(Field::new(
+                    crate::codec::ROW_INDEX_COLUMN,
+                    DataType::UInt32,
+                    false,
+                ));
+                cols.push(Arc::new(UInt32Array::from(row_indices)));
+            }
+            let out_schema = Arc::new(Schema::new(fields));
+            let out_batch = RecordBatch::try_new(out_schema, cols).unwrap();
+            Ok(ProcessResult::Single(Arc::new(MessageBatch::new_arrow(
+                out_batch,
+            ))))
+        }
+
+        async fn close(&self) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn standalone_row_errors(&self, _input: &MessageBatchRef) -> Result<bool, Error> {
+            Ok(true)
+        }
+
+        fn set_error_policy(
+            &self,
+            policy: crate::processor::ProcessorOnError,
+        ) -> Result<(), Error> {
+            let code = match policy {
+                crate::processor::ProcessorOnError::Fail => 0,
+                crate::processor::ProcessorOnError::Dlq => 1,
+                crate::processor::ProcessorOnError::Drop => 2,
+                crate::processor::ProcessorOnError::ErrorColumn => 3,
+            };
+            self.policy.store(code, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let make_input = || {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("text", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![100, 101, 102, 103])),
+                Arc::new(StringArray::from(vec![
+                    Some(""),      // row 0: filtered out (0 output rows)
+                    Some("hello"), // row 1: expands to 2 chunks (output rows 0, 1)
+                    None,          // row 2: fails -> marked at output row 2 with row_index=2
+                    Some("world"), // row 3: expands to 2 chunks (output rows 3, 4)
+                ])),
+            ],
+        )
+        .unwrap();
+        Arc::new(CountingInput {
+            batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+                MessageBatch::new_arrow(batch),
+            )])),
+            acknowledgements: Arc::new(AtomicUsize::new(0)),
+        })
+    };
+
+    // 1. DLQ policy: DLQ envelope must carry input row 2 (id=102), NOT output row 2's
+    //    naive input index (also 2 here — let's test row 3 failing after row 1 expanded!)
+    //    Let's check BOTH row 2 (id=102) AND verify with row 0 expanding + row 1 failing!
+    {
+        let primary = Arc::new(CollectOutput::default());
+        let errors = Arc::new(CollectOutput::default());
+        let adapter = MultiInputAdapter {
+            inputs: HashMap::from([("source".into(), make_input() as Arc<dyn Input>)]),
+            outputs: HashMap::from([
+                ("sink".into(), primary.clone()),
+                ("error-sink".into(), errors.clone()),
+            ]),
+            processor: Arc::new(ExpandingMarkingProcessor {
+                policy: std::sync::atomic::AtomicU8::new(1),
+            }),
+        };
+        let job = dlq_job(map_operator("test"), true, true, 1);
+        let plan = JobPlan::compile(job).unwrap();
+        let graph = ExecutionGraphBuilder::default()
+            .build(&plan, &adapter, &resource())
+            .unwrap();
+        run_graph(graph, CancellationToken::new()).await.unwrap();
+
+        let written = primary.written.lock().unwrap();
+        let mut chunks = Vec::new();
+        for batch in written.iter() {
+            assert!(
+                batch
+                    .schema()
+                    .column_with_name(crate::codec::ROW_INDEX_COLUMN)
+                    .is_none(),
+                "__arkflow_row_index must be stripped from good rows"
+            );
+            let col = batch
+                .column_by_name("chunk")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            for r in 0..batch.num_rows() {
+                chunks.push(col.value(r).to_string());
+            }
+        }
+        assert_eq!(chunks, vec!["hello#0", "hello#1", "world#0", "world#1"]);
+        drop(written);
+
+        let dlq_batches = errors.written.lock().unwrap();
+        assert_eq!(dlq_batches.len(), 1);
+        assert_eq!(dlq_batches[0].num_rows(), 1);
+        let payload_col = dlq_batches[0]
+            .column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::BinaryArray>()
+            .unwrap();
+        let payload_text = String::from_utf8_lossy(payload_col.value(0));
+        assert!(
+            payload_text.contains("102"),
+            "DLQ payload must carry originating input row 2 (id=102): {payload_text}"
+        );
+    }
+
+    // Shift check: put the failing row at input index 1 while input index 0 expands
+    // to 2 chunks (output row 2 -> input row 1!). Without __arkflow_row_index the
+    // kernel would take input row 2 instead of input row 1!
+    {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("text", DataType::Utf8, true),
+        ]));
+        let shifted_batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![200, 201, 202])),
+                Arc::new(StringArray::from(vec![Some("first"), None, Some("third")])),
+            ],
+        )
+        .unwrap();
+        let input = Arc::new(CountingInput {
+            batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+                MessageBatch::new_arrow(shifted_batch),
+            )])),
+            acknowledgements: Arc::new(AtomicUsize::new(0)),
+        });
+        let primary = Arc::new(CollectOutput::default());
+        let errors = Arc::new(CollectOutput::default());
+        let adapter = MultiInputAdapter {
+            inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+            outputs: HashMap::from([
+                ("sink".into(), primary.clone()),
+                ("error-sink".into(), errors.clone()),
+            ]),
+            processor: Arc::new(ExpandingMarkingProcessor {
+                policy: std::sync::atomic::AtomicU8::new(1),
+            }),
+        };
+        let job = dlq_job(map_operator("test"), true, true, 1);
+        let plan = JobPlan::compile(job).unwrap();
+        let graph = ExecutionGraphBuilder::default()
+            .build(&plan, &adapter, &resource())
+            .unwrap();
+        run_graph(graph, CancellationToken::new()).await.unwrap();
+
+        let dlq_batches = errors.written.lock().unwrap();
+        assert_eq!(dlq_batches.len(), 1);
+        assert_eq!(dlq_batches[0].num_rows(), 1);
+        let payload_col = dlq_batches[0]
+            .column_by_name(crate::executor::dlq::DLQ_PAYLOAD_COLUMN)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::BinaryArray>()
+            .unwrap();
+        let payload_text = String::from_utf8_lossy(payload_col.value(0));
+        assert!(
+            payload_text.contains("201") && !payload_text.contains("202"),
+            "DLQ payload must carry input row 1 (id=201), not shifted row 2 (id=202): {payload_text}"
+        );
+    }
+
+    // 2. Drop policy: drops row 1 (id=201), emits expanded rows for 200 and 202.
+    {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("text", DataType::Utf8, true),
+        ]));
+        let shifted_batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![200, 201, 202])),
+                Arc::new(StringArray::from(vec![Some("first"), None, Some("third")])),
+            ],
+        )
+        .unwrap();
+        let input = Arc::new(CountingInput {
+            batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+                MessageBatch::new_arrow(shifted_batch),
+            )])),
+            acknowledgements: Arc::new(AtomicUsize::new(0)),
+        });
+        let primary = Arc::new(CollectOutput::default());
+        let errors = Arc::new(CollectOutput::default());
+        let adapter = MultiInputAdapter {
+            inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+            outputs: HashMap::from([
+                ("sink".into(), primary.clone()),
+                ("error-sink".into(), errors.clone()),
+            ]),
+            processor: Arc::new(ExpandingMarkingProcessor {
+                policy: std::sync::atomic::AtomicU8::new(2),
+            }),
+        };
+        let mut job = dlq_job(map_operator("test"), true, true, 1);
+        job.operators[1].config["__arkflow_on_error"] = serde_json::json!("drop");
+        let plan = JobPlan::compile(job).unwrap();
+        let graph = ExecutionGraphBuilder::default()
+            .build(&plan, &adapter, &resource())
+            .unwrap();
+        run_graph(graph, CancellationToken::new()).await.unwrap();
+        assert!(errors.written.lock().unwrap().is_empty());
+        let written = primary.written.lock().unwrap();
+        let total_rows: usize = written.iter().map(|b| b.num_rows()).sum();
+        assert_eq!(total_rows, 4);
+        for batch in written.iter() {
+            assert!(batch
+                .schema()
+                .column_with_name(crate::codec::ROW_INDEX_COLUMN)
+                .is_none());
+        }
+    }
+
+    // 3. ErrorColumn policy: annotated failing row carries input row 1 (id=201) + __error,
+    //    merged with expanded good rows, and __arkflow_row_index stripped everywhere.
+    {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("id", DataType::Int64, false),
+            Field::new("text", DataType::Utf8, true),
+        ]));
+        let shifted_batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![200, 201, 202])),
+                Arc::new(StringArray::from(vec![Some("first"), None, Some("third")])),
+            ],
+        )
+        .unwrap();
+        let input = Arc::new(CountingInput {
+            batches: Mutex::new(std::collections::VecDeque::from([Arc::new(
+                MessageBatch::new_arrow(shifted_batch),
+            )])),
+            acknowledgements: Arc::new(AtomicUsize::new(0)),
+        });
+        let primary = Arc::new(CollectOutput::default());
+        let errors = Arc::new(CollectOutput::default());
+        let adapter = MultiInputAdapter {
+            inputs: HashMap::from([("source".into(), input as Arc<dyn Input>)]),
+            outputs: HashMap::from([
+                ("sink".into(), primary.clone()),
+                ("error-sink".into(), errors.clone()),
+            ]),
+            processor: Arc::new(ExpandingMarkingProcessor {
+                policy: std::sync::atomic::AtomicU8::new(3),
+            }),
+        };
+        let mut job = dlq_job(map_operator("test"), true, true, 1);
+        job.operators[1].config["__arkflow_on_error"] = serde_json::json!("error_column");
+        let plan = JobPlan::compile(job).unwrap();
+        let graph = ExecutionGraphBuilder::default()
+            .build(&plan, &adapter, &resource())
+            .unwrap();
+        run_graph(graph, CancellationToken::new()).await.unwrap();
+        assert!(errors.written.lock().unwrap().is_empty());
+
+        let written = primary.written.lock().unwrap();
+        let mut bad_ids = Vec::new();
+        let mut good_chunks = Vec::new();
+        for batch in written.iter() {
+            assert!(batch
+                .schema()
+                .column_with_name(crate::codec::ROW_INDEX_COLUMN)
+                .is_none());
+            let ids = batch
+                .column_by_name("id")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let err_col = batch
+                .column_by_name("__error")
+                .unwrap()
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .unwrap();
+            let chunk_col = batch.column_by_name("chunk");
+            for r in 0..batch.num_rows() {
+                if !err_col.is_null(r) {
+                    assert!(err_col.value(r).contains("row 1"));
+                    bad_ids.push(ids.value(r));
+                } else if let Some(chunks) = chunk_col {
+                    let chunks = chunks.as_any().downcast_ref::<StringArray>().unwrap();
+                    if !chunks.is_null(r) {
+                        good_chunks.push(chunks.value(r).to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            bad_ids,
+            vec![201],
+            "annotated error row must be input row 1 (id=201)"
+        );
+        assert_eq!(
+            good_chunks,
+            vec!["first#0", "first#1", "third#0", "third#1"]
+        );
+    }
+}
+
 async fn run_standalone_drop(
     processor: Arc<dyn Processor>,
     input: RecordBatch,

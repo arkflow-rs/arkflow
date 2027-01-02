@@ -20,8 +20,11 @@ deep-validated by CI — the config you read is the config that runs.
 
 ## AI / vector
 
-5. [Vector RAG pipeline](./recipes/13-vector-rag-pipeline.md) — chunk, embed, and upsert into a vector database
+5. [Vector RAG pipeline](./recipes/13-vector-rag-pipeline.md) — embed documents and answer questions with retrieval
 6. [Semantic search](./recipes/14-semantic-search.md) — embed a query and retrieve the nearest neighbors
+7. [Incremental document indexing](./recipes/17-incremental-doc-indexing.md) — chunk documents with `text_chunk`, embed with concurrency/dimensions, and upsert idempotently
+8. [Event structured extraction & routing](./recipes/18-event-structured-extraction.md) — extract validated JSON with `llm` (`output_schema` + `validation_retries`), route via SQL, and isolate failures to DLQ
+9. [Governed RAG Q&A](./recipes/19-governed-rag-qa.md) — protect online RAG with `rate_limit` (RPM + TPM), `circuit_breaker`, and DLQ degradation
 
 ## End-to-end cases
 

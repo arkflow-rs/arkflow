@@ -306,6 +306,10 @@ impl Processor for StatefulOperator {
     async fn on_watermark(&self, watermark_ms: i64) -> Result<crate::ProcessResult, Error> {
         self.inner.on_watermark(watermark_ms).await
     }
+
+    fn set_metrics(&self, metrics: Arc<crate::executor::metrics::ChainMetrics>) {
+        self.inner.set_metrics(metrics);
+    }
 }
 
 impl StatefulOperator {

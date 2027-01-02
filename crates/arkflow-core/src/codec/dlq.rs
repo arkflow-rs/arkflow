@@ -22,6 +22,12 @@ use std::sync::Arc;
 pub const ROW_PAYLOAD_COLUMN: &str = "__arkflow_row_payload";
 /// Decode-failure reason of a marker row (`Utf8`).
 pub const ROW_ERROR_COLUMN: &str = "__arkflow_row_error";
+/// Optional originating 0-based input row index (`UInt32`) emitted by
+/// row-expanding or row-filtering processors alongside [`ROW_ERROR_COLUMN`].
+/// The kernel uses this column to look up the exact failing input row for
+/// DLQ envelopes, `error_column`, and consecutive-error breaker folding, and
+/// strips it before forwarding rows downstream.
+pub const ROW_INDEX_COLUMN: &str = "__arkflow_row_index";
 
 /// Wrap a codec with the engine-level decode-error policy.
 pub struct ErrorIsolatingCodec {

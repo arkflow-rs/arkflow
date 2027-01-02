@@ -91,6 +91,17 @@ pub fn kernel_job_families(
     let mut dlq_sink_retries = Vec::new();
     let mut in_flight = Vec::new();
     let mut mean_latency_us = Vec::new();
+    let mut ai_requests_total = Vec::new();
+    let mut ai_retries_total = Vec::new();
+    let mut ai_errors_total = Vec::new();
+    let mut ai_tokens_in_total = Vec::new();
+    let mut ai_tokens_out_total = Vec::new();
+    let mut ai_latency_us_total = Vec::new();
+    let mut ai_rate_limit_wait_us_total = Vec::new();
+    let mut ai_rate_limit_timeouts_total = Vec::new();
+    let mut ai_circuit_open_total = Vec::new();
+    let mut ai_circuit_rejected_total = Vec::new();
+    let mut ai_validation_failures_total = Vec::new();
     for (chain_id, chain) in &snapshot.chains {
         batches_in.push((with_chain(chain_id), chain.batches_in));
         batches_out.push((with_chain(chain_id), chain.batches_out));
@@ -102,6 +113,19 @@ pub fn kernel_job_families(
         dlq_sink_retries.push((with_chain(chain_id), chain.dlq_sink_retries));
         in_flight.push((with_chain(chain_id), chain.in_flight));
         mean_latency_us.push((with_chain(chain_id), chain.mean_latency_us));
+        ai_requests_total.push((with_chain(chain_id), chain.ai_requests_total));
+        ai_retries_total.push((with_chain(chain_id), chain.ai_retries_total));
+        ai_errors_total.push((with_chain(chain_id), chain.ai_errors_total));
+        ai_tokens_in_total.push((with_chain(chain_id), chain.ai_tokens_in_total));
+        ai_tokens_out_total.push((with_chain(chain_id), chain.ai_tokens_out_total));
+        ai_latency_us_total.push((with_chain(chain_id), chain.ai_latency_us_total));
+        ai_rate_limit_wait_us_total.push((with_chain(chain_id), chain.ai_rate_limit_wait_us_total));
+        ai_rate_limit_timeouts_total
+            .push((with_chain(chain_id), chain.ai_rate_limit_timeouts_total));
+        ai_circuit_open_total.push((with_chain(chain_id), chain.ai_circuit_open_total));
+        ai_circuit_rejected_total.push((with_chain(chain_id), chain.ai_circuit_rejected_total));
+        ai_validation_failures_total
+            .push((with_chain(chain_id), chain.ai_validation_failures_total));
     }
     families.extend(family(
         "arkflow_job_chain_batches_in_total",
@@ -162,6 +186,72 @@ pub fn kernel_job_families(
         "Mean per-batch processing time in microseconds.",
         MetricType::GAUGE,
         mean_latency_us,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_requests_total",
+        "Logical AI calls started in the chain.",
+        MetricType::COUNTER,
+        ai_requests_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_retries_total",
+        "Transient-error retry attempts issued for AI calls in the chain.",
+        MetricType::COUNTER,
+        ai_retries_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_errors_total",
+        "Logical AI calls that failed terminally in the chain.",
+        MetricType::COUNTER,
+        ai_errors_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_tokens_in_total",
+        "Cumulative input tokens consumed by AI calls in the chain.",
+        MetricType::COUNTER,
+        ai_tokens_in_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_tokens_out_total",
+        "Cumulative output tokens produced by AI calls in the chain.",
+        MetricType::COUNTER,
+        ai_tokens_out_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_latency_us_total",
+        "Cumulative end-to-end latency of logical AI calls in microseconds.",
+        MetricType::COUNTER,
+        ai_latency_us_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_rate_limit_wait_us_total",
+        "Cumulative time spent waiting for AI rate-limit or token-budget capacity in microseconds.",
+        MetricType::COUNTER,
+        ai_rate_limit_wait_us_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_rate_limit_timeouts_total",
+        "AI calls that timed out waiting for rate-limit or token-budget capacity.",
+        MetricType::COUNTER,
+        ai_rate_limit_timeouts_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_circuit_open_total",
+        "Times the per-processor AI circuit breaker transitioned to open.",
+        MetricType::COUNTER,
+        ai_circuit_open_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_circuit_rejected_total",
+        "AI calls rejected immediately by an open or saturated half-open circuit breaker.",
+        MetricType::COUNTER,
+        ai_circuit_rejected_total,
+    ));
+    families.extend(family(
+        "arkflow_job_chain_ai_validation_failures_total",
+        "Structured output_schema validation failures in the chain.",
+        MetricType::COUNTER,
+        ai_validation_failures_total,
     ));
 
     families.extend(family(
@@ -270,6 +360,48 @@ pub fn stream_families(
         "Cumulative background flush failures of the Stream's input WAL.",
         MetricType::COUNTER,
         one(metrics.wal_flush_failures),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_requests_total",
+        "Aggregated logical AI calls across the Stream's kernel chains.",
+        MetricType::COUNTER,
+        one(metrics.ai_requests_total),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_tokens_in_total",
+        "Aggregated input tokens consumed by AI calls across the Stream's kernel chains.",
+        MetricType::COUNTER,
+        one(metrics.ai_tokens_in_total),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_tokens_out_total",
+        "Aggregated output tokens produced by AI calls across the Stream's kernel chains.",
+        MetricType::COUNTER,
+        one(metrics.ai_tokens_out_total),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_errors_total",
+        "Aggregated terminal AI call failures across the Stream's kernel chains.",
+        MetricType::COUNTER,
+        one(metrics.ai_errors_total),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_mean_latency_us",
+        "Mean end-to-end AI call latency across the Stream in microseconds (0 when no calls completed).",
+        MetricType::GAUGE,
+        one(metrics.ai_mean_latency_us),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_rate_limit_wait_us_total",
+        "Aggregated AI rate-limit wait time across the Stream in microseconds.",
+        MetricType::COUNTER,
+        one(metrics.ai_rate_limit_wait_us_total),
+    ));
+    families.extend(family(
+        "arkflow_stream_ai_circuit_rejected_total",
+        "Aggregated AI circuit-breaker rejections across the Stream's kernel chains.",
+        MetricType::COUNTER,
+        one(metrics.ai_circuit_rejected_total),
     ));
     families
 }
@@ -461,16 +593,13 @@ mod tests {
 
     fn chain(batches_in: u64, errors: u64, in_flight: u64) -> ChainMetricsSnapshot {
         let mut snapshot = ChainMetricsSnapshot {
-            dlq_routed: 0,
-            dlq_dropped: 0,
-            circuit_breaker_trips: 0,
-            dlq_sink_retries: 0,
             batches_in,
             batches_out: batches_in,
             rows: batches_in * 3,
             errors,
             in_flight,
             mean_latency_us: 42,
+            ..Default::default()
         };
         if errors > 0 {
             // The erroring fixture chain also exercises the DLQ counters.
@@ -640,6 +769,14 @@ mod tests {
             late_events: 0,
             wal_flush_failures: 3,
             dlq_sink_retries: 0,
+            ai_requests_total: 0,
+            ai_errors_total: 0,
+            ai_tokens_in_total: 0,
+            ai_tokens_out_total: 0,
+            ai_latency_us_total: 0,
+            ai_mean_latency_us: 0,
+            ai_rate_limit_wait_us_total: 0,
+            ai_circuit_rejected_total: 0,
         };
         let text = encode_families(stream_families("orders", &metrics, &[]));
         assert!(text.contains("arkflow_stream_input_messages{stream_id=\"orders\"} 11"));
@@ -837,5 +974,149 @@ mod tests {
             2,
             "samples from both jobs stay in the same family:\n{text}"
         );
+    }
+
+    #[test]
+    fn ai_job_chain_and_stream_families_export_with_closed_labels() {
+        let mut chains = BTreeMap::new();
+        chains.insert(
+            "llm-step".to_string(),
+            ChainMetricsSnapshot {
+                ai_requests_total: 3,
+                ai_retries_total: 1,
+                ai_errors_total: 0,
+                ai_tokens_in_total: 120,
+                ai_tokens_out_total: 45,
+                ai_latency_us_total: 900,
+                ai_rate_limit_wait_us_total: 250,
+                ai_rate_limit_timeouts_total: 0,
+                ai_circuit_open_total: 0,
+                ai_circuit_rejected_total: 0,
+                ai_validation_failures_total: 1,
+                ..Default::default()
+            },
+        );
+        let jobs = BTreeMap::from([(
+            "rag-job".to_string(),
+            KernelMetricsSnapshot {
+                chains,
+                ..Default::default()
+            },
+        )]);
+        let job_text = data_plane_exposition(&[], &jobs);
+        for (name, kind) in [
+            ("arkflow_job_chain_ai_requests_total", "counter"),
+            ("arkflow_job_chain_ai_retries_total", "counter"),
+            ("arkflow_job_chain_ai_errors_total", "counter"),
+            ("arkflow_job_chain_ai_tokens_in_total", "counter"),
+            ("arkflow_job_chain_ai_tokens_out_total", "counter"),
+            ("arkflow_job_chain_ai_latency_us_total", "counter"),
+            ("arkflow_job_chain_ai_rate_limit_wait_us_total", "counter"),
+            ("arkflow_job_chain_ai_rate_limit_timeouts_total", "counter"),
+            ("arkflow_job_chain_ai_circuit_open_total", "counter"),
+            ("arkflow_job_chain_ai_circuit_rejected_total", "counter"),
+            ("arkflow_job_chain_ai_validation_failures_total", "counter"),
+        ] {
+            assert!(
+                job_text.contains(&format!("# TYPE {name} {kind}")),
+                "missing TYPE for {name}:\n{job_text}"
+            );
+            assert!(
+                job_text.contains(&format!("# HELP {name} ")),
+                "missing HELP for {name}:\n{job_text}"
+            );
+        }
+        assert!(job_text
+            .contains("arkflow_job_chain_ai_requests_total{job=\"rag-job\",chain=\"llm-step\"} 3"));
+        assert!(job_text
+            .contains("arkflow_job_chain_ai_retries_total{job=\"rag-job\",chain=\"llm-step\"} 1"));
+        assert!(job_text.contains(
+            "arkflow_job_chain_ai_tokens_in_total{job=\"rag-job\",chain=\"llm-step\"} 120"
+        ));
+        assert!(job_text.contains(
+            "arkflow_job_chain_ai_tokens_out_total{job=\"rag-job\",chain=\"llm-step\"} 45"
+        ));
+        assert!(job_text.contains(
+            "arkflow_job_chain_ai_latency_us_total{job=\"rag-job\",chain=\"llm-step\"} 900"
+        ));
+        assert!(job_text.contains(
+            "arkflow_job_chain_ai_validation_failures_total{job=\"rag-job\",chain=\"llm-step\"} 1"
+        ));
+        // Closed label vocabulary only (no model/endpoint labels).
+        for line in job_text.lines().filter(|line| !line.starts_with('#')) {
+            let (_, rest) = line.split_once('{').expect("labeled sample");
+            for label in rest.trim_end_matches('}').split("\",") {
+                let key = label.split('=').next().unwrap_or("").trim_matches('"');
+                assert!(
+                    matches!(key, "job" | "chain" | ""),
+                    "unexpected AI job label `{key}` in `{line}`"
+                );
+            }
+        }
+
+        // Hub export carries the reporting `node` label ahead of job/chain.
+        let hub_text = encode_families(kernel_job_families(
+            "rag-job",
+            &jobs["rag-job"],
+            &[("node", "node-ai".to_string())],
+        ));
+        assert!(hub_text.contains(
+            "arkflow_job_chain_ai_tokens_in_total{node=\"node-ai\",job=\"rag-job\",chain=\"llm-step\"} 120"
+        ));
+
+        // Stream-level aggregate series (non-zero and zero-request safe).
+        let stream_metrics = StreamMetricsSnapshot {
+            ai_requests_total: 4,
+            ai_tokens_in_total: 300,
+            ai_tokens_out_total: 80,
+            ai_errors_total: 1,
+            ai_latency_us_total: 1_200,
+            ai_mean_latency_us: 300,
+            ai_rate_limit_wait_us_total: 50,
+            ai_circuit_rejected_total: 2,
+            ..Default::default()
+        };
+        let stream_text = encode_families(stream_families("rag-stream", &stream_metrics, &[]));
+        assert!(
+            stream_text.contains("arkflow_stream_ai_requests_total{stream_id=\"rag-stream\"} 4")
+        );
+        assert!(
+            stream_text.contains("arkflow_stream_ai_tokens_in_total{stream_id=\"rag-stream\"} 300")
+        );
+        assert!(
+            stream_text.contains("arkflow_stream_ai_tokens_out_total{stream_id=\"rag-stream\"} 80")
+        );
+        assert!(stream_text.contains("arkflow_stream_ai_errors_total{stream_id=\"rag-stream\"} 1"));
+        assert!(stream_text.contains("# TYPE arkflow_stream_ai_mean_latency_us gauge"));
+        assert!(
+            stream_text.contains("arkflow_stream_ai_mean_latency_us{stream_id=\"rag-stream\"} 300")
+        );
+        assert!(stream_text
+            .contains("arkflow_stream_ai_rate_limit_wait_us_total{stream_id=\"rag-stream\"} 50"));
+        assert!(stream_text
+            .contains("arkflow_stream_ai_circuit_rejected_total{stream_id=\"rag-stream\"} 2"));
+
+        // Zero-request stream exports mean latency 0 cleanly.
+        let zero_text = encode_families(stream_families(
+            "idle-stream",
+            &StreamMetricsSnapshot::default(),
+            &[],
+        ));
+        assert!(
+            zero_text.contains("arkflow_stream_ai_mean_latency_us{stream_id=\"idle-stream\"} 0")
+        );
+
+        // Legacy JSON payloads without `ai_*` fields still decode cleanly.
+        let legacy_chain: ChainMetricsSnapshot = serde_json::from_str(
+            r#"{"batches_in":1,"batches_out":1,"rows":1,"errors":0,"in_flight":0,"mean_latency_us":10}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_chain.ai_requests_total, 0);
+        let legacy_stream: StreamMetricsSnapshot = serde_json::from_str(
+            r#"{"input_batches":1,"input_messages":1,"processing_errors":0,"output_batches":1,"output_messages":1,"input_errors":0,"input_reconnects":0,"output_errors":0,"restarts":0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_stream.ai_requests_total, 0);
+        assert_eq!(legacy_stream.ai_mean_latency_us, 0);
     }
 }

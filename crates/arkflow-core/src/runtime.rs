@@ -329,7 +329,8 @@ impl RuntimeMetrics {
             .values()
             .map(|metrics| metrics.dlq_sink_retries)
             .sum();
-        StreamMetricsSnapshot {
+        let ai = kernel.ai_summary();
+        let mut snapshot = StreamMetricsSnapshot {
             input_batches: load(&self.input_batches),
             input_messages: load(&self.input_messages),
             processing_errors: load(&self.processing_errors),
@@ -348,7 +349,10 @@ impl RuntimeMetrics {
             late_events: kernel.late_events,
             wal_flush_failures: kernel.wal_flush_failures,
             dlq_sink_retries,
-        }
+            ..Default::default()
+        };
+        ai.apply_to(&mut snapshot);
+        snapshot
     }
 }
 

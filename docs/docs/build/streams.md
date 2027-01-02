@@ -283,5 +283,5 @@ a correctness one ([backpressure](backpressure.md)).
 ## Next steps
 
 - [Streaming jobs](jobs.md) — multi-step DAGs with event time and state.
-- [Components](/docs/components) — browse all 53 registered components.
+- [Components](/docs/components) — browse all 54 registered components.
 - [Top-level configuration](/docs/reference/configuration) — every engine option.

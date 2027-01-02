@@ -1,0 +1,92 @@
+# Recipe 18 — Real-time event structured extraction and semantic routing:
+# Kafka JSON events -> llm (response_format + output_schema + validation_retries) ->
+# SQL filtering on extracted JSON fields -> webhook alert (HTTP POST).
+# Invalid JSON / schema violations and transient API failures isolate per row
+# via `on_error: dlq` into `error_output`.
+#
+# Validate offline:
+#   ./target/release/arkflow --config examples/recipe_18_event_structured_extraction.yaml --validate
+
+logging:
+  level: info
+
+streams:
+  - id: event-structured-triage
+    input:
+      type: kafka
+      brokers:
+        - localhost:9092
+      topics:
+        - support.events
+      consumer_group: arkflow-event-triage
+      start_from_latest: false
+      codec:
+        type: json
+        on_error: dlq
+
+    pipeline:
+      thread_num: 4
+      processors:
+        - type: llm
+          api_base: "http://localhost:9997/v1"
+          model: "gpt-4o-mini"
+          api_key: "${env:OPENAI_API_KEY:-}"
+          field: text
+          target_field: extracted
+          system_prompt: >-
+            Extract category (billing, outage, security, or other), integer urgency
+            (1 to 5), and a concise one-sentence summary as a JSON object matching the
+            schema. Return raw JSON only.
+          response_format:
+            type: json_object
+          output_schema:
+            type: object
+            additionalProperties: false
+            properties:
+              category:
+                type: string
+                enum: [billing, outage, security, other]
+              urgency:
+                type: integer
+                minimum: 1
+                maximum: 5
+              summary:
+                type: string
+            required: [category, urgency, summary]
+          validation_retries: 2
+          concurrency: 4
+          rate_limit:
+            requests_per_minute: 300
+            tokens_per_minute: 150000
+            max_wait_ms: 15000
+          circuit_breaker:
+            failure_threshold: 5
+            cooldown_ms: 30000
+            half_open_max_calls: 1
+          on_error: dlq
+        - type: sql
+          query: >-
+            SELECT event_id,
+                   json_get_str(extracted, 'category') AS category,
+                   json_get_int(extracted, 'urgency') AS urgency,
+                   json_get_str(extracted, 'summary') AS summary
+            FROM flow
+            WHERE json_get_str(extracted, 'category') IN ('outage', 'security')
+               OR json_get_int(extracted, 'urgency') >= 4
+        - type: arrow_to_json
+
+    output:
+      type: http
+      url: "https://alerts.example.com/webhook"
+      method: POST
+      timeout_ms: 5000
+      retry_count: 3
+      headers:
+        Content-Type: "application/json"
+
+    error_output:
+      type: stdout
+
+    dlq:
+      max_payload_bytes: 65536
+      max_consecutive_errors: 100

@@ -18,6 +18,10 @@ limitation is removed, this page and the owning component page change together.
 | Temporal (lookup) joins, non-equi joins, cross-node shuffle joins in the Job DAG join | current | `lookup` processor for enrichment; colocated join; repartition via a topic |
 | HA across nodes for the WAL (replicated WAL / consensus) | current | object-store WAL, or a durable replayable source (Kafka) in front |
 | Multi-input `sliding_window` / `join` legacy buffers | rejected at compile time since 0.6 | Job DAG window/join operators |
+| AI `rate_limit` and `circuit_breaker` scope (`llm` / `embedding`) | current (per processor instance, not shared across streams/nodes) | enforce organization-wide hard quotas at the model gateway; see [Recipe: governed RAG Q&A](/docs/build/recipes/governed-rag-qa) |
+| AI token budget accounting (`tokens_per_minute`) | current (client-side approximation: `usage` preferred, `ceil(chars / 4)` fallback; concurrent workers and in-flight calls allow bounded overspend up to `thread_num × concurrency × max_single_call_tokens`) | enforce strict token quotas at the provider/gateway layer |
+| `text_chunk` splitting granularity | current (Unicode scalar character windows + separator recursion; no tokenizer or cross-batch semantic session chunking) | configure `separators` or use a custom Python UDF processor for tokenizer-exact splitting |
+| Vector retrieval processors (`vector_search` / `milvus_search` / `pgvector_search`) AI governance | current (not migrated to `rate_limit` / `circuit_breaker`; `vector_search` and `milvus_search` retain `concurrency` and `retry_count`, while `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms` without `retry_count`) | tune `concurrency`/`retry_count` (or `max_connections`/`timeout_ms` for `pgvector_search`) or front the vector database with a rate-limiting proxy |
 
 ## Connectors
 

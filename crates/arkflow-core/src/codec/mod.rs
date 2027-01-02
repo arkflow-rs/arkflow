@@ -108,7 +108,7 @@ impl CodecConfig {
 
 mod dlq;
 
-pub use dlq::{ErrorIsolatingCodec, ROW_ERROR_COLUMN, ROW_PAYLOAD_COLUMN};
+pub use dlq::{ErrorIsolatingCodec, ROW_ERROR_COLUMN, ROW_INDEX_COLUMN, ROW_PAYLOAD_COLUMN};
 
 pub fn register_codec_builder(
     type_name: &str,

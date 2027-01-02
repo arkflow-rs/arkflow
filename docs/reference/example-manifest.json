@@ -254,6 +254,21 @@
       "kind": "yaml"
     },
     {
+      "name": "recipe-17-incremental-doc-indexing",
+      "path": "../examples/recipe_17_incremental_doc_indexing.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "recipe-18-event-structured-extraction",
+      "path": "../examples/recipe_18_event_structured_extraction.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "recipe-19-governed-rag-qa",
+      "path": "../examples/recipe_19_governed_rag_qa.yaml",
+      "kind": "yaml"
+    },
+    {
       "name": "redis-input",
       "path": "../examples/redis_input_example.yaml",
       "kind": "yaml"
@@ -321,6 +336,11 @@
     {
       "name": "sql-top-n-per-key",
       "path": "../examples/sql_top_n_per_key.yaml",
+      "kind": "yaml"
+    },
+    {
+      "name": "text-chunk",
+      "path": "../examples/text_chunk_example.yaml",
       "kind": "yaml"
     },
     {

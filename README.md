@@ -96,7 +96,7 @@ The website's **Next** docs track `main`. If you use a released version, select 
 - **Query and transform** (`sql` / `vrl` / `python`): Process each batch.
 - **Convert** (`json_to_arrow` / `arrow_to_json` / `protobuf_to_arrow` / `arrow_to_protobuf`): Convert between bytes and Arrow batches.
 - **Batch** (`batch`): Group messages.
-- **Enrich** (`lookup` / `embedding` / `llm`): Look up values, compute embeddings or call a language model.
+- **Enrich** (`lookup` / `text_chunk` / `embedding` / `llm`): Split text into chunks, look up external values, compute embeddings, or call a language model.
 - **Vector search** (`vector_search` / `milvus_search` / `pgvector_search`): Query an external vector store.
 
 <!-- README_COMPONENTS:processor END -->

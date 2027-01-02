@@ -96,7 +96,7 @@ streams:
 - **查询与转换** (`sql` / `vrl` / `python`): 处理批数据。
 - **格式转换** (`json_to_arrow` / `arrow_to_json` / `protobuf_to_arrow` / `arrow_to_protobuf`): 在字节数据与 Arrow 批次之间转换。
 - **组批** (`batch`): 将消息组成批次。
-- **数据补充** (`lookup` / `embedding` / `llm`): 查找外部数据、计算向量或调用语言模型。
+- **数据补充** (`lookup` / `text_chunk` / `embedding` / `llm`): 文本分块、查找外部数据、计算向量或调用语言模型。
 - **向量检索** (`vector_search` / `milvus_search` / `pgvector_search`): 检索外部向量库。
 
 <!-- README_COMPONENTS:processor END -->
