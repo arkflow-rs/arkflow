@@ -83,12 +83,12 @@ The OpenAPI document and any page generated from it SHALL have a stable source, 
 
 ### Requirement: OpenAPI 操作真实 Schema 与示例
 
-`openapi.json` 生成机制 SHALL 升级为真实 Schema 输出：全部操作（路由对账门禁实测 102 个；提案时的 68 来自被正则漏刮的旧产物，见 proposal Why）的请求体与响应体 SHALL 携带从 Rust 请求/响应类型派生的 JSON Schema，且每操作 SHALL 附至少一个请求示例与一个响应示例（示例为真实可跑样例，SHALL NOT 编造字段）——`"See the reference page"` 类占位 SHALL 清零（正则刮源码的生成路径 SHALL 废除）。长尾操作 Schema 允许以 `{type: object}` + 字段清单为下限，SHALL NOT 少于字段级描述。生成产物 SHALL 可复现（documentation-reference-generation 既有可复现口径不变），文档站 Stripe 两栏 API 参考页消费该产物时 SHALL 展示完整 Schema 与示例。
+`openapi.json` 生成机制 SHALL 输出真实 Schema：操作集合以实际路由的双向对账门禁为准。带请求体的操作 SHALL 为请求体提供从 Rust 请求类型派生的 JSON Schema 与示例；无请求体的操作 SHALL NOT 编造 `requestBody`，若定义了参数则 SHALL 至少提供一个参数示例。有响应体的响应 SHALL 提供从 Rust 响应类型派生的 JSON Schema 与示例，`204 No Content` 等无响应体的响应 SHALL NOT 编造内容（示例为真实可跑样例，SHALL NOT 编造字段）——`"See the reference page"` 类占位 SHALL 清零（正则刮源码的生成路径 SHALL 废除）。长尾操作 Schema 允许以 `{type: object}` + 字段清单为下限，SHALL NOT 少于字段级描述。生成产物 SHALL 可复现（documentation-reference-generation 既有可复现口径不变），文档站 Stripe 两栏 API 参考页消费该产物时 SHALL 展示完整 Schema 与示例。
 
 #### Scenario: 操作 Schema 齐备
 
-- **WHEN** 解析生成的 openapi.json 遍历全部操作（实测 102 个）
-- **THEN** 每操作 requestBody/response 均带 JSON Schema 且含示例，全文检索零 `See the reference page` 占位
+- **WHEN** 解析生成的 openapi.json 遍历路由对账通过的全部操作
+- **THEN** 带请求体的操作 requestBody 均有 JSON Schema 及示例，无请求体的操作不编造请求体且其已定义参数至少有一个示例；有响应体的响应均有 JSON Schema 及示例，204 等无响应体响应无需内容；全文检索零 `See the reference page` 占位
 
 #### Scenario: Schema 与类型一致
 

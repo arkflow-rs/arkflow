@@ -48,17 +48,22 @@ CLI SHALL 提供 `arkflow init [template] [--dir <目录>]`：内置模板 SHALL
 
 ### Requirement: 本地单测试跑 arkflow test 与 --dry-run
 
-CLI SHALL 提供 `arkflow test -c <配置> --input <样本 JSONL>`：纯内存执行管道（不依赖外部 Kafka/DB），逐流返回输出行与 DLQ 行（信封形状与 WASM L2 执行契约同构先例），SHALL 支持 `--max-rows` 上限；遇到需外部服务的算子 SHALL 诚实输出「test 跳过：需外部服务（<名称>）」SHALL NOT 假装执行。`arkflow -c <配置> --dry-run` SHALL 仅执行编译并输出 DAG 摘要（节点/边/组件类型）不运行。二者 SHALL NOT 产生任何外部网络/存储副作用。
+CLI SHALL 提供 `arkflow test -c <配置> [--input <样本 JSONL>]`：单流、单源的纯内存试跑（不依赖外部 Kafka/DB），返回该流的输出行计数、捕获样本及 DLQ 记录（信封形状与 WASM L2 执行契约同构先例），SHALL 支持 `--max-rows` 限制捕获的输出样本。当前本地执行子集包含 `generate`/`memory` 源、`json_to_arrow`/`arrow_to_json`/`sql` 算子和 `stdout`/`drop` 端点；遇到需外部服务或不支持本地执行的组件 SHALL 诚实列出跳过的组件，SHALL NOT 假装执行。指定 `--input` 时 SHALL 使用样本替换源，而非验证真实连接器。`arkflow -c <配置> --dry-run` SHALL 仅执行编译并输出 DAG 摘要（节点/边/组件类型）不运行。二者 SHALL NOT 产生任何外部网络/存储副作用。
 
 #### Scenario: 纯内存单测
 
-- **WHEN** 以 generate→json_to_arrow→filter 管道 + 100 行样本执行 `arkflow test`
-- **THEN** 输出各流捕获行与计数、过滤命中的行进 DLQ 信封展示；零外部连接
+- **WHEN** 以 `memory`→`json_to_arrow`→`sql`（`SELECT value FROM flow WHERE value > 2`）→`arrow_to_json`→`stdout` 单流管道和 value 分别为 1、3、5 的三行 JSONL 样本执行 `arkflow test`
+- **THEN** 报告 3 行输入、2 行输出、0 行 DLQ，输出 value 为 3 和 5；正常 SQL 过滤 SHALL NOT 产生 DLQ，零外部连接
+
+#### Scenario: 坏数据进入 DLQ
+
+- **WHEN** 以 `memory` 源的 JSON codec 配置 `on_error: dlq`，配置 `stdout` 输出及 `error_output`，使用一条坏 JSON 和一条合法 JSON 的样本执行 `arkflow test`
+- **THEN** 报告 1 行输出及 1 条 `parse_error` DLQ 记录，试跑成功退出，零外部连接
 
 #### Scenario: 外部算子诚实跳过
 
 - **WHEN** 管道含 kafka source 时执行 `arkflow test`
-- **THEN** 输出「test 跳过：需外部服务（kafka）」并列出，SHALL NOT 伪造输出行
+- **THEN** 列出 `test skipped: requires external service (kafka, source)`；如提供 `--input`，仅执行受支持的样本处理流程，不将其输出声明为 Kafka 真实读取结果
 
 ### Requirement: Shell 自动补全
 
