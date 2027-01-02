@@ -423,7 +423,7 @@ dependencies = [
  "arrow-cast",
  "arrow-json",
  "arrow-pyarrow",
- "arrow-schema",
+ "arrow-schema 60.3.0",
  "arrow-select",
  "async-nats",
  "async-trait",
@@ -507,7 +507,7 @@ dependencies = [
  "arrow-array",
  "arrow-data",
  "arrow-pyarrow",
- "arrow-schema",
+ "arrow-schema 60.3.0",
  "async-trait",
  "flume 0.11.1",
  "pyo3",
@@ -598,7 +598,7 @@ dependencies = [
  "arrow-json",
  "arrow-ord",
  "arrow-row",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "arrow-string",
 ]
@@ -612,7 +612,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "chrono",
  "num-traits",
 ]
@@ -626,7 +626,7 @@ dependencies = [
  "ahash",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "chrono",
  "chrono-tz",
  "half",
@@ -644,7 +644,7 @@ checksum = "abc5847bc8d1ed7d48234f42b1bebf5346e0674bf0372533ff991dd4d66dad8d"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "bytes",
  "bzip2",
  "crc",
@@ -682,7 +682,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-data",
  "arrow-ord",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "atoi",
  "base64 0.22.1",
@@ -702,7 +702,7 @@ checksum = "98988aaea75f2c3903dc385318477a71a01e9f91aaa7d8b64e9bbe6897427f3c"
 dependencies = [
  "arrow-array",
  "arrow-cast",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "chrono",
  "csv",
  "csv-core",
@@ -716,7 +716,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46e5e6926e8f3926795e49792034909be9e38cf16daf06e0754a598ddb65edf9"
 dependencies = [
  "arrow-buffer",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "half",
  "num-integer",
  "num-traits",
@@ -736,7 +736,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-ord",
  "arrow-row",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "arrow-string",
  "base64 0.22.1",
@@ -759,7 +759,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "flatbuffers",
  "lz4_flex 0.13.2",
@@ -776,7 +776,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-cast",
  "arrow-ord",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "chrono",
  "half",
@@ -800,7 +800,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
 ]
 
@@ -812,7 +812,7 @@ checksum = "0b26c03ea337864b961702d4b7e493315aa5c8fd9927d4fde35a51211c84eb66"
 dependencies = [
  "arrow-array",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "pyo3",
 ]
 
@@ -825,7 +825,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "half",
 ]
 
@@ -842,6 +842,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arrow-schema"
+version = "60.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b82b7b940f16b6ff80919f5c029847a4cb2b42fbceddf1cc121563e300509b63"
+
+[[package]]
 name = "arrow-select"
 version = "58.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -851,7 +857,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "num-traits",
 ]
 
@@ -864,7 +870,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-data",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "memchr",
  "num-traits",
@@ -2906,7 +2912,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0371fbfe3821e36f8fc43d745f130e665631f76c67a28a692cce1f7892ad68a4"
 dependencies = [
  "arrow",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-trait",
  "bzip2",
  "chrono",
@@ -3009,7 +3015,7 @@ checksum = "53ce69f1b03117611364ba9d0ef200aa15f1f911cde7ea0bd7443c20f8b9f0c0"
 dependencies = [
  "arrow",
  "arrow-ipc",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "chrono",
  "foldhash 0.2.0",
  "half",
@@ -3229,7 +3235,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a211268d1b204af6a94dfd2249dae8e8aac7d8e0c58308b6e06e5808c4989a3"
 dependencies = [
  "arrow",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-trait",
  "chrono",
  "datafusion-common",
@@ -3530,7 +3536,7 @@ dependencies = [
  "arrow-data",
  "arrow-ipc",
  "arrow-ord",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-trait",
  "datafusion-common",
  "datafusion-common-runtime",
@@ -3699,7 +3705,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c67c55448ed6e16a8f196f318088806ea34828a013fd5bccf48e638ce7d56f0f"
 dependencies = [
  "arrow",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-stream",
  "async-trait",
  "byte-unit",
@@ -3754,7 +3760,7 @@ checksum = "3e4c7258c966de061f4001b3c3bfd90b6763b555bed05631f2b647e7f27632cb"
 dependencies = [
  "arrow",
  "arrow-json",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-stream",
  "async-trait",
  "bb8",
@@ -3791,7 +3797,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4038b8a32b604d46ed1bb547b8e25d2adbbf036453c36384bdda22d63b09339"
 dependencies = [
  "arrow",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "async-trait",
  "chrono",
  "datafusion",
@@ -5420,7 +5426,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-cast",
  "arrow-ord",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "arrow-string",
  "as-any",
@@ -7815,7 +7821,7 @@ dependencies = [
  "arrow-buffer",
  "arrow-data",
  "arrow-ipc",
- "arrow-schema",
+ "arrow-schema 58.4.2",
  "arrow-select",
  "base64 0.22.1",
  "brotli",
