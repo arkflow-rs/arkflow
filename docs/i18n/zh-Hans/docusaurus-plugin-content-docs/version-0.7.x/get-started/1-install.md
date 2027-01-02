@@ -6,7 +6,16 @@ sidebar_position: 1
 
 ## 使用预编译 CLI
 
-从 [v0.7.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)下载与你的系统和 CPU 匹配的 `.tar.gz` 包（Linux 或 macOS，x86_64 或 aarch64）及同名的 `.sha256` 文件。在下载目录中，将不含 `.tar.gz` 的包名赋给 `pkg`。以 Linux x86_64 为例：
+从 [v0.7.0 发布页](https://github.com/arkflow-rs/arkflow/releases/tag/v0.7.0)下载与你的系统和 CPU 匹配的归档及同名的 `.sha256` 文件。
+
+| 平台 | 归档 |
+| --- | --- |
+| macOS Apple 芯片 | `arkflow-0.7.0-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `arkflow-0.7.0-x86_64-apple-darwin.tar.gz` |
+| Linux amd64 | `arkflow-0.7.0-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `arkflow-0.7.0-aarch64-unknown-linux-gnu.tar.gz` |
+
+在下载目录中，将不含 `.tar.gz` 的包名赋给 `pkg`。以 Linux amd64 为例：
 
 ```bash
 pkg=arkflow-0.7.0-x86_64-unknown-linux-gnu
@@ -16,7 +25,7 @@ shasum -a 256 -c "$pkg.tar.gz.sha256" &&
   arkflow --version
 ```
 
-Linux 也可用 `sha256sum -c "$pkg.tar.gz.sha256"` 校验。无需安装 Rust 工具链；如果二进制无法加载系统库，可以改用 [Docker 镜像](../operate/docker.md)。
+Linux 也可用 `sha256sum -c "$pkg.tar.gz.sha256"` 校验。无需安装 Rust 工具链。原版 v0.7.0 归档含 `arkflow` 和 `arkflow-server`，即使不用 Python 处理器，启动时也需要与构建时匹配的 Python 动态库；Linux 还需兼容的 glibc。如果程序无法启动，建议改用 [Docker 镜像](../operate/docker.md) 或在本机从源码构建。
 
 ## 从源码构建
 
