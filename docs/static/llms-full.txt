@@ -43,9 +43,9 @@ rules the matrix obeys:
 - **Neutral phrasing.** Differences are stated; no ranking, no derogatory
   framing — the migration decision needs facts, not cheering.
 - **No self-made numbers.** ArkFlow's own cells cite the repository and its
-  docs; benchmark claims follow the disclosure protocol, and measured
-  baselines are published only with their full environment (pending a
-  dedicated benchmark effort — no estimates in the meantime).
+  docs; benchmark claims follow the disclosure protocol. For example,
+  the [v0.7.0 baseline](/docs/develop/benchmark) describes only the Apple M1 Pro
+  macOS machine on which it was measured. It is not a comparison with other products.
 
 ## Factual boundaries
 
@@ -322,6 +322,9 @@ wave. Highlights:
   positions; transactional Kafka (L2/L3).
 - **Right-sized builds**: feature-gated connector families, `engine-minimal`
   for edge and custom images.
+- **Benchmarks**: the suite runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87)).
+  The [v0.7.0 measurements](/docs/develop/benchmark) are from one Apple M1 Pro
+  laptop on macOS, not a cross-platform throughput claim.
 
 ## In progress
 
@@ -332,11 +335,6 @@ Signals you can check today — each links its issue:
   batch SQL filters, aggregates and self-joins, batching and ephemeral Stream windows.
   Full SQL plans and external services still need native ArkFlow
   ([#88](https://github.com/arkflow-rs/arkflow/issues/88)).
-- **Benchmark disclosure** — the reproducible benchmark suite ships with the
-  repository and runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87),
-  closed by the suite); publishing measured baseline numbers for the docs
-  (with full environment annotation per the disclosure protocol) remains
-  open work, and until it lands the docs publish **no** estimated numbers.
 - **Community connector proposals** — open enhancement issues, such as
   additional sink targets ([#274](https://github.com/arkflow-rs/arkflow/issues/274)),
   are triaged through the normal issue flow.
@@ -10749,17 +10747,20 @@ no external services, no datasets to download.
 
 ## What these numbers are (and are not)
 
-This page documents **how to measure**, and the suite's honesty rules. It
-does not publish baseline numbers: the measured-baseline archive (per the
-[benchmark disclosure protocol] — full environment annotation, scenario
-matrix, archived JSON reports) is pending a dedicated low-priority benchmark
-effort and will be published with its complete provenance when it lands. No
-estimated, projected, or borrowed numbers appear here — a number without its
-environment is noise, and marketing-grade throughput claims are exactly what
-this page refuses to be.
+This page documents **how to measure**, the suite's honesty rules, and the
+measured baseline. The baseline archive has landed: it was measured on one
+specific machine (Apple M1 Pro laptop, full environment below), per the
+[benchmark disclosure protocol] (`docs/research/benchmark-protocol.md`),
+and archived with complete provenance in
+`docs/research/benchmark-2027-01-02.md` — every number below carries that
+environment, and the numbers below are **not comparable** to numbers from
+any other machine (CI runners, Linux servers, other laptops). No estimated,
+projected, or borrowed numbers appear here — a number without its
+environment is noise, and marketing-grade throughput claims are exactly
+what this page refuses to be.
 
-Until the archive lands, the numbers that matter are the ones you measure
-yourself, on your hardware, with the command below.
+The numbers that matter most are still the ones you measure yourself, on
+your hardware, with the command below.
 
 ## Running
 
@@ -10817,6 +10818,62 @@ the per-id schema cache, the steady-state production path.
 - The state-backend scenario measures durable writes (every put commits);
   its operation count is deliberately smaller than the stream row count.
 
+## Measured baseline (v0.7.0, 2027-01-02, macOS)
+
+Measured per the [benchmark disclosure protocol]: three independent
+processes per scale (`--warmup 1 --runs 1` each), median per scenario, full
+matrix archived — nothing selected out. Environment:
+
+```
+Machine/CPU:      MacBookPro18,3 / Apple M1 Pro (8P+2E cores)
+Memory/OS:        32 GB / macOS 27.3.1
+Rust:             rustc 1.100.0 (0ef1bc386 2026-11-09)
+Build profile:    release (workspace default: lto = true, codegen-units = 1)
+ArkFlow commit:   712a2bb4a2e8fd1a3ff1b507ef32c2eb75c42ead (tag v0.7.0)
+Date:             2027-01-02
+Command:          target/release/examples/benchmark --json --count 1000 --warmup 1 --runs 1
+                  (repeat with --count 100000 and --count 1000000; run each scale three times)
+```
+
+Median throughput (± spread = (max−min)/median over 3 rounds):
+
+| Scenario | unit | 1,000 | 100,000 | 1,000,000 |
+| --- | --- | --- | --- | --- |
+| `linear-sql` | rows/s | 841,928 ±4% | 4,811,557 ±2% | 5,241,109 ±2% |
+| `groupby-sql` | rows/s | 974,105 ±28% | 2,235,758 ±4% | 2,261,796 ±3% |
+| `filter-project-sql` | rows/s | 1,067,994 ±10% | 4,867,048 ±4% | 5,176,544 ±1% |
+| `window-journal-n1` | rows/s | 15,823 ±50% | 154,510 ±5% | 21,117 ±0% |
+| `window-journal-n100` | rows/s | 860 ±11% | 27,213 ±6% | 6,278 ±1% |
+| `window-journal-n1k` | rows/s | 89 ±3% | 3,208 ±2% | 850 ±0% |
+| `codec-json` | batches/s | 7,063 ±1% | 7,071 ±2% | 7,076 ±7% |
+| `json-decode` | batches/s | 9,721 ±1% | 9,601 ±3% | 9,710 ±1% |
+| `json-decode-w200` | batches/s | 72 ±4% | 97 ±5% | 101 ±2% |
+| `sql-hot-cache` | batches/s | 4,701 ±9% | 11,603 ±5% | 11,772 ±4% |
+| `state-backend` | ops/s | 354 ±5% | 381 ±4% | 382 ±0% |
+| `avro-decode-w5` | rows/s | 2,619,743 ±4% | 2,671,623 ±4% | 2,663,760 ±2% |
+| `avro-decode-w25` | rows/s | 742,131 ±1% | 739,761 ±3% | 731,597 ±1% |
+| `avro-decode-w100` | rows/s | 202,004 ±2% | 196,340 ±4% | 202,024 ±1% |
+
+Reading notes (full detail in the archive report):
+
+- At 1,000 rows the three SQL streams report `wall_ms` of 0–1 ms. They
+  are short enough for scheduling noise to matter. Only the displayed wall
+  time is truncated to milliseconds: `per_second` uses the full elapsed
+  duration. The journaled windows take longer; `window-journal-n1` took
+  49–80 ms across the three rounds.
+- From 100,000 to 1,000,000 requested rows, `codec-json`, `json-decode`
+  and `sql-hot-cache` increase from 1,000 to 2,000 batches (their cap).
+  `state-backend` increases from 2,000 to 4,000 keys: one put and one
+  get per key, or 4,000 vs. 8,000 timed operations. Only
+  `json-decode-w200` among these scenarios runs the same 30 batches at
+  both scales. Similar rates do not imply identical amounts of work.
+- `window-journal-n1k` at 1M rows took ~19.5 minutes per round (the EOF
+  fire commits one journal transaction per live key — a documented
+  O(keys) path); it dominates the suite's wall time at that scale.
+- The suite has no pipeline-depth (1/3/5 hop) scenarios and reports no
+  latency percentiles or memory peaks — those protocol axes are recorded
+  as gaps in the archive report, not invented here.
+
 ## CI
 
 The suite also runs automatically in CI (`.github/workflows/benchmark.yml`):
@@ -10854,6 +10911,8 @@ merged).
 - `crates/arkflow-plugin/src/benchmark.rs` — the scenario library.
 - `crates/arkflow-plugin/tests/kernel_perf_baseline.rs` — a small throughput
   guard kept as an integration test.
+
+[benchmark disclosure protocol]: https://github.com/arkflow-rs/arkflow/blob/main/docs/research/benchmark-protocol.md
 
 ---
 

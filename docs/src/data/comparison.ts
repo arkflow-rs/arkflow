@@ -16,7 +16,7 @@
 //   * no second-hand reviews, no guesses — an unverifiable cell stays
 //     unverified,
 //   * ArkFlow's own cells cite the repo/docs; benchmark claims follow
-//     benchmark-protocol.md (measured baselines pending, no estimates).
+//     benchmark-protocol.md (machine-specific measurements, no estimates).
 // Neutral phrasing throughout: the matrix states differences, not rankings.
 
 export interface Bilingual {
@@ -405,13 +405,13 @@ export const COMPARISON_DIMENSIONS: ComparisonDimension[] = [
       arkflow: {
         chip: {en: 'public reproducible suite', zh: '公开可复现套件'},
         detail: {
-          en: 'A self-contained benchmark suite ships in the repository (`cargo run -p arkflow --release --example benchmark`), runs offline, emits markdown + JSON reports, and executes in CI on every main merge with the JSON artifact retained 90 days. Measured baselines for the docs are pending a dedicated benchmark effort — no estimated numbers are published anywhere.',
-          zh: '仓库自带自包含基准套件（`cargo run -p arkflow --release --example benchmark`），离线可跑，输出 markdown + JSON 报告，并在 CI 每次 main 合并时执行（JSON 产物保留 90 天）。文档用的实测基线数据待专项回填——任何地方都不发布估计数字。',
+          en: 'A self-contained benchmark suite ships in the repository (`cargo run -p arkflow --release --example benchmark`), runs offline, emits markdown + JSON reports, and executes in CI on every main merge with the JSON artifact retained 90 days. The 2027-01-02 v0.7.0 archive reports measurements from one Apple M1 Pro laptop on macOS, not a cross-product comparison.',
+          zh: '仓库自带自包含基准套件（`cargo run -p arkflow --release --example benchmark`），离线可跑，输出 markdown + JSON 报告，并在 CI 每次 main 合并时执行（JSON 产物保留 90 天）。2027-01-02 的 v0.7.0 归档披露的是一台 Apple M1 Pro 笔记本在 macOS 上的实测基线，不用于跨产品比较。',
         },
         source: {
-          label: 'ArkFlow benchmark docs',
-          url: 'https://github.com/arkflow-rs/arkflow/blob/main/docs/docs/develop/benchmark.md',
-          date: D,
+          label: 'ArkFlow v0.7.0 benchmark archive',
+          url: 'https://github.com/arkflow-rs/arkflow/blob/main/docs/research/benchmark-2027-01-02.md',
+          date: '2027-01-02',
         },
       },
       redpandaConnect: {
