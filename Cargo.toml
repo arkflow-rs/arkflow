@@ -1,5 +1,5 @@
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "High-performance Rust flow processing engine"
 authors = ["chenquan <chenquan.dev@gmail.com>"]
@@ -119,12 +119,12 @@ iceberg-storage-opendal = { version = "0.11", default-features = false, features
     "opendal-fs",
     "opendal-memory",
 ] }
-arkflow-core = { path = "crates/arkflow-core", version = "0.7.0" }
+arkflow-core = { path = "crates/arkflow-core", version = "0.8.0" }
 # default-features = false: member crates forward the family features
 # explicitly in their own [features].default (see crates/arkflow/Cargo.toml);
 # a plain dependency edge must not silently re-enable the full plugin.
-arkflow-plugin = { path = "crates/arkflow-plugin", version = "0.7.0", default-features = false }
-arkflow-server = { path = "crates/arkflow-server", version = "0.7.0", default-features = false }
+arkflow-plugin = { path = "crates/arkflow-plugin", version = "0.8.0", default-features = false }
+arkflow-server = { path = "crates/arkflow-server", version = "0.8.0", default-features = false }
 
 [profile.release]
 codegen-units = 1

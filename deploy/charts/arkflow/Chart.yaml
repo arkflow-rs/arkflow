@@ -3,10 +3,10 @@ name: arkflow
 description: High-performance Rust stream processing engine (Tokio + Apache Arrow/DataFusion)
 type: application
 # Chart version: bumps independently of the engine release.
-version: 0.2.0
+version: 0.3.0
 # appVersion tracks the engine release tag published to ghcr.io; the helm.yml
 # publish job fails the release when this and the workspace version diverge.
-appVersion: "0.7.0"
+appVersion: "0.8.0"
 home: https://arkflow-rs.com
 sources:
   - https://github.com/arkflow-rs/arkflow
