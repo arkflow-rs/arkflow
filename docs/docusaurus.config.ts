@@ -116,7 +116,6 @@ const config: Config = {
           // docs/DOCUMENTATION.md.
           lastVersion: 'current',
           versions: {
-            '0.7.x': {label: '0.7.x (preview)'},
             current: {
               label: 'Next',
               // Surfaced by the swizzled DocVersionBanner with an
