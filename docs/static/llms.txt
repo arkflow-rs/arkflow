@@ -47,6 +47,7 @@
 - [Migrating from Kafka Connect](https://arkflow-rs.com/docs/migration/from-kafka-connect): Move Kafka Connect pipelines to ArkFlow — connector mapping, config conversion, and verification.
 - [Route migration map](https://arkflow-rs.com/docs/migration/routes): Documentation route migration map.
 - [ArkFlow 0.7.0 release notes](https://arkflow-rs.com/docs/releases/0.7.0): ArkFlow 0.7.0 release notes — what changed and how to upgrade.
+- [ArkFlow 0.8.0 release notes](https://arkflow-rs.com/docs/releases/0.8.0): ArkFlow 0.8.0 release notes — what changed and how to upgrade.
 - [Release notes](https://arkflow-rs.com/docs/releases/index): Release notes and upgrade guidance for ArkFlow.
 - [Errors](https://arkflow-rs.com/docs/sdk/python/errors): The SDK error hierarchy and how to recover from each family.
 - [Execution lifecycle](https://arkflow-rs.com/docs/sdk/python/execution-lifecycle): run, take, collect, iter_batches, start_background — semantics of each primitive.
@@ -175,7 +176,7 @@
 - [S3 WAL backend performance](https://arkflow-rs.com/docs/develop/s3-wal-performance): Benchmark and design notes for the S3-backed WAL pipeline.
 - [HTTP API reference](https://arkflow-rs.com/docs/reference/api): Complete route reference for the node API and the Hub operator/agent API (/api/v1).
 - [CLI reference](https://arkflow-rs.com/docs/reference/cli): Every `arkflow` command, flag, and exit behavior.
-- [Compatibility and upgrade matrix](https://arkflow-rs.com/docs/reference/compatibility): Version support matrix, introduced/deprecated surfaces, and upgrade paths 0.2 → 0.7.
+- [Compatibility and upgrade matrix](https://arkflow-rs.com/docs/reference/compatibility): Version support matrix, introduced/deprecated surfaces, and upgrade paths 0.2 → 0.8.
 - [Component inventory](https://arkflow-rs.com/docs/reference/component-inventory): Supported component inventory used by documentation checks.
 - [Top-level configuration](https://arkflow-rs.com/docs/reference/configuration)
 - [Error codes](https://arkflow-rs.com/docs/reference/error-codes): Engine errors, API problem types, control-plane error codes, and SDK error families.

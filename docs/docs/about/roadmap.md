@@ -13,26 +13,29 @@ branch); **under consideration** means a direction is being evaluated and no
 commitment is made. No dates are promised — a date without a plan behind it
 is fiction. What ships, ships through the
 [changelog](https://github.com/arkflow-rs/arkflow/blob/main/CHANGELOG.md) and
-the [release notes](/docs/releases/0.7.0).
+the [release notes](/docs/releases/0.8.0).
 
-## Shipped recently — 0.7.0
+## Shipped recently — 0.8.0
 
-The [0.7.0 release](/docs/releases/0.7.0) closed the production-readiness
-wave. Highlights:
+The [0.8.0 release](/docs/releases/0.8.0) shipped bounded external-agent MCP
+operations and self-contained native packages on top of the 0.7 production
+foundation:
 
-- **Fleet operations**: per-node credentials and mTLS, job pause/resume with
-  captured recovery artifacts, label-targeted rollouts, configuration
-  approvals with audit, rate limiting.
-- **Structured DLQ**: operator-level `on_error` policies, the fixed
-  dead-letter envelope, row-level isolation, circuit breaker, DLQ metrics.
-- **Durability ladder**: object-store WAL retention with crash-safe
-  reclamation; Iceberg output with exactly-once delivery from Kafka source
-  positions; transactional Kafka (L2/L3).
-- **Right-sized builds**: feature-gated connector families, `engine-minimal`
-  for edge and custom images.
-- **Benchmarks**: the suite runs in CI ([#87](https://github.com/arkflow-rs/arkflow/issues/87)).
-  The [v0.7.0 measurements](/docs/develop/benchmark) are from one Apple M1 Pro
-  laptop on macOS, not a cross-platform throughput claim.
+- **Agentic Ops (`arkflow-agent` MCP)**: standalone four-platform release
+  archives, `install.sh`, Homebrew tap formula, `list_approvals` tool,
+  `--version` flag, Rust Hub client / CLI / official `rmcp` adapter, and
+  bilingual [Agentic Ops guides](/docs/operate/control-plane/agentic-ops).
+- **Native packaging**: relocatable bundled CPython 3.13 + PyArrow runtime so
+  native archives start and run Python UDFs without a host Python library, plus
+  DWARF debug-info stripping on GNU/Linux archives.
+- **Engine fixes**: eligible watermarks advance at end-of-input so open windows
+  close and flush; `memory` input accepts an omitted configuration block.
+- **0.7 foundation**: fleet operations (per-node credentials, mTLS, job
+  pause/resume, label-targeted rollouts, approvals, rate limiting), structured
+  DLQ, object-store WAL retention, Iceberg output, feature-gated builds, and
+  the CI benchmark suite ([#87](https://github.com/arkflow-rs/arkflow/issues/87);
+  [v0.7.0 measurements](/docs/develop/benchmark) from one Apple M1 Pro laptop
+  on macOS).
 
 ## In progress
 

@@ -125,7 +125,7 @@ const TIERS: Tier[] = [
         </Txt>
         <Box x={86} y={42} w={128} h={28} cls={S.nodeAccent} />
         <Txt x={150} y={60}>
-          arkflow:0.7.0
+          arkflow:0.8.0
         </Txt>
         <Box x={86} y={78} w={128} h={28} cls={S.nodeSide} />
         <Txt x={150} y={96}>

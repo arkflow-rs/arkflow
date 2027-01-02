@@ -10,25 +10,25 @@ description: 检查 Helm Chart 访问权限，预览 Kubernetes 清单并了解 
 ## 检查 Chart 访问权限
 
 如需使用已发布的 OCI Chart，先检查仓库是否提供计划使用的 **Chart 版本**。
-以下命令检查 0.2.0；Chart 版本与引擎镜像标签是两回事。
+以下命令检查 0.3.0；Chart 版本与引擎镜像标签是两回事。
 
 ```bash
-helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.2.0
+helm show chart oci://ghcr.io/arkflow-rs/charts/arkflow --version 0.3.0
 ```
 
 能读取 Chart 不代表能启动。安装前，请结合自己的配置，确认选定的 Chart
 与镜像能够一起启动，并通过存活和就绪探针。
 
-### 无需访问 OCI 仓库，预览 v0.7.0 清单
+### 无需访问 OCI 仓库，预览 v0.8.0 清单
 
-如果无法读取 OCI Chart，仍可从 v0.7.0 源码标签渲染清单。该标签中的 Chart
-（0.2.0）默认引用配套的引擎镜像（`appVersion` 0.7.0），无需再显式覆盖
+如果无法读取 OCI Chart，仍可从 v0.8.0 源码标签渲染清单。该标签中的 Chart
+（0.3.0）默认引用配套的引擎镜像（`appVersion` 0.8.0），无需再显式覆盖
 `image.tag`。
 
 ```bash
-git clone --depth 1 --branch v0.7.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.7.0
-git -C arkflow-v0.7.0 sparse-checkout set deploy/charts/arkflow
-chart=./arkflow-v0.7.0/deploy/charts/arkflow
+git clone --depth 1 --branch v0.8.0 --filter=blob:none --sparse https://github.com/arkflow-rs/arkflow.git arkflow-v0.8.0
+git -C arkflow-v0.8.0 sparse-checkout set deploy/charts/arkflow
+chart=./arkflow-v0.8.0/deploy/charts/arkflow
 helm template my-arkflow "$chart"
 ```
 
@@ -38,7 +38,7 @@ helm template my-arkflow "$chart"
 的示例；不提供令牌，渲染出的工作负载就无法成为一次健康的安装。
 
 以下各节（包括模式、控制面和 TLS 指引）描述的是当前源码中的 Chart，可能比上述
-v0.7.0 标签预览更新；使用前请按实际选用的 Chart 和引擎版本核对这些配置。
+v0.8.0 标签预览更新；使用前请按实际选用的 Chart 和引擎版本核对这些配置。
 
 ## 模式
 

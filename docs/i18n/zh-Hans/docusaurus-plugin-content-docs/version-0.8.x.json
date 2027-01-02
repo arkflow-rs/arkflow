@@ -1,0 +1,94 @@
+{
+  "version.label": {
+    "message": "0.8.x",
+    "description": "The label for version 0.8.x"
+  },
+  "sidebar.learn.category.Get Started": {
+    "message": "快速上手",
+    "description": "The label for category 'Get Started' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Build": {
+    "message": "构建",
+    "description": "The label for category 'Build' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Data & Durability": {
+    "message": "数据与持久性",
+    "description": "The label for category 'Data & Durability' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Recipes": {
+    "message": "实战配方",
+    "description": "The label for category 'Recipes' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Concepts": {
+    "message": "概念",
+    "description": "The label for category 'Concepts' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.SDK": {
+    "message": "SDK",
+    "description": "The label for category 'SDK' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Solutions": {
+    "message": "解决方案",
+    "description": "The label for category 'Solutions' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Migration": {
+    "message": "迁移",
+    "description": "The label for category 'Migration' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.Release Notes": {
+    "message": "版本发布",
+    "description": "The label for category 'Release Notes' in sidebar 'learn'"
+  },
+  "sidebar.learn.category.About": {
+    "message": "关于",
+    "description": "The label for category 'About' in sidebar 'learn'"
+  },
+  "sidebar.components.category.Inputs": {
+    "message": "输入",
+    "description": "The label for category 'Inputs' in sidebar 'components'"
+  },
+  "sidebar.components.category.Buffers": {
+    "message": "缓冲",
+    "description": "The label for category 'Buffers' in sidebar 'components'"
+  },
+  "sidebar.components.category.Processors": {
+    "message": "处理器",
+    "description": "The label for category 'Processors' in sidebar 'components'"
+  },
+  "sidebar.components.category.Outputs": {
+    "message": "输出",
+    "description": "The label for category 'Outputs' in sidebar 'components'"
+  },
+  "sidebar.components.category.Temporary": {
+    "message": "临时存储",
+    "description": "The label for category 'Temporary' in sidebar 'components'"
+  },
+  "sidebar.components.category.Codecs": {
+    "message": "编解码器",
+    "description": "The label for category 'Codecs' in sidebar 'components'"
+  },
+  "sidebar.sql.category.Cookbook": {
+    "message": "实战配方",
+    "description": "The label for category 'Cookbook' in sidebar 'sql'"
+  },
+  "sidebar.operate.category.Control Plane": {
+    "message": "控制平面",
+    "description": "The label for category 'Control Plane' in sidebar 'operate'"
+  },
+  "sidebar.reference.category.Interface": {
+    "message": "接口",
+    "description": "The label for category 'Interface' in sidebar 'reference'"
+  },
+  "sidebar.reference.category.Inventory & Compatibility": {
+    "message": "清单与兼容性",
+    "description": "The label for category 'Inventory & Compatibility' in sidebar 'reference'"
+  },
+  "sidebar.reference.category.Diagnostics": {
+    "message": "诊断",
+    "description": "The label for category 'Diagnostics' in sidebar 'reference'"
+  },
+  "sidebar.reference.category.Develop": {
+    "message": "开发",
+    "description": "The label for category 'Develop' in sidebar 'reference'"
+  }
+}
