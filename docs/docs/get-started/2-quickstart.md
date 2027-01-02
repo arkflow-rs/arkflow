@@ -109,8 +109,7 @@ native engine for those checks.
 
 ## Run the same filter from a terminal {#run-the-same-filter-from-a-terminal}
 
-**Optional.** To use the [native build](./1-install.md), save the following
-configuration as `readings-sql.yaml` in the repository root. It adds the same
+**Optional.** Follow the [install guide](./1-install.md) to put the downloaded or source-built CLI on your PATH. In the same terminal, save the following configuration as `readings-sql.yaml` in your working directory. It adds the same
 filter after `json_to_arrow` and names the result `reading`, just like step 1.
 
 ```yaml validate=full title="readings-sql.yaml"
@@ -135,8 +134,8 @@ streams:
 ```
 
 ```bash
-./target/release/arkflow --config readings-sql.yaml --validate &&
-  ./target/release/arkflow --config readings-sql.yaml
+arkflow --config readings-sql.yaml --validate &&
+  arkflow --config readings-sql.yaml
 ```
 
 The second command runs only if validation succeeds. Look for `north` (21.5)
