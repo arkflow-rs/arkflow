@@ -30,10 +30,10 @@ description: ArkFlow Embedding 处理器组件。
 
 ### 并发、维度截断、用量提取与调用治理
 
-- **保序并发**：`concurrency: 1`（默认）按分块顺序逐批请求（在途请求数至多 1）；`concurrency > 1` 时至多 `concurrency` 个分块并发在途，结果严格按分块下标回填，保持输出行序与输入一一对应。
+- **保序并发**：`concurrency: 1`（默认）时单个工作线程内按分块顺序逐批请求（整个管道在途请求数至多 `pipeline.thread_num`）；`concurrency > 1` 时每个工作线程至多 `concurrency` 个分块并发在途（整个管道至多 `thread_num × concurrency` 个在途请求，所有工作线程共享同一个处理器实例的 `rate_limit` 与 `circuit_breaker`），结果严格按分块下标回填，保持输出行序与输入一一对应。
 - **可截断维度（`dimensions`）**：配置 `dimensions`（如 `256`、`512`）时，请求体携带 `"dimensions": <N>`；未配置时不出现该键。请确保目标向量库 collection 维度与模型实际输出维度一致。
-- **限流、Token 预算与熔断**：`embedding` 与 [`llm`](/zh-Hans/docs/components/processors/llm) 共用同一套实例级 `rate_limit`（`requests_per_minute`、`tokens_per_minute`、`max_wait_ms`）与 `circuit_breaker`（`failure_threshold`、`cooldown_ms`、`half_open_max_calls`）运行时。响应包含 `usage.prompt_tokens`/`usage.total_tokens` 时按实际用量结算；缺失时按客户端近似 `ceil(chars / 4)`（Unicode 标量值）估算。并发在途分块在结算前可能产生最多 `concurrency × 单块最大用量` 的瞬时超支，且配额作用域为单个处理器实例（不跨流共享）。
-- **可观测指标**：每次分块调用均更新 `arkflow_job_chain_ai_*` / `arkflow_stream_ai_*` Prometheus 指标（请求数、重试数、错误数、输入 Token、延迟、限流等待/超时、熔断打开/拒绝）。详见[可观测性](/zh-Hans/docs/operate/observability)。
+- **限流、Token 预算与熔断**：`embedding` 与 [`llm`](/zh-Hans/docs/components/processors/llm) 共用同一套实例级 `rate_limit`（`requests_per_minute`、`tokens_per_minute`、`max_wait_ms`）与 `circuit_breaker`（`failure_threshold`、`cooldown_ms`、`half_open_max_calls`）运行时。响应包含 `usage.prompt_tokens`/`usage.total_tokens` 时按实际用量结算；缺失时按客户端近似 `ceil(chars / 4)`（Unicode 标量值）估算。多工作线程与并发在途分块共享同一个 Token 预算桶，在结算前可能产生最多 `thread_num × concurrency × 单块最大用量` 的瞬时超支，且配额作用域为单个处理器实例（不跨流共享）。
+- **可观测指标**：每次分块调用均更新 Prometheus AI 指标——Job 导出全部 11 项 `arkflow_job_chain_ai_*` 计数器（标签 `job`/`chain`，Hub 导出附带 `node`）；Stream 导出 7 项 `arkflow_stream_ai_*` 聚合序列（`requests_total`、`tokens_in_total`、`tokens_out_total`、`errors_total`、`mean_latency_us` gauge、`rate_limit_wait_us_total`、`circuit_rejected_total`；每条链路的 retries、rate_limit_timeouts、circuit_open、validation_failures 等明细计数同时暴露在 Stream 状态 API 的 `metrics.kernel_chains` 中）。详见[可观测性](/zh-Hans/docs/operate/observability)。
 
 :::note
 发往回环（loopback）端点的请求（例如本地 vLLM/Ollama 实例）始终绕过系统代理。

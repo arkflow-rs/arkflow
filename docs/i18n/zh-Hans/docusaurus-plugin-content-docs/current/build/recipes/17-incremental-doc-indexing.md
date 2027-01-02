@@ -18,19 +18,19 @@ description: 用 text_chunk 切分 Kafka JSON 文档流，按并发与指定维�
 ## 管道结构
 
 ```text
-Kafka (json, on_error: dlq)
-  -> json_to_arrow
+Kafka (json codec -> Arrow 列, on_error: dlq)
   -> text_chunk (field: text, chunk_size: 800, chunk_overlap: 80, on_error: dlq)
-  -> sql (chunk_id = concat(doc_id, '#', cast(chunk_index as string)))
+  -> sql (chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8'))
   -> embedding (field: chunk, concurrency: 2, dimensions: 1536, rate_limit, circuit_breaker)
   -> qdrant (id_field: chunk_id, payload_fields: [doc_id, title, chunk_index, chunk_count, chunk])
 ```
 
 核心原语要点：
 
+- **Kafka `json` 编解码器**直接把 JSON 消息解码为 Arrow 列（`doc_id`、`title`、`text`）并支持行级解码隔离（`codec.on_error: dlq`），因此无需再加 `json_to_arrow`（仅当输入不含编解码器、直接输出二进制 `__value__` 列时才需要 `json_to_arrow`，如 `memory` 输入）。
 - **`text_chunk`** 将每篇文档展开为 `1..=max_chunks_per_row` 个块行，原样保留 `doc_id`、`title` 与 `__meta_*` 列，并追加 `chunk`、`chunk_index`、`chunk_count`。空值行或超 `max_chunks_per_row` 行在 `on_error: dlq` 下按行隔离进入 `error_output`。
-- **确定性 `chunk_id`**（`doc_id#chunk_index`）确保 Kafka 重放或重启恢复时按主键覆盖同一点，不产生重复向量。
-- **`embedding`** 开启 `concurrency: 2` 保序并发、透传 `dimensions: 1536`（供可截断模型使用），并通过 `rate_limit` 与 `circuit_breaker` 保护上游配额与稳定性。
+- **Qdrant 兼容的确定性 UUID `chunk_id`**：Qdrant 仅接受无符号 64 位整数或 UUID 字符串作为点 ID，且 `qdrant` 输出要求 ID 列为 `Utf8`/`LargeUtf8`。用 `md5(...)` 对 `(doc_id, chunk_index)` 做确定性哈希并显式 `arrow_cast(..., 'Utf8')`（从 DataFusion 默认返回的 `Utf8View` 转换）即可生成 Qdrant 合法的 32 位十六进制 UUID 字符串，保证 Kafka 重放或重启恢复时按主键覆盖同一点，不产生重复向量。
+- **`embedding`** 开启单工作线程 `concurrency: 2` 保序并发、透传 `dimensions: 1536`（供可截断模型使用），并通过 `rate_limit` 与 `circuit_breaker` 保护上游配额与稳定性。
 
 ## 完整配置
 
@@ -58,7 +58,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: text_chunk
           field: text
           chunk_field: chunk
@@ -71,7 +70,7 @@ streams:
           max_chunks_per_row: 1024
           on_error: dlq
         - type: sql
-          query: "SELECT *, concat(doc_id, '#', cast(chunk_index as string)) AS chunk_id FROM flow"
+          query: "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
         - type: embedding
           api_base: "http://localhost:9997/v1"
           model: "text-embedding-3-small"
@@ -135,11 +134,11 @@ output:
   id_field: chunk_id
 ```
 
-## 幂等重放与规模建议
+## 幂等重放、文档更新与规模建议
 
-- **重放收敛**：每个块均携带确定性主键 `chunk_id = concat(doc_id, '#', cast(chunk_index as string))`，故障重放会原位覆盖相同点 ID。若后续调整了 `chunk_size` 或 `chunk_overlap`，建议在 `chunk_id` 中加入版本前缀（如 `v2#doc-1#0`）再全量重建。
-- **展开规模控制**：超长文档会展开为约 `ceil((chars - overlap) / (chunk_size - overlap))` 行，请合理设置 `max_chunks_per_row` 兜底，避免异常超大载荷打爆内存或预算。
-- **Token 预算口径**：`tokens_per_minute` 优先按供应商返回的 `usage.total_tokens` 结算，缺失时按客户端近似 `ceil(chars / 4)` 估算；并发请求可能产生有限瞬时超支（≤ `concurrency × 单块最大用量`）。
+- **不可变文档 vs 缩减更新**：确定性主键 `chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8')` 仅对**只追加/不可变文档**（或分块数不变的覆盖更新）保证幂等收敛。由于 `qdrant`/`milvus`/`pgvector` 输出只执行 upsert，**若可变文档更新后从 3 块缩减为 1 块，旧的索引 1 和 2 仍会残留在向量库中**。处理可变缩减文档时，需在重索引前按 `doc_id` 过滤删除旧点位，或在哈希前缀中引入文档版本（如 `md5(concat(doc_version, '#', doc_id, '#', cast(chunk_index as varchar)))`）并异步清理旧版本。
+- **展开规模控制**：在 `strategy: fixed` 下，文档会展开为 `ceil((chars - overlap) / (chunk_size - overlap))` 行；而在 `strategy: recursive` 下，按分隔符切分可能产生更短的块，因此实际行数可能多于该固定窗口估算值（受 `max_chunks_per_row` 封顶）。请据此合理设置 `max_chunks_per_row` 兜底，避免异常超大载荷打爆内存或预算。
+- **Token 预算口径**：`tokens_per_minute` 优先按供应商返回的 `usage.total_tokens` 结算，缺失时按客户端近似 `ceil(chars / 4)` 估算；多线程并发下可能产生最多 `thread_num × concurrency × 单块最大用量` 的瞬时超支。
 
 ## 验证步骤
 

@@ -9,16 +9,6 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- External agents can operate the Hub through a bounded MCP server: the
-  `arkflow-agent` binary now ships as its own release archive for the four
-  supported platforms, with an install script and a Homebrew tap formula,
-  and its version follows the workspace release version (#MCP-PRODUCTIZE).
-- `arkflow-agent` gains a read-only `list_approvals` tool to reconcile
-  ambiguous approval submissions, and a `--version` flag for install-time
-  smoke checks.
-- New Agentic Ops documentation (EN + zh-Hans) covering installation, MCP
-  host wiring for Claude Code/Cursor/Codex, the tool catalogue, the safety
-  model, and three end-to-end runbooks.
 - New AI-native pipeline primitives: `text_chunk` processor (`fixed` and
   `recursive` chunking with row expansion and DLQ row-error protocol), shared
   per-instance `rate_limit` (RPM + client-side approximate TPM) and
@@ -27,6 +17,59 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`output_schema` + `validation_retries`), Prometheus AI token/latency metrics
   (`arkflow_job_chain_ai_*` / `arkflow_stream_ai_*`), and three new end-to-end
   AI recipes (EN + zh-Hans).
+
+## [0.8.0] — 2027-01-02
+
+### Highlights
+
+- External agents can operate the Hub through a bounded MCP server: the
+  `arkflow-agent` binary now ships as its own release archive for the four
+  supported platforms (Linux x86_64/arm64, macOS x86_64/arm64), with an
+  install script and a Homebrew tap formula, and its version follows the
+  workspace release version. (#1682, #1707)
+- Native packages are fixed: Linux archives strip DWARF debug info, and the
+  bundled CPython/PyArrow runtime is fully relocatable. (#1703, #1704)
+
+### Added
+
+- `arkflow-agent` gains a read-only `list_approvals` tool to reconcile
+  ambiguous approval submissions, and a `--version` flag for install-time
+  smoke checks. (#1707)
+- A Rust Hub client, a CLI, and an official `rmcp` adapter under
+  `tools/arkflow-agent`, so Rust hosts can embed the same bounded MCP
+  surface. (#1682)
+- New Agentic Ops documentation (EN + zh-Hans) covering installation, MCP
+  host wiring for Claude Code/Cursor/Codex, the tool catalogue, the safety
+  model, and three end-to-end runbooks. (#1707)
+
+### Fixed
+
+- Eligible watermarks now advance when an input ends, so open windows close
+  and flush instead of stalling; clean shutdown during end-of-stream
+  watermark fencing is preserved. (#1700)
+- The `memory` input accepts an omitted configuration block. (#1667)
+- Linux release archives strip DWARF debug information from the engine
+  binaries (dynamic and ordinary symbols are kept), cutting the distributed
+  GNU/Linux archives from the 878–920 MiB they reached in v0.7.0 to well
+  under a new 384 MiB per-archive budget. (#1703)
+- Native packages bundle a relocatable CPython 3.13 and PyArrow runtime:
+  the archived runtime is staged from the pinned lockfile and located
+  through executable symlinks, so the Python UDF bridge works from any
+  install location. (#1704)
+
+### Changed
+
+- Dependency bumps: rustls 0.23.49 (#1672), serde_json 1.0.158 (#1696),
+  rcgen 0.14.12 (#1695), backon 1.7.1 (#1694), arrayvec 0.7.9 (#1693), and
+  the console dev-dependency js-yaml 4.4.1 (#1698).
+
+### Documentation
+
+- Archived the v0.7.0 measured benchmark baseline (#1705), promoted v0.7.0
+  to the stable docs release (#1697), clarified v0.7 installation and
+  per-node fleet restoration (#1701), aligned install instructions with the
+  released v0.7.0 assets (#1702), and linked the fleet rollout example to
+  its recipe (#1611).
 
 ## [0.7.0] — 2027-01-01
 

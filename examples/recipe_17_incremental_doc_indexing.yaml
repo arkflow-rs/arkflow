@@ -30,7 +30,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: text_chunk
           field: text
           chunk_field: chunk
@@ -43,7 +42,7 @@ streams:
           max_chunks_per_row: 1024
           on_error: dlq
         - type: sql
-          query: "SELECT *, concat(doc_id, '#', cast(chunk_index as string)) AS chunk_id FROM flow"
+          query: "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
         - type: embedding
           api_base: "http://localhost:9997/v1"
           model: "text-embedding-3-small"

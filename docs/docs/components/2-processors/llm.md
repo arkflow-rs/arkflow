@@ -52,7 +52,7 @@ Both blocks are optional and scoped to each processor instance (omitting both pr
 :::caution Client-side token budget approximation
 Token budgeting is a client-side approximation, not a hard gateway quota:
 - When a provider omits `usage`, ArkFlow estimates input and output tokens as `ceil(chars / 4)` (Unicode scalar values, no embedded tokenizer files).
-- Concurrent in-flight requests can cause transient overspend of up to `concurrency × max_single_call_tokens` before responses settle back into the bucket.
+- Concurrent pipeline workers (`pipeline.thread_num`) share the processor instance's rate limiter and token bucket; up to `thread_num × concurrency` calls can be in flight simultaneously, causing transient overspend of up to `thread_num × concurrency × max_single_call_tokens` before responses settle back into the bucket.
 - Quotas are per processor instance (not shared across streams or nodes); enforce hard organization-wide limits at your model gateway.
 :::
 
@@ -67,7 +67,7 @@ Pair `response_format` (passed through verbatim to the provider — `output_sche
 
 ### Observability metrics
 
-Every logical call (including validation correction calls) updates low-cardinality Prometheus counters (`job`/`chain` or `stream_id`, never model name or endpoint): `arkflow_job_chain_ai_*` and `arkflow_stream_ai_*` for requests, retries, errors, input/output tokens, latency, rate-limit wait/timeouts, circuit open/rejections, and validation failures. See [Observability](/docs/operate/observability).
+Every logical call (including validation correction calls) updates low-cardinality Prometheus series (`job`/`chain` or `stream_id`, never model name or endpoint): Jobs export all 11 `arkflow_job_chain_ai_*` counters, while Streams export the 7 `arkflow_stream_ai_*` aggregate series (`requests_total`, `tokens_in_total`, `tokens_out_total`, `errors_total`, `mean_latency_us` gauge, `rate_limit_wait_us_total`, `circuit_rejected_total`; per-chain retries, rate-limit timeouts, circuit-open, and validation-failure counters are also exposed in Stream status under `metrics.kernel_chains`). See [Observability](/docs/operate/observability).
 
 ## Example
 

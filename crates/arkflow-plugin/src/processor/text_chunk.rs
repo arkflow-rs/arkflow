@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use arkflow_core::codec::ROW_ERROR_COLUMN;
+use arkflow_core::codec::{ROW_ERROR_COLUMN, ROW_INDEX_COLUMN};
 use arkflow_core::component::{register_processor_metadata, ComponentMetadata};
 use arkflow_core::error_helpers::parse_config;
 use arkflow_core::processor::{register_processor_builder, Processor, ProcessorBuilder};
@@ -155,12 +155,16 @@ struct TextChunkProcessor {
 impl Processor for TextChunkProcessor {
     fn standalone_row_errors(&self, input: &MessageBatchRef) -> Result<bool, Error> {
         if input.column_by_name(ROW_ERROR_COLUMN).is_some()
+            || input.column_by_name(ROW_INDEX_COLUMN).is_some()
             || self.config.chunk_field == ROW_ERROR_COLUMN
             || self.config.index_field == ROW_ERROR_COLUMN
             || self.config.count_field == ROW_ERROR_COLUMN
+            || self.config.chunk_field == ROW_INDEX_COLUMN
+            || self.config.index_field == ROW_INDEX_COLUMN
+            || self.config.count_field == ROW_INDEX_COLUMN
         {
             return Err(Error::Config(format!(
-                "text_chunk processor: '{ROW_ERROR_COLUMN}' is reserved for row errors"
+                "text_chunk processor: '{ROW_ERROR_COLUMN}' and '{ROW_INDEX_COLUMN}' are reserved for row errors"
             )));
         }
         Ok(true)
@@ -292,6 +296,11 @@ impl TextChunkProcessor {
                     "text_chunk processor: output column '{name}' already exists"
                 )));
             }
+            if name == ROW_ERROR_COLUMN || name == ROW_INDEX_COLUMN {
+                return Err(Error::Process(format!(
+                    "text_chunk processor: '{name}' is reserved for row errors"
+                )));
+            }
         }
         Ok(())
     }
@@ -354,8 +363,9 @@ fn split_fixed(
 
 /// Recursive separator-priority chunking with greedy merging and overlap.
 ///
-/// Returns `None` if the row would emit more than `max_chunks` non-empty
-/// chunks.
+/// Returns `None` as soon as incremental generation would exceed `max_chunks`
+/// non-empty chunks, bounding memory even on pathological configurations such
+/// as `chunk_size = 100_000, chunk_overlap = 99_999, max_chunks_per_row = 1`.
 fn split_recursive(
     text: &str,
     chunk_size: usize,
@@ -373,13 +383,22 @@ fn split_recursive(
         return Some(vec![input.to_string()]);
     }
 
-    let base_pieces = recursive_split(&chars, chunk_size, chunk_overlap, separators);
-    // Finalize (optional trim + drop empty) before applying overlap so
-    // `chunk_overlap` carries real content from the previous chunk's tail
-    // rather than stripped trailing separator whitespace.
-    let mut finalized: Vec<(Vec<char>, bool)> = Vec::with_capacity(base_pieces.len());
-    for piece in base_pieces {
-        let chars_piece: Vec<char> = if trim {
+    let mut state = RecursiveState {
+        chunk_size,
+        chunk_overlap,
+        separators,
+        trim,
+        max_chunks,
+        merged: Vec::new(),
+        non_empty_merged: 0,
+    };
+    state.split(&chars)?;
+
+    // Finalize (optional trim + drop empty) and apply overlap incrementally,
+    // checking `max_chunks` at each step.
+    let mut chunks: Vec<Vec<char>> = Vec::with_capacity(state.merged.len().min(max_chunks + 1));
+    for piece in state.merged {
+        let piece_chars: Vec<char> = if trim {
             let s: String = piece.chars.into_iter().collect();
             let trimmed = s.trim();
             if trimmed.is_empty() {
@@ -389,16 +408,9 @@ fn split_recursive(
         } else {
             piece.chars
         };
-        finalized.push((chars_piece, piece.overlapped_with_prev));
-        if finalized.len() > max_chunks {
-            return None;
-        }
-    }
 
-    let mut chunks: Vec<Vec<char>> = Vec::with_capacity(finalized.len());
-    for (piece_chars, already_overlapped) in finalized {
         let mut next = Vec::with_capacity(piece_chars.len() + chunk_overlap);
-        if chunk_overlap > 0 && !already_overlapped {
+        if chunk_overlap > 0 && !piece.overlapped_with_prev {
             if let Some(prev) = chunks.last() {
                 let max_prefix = chunk_overlap.min(chunk_size.saturating_sub(piece_chars.len()));
                 if max_prefix > 0 {
@@ -417,91 +429,122 @@ fn split_recursive(
     Some(chunks.into_iter().map(String::from_iter).collect())
 }
 
-fn recursive_split(
-    chars: &[char],
+struct RecursiveState<'a> {
     chunk_size: usize,
     chunk_overlap: usize,
-    separators: &[Vec<char>],
-) -> Vec<Piece> {
-    if chars.is_empty() {
-        return Vec::new();
-    }
-    if chars.len() <= chunk_size {
-        return vec![Piece {
-            chars: chars.to_vec(),
-            overlapped_with_prev: false,
-        }];
-    }
+    separators: &'a [Vec<char>],
+    trim: bool,
+    max_chunks: usize,
+    merged: Vec<Piece>,
+    non_empty_merged: usize,
+}
 
-    let Some((sep, rest)) = separators.split_first() else {
-        // Separator list exhausted: hard-split with fixed character window
-        // carrying overlap between consecutive windows.
-        let step = chunk_size - chunk_overlap;
-        let mut out = Vec::new();
-        let mut start = 0usize;
-        while start < chars.len() {
-            let end = (start + chunk_size).min(chars.len());
-            out.push(Piece {
-                chars: chars[start..end].to_vec(),
-                overlapped_with_prev: start > 0,
-            });
-            if end == chars.len() {
-                break;
-            }
-            start += step;
-        }
-        return out;
-    };
-
-    let segments = split_keeping_separator(chars, sep);
-    if segments.len() <= 1 {
-        // Separator did not match anywhere in this slice: descend immediately.
-        return recursive_split(chars, chunk_size, chunk_overlap, rest);
-    }
-
-    let mut pieces: Vec<Piece> = Vec::with_capacity(segments.len());
-    for seg in segments {
-        if seg.len() <= chunk_size {
-            pieces.push(Piece {
-                chars: seg,
-                overlapped_with_prev: false,
-            });
-        } else {
-            pieces.extend(recursive_split(&seg, chunk_size, chunk_overlap, rest));
-        }
-    }
-
-    // Greedily merge adjacent pieces up to `chunk_size` without collapsing a
-    // hard-split piece that already carries overlap into its predecessor.
-    let mut merged: Vec<Piece> = Vec::with_capacity(pieces.len());
-    for piece in pieces {
+impl RecursiveState<'_> {
+    fn push_merge_piece(&mut self, piece: Piece) -> bool {
         if !piece.overlapped_with_prev {
-            if let Some(last) = merged.last_mut() {
-                if last.chars.len() + piece.chars.len() <= chunk_size {
+            if let Some(last) = self.merged.last_mut() {
+                if last.chars.len() + piece.chars.len() <= self.chunk_size {
                     last.chars.extend(piece.chars);
-                    continue;
+                    return true;
                 }
             }
         }
-        merged.push(piece);
+        let has_content = !self.trim || piece.chars.iter().any(|c| !c.is_whitespace());
+        self.merged.push(piece);
+        if has_content {
+            self.non_empty_merged += 1;
+            if self.non_empty_merged > self.max_chunks {
+                return false;
+            }
+        }
+        // Also cap whitespace-only accumulation so pathological all-whitespace
+        // inputs cannot grow unboundedly when `trim == true`.
+        self.merged.len() <= self.max_chunks.saturating_mul(4).saturating_add(64)
     }
-    merged
+
+    fn split(&mut self, chars: &[char]) -> Option<()> {
+        if chars.is_empty() {
+            return Some(());
+        }
+        if chars.len() <= self.chunk_size {
+            let piece = Piece {
+                chars: chars.to_vec(),
+                overlapped_with_prev: false,
+            };
+            return self.push_merge_piece(piece).then_some(());
+        }
+
+        let Some((sep, rest)) = self.separators.split_first() else {
+            // Separator list exhausted: hard-split with fixed character window
+            // carrying overlap between consecutive windows, checking the chunk
+            // budget on every generated window to avoid unbounded allocations.
+            let step = self.chunk_size - self.chunk_overlap;
+            let mut start = 0usize;
+            while start < chars.len() {
+                let end = (start + self.chunk_size).min(chars.len());
+                let piece = Piece {
+                    chars: chars[start..end].to_vec(),
+                    overlapped_with_prev: start > 0,
+                };
+                if !self.push_merge_piece(piece) {
+                    return None;
+                }
+                if end == chars.len() {
+                    break;
+                }
+                start += step;
+            }
+            return Some(());
+        };
+
+        let ranges = split_keeping_separator_ranges(chars, sep);
+        if ranges.len() <= 1 {
+            // Separator did not match anywhere in this slice: descend immediately.
+            let saved = self.separators;
+            self.separators = rest;
+            let result = self.split(chars);
+            self.separators = saved;
+            return result;
+        }
+
+        let saved = self.separators;
+        self.separators = rest;
+        for (seg_start, seg_end) in ranges {
+            let seg = &chars[seg_start..seg_end];
+            if seg.len() <= self.chunk_size {
+                let piece = Piece {
+                    chars: seg.to_vec(),
+                    overlapped_with_prev: false,
+                };
+                if !self.push_merge_piece(piece) {
+                    self.separators = saved;
+                    return None;
+                }
+            } else if self.split(seg).is_none() {
+                self.separators = saved;
+                return None;
+            }
+        }
+        self.separators = saved;
+        Some(())
+    }
 }
 
-/// Split `chars` on `sep`, retaining each matched separator at the tail of its
-/// preceding segment.
-fn split_keeping_separator(chars: &[char], sep: &[char]) -> Vec<Vec<char>> {
+/// Split `chars` on `sep` into `(start, end)` index ranges, retaining each
+/// matched separator at the tail of its preceding segment without allocating
+/// intermediate character buffers.
+fn split_keeping_separator_ranges(chars: &[char], sep: &[char]) -> Vec<(usize, usize)> {
     let sep_len = sep.len();
     if sep_len == 0 || chars.len() < sep_len {
-        return vec![chars.to_vec()];
+        return vec![(0, chars.len())];
     }
-    let mut segments = Vec::new();
+    let mut ranges = Vec::new();
     let mut seg_start = 0usize;
     let mut i = 0usize;
     while i + sep_len <= chars.len() {
         if chars[i..i + sep_len] == sep[..] {
             let end = i + sep_len;
-            segments.push(chars[seg_start..end].to_vec());
+            ranges.push((seg_start, end));
             seg_start = end;
             i = end;
         } else {
@@ -509,9 +552,9 @@ fn split_keeping_separator(chars: &[char], sep: &[char]) -> Vec<Vec<char>> {
         }
     }
     if seg_start < chars.len() {
-        segments.push(chars[seg_start..].to_vec());
+        ranges.push((seg_start, chars.len()));
     }
-    segments
+    ranges
 }
 
 fn extract_string_column_lenient<'a>(
@@ -601,6 +644,8 @@ fn build_expanded_batch(
         columns.push(Arc::new(StringArray::from_iter(
             row_errors.iter().map(|r| r.as_deref()),
         )));
+        fields.push(Field::new(ROW_INDEX_COLUMN, DataType::UInt32, false));
+        columns.push(Arc::new(UInt32Array::from(row_indices.to_vec())));
     }
 
     let new_schema = Arc::new(Schema::new_with_metadata(fields, schema.metadata().clone()));
@@ -638,9 +683,9 @@ impl ProcessorBuilder for TextChunkProcessorBuilder {
                     "text_chunk processor: '{name}' must not be empty"
                 )));
             }
-            if value == ROW_ERROR_COLUMN {
+            if value == ROW_ERROR_COLUMN || value == ROW_INDEX_COLUMN {
                 return Err(Error::Config(format!(
-                    "text_chunk processor: '{name}' must not be reserved column '{ROW_ERROR_COLUMN}'"
+                    "text_chunk processor: '{name}' must not be reserved column '{value}'"
                 )));
             }
         }

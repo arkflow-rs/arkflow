@@ -20,7 +20,7 @@ description: 用 llm（output_schema + validation_retries）从 Kafka 事件抽�
 1. **请求侧透传 + 本地强校验**：`response_format: { type: json_object }` 原样透传给模型端点（`output_schema` 不会自动注入请求体）。
 2. **纯 Rust 本地 JSON Schema 校验**：`llm` 在构建期即编译校验 `output_schema`，运行期对响应文本按严格标准 JSON 解析（拒绝 Markdown 代码围栏或前后说明文字）并校验 Schema。
 3. **有限纠正重试**：校验失败且仍有剩余重试次数（`validation_retries: 2`）时，处理器追加 `assistant`（上一轮响应原文）与 `user`（最多前 3 条错误的 JSON 路径与摘要，截断至 500 字符，不重复拼接原 schema）发起纠正调用。每次纠正调用均作为新的逻辑调用计入并发、限流、Token 预算、熔断与指标。
-4. **行级 DLQ 隔离**：耗尽 `1 + validation_retries` 次仍失败——或遇到限流超时、熔断打开——配置 `on_error: dlq` 后仅将该行封装进死信信封路由到 `error_output`，其余事件照常完成。（未配置 `on_error` 时整批返回 `Error::Process`。）
+4. **行级 DLQ 隔离**：耗尽 `1 + validation_retries` 次仍失败——或遇到限流超时、熔断打开——配置 `on_error: dlq` 后仅将该行封装进死信信封路由到 `error_output`，其余事件照常完成，直至触发配置的 DLQ 连续错误保护上限（示例中 `dlq.max_consecutive_errors: 100`；若连续 100 行进入死信，例如供应商长时间故障且熔断器持续打开，内核 DLQ 熔断器会触发并使算子失败）。（未配置 `on_error` 时整批返回 `Error::Process`。）
 
 ## 完整配置
 
@@ -48,7 +48,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: llm
           api_base: "http://localhost:9997/v1"
           model: "gpt-4o-mini"
@@ -116,7 +115,7 @@ streams:
 ## 成本与重试建议
 
 - `validation_retries` 建议保持在 `1`–`2` 次，并与 `response_format` 配合提高首轮通过率，避免无效 Token 消耗。
-- 关注 `arkflow_job_chain_ai_validation_failures_total` 与 `arkflow_job_chain_ai_errors_total`：校验失败持续升高通常意味着提示词或 schema 约束需要收紧。
+- 本配方声明的是 Stream：在 `/metrics` 上监控 `arkflow_stream_ai_errors_total`，并通过 Stream 状态 API 查看 `metrics.kernel_chains.<chain>.ai_validation_failures_total`（或以 Job 形态部署以直接抓取 `arkflow_job_chain_ai_validation_failures_total` 与 `arkflow_job_chain_ai_errors_total`；Stream 聚合导出目前不含单独的 `arkflow_stream_ai_validation_failures_total` 序列）。校验失败持续升高通常意味着提示词或 schema 约束需要收紧。
 
 ## 验证步骤
 

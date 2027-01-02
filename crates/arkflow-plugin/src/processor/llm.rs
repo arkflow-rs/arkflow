@@ -503,6 +503,7 @@ impl LlmProcessor {
         let api_key = self.config.api_key.clone();
         let headers = self.config.headers.clone();
         let stream = self.config.stream;
+        let allow_empty_content = self.output_validator.is_some();
 
         self.runtime
             .execute_call(
@@ -519,7 +520,7 @@ impl LlmProcessor {
                     }
                     crate::http_util::apply_headers(request, headers.as_ref())
                 },
-                |resp_body| parse_chat_completion_response(resp_body, stream),
+                |resp_body| parse_chat_completion_response(resp_body, stream, allow_empty_content),
                 |completion: &Completion| {
                     completion.text.chars().count()
                         + completion
@@ -543,6 +544,7 @@ fn messages_content_chars(messages: &[Value]) -> usize {
 fn parse_chat_completion_response(
     body: &str,
     stream: bool,
+    allow_empty_content: bool,
 ) -> Result<(Completion, Option<RawUsage>), Error> {
     if stream {
         // SSE framing is parsed from the buffered response; the processor
@@ -557,9 +559,12 @@ fn parse_chat_completion_response(
         .choices
         .first()
         .ok_or_else(|| Error::Process("LLM API response has no choice content".to_string()))?;
-    // A tool-calls-only response legitimately has `content: null`.
+    // A tool-calls-only response legitimately has `content: null`. When
+    // `output_schema` validation is enabled, permit empty `content: ""` to
+    // reach local schema validation so `validation_retries` can issue a
+    // correction request instead of aborting early.
     let text = choice.message.content.clone().unwrap_or_default();
-    if text.is_empty() && choice.message.tool_calls.is_none() {
+    if !allow_empty_content && text.is_empty() && choice.message.tool_calls.is_none() {
         return Err(Error::Process(
             "LLM API response has no choice content".to_string(),
         ));

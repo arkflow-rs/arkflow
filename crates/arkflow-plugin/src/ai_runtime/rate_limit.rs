@@ -96,12 +96,31 @@ impl AiRateLimiter {
     pub(crate) async fn acquire(&self, component: &str) -> Result<Duration, AcquireError> {
         let start = self.clock.now();
         let deadline = start + self.max_wait;
+        let mut waited_once = false;
 
         loop {
             let wait_for: Option<(Duration, &'static str, String)> = {
                 let mut state = self.state.lock().unwrap();
                 let now = self.clock.now();
                 self.refill_locked(&mut state, now);
+                let elapsed = now.saturating_sub(start);
+
+                // Recheck the wait bound after waking from a sleep: if executor
+                // scheduling delayed resumption past `max_wait`, fail rather
+                // than admitting after the documented deadline. Immediate
+                // zero-wait admission (`!waited_once`) still succeeds even when
+                // `max_wait_ms == 0`.
+                if waited_once && elapsed > self.max_wait {
+                    return Err(AcquireError {
+                        waited: elapsed,
+                        error: Error::Process(format!(
+                            "{component} rate limit timeout after waiting {}ms \
+                             (exceeded max_wait_ms={})",
+                            elapsed.as_millis(),
+                            self.max_wait.as_millis()
+                        )),
+                    });
+                }
 
                 // 1. Token budget check first (non-negative balance required;
                 //    does not deduct here — settlement happens after response).
@@ -178,6 +197,7 @@ impl AiRateLimiter {
                     });
                 }
                 Some((needed, _, _)) => {
+                    waited_once = true;
                     self.clock.sleep(needed).await;
                 }
             }

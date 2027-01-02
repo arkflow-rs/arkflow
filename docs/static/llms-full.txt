@@ -3322,7 +3322,7 @@ URL: https://arkflow-rs.com/docs/build/recipes/event-structured-extraction
 1. **Provider hint + local enforcement**: `response_format: { type: json_object }` is forwarded verbatim to the model API (`output_schema` is never auto-injected into the request body).
 2. **Deterministic local validation**: `llm` compiles `output_schema` at build time via pure-Rust `jsonschema` and parses every completion strictly as standard JSON (Markdown fences or surrounding prose fail validation).
 3. **Bounded correction retries**: on validation failure with `validation_retries: 2`, ArkFlow sends a follow-up turn containing the previous raw assistant response and a concise user correction prompt (up to 3 validation errors with JSON paths, bounded to 500 characters, without repeating the schema). Each correction attempt counts as a full logical call under `concurrency`, `rate_limit`, `circuit_breaker`, and metrics.
-4. **Row-level DLQ isolation**: if a row still fails after `1 + validation_retries` attempts — or hits a rate-limit timeout or open circuit breaker — `on_error: dlq` routes only that row to `error_output` while all other events continue uninterrupted. (Omitting `on_error` fails the entire batch on the first unrecoverable row.)
+4. **Row-level DLQ isolation**: if a row still fails after `1 + validation_retries` attempts — or hits a rate-limit timeout or open circuit breaker — `on_error: dlq` routes only that row to `error_output` while all other events continue uninterrupted, up to the configured DLQ safety cap (`dlq.max_consecutive_errors: 100`; if 100 consecutive rows dead-letter, for example during a sustained outage while the circuit stays open, the DLQ breaker trips and fails the operator). (Omitting `on_error` fails the entire batch on the first unrecoverable row.)
 
 ## Complete configuration
 
@@ -3350,7 +3350,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: llm
           api_base: "http://localhost:9997/v1"
           model: "gpt-4o-mini"
@@ -3418,7 +3417,7 @@ To route non-urgent events to a separate summary log instead of dropping them in
 ## Cost and retry guidance
 
 - Keep `validation_retries` small (typically `1` or `2`) and always pair `output_schema` with `response_format` so the first attempt succeeds most of the time.
-- Monitor `arkflow_job_chain_ai_validation_failures_total` and `arkflow_job_chain_ai_errors_total`; a spike in validation failures usually means the prompt or schema needs tightening.
+- Because this config declares a Stream, monitor `arkflow_stream_ai_errors_total` on `/metrics` and inspect `metrics.kernel_chains.<chain>.ai_validation_failures_total` in the Stream status API (or deploy as a Job to scrape `arkflow_job_chain_ai_validation_failures_total` and `arkflow_job_chain_ai_errors_total` directly — Streams do not currently export a dedicated `arkflow_stream_ai_validation_failures_total` series). A spike in validation failures usually means the prompt or schema needs tightening.
 
 ## Verify
 
@@ -3455,16 +3454,16 @@ URL: https://arkflow-rs.com/docs/build/recipes/governed-rag-qa
 
 ## How governance protects an online RAG stream
 
-- **Rate limiting (`rate_limit`)**: both `embedding` and `llm` enforce `requests_per_minute` (1 request token per HTTP attempt, including retries) and client-side approximate `tokens_per_minute` (settled from provider `usage.total_tokens` or `ceil(chars / 4)` fallback; negative balance waits until refilled to `>= 0`). Setting a tight `max_wait_ms` (e.g. `5000` on the interactive `llm` stage) guarantees interactive latency stays bounded — if quota is exhausted beyond `max_wait_ms`, the call fails immediately without burning `retry_count`.
+- **Rate limiting (`rate_limit`)**: both `embedding` and `llm` enforce `requests_per_minute` (1 request token per HTTP attempt, including retries) and client-side approximate `tokens_per_minute` (settled from provider `usage.total_tokens` or `ceil(chars / 4)` fallback; negative balance waits until refilled to `>= 0`). Setting a tight `max_wait_ms` (e.g. `5000` on the interactive `llm` stage) bounds how long a single attempt may wait for rate-limit or token-budget capacity — note that `max_wait_ms` limits only rate-limit acquisition, not HTTP round-trip time (`timeout_ms`, default `30000`) or transient retry backoff (`retry_count`). Tune `timeout_ms` and `retry_count` together with `max_wait_ms` to bound end-to-end call latency; when quota wait times out, the call fails immediately without burning `retry_count`.
 - **Circuit breaking (`circuit_breaker`)**: after `failure_threshold: 5` consecutive logical calls exhaust their transient retries (429/5xx/transport/timeout), the breaker opens for `cooldown_ms: 30000`. While open, incoming questions fail fast with zero HTTP traffic and zero rate-limit wait until a half-open probe succeeds. Deterministic 4xx and parse errors never trip the breaker.
 - **DLQ degradation (`on_error: dlq` + `error_output`)**: on `llm`, rate-limit timeouts, circuit-open rejections, and API errors isolate per row into `error_output` so downstream alerting, fallback answers, or replay workers can handle degraded questions cleanly.
-- **Observability**: every logical call updates `arkflow_job_chain_ai_*` (Jobs) and `arkflow_stream_ai_*` (Streams) with fixed low-cardinality labels (`job`/`chain`, `stream_id`, and `node` on Hub export — never model names or prompts).
+- **Observability**: every logical call updates low-cardinality Prometheus series with fixed labels (`job`/`chain`, `stream_id`, and `node` on Hub export — never model names or prompts). Streams export `arkflow_stream_ai_*` aggregates; Jobs export the full 11-metric `arkflow_job_chain_ai_*` family (all 11 per-chain counters are also available on Stream status under `metrics.kernel_chains`).
 
 ## Complete configuration
 
 The full offline-validated config lives in
 [`examples/recipe_19_governed_rag_qa.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_19_governed_rag_qa.yaml)
-(registered as `recipe-19-governed-rag-qa`). Replace `input.type: memory` with `input.type: http` (see [HTTP ingestion](./4-http-ingestion.md)) when exposing an online question endpoint.
+(registered as `recipe-19-governed-rag-qa`). To ingest questions over HTTP asynchronously, replace `input.type: memory` with `input.type: http` (see [HTTP ingestion](./4-http-ingestion.md)). Note that ArkFlow's `http` input returns `200 OK` once a question is enqueued and does not return the generated answer synchronously in the HTTP response; write answers to a client-readable sink (such as Kafka, a database, or a callback webhook) correlated by `question_id`.
 
 ```yaml validate=full
 logging:
@@ -3534,28 +3533,27 @@ streams:
 
 ## Monitoring AI cost, latency, and degradation
 
-Scrape `GET /metrics` and query the exported AI series (see [Observability](/docs/operate/observability) for the full table):
+Because this configuration declares a Stream, scrape `GET /metrics` and query the `arkflow_stream_ai_*` series (if you deploy the same pipeline as a Job, use the `arkflow_job_chain_ai_*` series — see [Observability](/docs/operate/observability) for the full table):
 
 ```promql
-# Token throughput per minute (input + output)
-sum by (job, chain) (rate(arkflow_job_chain_ai_tokens_in_total[5m]))
-sum by (job, chain) (rate(arkflow_job_chain_ai_tokens_out_total[5m]))
+# Token throughput per minute (input + output; rate() is per second, so multiply by 60)
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_in_total[5m])) * 60
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_out_total[5m])) * 60
 
-# Stream-level aggregate AI mean latency (µs) and rate-limit wait
+# Stream-level AI mean latency (µs), rate-limit wait, errors, and circuit rejections
 arkflow_stream_ai_mean_latency_us
 rate(arkflow_stream_ai_rate_limit_wait_us_total[5m])
-
-# Alert on circuit-breaker trips, rejections, or rate-limit timeouts
-increase(arkflow_job_chain_ai_circuit_open_total[5m]) > 0
-increase(arkflow_job_chain_ai_circuit_rejected_total[5m]) > 0
-increase(arkflow_job_chain_ai_rate_limit_timeouts_total[5m]) > 0
+increase(arkflow_stream_ai_errors_total[5m]) > 0
+increase(arkflow_stream_ai_circuit_rejected_total[5m]) > 0
 ```
+
+For Job deployments, `arkflow_job_chain_ai_circuit_open_total` and `arkflow_job_chain_ai_rate_limit_timeouts_total` are also exported directly on `/metrics`. Stream Prometheus exports do not currently include dedicated `circuit_open` or `rate_limit_timeouts` series — inspect those per-chain counters via the Stream status API (`metrics.kernel_chains.<chain>.ai_circuit_open_total` and `.ai_rate_limit_timeouts_total`).
 
 ## Operational boundaries
 
-- **Client-side approximation**: `tokens_per_minute` uses provider `usage` when present and falls back to `ceil(chars / 4)` otherwise; concurrent calls can cause bounded transient overspend (`<= concurrency × max_single_call_tokens`).
+- **Client-side approximation**: `tokens_per_minute` uses provider `usage` when present and falls back to `ceil(chars / 4)` otherwise; concurrent workers and in-flight calls can cause bounded transient overspend (`<= thread_num × concurrency × max_single_call_tokens`).
 - **Per-instance scope**: `rate_limit` and `circuit_breaker` are scoped per processor instance (not shared across streams or nodes). Enforce organization-wide hard quotas at your provider gateway.
-- **Retrieval processors**: `vector_search`, `milvus_search`, and `pgvector_search` retain their existing `concurrency` and `retry_count` settings and are not part of the AI governance layer in this release.
+- **Retrieval processors**: `vector_search` and `milvus_search` retain their existing `concurrency` and `retry_count` settings, and `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms`; retrieval processors are not part of the AI governance layer in this release.
 
 ## Verify
 
@@ -3564,7 +3562,7 @@ increase(arkflow_job_chain_ai_rate_limit_timeouts_total[5m]) > 0
    ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
    ```
 2. Send test questions and scrape `/metrics` to verify `arkflow_stream_ai_requests_total`, `arkflow_stream_ai_tokens_in_total`, `arkflow_stream_ai_tokens_out_total`, and `arkflow_stream_ai_mean_latency_us`.
-3. Simulate upstream 503 outages or low `tokens_per_minute` to verify fast-fail degradation into `error_output` and increment of `_ai_circuit_open_total` / `_ai_circuit_rejected_total` / `_ai_rate_limit_timeouts_total`.
+3. Simulate upstream 503 outages with **more than 5 questions** (e.g. >5 messages in `memory`, a `generate` input, or repeated HTTP POSTs — the single-message `memory` example exits after 1 call and cannot reach `failure_threshold: 5`) or set a low `tokens_per_minute` to verify fast-fail degradation into `error_output` and increment of `arkflow_stream_ai_circuit_rejected_total` (and `metrics.kernel_chains.<chain>.ai_circuit_open_total` / `.ai_rate_limit_timeouts_total` in Stream status).
 
 ## Related pages
 
@@ -3671,19 +3669,19 @@ URL: https://arkflow-rs.com/docs/build/recipes/incremental-doc-indexing
 ## Pipeline architecture
 
 ```text
-Kafka (json, on_error: dlq)
-  -> json_to_arrow
+Kafka (json codec -> Arrow columns, on_error: dlq)
   -> text_chunk (field: text, chunk_size: 800, chunk_overlap: 80, on_error: dlq)
-  -> sql (chunk_id = concat(doc_id, '#', cast(chunk_index as string)))
+  -> sql (chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8'))
   -> embedding (field: chunk, concurrency: 2, dimensions: 1536, rate_limit, circuit_breaker)
   -> qdrant (id_field: chunk_id, payload_fields: [doc_id, title, chunk_index, chunk_count, chunk])
 ```
 
 Key primitives exercised:
 
+- **Kafka JSON codec** decodes JSON messages directly into Arrow columns (`doc_id`, `title`, `text`) with row-level decode error isolation (`codec.on_error: dlq`), so no `json_to_arrow` processor is needed. (Add `json_to_arrow` only when the input delivers raw binary payloads without a codec, such as `memory` or codec-less Kafka.)
 - **`text_chunk`** expands each document into 1..=`max_chunks_per_row` chunk rows while preserving `doc_id`, `title`, and `__meta_*` columns, appending `chunk`, `chunk_index`, and `chunk_count`. Null text or rows exceeding `max_chunks_per_row` route to `error_output` under `on_error: dlq`.
-- **Deterministic `chunk_id`** (`doc_id#chunk_index`) guarantees that Kafka replays or restarts overwrite the same point rather than creating duplicate chunks.
-- **`embedding`** runs with `concurrency: 2` (order-preserving concurrent chunk requests), forwards `dimensions: 1536` for truncatable embedding models, and protects upstream quotas with `rate_limit` + `circuit_breaker`.
+- **Deterministic Qdrant-compatible UUID `chunk_id`**: Qdrant accepts only unsigned 64-bit integers or UUID strings as point IDs, and the `qdrant` output requires a `Utf8`/`LargeUtf8` Arrow column. Hashing `(doc_id, chunk_index)` with `md5(...)` and casting from `Utf8View` to `Utf8` produces a deterministic 32-character hex UUID string accepted by Qdrant so Kafka replays or restarts overwrite the same point rather than creating duplicates.
+- **`embedding`** runs with `concurrency: 2` per worker (order-preserving concurrent chunk requests), forwards `dimensions: 1536` for truncatable embedding models, and protects upstream quotas with `rate_limit` + `circuit_breaker`.
 
 ## Complete configuration
 
@@ -3711,7 +3709,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: text_chunk
           field: text
           chunk_field: chunk
@@ -3724,7 +3721,7 @@ streams:
           max_chunks_per_row: 1024
           on_error: dlq
         - type: sql
-          query: "SELECT *, concat(doc_id, '#', cast(chunk_index as string)) AS chunk_id FROM flow"
+          query: "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
         - type: embedding
           api_base: "http://localhost:9997/v1"
           model: "text-embedding-3-small"
@@ -3788,11 +3785,11 @@ output:
   id_field: chunk_id
 ```
 
-## Idempotent replay and sizing notes
+## Idempotent replay, updates, and sizing notes
 
-- **Replay convergence**: because every chunk carries `chunk_id = concat(doc_id, '#', cast(chunk_index as string))`, replaying the same document after a retry or restart upserts the same point IDs in place. If you change `chunk_size` or `chunk_overlap`, bump a version prefix in `chunk_id` (e.g. `v2#doc-1#0`) and re-index cleanly.
-- **Expansion sizing**: a single long document expands into `ceil((chars - overlap) / (chunk_size - overlap))` rows. Keep `max_chunks_per_row` bounded so pathological multi-megabyte payloads route to DLQ instead of exhausting memory or API budget.
-- **Token budgeting**: `tokens_per_minute` settles from provider `usage.total_tokens` when returned, or falls back to client-side `ceil(chars / 4)` estimation; concurrent chunks can cause bounded transient overspend up to `concurrency × max_chunk_tokens`.
+- **Append-only / immutable documents vs shrinking updates**: deterministic `chunk_id = arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8')` guarantees idempotent convergence for immutable documents (and updates whose chunk count stays the same). Because `qdrant` / `milvus` / `pgvector` outputs only upsert the incoming rows, **if a mutable document shrinks from 3 chunks to 1 chunk, old chunks at index 1 and 2 remain in the store** unless cleaned up separately. For mutable shrinking documents, either delete existing points by `doc_id` filter before re-indexing, or add a document revision/version prefix (`md5(concat(doc_version, '#', doc_id, '#', cast(chunk_index as varchar)))`) and garbage-collect older versions out of band.
+- **Expansion sizing**: under `strategy: fixed`, a document expands to `ceil((chars - overlap) / (chunk_size - overlap))` chunks. Under `strategy: recursive`, separator boundaries can yield shorter chunks and therefore more rows than the fixed-window estimate (bounded by `max_chunks_per_row`). Size `max_chunks_per_row` accordingly so pathological payloads route to DLQ instead of exhausting memory or API budget.
+- **Token budgeting**: `tokens_per_minute` settles from provider `usage.total_tokens` when returned, or falls back to client-side `ceil(chars / 4)` estimation; concurrent workers and chunks can cause bounded transient overspend up to `thread_num × concurrency × max_chunk_tokens`.
 
 ## Verify
 
@@ -9212,10 +9209,10 @@ It pairs with the [text_chunk processor](./text_chunk.md) and the [Qdrant output
 
 ### Concurrency, dimensions, usage, and governance
 
-- **Order-preserving concurrency**: with `concurrency: 1` (default), chunks execute sequentially with at most one HTTP request in flight. With `concurrency > 1`, up to `concurrency` chunks run in flight simultaneously and results are stitched back strictly by chunk index so output rows match input order.
+- **Order-preserving concurrency**: with `concurrency: 1` (default), chunks execute sequentially per worker with at most `thread_num` HTTP requests in flight across the pipeline. With `concurrency > 1`, each pipeline worker may keep up to `concurrency` chunks in flight simultaneously (up to `pipeline.thread_num × concurrency` total in-flight requests across workers, all sharing the processor instance's `rate_limit` and `circuit_breaker`), and results are stitched back strictly by chunk index so output rows match input order.
 - **Matryoshka dimensions**: when `dimensions` is set (e.g. `dimensions: 256` or `512`), the request body includes `"dimensions": <N>`; when omitted, the key is not sent. Ensure your target vector collection uses the matching dimension.
-- **Rate limit, token budget, and circuit breaker**: `embedding` shares the same per-instance `rate_limit` (`requests_per_minute`, `tokens_per_minute`, `max_wait_ms`) and `circuit_breaker` (`failure_threshold`, `cooldown_ms`, `half_open_max_calls`) runtime as [`llm`](./llm.md). Response `usage.prompt_tokens` / `usage.total_tokens` are extracted when present; when `usage` is omitted, input tokens are estimated client-side as `ceil(chars / 4)` (Unicode scalar values). Concurrent in-flight chunks can cause transient overspend up to `concurrency × max_chunk_tokens`, and quotas are scoped per processor instance (not shared across streams).
-- **Metrics**: every chunk call updates `arkflow_job_chain_ai_*` / `arkflow_stream_ai_*` Prometheus counters (`requests`, `retries`, `errors`, `tokens_in`, `latency`, `rate_limit_wait`, `rate_limit_timeouts`, `circuit_open`, `circuit_rejected`). See [Observability](/docs/operate/observability).
+- **Rate limit, token budget, and circuit breaker**: `embedding` shares the same per-instance `rate_limit` (`requests_per_minute`, `tokens_per_minute`, `max_wait_ms`) and `circuit_breaker` (`failure_threshold`, `cooldown_ms`, `half_open_max_calls`) runtime as [`llm`](./llm.md). Response `usage.prompt_tokens` / `usage.total_tokens` are extracted when present; when `usage` is omitted, input tokens are estimated client-side as `ceil(chars / 4)` (Unicode scalar values). Concurrent pipeline workers and in-flight chunks share the token bucket and can cause transient overspend up to `thread_num × concurrency × max_chunk_tokens`; quotas are scoped per processor instance (not shared across streams).
+- **Metrics**: every chunk call updates Prometheus AI series — Jobs export all 11 `arkflow_job_chain_ai_*` counters (`job`/`chain`, plus `node` on Hub export), while Streams export the 7 `arkflow_stream_ai_*` aggregate series (`requests_total`, `tokens_in_total`, `tokens_out_total`, `errors_total`, `mean_latency_us` gauge, `rate_limit_wait_us_total`, `circuit_rejected_total`; per-chain retries, rate-limit timeouts, circuit-open, and validation-failure counters are also exposed in Stream status under `metrics.kernel_chains`). See [Observability](/docs/operate/observability).
 
 :::note
 Requests to loopback endpoints (a local vLLM/Ollama instance, for example)
@@ -9601,7 +9598,7 @@ Both blocks are optional and scoped to each processor instance (omitting both pr
 :::caution Client-side token budget approximation
 Token budgeting is a client-side approximation, not a hard gateway quota:
 - When a provider omits `usage`, ArkFlow estimates input and output tokens as `ceil(chars / 4)` (Unicode scalar values, no embedded tokenizer files).
-- Concurrent in-flight requests can cause transient overspend of up to `concurrency × max_single_call_tokens` before responses settle back into the bucket.
+- Concurrent pipeline workers (`pipeline.thread_num`) share the processor instance's rate limiter and token bucket; up to `thread_num × concurrency` calls can be in flight simultaneously, causing transient overspend of up to `thread_num × concurrency × max_single_call_tokens` before responses settle back into the bucket.
 - Quotas are per processor instance (not shared across streams or nodes); enforce hard organization-wide limits at your model gateway.
 :::
 
@@ -9616,7 +9613,7 @@ Pair `response_format` (passed through verbatim to the provider — `output_sche
 
 ### Observability metrics
 
-Every logical call (including validation correction calls) updates low-cardinality Prometheus counters (`job`/`chain` or `stream_id`, never model name or endpoint): `arkflow_job_chain_ai_*` and `arkflow_stream_ai_*` for requests, retries, errors, input/output tokens, latency, rate-limit wait/timeouts, circuit open/rejections, and validation failures. See [Observability](/docs/operate/observability).
+Every logical call (including validation correction calls) updates low-cardinality Prometheus series (`job`/`chain` or `stream_id`, never model name or endpoint): Jobs export all 11 `arkflow_job_chain_ai_*` counters, while Streams export the 7 `arkflow_stream_ai_*` aggregate series (`requests_total`, `tokens_in_total`, `tokens_out_total`, `errors_total`, `mean_latency_us` gauge, `rate_limit_wait_us_total`, `circuit_rejected_total`; per-chain retries, rate-limit timeouts, circuit-open, and validation-failure counters are also exposed in Stream status under `metrics.kernel_chains`). See [Observability](/docs/operate/observability).
 
 ## Example
 
@@ -20931,9 +20928,9 @@ limitation is removed, this page and the owning component page change together.
 | HA across nodes for the WAL (replicated WAL / consensus) | current | object-store WAL, or a durable replayable source (Kafka) in front |
 | Multi-input `sliding_window` / `join` legacy buffers | rejected at compile time since 0.6 | Job DAG window/join operators |
 | AI `rate_limit` and `circuit_breaker` scope (`llm` / `embedding`) | current (per processor instance, not shared across streams/nodes) | enforce organization-wide hard quotas at the model gateway; see [Recipe: governed RAG Q&A](/docs/build/recipes/governed-rag-qa) |
-| AI token budget accounting (`tokens_per_minute`) | current (client-side approximation: `usage` preferred, `ceil(chars / 4)` fallback; bounded concurrent overspend) | enforce strict token quotas at the provider/gateway layer |
+| AI token budget accounting (`tokens_per_minute`) | current (client-side approximation: `usage` preferred, `ceil(chars / 4)` fallback; concurrent workers and in-flight calls allow bounded overspend up to `thread_num × concurrency × max_single_call_tokens`) | enforce strict token quotas at the provider/gateway layer |
 | `text_chunk` splitting granularity | current (Unicode scalar character windows + separator recursion; no tokenizer or cross-batch semantic session chunking) | configure `separators` or use a custom Python UDF processor for tokenizer-exact splitting |
-| Vector retrieval processors (`vector_search` / `milvus_search` / `pgvector_search`) AI governance | current (retain `concurrency` and `retry_count`; not migrated to `rate_limit` / `circuit_breaker`) | tune `concurrency`/`retry_count` or front the vector database with a rate-limiting proxy |
+| Vector retrieval processors (`vector_search` / `milvus_search` / `pgvector_search`) AI governance | current (not migrated to `rate_limit` / `circuit_breaker`; `vector_search` and `milvus_search` retain `concurrency` and `retry_count`, while `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms` without `retry_count`) | tune `concurrency`/`retry_count` (or `max_connections`/`timeout_ms` for `pgvector_search`) or front the vector database with a rate-limiting proxy |
 
 ## Connectors
 

@@ -360,3 +360,138 @@ fn config_validation_rejects_out_of_domain_values() {
         assert!(matches!(err, Error::Config(_)), "{err:?}");
     }
 }
+
+#[tokio::test]
+async fn stale_half_open_probe_completion_and_drop_are_ignored_in_next_round() {
+    let clock = MockClock::manual();
+    let metrics = ChainMetrics::default();
+    let breaker = Arc::new(AiCircuitBreaker::new(
+        &AiCircuitBreakerConfig {
+            failure_threshold: 1,
+            cooldown_ms: 1_000,
+            half_open_max_calls: 2,
+        },
+        clock.clone(),
+    ));
+
+    // Trip circuit open.
+    let p = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    p.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "open");
+
+    // Round 1 half-open: admit probes A and B.
+    clock.advance(Duration::from_millis(1_000));
+    let probe_a = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let probe_b = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    assert_eq!(breaker.state_name(), "half_open");
+
+    // Probe A fails -> circuit reopens (round 1 ends while probe B is still pending).
+    probe_a.record_transient_failure(Some(&metrics));
+    assert_eq!(breaker.state_name(), "open");
+    assert_eq!(metrics.ai_circuit_open_total.load(Ordering::Relaxed), 2);
+
+    // Cooldown elapses -> Round 2 half-open admits probes C and D (saturated at 2).
+    clock.advance(Duration::from_millis(1_000));
+    let probe_c = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let probe_d = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    assert!(breaker.acquire_permit("LLM API", Some(&metrics)).is_err());
+
+    // Stale probe B from round 1 succeeds AND another stale drop happens:
+    // neither may modify round 2's counters or close the breaker while D is pending.
+    probe_b.record_success();
+    assert_eq!(
+        breaker.state_name(),
+        "half_open",
+        "stale round-1 probe completion must not affect round 2"
+    );
+
+    // C succeeds -> still half_open (waiting on D).
+    probe_c.record_success();
+    assert_eq!(breaker.state_name(), "half_open");
+    // Still rejects 3rd concurrent probe because stale B did not free a slot.
+    assert!(breaker.acquire_permit("LLM API", Some(&metrics)).is_err());
+
+    // D succeeds -> all round-2 probes succeeded -> closed!
+    probe_d.record_success();
+    assert_eq!(breaker.state_name(), "closed");
+
+    // Now test stale probe DROP after a new round opens: must not free a slot in round 3.
+    let p2 = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    p2.record_transient_failure(Some(&metrics));
+    clock.advance(Duration::from_millis(1_000));
+    let r2_a = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let r2_b = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    r2_a.record_transient_failure(Some(&metrics));
+    clock.advance(Duration::from_millis(1_000));
+    let _r3_c = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    let _r3_d = breaker.acquire_permit("LLM API", Some(&metrics)).unwrap();
+    drop(r2_b);
+    assert!(
+        breaker.acquire_permit("LLM API", Some(&metrics)).is_err(),
+        "dropping stale round-2 probe must not free a round-3 probe slot"
+    );
+}
+
+#[tokio::test]
+async fn rate_limit_rejects_admission_when_wakeup_exceeds_max_wait_ms() {
+    // 60 rpm = 1 token/sec, max_wait_ms = 1500ms.
+    // Drain initial burst, start waiting (needs 1000ms <= 1500ms),
+    // then simulate executor wakeup delay to +2000ms (> 1500ms):
+    // acquire MUST time out and MUST NOT consume the refilled token.
+    let clock = MockClock::manual();
+    let limiter = Arc::new(AiRateLimiter::new(Some(60), None, 1500, clock.clone()));
+    for _ in 0..60 {
+        limiter.acquire("LLM API").await.unwrap();
+    }
+
+    let waiter_limiter = Arc::clone(&limiter);
+    let handle = tokio::spawn(async move { waiter_limiter.acquire("LLM API").await });
+    tokio::task::yield_now().await;
+    // Advance past both the 1000ms refill and the 1500ms deadline in one jump.
+    clock.advance(Duration::from_millis(2_000));
+    let err = handle
+        .await
+        .unwrap()
+        .expect_err("delayed wakeup past max_wait_ms must time out");
+    assert!(
+        err.error.to_string().contains("exceeded max_wait_ms=1500"),
+        "{err:?}"
+    );
+    assert_eq!(err.waited, Duration::from_millis(2_000));
+    assert!(
+        limiter.available_request_tokens() >= 1.0,
+        "timed-out wakeup must not deduct the refilled token"
+    );
+
+    // Immediate admission with max_wait_ms=0 still succeeds when capacity is available.
+    let zero_wait = AiRateLimiter::new(Some(60), Some(600), 0, clock.clone());
+    let waited = zero_wait.acquire("LLM API").await.unwrap();
+    assert_eq!(waited, Duration::ZERO);
+
+    // Token-budget-only path also rejects delayed wakeup past max_wait_ms.
+    let tpm_limiter = Arc::new(AiRateLimiter::new(None, Some(600), 1_500, clock.clone()));
+    tpm_limiter.settle_tokens(650); // balance = -50 -> needs 5s (> 1.5s)
+    let err = tpm_limiter.acquire("LLM API").await.unwrap_err();
+    assert!(err.error.to_string().contains("token budget exhausted"));
+}
+
+#[test]
+fn extract_raw_usage_reads_json_and_sse_bodies() {
+    let json_body =
+        r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":0,"total_tokens":150}}"#;
+    let u = super::usage::extract_raw_usage(json_body).expect("json usage");
+    assert_eq!(u.prompt_tokens, Some(150));
+    assert_eq!(u.total_tokens, Some(150));
+
+    let sse_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":5,\"total_tokens\":25}}\n\n",
+        "data: {\"error\":\"mid-stream failure\"}\n\n"
+    );
+    let u2 = super::usage::extract_raw_usage(sse_body).expect("sse usage");
+    assert_eq!(u2.prompt_tokens, Some(20));
+    assert_eq!(u2.completion_tokens, Some(5));
+    assert_eq!(u2.total_tokens, Some(25));
+
+    assert!(super::usage::extract_raw_usage("not json").is_none());
+}

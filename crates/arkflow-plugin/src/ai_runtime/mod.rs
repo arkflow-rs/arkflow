@@ -356,6 +356,20 @@ impl AiRuntime {
         let (parsed, raw_usage) = match parse_response(&body) {
             Ok(pair) => pair,
             Err(err) => {
+                // HTTP 200 succeeded (provider may have billed tokens even when
+                // the payload failed domain parsing, e.g. empty choices). Settle
+                // consumed usage before returning the deterministic parse error.
+                let raw_usage = usage::extract_raw_usage(&body);
+                let settled = SettledUsage::from_raw(raw_usage, prompt_chars, 0, has_completion);
+                if let Some(limiter) = &self.rate_limiter {
+                    limiter.settle_tokens(settled.budget_tokens);
+                }
+                if let Some(m) = metrics {
+                    m.ai_tokens_in_total
+                        .fetch_add(settled.tokens_in, Ordering::Relaxed);
+                    m.ai_tokens_out_total
+                        .fetch_add(settled.tokens_out, Ordering::Relaxed);
+                }
                 if let Some(permit) = permit {
                     permit.record_deterministic_failure();
                 }

@@ -20,7 +20,7 @@ description: Extract schema-validated JSON from Kafka events with llm (output_sc
 1. **Provider hint + local enforcement**: `response_format: { type: json_object }` is forwarded verbatim to the model API (`output_schema` is never auto-injected into the request body).
 2. **Deterministic local validation**: `llm` compiles `output_schema` at build time via pure-Rust `jsonschema` and parses every completion strictly as standard JSON (Markdown fences or surrounding prose fail validation).
 3. **Bounded correction retries**: on validation failure with `validation_retries: 2`, ArkFlow sends a follow-up turn containing the previous raw assistant response and a concise user correction prompt (up to 3 validation errors with JSON paths, bounded to 500 characters, without repeating the schema). Each correction attempt counts as a full logical call under `concurrency`, `rate_limit`, `circuit_breaker`, and metrics.
-4. **Row-level DLQ isolation**: if a row still fails after `1 + validation_retries` attempts — or hits a rate-limit timeout or open circuit breaker — `on_error: dlq` routes only that row to `error_output` while all other events continue uninterrupted. (Omitting `on_error` fails the entire batch on the first unrecoverable row.)
+4. **Row-level DLQ isolation**: if a row still fails after `1 + validation_retries` attempts — or hits a rate-limit timeout or open circuit breaker — `on_error: dlq` routes only that row to `error_output` while all other events continue uninterrupted, up to the configured DLQ safety cap (`dlq.max_consecutive_errors: 100`; if 100 consecutive rows dead-letter, for example during a sustained outage while the circuit stays open, the DLQ breaker trips and fails the operator). (Omitting `on_error` fails the entire batch on the first unrecoverable row.)
 
 ## Complete configuration
 
@@ -48,7 +48,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: llm
           api_base: "http://localhost:9997/v1"
           model: "gpt-4o-mini"
@@ -116,7 +115,7 @@ To route non-urgent events to a separate summary log instead of dropping them in
 ## Cost and retry guidance
 
 - Keep `validation_retries` small (typically `1` or `2`) and always pair `output_schema` with `response_format` so the first attempt succeeds most of the time.
-- Monitor `arkflow_job_chain_ai_validation_failures_total` and `arkflow_job_chain_ai_errors_total`; a spike in validation failures usually means the prompt or schema needs tightening.
+- Because this config declares a Stream, monitor `arkflow_stream_ai_errors_total` on `/metrics` and inspect `metrics.kernel_chains.<chain>.ai_validation_failures_total` in the Stream status API (or deploy as a Job to scrape `arkflow_job_chain_ai_validation_failures_total` and `arkflow_job_chain_ai_errors_total` directly — Streams do not currently export a dedicated `arkflow_stream_ai_validation_failures_total` series). A spike in validation failures usually means the prompt or schema needs tightening.
 
 ## Verify
 

@@ -34,6 +34,41 @@ pub(crate) struct SettledUsage {
     pub(crate) budget_tokens: u64,
 }
 
+/// Best-effort extraction of an OpenAI-compatible `usage` object from a raw
+/// HTTP 200 response body (standard JSON or SSE `data:` frames) so consumed
+/// tokens are still settled when domain response parsing fails (e.g. empty
+/// `choices` or malformed content).
+pub(crate) fn extract_raw_usage(body: &str) -> Option<RawUsage> {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(usage_val) = value.get("usage").filter(|v| !v.is_null()) {
+            if let Ok(usage) = serde_json::from_value::<RawUsage>(usage_val.clone()) {
+                return Some(usage);
+            }
+        }
+        return None;
+    }
+    // Fallback for SSE stream bodies that failed mid-stream after emitting a
+    // usage frame.
+    let mut last_usage = None;
+    for line in body.lines() {
+        let Some(payload) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let payload = payload.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        if let Ok(chunk) = serde_json::from_str::<serde_json::Value>(payload) {
+            if let Some(usage_val) = chunk.get("usage").filter(|v| !v.is_null()) {
+                if let Ok(usage) = serde_json::from_value::<RawUsage>(usage_val.clone()) {
+                    last_usage = Some(usage);
+                }
+            }
+        }
+    }
+    last_usage
+}
+
 /// Client-side token approximation: `ceil(chars / 4)` (Unicode scalar values).
 pub(crate) fn estimate_tokens(chars: usize) -> u64 {
     chars.div_ceil(4) as u64

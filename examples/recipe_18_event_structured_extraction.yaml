@@ -27,7 +27,6 @@ streams:
     pipeline:
       thread_num: 4
       processors:
-        - type: json_to_arrow
         - type: llm
           api_base: "http://localhost:9997/v1"
           model: "gpt-4o-mini"

@@ -964,6 +964,97 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn sql_md5_arrow_cast_utf8_chunk_id_upserts_cleanly_to_qdrant() {
+        use datafusion::arrow::array::UInt32Array;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use std::cell::RefCell;
+
+        crate::processor::init().unwrap();
+        let resource = Resource {
+            temporary: Default::default(),
+            input_names: RefCell::new(Default::default()),
+        };
+        let sql_proc = arkflow_core::processor::ProcessorConfig {
+            processor_type: "sql".to_string(),
+            name: None,
+            config: Some(serde_json::json!({
+                "query": "SELECT *, arrow_cast(md5(concat(doc_id, '#', cast(chunk_index as varchar))), 'Utf8') AS chunk_id FROM flow"
+            })),
+            on_error: None,
+        }
+        .build(&resource)
+        .unwrap();
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("doc_id", DataType::Utf8, false),
+            Field::new("chunk_index", DataType::UInt32, false),
+            Field::new("chunk", DataType::Utf8, false),
+        ]));
+        let batch = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(
+                schema,
+                vec![
+                    Arc::new(StringArray::from(vec!["doc-1", "doc-1"])),
+                    Arc::new(UInt32Array::from(vec![0, 1])),
+                    Arc::new(StringArray::from(vec!["chunk a", "chunk b"])),
+                ],
+            )
+            .unwrap(),
+        ));
+
+        let arkflow_core::ProcessResult::Single(hashed) = sql_proc.process(batch).await.unwrap()
+        else {
+            panic!("expected Single batch from sql");
+        };
+        assert_eq!(
+            hashed
+                .schema()
+                .field_with_name("chunk_id")
+                .unwrap()
+                .data_type(),
+            &DataType::Utf8,
+            "arrow_cast(..., 'Utf8') must produce Utf8 for qdrant extract_ids"
+        );
+
+        let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));
+        let output = build_output(base_config(
+            mock.addr,
+            serde_json::json!({"id_field": "chunk_id", "vector_field": "embedding"}),
+        ));
+        let list = Arc::new(FixedSizeListArray::new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            2,
+            Arc::new(Float32Array::from(vec![1.0, 2.0, 3.0, 4.0])),
+            None,
+        ));
+        let mut fields: Vec<Arc<Field>> = hashed.schema().fields().iter().cloned().collect();
+        let mut cols: Vec<ArrayRef> = hashed.record_batch().columns().to_vec();
+        fields.push(Arc::new(Field::new(
+            "embedding",
+            DataType::FixedSizeList(Arc::new(Field::new("item", DataType::Float32, true)), 2),
+            true,
+        )));
+        cols.push(list);
+        let with_vec = Arc::new(MessageBatch::new_arrow(
+            RecordBatch::try_new(Arc::new(Schema::new(fields)), cols).unwrap(),
+        ));
+
+        output.write_batch(&[with_vec]).await.unwrap();
+        let (_, body) = mock.last_request();
+        let ids = point_ids(&body);
+        assert_eq!(ids.len(), 2);
+        for id in &ids {
+            let hex = id.as_str().expect("32-hex-char UUID string");
+            assert_eq!(hex.len(), 32, "{hex}");
+            assert!(
+                hex.chars().all(|c| c.is_ascii_hexdigit()),
+                "expected hex UUID string, got {hex}"
+            );
+        }
+        assert_ne!(ids[0], ids[1]);
+    }
+
     #[test]
     fn invalid_configs_rejected() {
         let mock = MockQdrant::spawn(|_body| (200, "{}".to_string()));

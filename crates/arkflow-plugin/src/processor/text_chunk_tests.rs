@@ -784,3 +784,70 @@ async fn process_with_ack_preserves_single_result_and_ack_settlement() {
     ack.ack().await.unwrap();
     assert!(acked.load(Ordering::SeqCst));
 }
+
+#[test]
+fn recursive_enforces_chunk_budget_during_hard_split_without_oom() {
+    // Pathological overlap: chunk_size=1000, chunk_overlap=999, max_chunks_per_row=2
+    // over a 20_000-char separator-free string would materialize ~19_001 full-size
+    // buffers if budget checking ran only after recursive_split completed.
+    // Incremental enforcement aborts immediately at chunk 3.
+    let huge = "a".repeat(20_000);
+    let result = super::split_recursive(&huge, 1_000, 999, &[], true, 2);
+    assert!(
+        result.is_none(),
+        "must abort early when recursive hard-split exceeds max_chunks_per_row"
+    );
+
+    // Valid row right at the boundary (1000 + (2 - 1) * 1 = 1001 chars) still succeeds.
+    let ok = super::split_recursive(&"a".repeat(1_001), 1_000, 999, &[], true, 2);
+    assert_eq!(ok.as_ref().map(Vec::len), Some(2));
+}
+
+#[tokio::test]
+async fn error_batches_carry_originating_row_index_after_expansion_and_filtering() {
+    let processor = build(json!({
+        "field": "text",
+        "chunk_size": 4,
+        "chunk_overlap": 0,
+        "strategy": "fixed"
+    }))
+    .unwrap();
+    processor.set_error_policy(ProcessorOnError::Dlq).unwrap();
+
+    // Input rows:
+    //   row 0: "" (filtered out -> 0 output rows)
+    //   row 1: "aaaabbbb" (expands -> 2 output rows, originating index = 1)
+    //   row 2: None (null -> 1 error row, originating index = 2)
+    //   row 3: "cccc" (1 output row, originating index = 3)
+    let batch = text_batch(vec![Some(""), Some("aaaabbbb"), None, Some("cccc")]);
+    let ProcessResult::Single(out) = processor.process(batch).await.unwrap() else {
+        panic!("expected Single");
+    };
+    let row_idx = out
+        .column_by_name(arkflow_core::codec::ROW_INDEX_COLUMN)
+        .expect("__arkflow_row_index must accompany __arkflow_row_error")
+        .as_any()
+        .downcast_ref::<UInt32Array>()
+        .unwrap();
+    let errs = out
+        .column_by_name(ROW_ERROR_COLUMN)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<StringArray>()
+        .unwrap();
+    assert_eq!(out.num_rows(), 4);
+    assert_eq!(row_idx.value(0), 1);
+    assert!(errs.is_null(0));
+    assert_eq!(row_idx.value(1), 1);
+    assert!(errs.is_null(1));
+    assert_eq!(row_idx.value(2), 2);
+    assert!(errs.value(2).contains("row 2"));
+    assert_eq!(row_idx.value(3), 3);
+    assert!(errs.is_null(3));
+
+    // Reserved __arkflow_row_index column collision rejected.
+    assert!(
+        build(json!({"field": "text", "chunk_field": arkflow_core::codec::ROW_INDEX_COLUMN}))
+            .is_err()
+    );
+}

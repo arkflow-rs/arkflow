@@ -1774,4 +1774,113 @@ mod ai_primitives_tests {
         assert_eq!(snap.ai_circuit_rejected_total, 2);
         assert!(snap.ai_latency_us_total > 0);
     }
+
+    #[tokio::test]
+    async fn structured_output_empty_content_triggers_correction_retry_and_recovers() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let api = MockApi::spawn(move |_body| {
+            if calls_ref.fetch_add(1, Ordering::SeqCst) == 0 {
+                // Empty completion content: must reach output_schema validation and trigger
+                // correction retry rather than aborting with "no choice content".
+                (200, ok_completion("", None))
+            } else {
+                (200, ok_completion(r#"{"category":"ops"}"#, None))
+            }
+        });
+
+        let clock = MockClock::auto_advance();
+        let processor = build_llm(
+            base_cfg(
+                api.addr,
+                json!({
+                    "output_schema": {
+                        "type": "object",
+                        "properties": {"category": {"type": "string"}},
+                        "required": ["category"]
+                    },
+                    "validation_retries": 1
+                }),
+            ),
+            clock,
+        )
+        .unwrap();
+        let metrics = Arc::new(ChainMetrics::default());
+        processor.set_metrics(metrics.clone());
+
+        let ProcessResult::Single(out) = processor
+            .process(text_batch(vec![Some("classify")]))
+            .await
+            .unwrap()
+        else {
+            panic!("expected Single");
+        };
+        let resp = out
+            .column_by_name("response")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap();
+        assert_eq!(resp.value(0), r#"{"category":"ops"}"#);
+        assert_eq!(api.requests().len(), 2);
+        let snap = metrics.snapshot();
+        assert_eq!(snap.ai_requests_total, 2);
+        assert_eq!(snap.ai_validation_failures_total, 1);
+        assert_eq!(snap.ai_errors_total, 0);
+    }
+
+    #[tokio::test]
+    async fn http_200_parse_error_still_settles_usage_tokens_and_metrics() {
+        // HTTP 200 with empty choices (`choices: []`) but valid provider `usage`:
+        // fails deterministically, yet still settles 150 tokens into the TPM bucket
+        // and metrics so repeated bad payloads cannot bypass `tokens_per_minute`.
+        let api = MockApi::spawn(|_body| {
+            (
+                200,
+                r#"{"choices":[],"usage":{"prompt_tokens":150,"completion_tokens":0,"total_tokens":150}}"#
+                    .to_string(),
+            )
+        });
+
+        let clock = MockClock::auto_advance();
+        let processor = build_llm(
+            base_cfg(
+                api.addr,
+                json!({
+                    "rate_limit": {
+                        "tokens_per_minute": 100,
+                        "max_wait_ms": 0
+                    }
+                }),
+            ),
+            clock,
+        )
+        .unwrap();
+        let metrics = Arc::new(ChainMetrics::default());
+        processor.set_metrics(metrics.clone());
+
+        // Call 1: fails with "no choice content", settles 150 tokens (balance -> -50).
+        let err = processor
+            .process(text_batch(vec![Some("12345678")]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no choice content"), "{err}");
+
+        // Call 2: immediately hits rate-limit timeout because balance is negative (-50)
+        // and max_wait_ms=0, proving the 150 tokens from call 1 were actually settled!
+        let err2 = processor
+            .process(text_batch(vec![Some("next")]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err2.contains("token budget exhausted"), "{err2}");
+        assert_eq!(api.requests().len(), 1, "second call must not send HTTP");
+
+        let snap = metrics.snapshot();
+        assert_eq!(snap.ai_requests_total, 2);
+        assert_eq!(snap.ai_errors_total, 2);
+        assert_eq!(snap.ai_tokens_in_total, 150);
+        assert_eq!(snap.ai_rate_limit_timeouts_total, 1);
+    }
 }

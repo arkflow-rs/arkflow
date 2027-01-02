@@ -52,7 +52,7 @@ description: ArkFlow LLM 处理器组件。
 :::caution 客户端近似 Token 预算说明
 Token 预算属于客户端近似控制，不能替代模型网关的硬配额：
 - 响应不含 `usage` 时按 `ceil(chars / 4)`（Unicode 标量值）估算输入/输出 Token，不内置分词器词表。
-- 并发在途请求在结算回写前可能带来最多 `concurrency × 单次最大用量` 的瞬时超支。
+- 并发工作线程（`pipeline.thread_num`）共享同一个处理器实例的限流器与 Token 桶；整个管道最多可有 `thread_num × concurrency` 个请求同时在途，在结算回写前可能带来最多 `thread_num × concurrency × 单次最大用量` 的瞬时超支。
 - 配额作用域为单个处理器实例（不跨流或跨节点共享）；如需全组织硬限额请在供应商网关侧配置。
 :::
 
@@ -67,7 +67,7 @@ Token 预算属于客户端近似控制，不能替代模型网关的硬配额�
 
 ### 可观测指标
 
-每次逻辑调用（含结构化输出纠正调用）均更新低基数 Prometheus 指标（仅带 `job`/`chain` 或 `stream_id`，不带高基数模型名标签）：`arkflow_job_chain_ai_*` 与 `arkflow_stream_ai_*` 覆盖请求数、重试数、错误数、输入/输出 Token、延迟、限流等待/超时、熔断打开/拒绝与校验失败次数。详见[可观测性](/zh-Hans/docs/operate/observability)。
+每次逻辑调用（含结构化输出纠正调用）均更新低基数 Prometheus 指标（仅带 `job`/`chain` 或 `stream_id`，不带高基数模型名标签）：Job 导出全部 11 项 `arkflow_job_chain_ai_*` 计数器；Stream 导出 7 项 `arkflow_stream_ai_*` 聚合序列（`requests_total`、`tokens_in_total`、`tokens_out_total`、`errors_total`、`mean_latency_us` gauge、`rate_limit_wait_us_total`、`circuit_rejected_total`；每条链路的 retries、rate_limit_timeouts、circuit_open、validation_failures 等明细计数同时暴露在 Stream 状态 API 的 `metrics.kernel_chains` 中）。详见[可观测性](/zh-Hans/docs/operate/observability)。
 
 :::note
 每一行对应一个请求（聊天协议没有批量形式）。未配置 `on_error`（或配置 `fail`）时，某行的确定性失败（4xx、解析/校验错误，或重试耗尽）会短路整个批次——飞行中的请求会被丢弃而非等待完成——整个批次（Batch）作为整体流向 `error_output`。配置 [`on_error: dlq`/`drop`/`error_column`](/zh-Hans/docs/build/dead-letter-queues)后，处理器实现行错误协议：每一行都会被尝试，失败行携带原因（`__arkflow_row_error`）而不是让整批失败——内核按策略改道或标注。配置级失败（`field` 列缺失或非 UTF-8）在任何策略下都让整批失败。发往回环（loopback）端点的请求始终绕过系统代理。

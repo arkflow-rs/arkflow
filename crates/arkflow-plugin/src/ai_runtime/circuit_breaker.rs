@@ -37,16 +37,22 @@ enum BreakerState {
         opened_at: Duration,
     },
     HalfOpen {
+        round_id: u64,
         in_flight_probes: usize,
         succeeded_probes: usize,
     },
+}
+
+struct BreakerInner {
+    state: BreakerState,
+    next_round_id: u64,
 }
 
 pub(crate) struct AiCircuitBreaker {
     failure_threshold: usize,
     cooldown: Duration,
     half_open_max_calls: usize,
-    state: Mutex<BreakerState>,
+    inner: Mutex<BreakerInner>,
     clock: Arc<dyn Clock>,
 }
 
@@ -55,6 +61,7 @@ pub(crate) enum BreakerPermit {
     Normal(Arc<AiCircuitBreaker>),
     Probe {
         breaker: Arc<AiCircuitBreaker>,
+        round_id: u64,
         armed: bool,
     },
 }
@@ -63,9 +70,13 @@ impl BreakerPermit {
     pub(crate) fn record_success(mut self) {
         match &mut self {
             BreakerPermit::Normal(breaker) => breaker.on_normal_success(),
-            BreakerPermit::Probe { breaker, armed } => {
+            BreakerPermit::Probe {
+                breaker,
+                round_id,
+                armed,
+            } => {
                 *armed = false;
-                breaker.on_probe_success();
+                breaker.on_probe_success(*round_id);
             }
         }
     }
@@ -73,9 +84,13 @@ impl BreakerPermit {
     pub(crate) fn record_transient_failure(mut self, metrics: Option<&ChainMetrics>) {
         match &mut self {
             BreakerPermit::Normal(breaker) => breaker.on_normal_transient_failure(metrics),
-            BreakerPermit::Probe { breaker, armed } => {
+            BreakerPermit::Probe {
+                breaker,
+                round_id,
+                armed,
+            } => {
                 *armed = false;
-                breaker.on_probe_transient_failure(metrics);
+                breaker.on_probe_transient_failure(*round_id, metrics);
             }
         }
     }
@@ -83,9 +98,13 @@ impl BreakerPermit {
     pub(crate) fn record_deterministic_failure(mut self) {
         match &mut self {
             BreakerPermit::Normal(_) => {}
-            BreakerPermit::Probe { breaker, armed } => {
+            BreakerPermit::Probe {
+                breaker,
+                round_id,
+                armed,
+            } => {
                 *armed = false;
-                breaker.on_probe_aborted();
+                breaker.on_probe_aborted(*round_id);
             }
         }
     }
@@ -95,10 +114,11 @@ impl Drop for BreakerPermit {
     fn drop(&mut self) {
         if let BreakerPermit::Probe {
             breaker,
+            round_id,
             armed: true,
         } = self
         {
-            breaker.on_probe_aborted();
+            breaker.on_probe_aborted(*round_id);
         }
     }
 }
@@ -109,8 +129,11 @@ impl AiCircuitBreaker {
             failure_threshold: config.failure_threshold,
             cooldown: Duration::from_millis(config.cooldown_ms),
             half_open_max_calls: config.half_open_max_calls,
-            state: Mutex::new(BreakerState::Closed {
-                consecutive_failures: 0,
+            inner: Mutex::new(BreakerInner {
+                state: BreakerState::Closed {
+                    consecutive_failures: 0,
+                },
+                next_round_id: 1,
             }),
             clock,
         }
@@ -122,9 +145,9 @@ impl AiCircuitBreaker {
         component: &str,
         metrics: Option<&ChainMetrics>,
     ) -> Result<BreakerPermit, Error> {
-        let mut state = self.state.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
         let now = self.clock.now();
-        match *state {
+        match inner.state {
             BreakerState::Closed { .. } => Ok(BreakerPermit::Normal(Arc::clone(self))),
             BreakerState::Open { opened_at } => {
                 let elapsed = now.saturating_sub(opened_at);
@@ -137,26 +160,33 @@ impl AiCircuitBreaker {
                         "{component} circuit breaker is open (retry after cooldown: {remaining_ms}ms remaining)"
                     )));
                 }
-                *state = BreakerState::HalfOpen {
+                let round_id = inner.next_round_id;
+                inner.next_round_id = inner.next_round_id.wrapping_add(1).max(1);
+                inner.state = BreakerState::HalfOpen {
+                    round_id,
                     in_flight_probes: 1,
                     succeeded_probes: 0,
                 };
                 Ok(BreakerPermit::Probe {
                     breaker: Arc::clone(self),
+                    round_id,
                     armed: true,
                 })
             }
             BreakerState::HalfOpen {
+                round_id,
                 in_flight_probes,
                 succeeded_probes,
             } => {
                 if in_flight_probes + succeeded_probes < self.half_open_max_calls {
-                    *state = BreakerState::HalfOpen {
+                    inner.state = BreakerState::HalfOpen {
+                        round_id,
                         in_flight_probes: in_flight_probes + 1,
                         succeeded_probes,
                     };
                     Ok(BreakerPermit::Probe {
                         breaker: Arc::clone(self),
+                        round_id,
                         armed: true,
                     })
                 } else {
@@ -173,25 +203,25 @@ impl AiCircuitBreaker {
     }
 
     fn on_normal_success(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
         if let BreakerState::Closed {
             consecutive_failures,
-        } = &mut *state
+        } = &mut inner.state
         {
             *consecutive_failures = 0;
         }
     }
 
     fn on_normal_transient_failure(&self, metrics: Option<&ChainMetrics>) {
-        let mut state = self.state.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
         let now = self.clock.now();
         if let BreakerState::Closed {
             consecutive_failures,
-        } = &mut *state
+        } = &mut inner.state
         {
             *consecutive_failures += 1;
             if *consecutive_failures >= self.failure_threshold {
-                *state = BreakerState::Open { opened_at: now };
+                inner.state = BreakerState::Open { opened_at: now };
                 if let Some(m) = metrics {
                     m.ai_circuit_open_total.fetch_add(1, Ordering::Relaxed);
                 }
@@ -199,47 +229,58 @@ impl AiCircuitBreaker {
         }
     }
 
-    fn on_probe_success(&self) {
-        let mut state = self.state.lock().unwrap();
+    fn on_probe_success(&self, probe_round_id: u64) {
+        let mut inner = self.inner.lock().unwrap();
         if let BreakerState::HalfOpen {
+            round_id,
             in_flight_probes,
             succeeded_probes,
-        } = &mut *state
+        } = &mut inner.state
         {
+            if *round_id != probe_round_id {
+                return;
+            }
             *in_flight_probes = in_flight_probes.saturating_sub(1);
             *succeeded_probes += 1;
             if *succeeded_probes >= self.half_open_max_calls {
-                *state = BreakerState::Closed {
+                inner.state = BreakerState::Closed {
                     consecutive_failures: 0,
                 };
             }
         }
     }
 
-    fn on_probe_transient_failure(&self, metrics: Option<&ChainMetrics>) {
-        let mut state = self.state.lock().unwrap();
+    fn on_probe_transient_failure(&self, probe_round_id: u64, metrics: Option<&ChainMetrics>) {
+        let mut inner = self.inner.lock().unwrap();
         let now = self.clock.now();
-        if matches!(*state, BreakerState::HalfOpen { .. }) {
-            *state = BreakerState::Open { opened_at: now };
+        if matches!(
+            inner.state,
+            BreakerState::HalfOpen { round_id, .. } if round_id == probe_round_id
+        ) {
+            inner.state = BreakerState::Open { opened_at: now };
             if let Some(m) = metrics {
                 m.ai_circuit_open_total.fetch_add(1, Ordering::Relaxed);
             }
         }
     }
 
-    fn on_probe_aborted(&self) {
-        let mut state = self.state.lock().unwrap();
+    fn on_probe_aborted(&self, probe_round_id: u64) {
+        let mut inner = self.inner.lock().unwrap();
         if let BreakerState::HalfOpen {
-            in_flight_probes, ..
-        } = &mut *state
+            round_id,
+            in_flight_probes,
+            ..
+        } = &mut inner.state
         {
-            *in_flight_probes = in_flight_probes.saturating_sub(1);
+            if *round_id == probe_round_id {
+                *in_flight_probes = in_flight_probes.saturating_sub(1);
+            }
         }
     }
 
     #[cfg(test)]
     pub(crate) fn state_name(&self) -> &'static str {
-        match *self.state.lock().unwrap() {
+        match self.inner.lock().unwrap().state {
             BreakerState::Closed { .. } => "closed",
             BreakerState::Open { .. } => "open",
             BreakerState::HalfOpen { .. } => "half_open",

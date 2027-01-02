@@ -17,16 +17,16 @@ description: Build an online RAG Q&A pipeline protected by RPM/TPM rate limits, 
 
 ## How governance protects an online RAG stream
 
-- **Rate limiting (`rate_limit`)**: both `embedding` and `llm` enforce `requests_per_minute` (1 request token per HTTP attempt, including retries) and client-side approximate `tokens_per_minute` (settled from provider `usage.total_tokens` or `ceil(chars / 4)` fallback; negative balance waits until refilled to `>= 0`). Setting a tight `max_wait_ms` (e.g. `5000` on the interactive `llm` stage) guarantees interactive latency stays bounded — if quota is exhausted beyond `max_wait_ms`, the call fails immediately without burning `retry_count`.
+- **Rate limiting (`rate_limit`)**: both `embedding` and `llm` enforce `requests_per_minute` (1 request token per HTTP attempt, including retries) and client-side approximate `tokens_per_minute` (settled from provider `usage.total_tokens` or `ceil(chars / 4)` fallback; negative balance waits until refilled to `>= 0`). Setting a tight `max_wait_ms` (e.g. `5000` on the interactive `llm` stage) bounds how long a single attempt may wait for rate-limit or token-budget capacity — note that `max_wait_ms` limits only rate-limit acquisition, not HTTP round-trip time (`timeout_ms`, default `30000`) or transient retry backoff (`retry_count`). Tune `timeout_ms` and `retry_count` together with `max_wait_ms` to bound end-to-end call latency; when quota wait times out, the call fails immediately without burning `retry_count`.
 - **Circuit breaking (`circuit_breaker`)**: after `failure_threshold: 5` consecutive logical calls exhaust their transient retries (429/5xx/transport/timeout), the breaker opens for `cooldown_ms: 30000`. While open, incoming questions fail fast with zero HTTP traffic and zero rate-limit wait until a half-open probe succeeds. Deterministic 4xx and parse errors never trip the breaker.
 - **DLQ degradation (`on_error: dlq` + `error_output`)**: on `llm`, rate-limit timeouts, circuit-open rejections, and API errors isolate per row into `error_output` so downstream alerting, fallback answers, or replay workers can handle degraded questions cleanly.
-- **Observability**: every logical call updates `arkflow_job_chain_ai_*` (Jobs) and `arkflow_stream_ai_*` (Streams) with fixed low-cardinality labels (`job`/`chain`, `stream_id`, and `node` on Hub export — never model names or prompts).
+- **Observability**: every logical call updates low-cardinality Prometheus series with fixed labels (`job`/`chain`, `stream_id`, and `node` on Hub export — never model names or prompts). Streams export `arkflow_stream_ai_*` aggregates; Jobs export the full 11-metric `arkflow_job_chain_ai_*` family (all 11 per-chain counters are also available on Stream status under `metrics.kernel_chains`).
 
 ## Complete configuration
 
 The full offline-validated config lives in
 [`examples/recipe_19_governed_rag_qa.yaml`](https://github.com/arkflow-rs/arkflow/blob/main/examples/recipe_19_governed_rag_qa.yaml)
-(registered as `recipe-19-governed-rag-qa`). Replace `input.type: memory` with `input.type: http` (see [HTTP ingestion](./4-http-ingestion.md)) when exposing an online question endpoint.
+(registered as `recipe-19-governed-rag-qa`). To ingest questions over HTTP asynchronously, replace `input.type: memory` with `input.type: http` (see [HTTP ingestion](./4-http-ingestion.md)). Note that ArkFlow's `http` input returns `200 OK` once a question is enqueued and does not return the generated answer synchronously in the HTTP response; write answers to a client-readable sink (such as Kafka, a database, or a callback webhook) correlated by `question_id`.
 
 ```yaml validate=full
 logging:
@@ -96,28 +96,27 @@ streams:
 
 ## Monitoring AI cost, latency, and degradation
 
-Scrape `GET /metrics` and query the exported AI series (see [Observability](/docs/operate/observability) for the full table):
+Because this configuration declares a Stream, scrape `GET /metrics` and query the `arkflow_stream_ai_*` series (if you deploy the same pipeline as a Job, use the `arkflow_job_chain_ai_*` series — see [Observability](/docs/operate/observability) for the full table):
 
 ```promql
-# Token throughput per minute (input + output)
-sum by (job, chain) (rate(arkflow_job_chain_ai_tokens_in_total[5m]))
-sum by (job, chain) (rate(arkflow_job_chain_ai_tokens_out_total[5m]))
+# Token throughput per minute (input + output; rate() is per second, so multiply by 60)
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_in_total[5m])) * 60
+sum by (stream_id) (rate(arkflow_stream_ai_tokens_out_total[5m])) * 60
 
-# Stream-level aggregate AI mean latency (µs) and rate-limit wait
+# Stream-level AI mean latency (µs), rate-limit wait, errors, and circuit rejections
 arkflow_stream_ai_mean_latency_us
 rate(arkflow_stream_ai_rate_limit_wait_us_total[5m])
-
-# Alert on circuit-breaker trips, rejections, or rate-limit timeouts
-increase(arkflow_job_chain_ai_circuit_open_total[5m]) > 0
-increase(arkflow_job_chain_ai_circuit_rejected_total[5m]) > 0
-increase(arkflow_job_chain_ai_rate_limit_timeouts_total[5m]) > 0
+increase(arkflow_stream_ai_errors_total[5m]) > 0
+increase(arkflow_stream_ai_circuit_rejected_total[5m]) > 0
 ```
+
+For Job deployments, `arkflow_job_chain_ai_circuit_open_total` and `arkflow_job_chain_ai_rate_limit_timeouts_total` are also exported directly on `/metrics`. Stream Prometheus exports do not currently include dedicated `circuit_open` or `rate_limit_timeouts` series — inspect those per-chain counters via the Stream status API (`metrics.kernel_chains.<chain>.ai_circuit_open_total` and `.ai_rate_limit_timeouts_total`).
 
 ## Operational boundaries
 
-- **Client-side approximation**: `tokens_per_minute` uses provider `usage` when present and falls back to `ceil(chars / 4)` otherwise; concurrent calls can cause bounded transient overspend (`<= concurrency × max_single_call_tokens`).
+- **Client-side approximation**: `tokens_per_minute` uses provider `usage` when present and falls back to `ceil(chars / 4)` otherwise; concurrent workers and in-flight calls can cause bounded transient overspend (`<= thread_num × concurrency × max_single_call_tokens`).
 - **Per-instance scope**: `rate_limit` and `circuit_breaker` are scoped per processor instance (not shared across streams or nodes). Enforce organization-wide hard quotas at your provider gateway.
-- **Retrieval processors**: `vector_search`, `milvus_search`, and `pgvector_search` retain their existing `concurrency` and `retry_count` settings and are not part of the AI governance layer in this release.
+- **Retrieval processors**: `vector_search` and `milvus_search` retain their existing `concurrency` and `retry_count` settings, and `pgvector_search` retains `concurrency`, `max_connections`, and `timeout_ms`; retrieval processors are not part of the AI governance layer in this release.
 
 ## Verify
 
@@ -126,7 +125,7 @@ increase(arkflow_job_chain_ai_rate_limit_timeouts_total[5m]) > 0
    ./target/release/arkflow --config examples/recipe_19_governed_rag_qa.yaml --validate
    ```
 2. Send test questions and scrape `/metrics` to verify `arkflow_stream_ai_requests_total`, `arkflow_stream_ai_tokens_in_total`, `arkflow_stream_ai_tokens_out_total`, and `arkflow_stream_ai_mean_latency_us`.
-3. Simulate upstream 503 outages or low `tokens_per_minute` to verify fast-fail degradation into `error_output` and increment of `_ai_circuit_open_total` / `_ai_circuit_rejected_total` / `_ai_rate_limit_timeouts_total`.
+3. Simulate upstream 503 outages with **more than 5 questions** (e.g. >5 messages in `memory`, a `generate` input, or repeated HTTP POSTs — the single-message `memory` example exits after 1 call and cannot reach `failure_threshold: 5`) or set a low `tokens_per_minute` to verify fast-fail degradation into `error_output` and increment of `arkflow_stream_ai_circuit_rejected_total` (and `metrics.kernel_chains.<chain>.ai_circuit_open_total` / `.ai_rate_limit_timeouts_total` in Stream status).
 
 ## Related pages
 
