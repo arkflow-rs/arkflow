@@ -1020,7 +1020,7 @@ async fn eos_releases_an_already_reported_sibling_watermark() {
             )
             .await
             .unwrap(),
-            finished
+            finished.then_some(ChainEnd::Eos)
         );
         if let Some(expected) = expected {
             assert!(
@@ -1030,6 +1030,93 @@ async fn eos_releases_an_already_reported_sibling_watermark() {
         }
         assert!(rx.try_recv().is_err(), "unexpected extra control envelope");
     }
+}
+
+/// A non-final EOS may now wait for earlier processor output. Cancellation
+/// during that fence is a clean shutdown, never a published watermark or a
+/// premature failure. Manually polling the loop before cancelling makes the
+/// fence pending deterministically rather than racing the idle tick.
+#[tokio::test(start_paused = true)]
+async fn cancellation_during_eos_watermark_fence_is_clean() {
+    let gate = Arc::new(tokio::sync::Mutex::new(()));
+    let held = gate.clone().lock_owned().await;
+    let processor = GatedScriptProcessor::new(
+        gate,
+        1,
+        Some(Ok(ProcessResult::None)),
+        Some(Ok(ProcessResult::None)),
+    );
+    let (mut chain, senders) = interior_chain(2, vec![processor], 3);
+    let (tx, rx) = flume::bounded(16);
+    chain
+        .outputs
+        .insert("m".into(), vec![EdgeTarget::Forward(tx)]);
+    let token = CancellationToken::new();
+    let hook = ChainHooks::default();
+    for (sender, watermark) in senders.iter().zip([5, 50, 60]) {
+        sender
+            .send_async(Envelope::Watermark(watermark))
+            .await
+            .unwrap();
+    }
+    let mut task = Box::pin(run_interior_chain(&chain, &hook, &token));
+    assert!(futures::poll!(task.as_mut()).is_pending());
+    assert!(matches!(rx.try_recv(), Ok(Envelope::Watermark(5))));
+    assert!(rx.try_recv().is_err());
+
+    // The EOS follows a delivery whose worker cannot publish while the
+    // gate is held. The reader consumes both, then waits inside the fence.
+    senders[0]
+        .send_async(Envelope::Data(ts_batch(1), probe()))
+        .await
+        .unwrap();
+    senders[0].send_async(Envelope::Eos).await.unwrap();
+    assert!(futures::poll!(task.as_mut()).is_pending());
+    assert!(senders[0].is_empty());
+    assert!(rx.try_recv().is_err());
+
+    token.cancel();
+    drop(senders);
+    assert!(futures::poll!(task.as_mut()).is_pending());
+    drop(held);
+    let result = tokio::time::timeout(BUDGET, task).await.unwrap();
+    assert!(
+        result.is_ok(),
+        "cancelled EOS fence must shut down cleanly: {result:?}"
+    );
+    assert!(matches!(rx.try_recv(), Ok(Envelope::Eos)));
+    assert!(rx.try_recv().is_err());
+}
+
+/// A failure of an actual control fence must not be mistaken for a
+/// requested shutdown, even when the caller was processing a non-final EOS.
+#[tokio::test]
+async fn eos_watermark_fence_preserves_worker_failure() {
+    let (chain, _senders) =
+        interior_chain(2, vec![Arc::new(NoneProcessor { close_fails: false })], 2);
+    let token = CancellationToken::new();
+    let hook = ChainHooks::default();
+    let pool = ProcessorWorkerPool::start(&chain, &hook, &token).unwrap();
+    pool.failed.store(true, Ordering::Release);
+    let now = std::time::Instant::now();
+    let mut marks = BTreeMap::from([(0, (5, now)), (1, (50, now))]);
+    let result = handle_envelope(
+        &chain,
+        &hook,
+        0,
+        Envelope::Eos,
+        &mut BTreeSet::new(),
+        Some(&pool),
+        &mut marks,
+        now,
+        &mut Some(5),
+    )
+    .await;
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("failed before control fence"));
+    let _ = pool.cancel_and_join().await;
 }
 
 // ---------- interior loop: alignment ----------
