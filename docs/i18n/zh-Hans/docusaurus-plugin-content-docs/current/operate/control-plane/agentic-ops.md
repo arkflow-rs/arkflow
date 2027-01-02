@@ -1,11 +1,11 @@
 ---
 sidebar_position: 17
-description: 通过外部 AI Agent 操作 ArkFlow Hub —— 安装 arkflow-agent，接入 Claude Code、Cursor 或 Codex 的 stdio MCP，默认只读、受控审批、可对账。
+description: 通过外部 AI Agent 操作 ArkFlow Hub —— 安装 arkflow-agent，接入 Claude Code、Cursor 或 Codex 的 stdio MCP，区分只读巡检、会排队的诊断和显式开启的审批请求。
 ---
 
 # Agentic Ops（外部 Agent 经 MCP 接入）
 
-Hub 提供一个**有界 MCP 服务**，让外部编码 Agent（Claude Code、Cursor、
+本地客户端提供一个**有界 stdio MCP 服务**，让外部编码 Agent（Claude Code、Cursor、
 Codex）能够巡检舰队、校验配置、提交审批请求并观察 rollout 收敛。入口是
 `arkflow-agent` 二进制：独立 Rust 客户端（JSON CLI + stdio MCP 适配器）,
 不需要解释器、LLM Key，也不额外监听端口。
@@ -25,9 +25,12 @@ Copilot 位于控制台*内部*，为人类起草提案并共享操作员会话�
 **1. 安装脚本**（Linux/macOS,x86_64/aarch64；不使用 sudo）:
 
 ```sh
-curl -fsSL https://github.com/arkflow-rs/arkflow/releases/latest/download/install.sh | sh
-# 或固定版本并指定目录做一次干跑:
-sh install.sh --version v0.8.0 --dir /usr/local/bin --dry-run
+# 选择提供 Agent 的发行版，先下载并检查该版本的安装脚本。
+version=v0.8.0
+curl -fL "https://github.com/arkflow-rs/arkflow/releases/download/$version/install.sh" -o install.sh
+# 确认脚本内容后，先预览，再安装：
+sh install.sh --version "$version" --dir "$HOME/.local/bin" --dry-run
+sh install.sh --version "$version" --dir "$HOME/.local/bin"
 ```
 
 **2. Homebrew tap**（tap 基础设施就绪时，由 release 流水线发布 formula）:
@@ -59,7 +62,9 @@ Agent 从启动方（MCP Host、shell 或 CI 作业）读取四个环境变量�
 
 三款主机都以换行分隔的 **stdio MCP** 子进程方式运行 agent（官方 Rust MCP
 SDK 负责分帧与版本协商，含 `2025-11-25`）。将命令指向安装好的二进制，参数
-只有一个：`stdio`。
+只有一个：`stdio`。把示例中的 `/absolute/path/to/arkflow-agent` 换成实际绝对路径。
+按上面的脚本安装时，在 shell 执行 `printf '%s\n' "$HOME/.local/bin/arkflow-agent"`
+并复制输出；不要假定 Host 会展开 `~` 或 `$HOME`。
 
 **Claude Code** —— 项目级 `.mcp.json`:
 
@@ -67,7 +72,7 @@ SDK 负责分帧与版本协商，含 `2025-11-25`）。将命令指向安装好
 {
   "mcpServers": {
     "arkflow": {
-      "command": "/usr/local/bin/arkflow-agent",
+      "command": "/absolute/path/to/arkflow-agent",
       "args": ["stdio"],
       "env": {
         "ARKFLOW_HUB_URL": "https://hub.example.com",
@@ -84,7 +89,7 @@ SDK 负责分帧与版本协商，含 `2025-11-25`）。将命令指向安装好
 {
   "mcpServers": {
     "arkflow": {
-      "command": "/usr/local/bin/arkflow-agent",
+      "command": "/absolute/path/to/arkflow-agent",
       "args": ["stdio"],
       "env": {
         "ARKFLOW_HUB_URL": "https://hub.example.com",
@@ -99,7 +104,7 @@ SDK 负责分帧与版本协商，含 `2025-11-25`）。将命令指向安装好
 
 ```toml
 [mcp_servers.arkflow]
-command = "/usr/local/bin/arkflow-agent"
+command = "/absolute/path/to/arkflow-agent"
 args = ["stdio"]
 
 [mcp_servers.arkflow.env]
@@ -108,8 +113,8 @@ ARKFLOW_TOKEN = "from-your-secret-store"
 ```
 
 三种配置形状的现成 fixture（仅占位符，不含真实 token）在仓库
-`tools/arkflow-agent/acceptance/` 下；CI 在每个 PR 上都会用这些形状启动真实
-agent 子进程做协议级实跑。
+`tools/arkflow-agent/acceptance/` 下；Agent CI 用三种配置形状启动真实 agent 子进程验证协议；
+这不是在三个 Host 应用里实测。
 
 ## 工具目录与权限映射
 
@@ -118,13 +123,15 @@ agent 子进程做协议级实跑。
 
 | 工具 | 读取/执行 | Hub 权限 | 注解 |
 | --- | --- | --- | --- |
-| `fleet_status` | Hub 状态、版本、流计数 | `Read` | 只读、幂等 |
-| `list_nodes`、`list_jobs` | 一页节点 / 期望与观测到的 Job 状态 | `Read` | 只读、幂等 |
+| `fleet_status` | Hub 状态、版本、流计数 | `node` 集合的 `Read` | 只读、幂等 |
+| `list_nodes`、`list_jobs` | 一页节点 / 期望与观测到的 Job 状态 | 分别为 `node`、`job` 集合的 `Read` | 只读、幂等 |
 | `list_approvals` | 一页审批请求元数据，可按状态过滤 | `Read` + `config_approval` scope | 只读、幂等 |
-| `get_operation`、`get_approval`、`get_rollout` | 操作回执、审批请求、rollout 进度 | `Read` | 只读、幂等 |
-| `validate_job` | 在显式目标上校验 Job spec，不启动 | `Configure` | 只读 |
-| `validate_node_config`、`diff_node_config` | 在单个节点排队**只读**诊断；经 `get_operation` 取回执 | `Configure` | 非只读（会排队），不具破坏性 |
-| `request_config_approval` *（开启项）* | 提交一份审批请求，钉住已存储的 Hub 版本、显式节点列表与批大小 | `manage_rollouts` + Hub 审批策略 | 非只读，永不决定 |
+| `get_operation` | 一条操作回执 | 该操作 ID 或其所属节点的 `Read` | 只读、幂等 |
+| `get_approval` | 一条审批请求 | 该 `config_approval` 的 `Read` | 只读、幂等 |
+| `get_rollout` | 一条 rollout 及目标进度 | 该 `rollout` 的 `Read` | 只读、幂等 |
+| `validate_job` | 在显式目标上校验 Job spec，不启动 | `job` 集合的 `Configure` | 只读、幂等 |
+| `validate_node_config`、`diff_node_config` | 在单个节点排队**只读**诊断；经 `get_operation` 取回执 | 该节点 `configuration` 的 `Configure` | 非只读（会排队），不具破坏性 |
+| `request_config_approval` *（开启项）* | 提交一份审批请求，钉住已存储的 Hub 版本、显式节点列表与批大小 | `config_approval` 集合的 `manage_rollouts` + Hub 审批策略 | 非只读，永不决定 |
 
 响应是**投影**后的：只回传 allowlist 字段（ID、状态、计数、版本观察值、
 警告文本）。原始配置正文、Job 规格、计划、错误响应体与 HTTP 头都不会跨越
@@ -132,8 +139,8 @@ agent 子进程做协议级实跑。
 
 ## 安全模型
 
-- **默认只读。** 未设 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` 时，agent 不能创建
-  任何东西；审批请求工具不是"被禁用"，而是在 `tools/list` 里根本不存在。
+- **默认不能部署或提交审批。** 巡检只读；节点校验与差异对比会创建诊断操作，但不会应用配置。
+  未设 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` 时，`tools/list` 中不存在审批请求工具。
 - **只请求，永不决定。** 即使开启，agent 也只能对**已存在的 Hub 配置版本**、
   显式节点列表（1–256、去重）与批大小（1–256）提交审批请求。批准、拒绝与
   发布由*另一个主体*在 ArkFlow 内完成 —— Hub 强制审批者与提交者不同。
@@ -156,7 +163,7 @@ agent 子进程做协议级实跑。
 - rollout 进度：`state`、`batch_size`、`current_batch`、`total_targets`。
 - 每个 target 的 `state` 与 **`observed_config_version`** —— 节点自报的
   正在运行的版本。
-- **收敛**的定义：rollout 状态为终态成功，**且**每个请求 target 都报告了
+- **收敛**的定义：`rollout.state == "converged"`，**且**每个请求 target 都报告了
   钉住的版本。请求被 `approved`、rollout 已创建、或"你请求过某版本"本身
   都不构成任何证据。
 - `batch_size=1` 时，第一个 target 必须在钉住版本上被观测到，rollout 才会
@@ -166,34 +173,31 @@ agent 子进程做协议级实跑。
 
 提交超时或回执丢失后，用只读方式对账：
 
-1. `list_approvals` 传 `{"status": "pending"}`（列表长时再加
-   `page`/`page_size`）—— 这正是新工具的用途。
-2. 按已知的 `config_version_id`、目标与提交时间匹配。
-3. 对命中的请求调 `get_approval`，出现 `rollout_id` 后调 `get_rollout`。
-4. 报告命中的 `request_id` 与状态 —— **不要重发**。
+1. 调用 `list_approvals`，不传 `status`，从 `{"page":1,"page_size":25}` 开始按 `total` 翻页。请求可能已获批、被拒或过期。
+2. 核对 `config_version_id`、完整目标集合、`batch_size`、提交人 `requester_id` 与提交时间 `created_at_ms`。错误里的客户端 `correlation_id` 不是 Hub 的审批标识。
+3. 只有证据能唯一确定 `request_id` 时，才调 `get_approval`，拿到 `rollout_id` 后再调 `get_rollout`。证据不足、未查完或多个候选均匹配时，如实报告未确认或有歧义。**不得任选一个，也不要重发**，即使列表为空。
 
 ## 排障
 
 | 症状 | 可能原因 | 处理 |
 | --- | --- | --- |
-| `transport_error` + `correlation_id` | Hub 不可达或请求超时 | 检查 `ARKFLOW_HUB_URL`；任何重试前先只读对账。 |
-| `hub_http_error` 且 `http_status: 401` | token 缺失/错误 | 修正启动环境；token 永不出现在输出里。 |
-| `hub_http_error` 且 `http_status: 403` | 凭据缺少相应动作（如 viewer 调诊断） | 签发具备正确动作的最小权限凭据（见[用户与凭据](/docs/operate/control-plane/users-and-credentials)）。 |
+| `transport_error` + `correlation_id` | Hub 不可达或请求超时 | 检查 `ARKFLOW_HUB_URL`；回执不明的提交只读对账，不要重发。 |
+| `http_status: 401` | token 缺失/错误 | 修正启动环境；token 永不出现在输出里。 |
+| `http_status: 403` | 凭据缺少相应动作（如 viewer 调诊断） | 签发具备正确动作的最小权限凭据（见[用户与凭据](/docs/operate/control-plane/users-and-credentials)）。 |
 | `request_config_approval` 返回 `unknown_tool` | 启动方未设置开启项 | 在启动方设置 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1`，而不是在 agent 会话内。 |
 | `rate_limited` | 30 秒内超过 30 次 stdio 调用 | 等待；预算随时间回升。 |
 | `invalid_hub_response` / `response_too_large` | Hub 返回超出投影或 4 MiB 上限 | 上报；agent 永不转发原始正文。 |
-| Hub 拒绝提交，`invalid_request` | 审批策略未开，或版本/目标非法 | 以 Hub 消息为准；开启策略或修正钉住的三元组。 |
+| `http_status: 400`，例如 `invalid_approval_request` | Hub 拒绝了请求，例如未开启审批策略、已存版本不存在 | 查看可回传的错误码与状态码，Agent 不返回 Hub 的原始错误正文。请操作员核对策略和参数。 |
 
 ## 主机验收矩阵
 
-外部主机持续演进；协议层在每个 PR 的 CI 里实跑，主机二进制在发布候选时按
-固定版本验收并在此记录。
+Agent CI 验证 stdio 协议与配置形状，不等同于在实际 Host 应用中验证。以下固定版本主机验收尚待完成。
 
-| 主机 | 机制 | 最近验收版本 | 证据 |
+| 主机 | 机制 | 最近验收版本 | 发布前需补证据 |
 | --- | --- | --- | --- |
-| Claude Code | stdio MCP,`.mcp.json` 项目配置 | 发布候选时记录 | 脚本化 headless 实跑，留存 transcript |
-| Codex | stdio MCP,`config.toml` 表 | 发布候选时记录 | 脚本化 headless 实跑，留存 transcript |
-| Cursor | stdio MCP,`mcp.json` | 发布候选时记录 | 固定版本手工清单（GUI-only 主机） |
+| Claude Code | stdio MCP,`.mcp.json` 项目配置 | 未记录 | 固定版本 headless 实跑并保留 transcript |
+| Codex | stdio MCP,`config.toml` 表 | 未记录 | 固定版本 headless 实跑并保留 transcript |
+| Cursor | stdio MCP,`mcp.json` | 未记录 | 固定版本 GUI 手工清单 |
 
 每次验收走同一条路径：工具发现与上文目录一致、只读调用成功、未开 opt-in
 时不存在审批请求工具、开启后的会话只提交一份请求并由另一主体决定。
@@ -229,14 +233,14 @@ printf '%s\n' '{"config_version":"hub-v42","node_ids":["node-a","node-b"],"batch
 
 ```sh
 printf '%s\n' '{"rollout_id":"rollout-example"}' | arkflow-agent call get_rollout
-# 以有界循环重复调用,直到每个 target 的 observed_config_version 等于钉住的
-# 版本。然后对账台账:
+# 在截止时间内轮询。只有 rollout.state == "converged" 且每个请求节点恰好出现一次、
+# observed_config_version 都等于钉住版本，才能报告成功。
+# 如需查看已知获批的台账（非丢失回执的对账）：
 printf '%s\n' '{"status":"approved","page":1,"page_size":25}' \
   | arkflow-agent call list_approvals
 ```
 
-收敛是逐 target 的：列出每个 `observed_config_version` 缺失或不同的
-target —— 不要汇总。
+报告实际 rollout 状态，列出所有缺失或版本不符的目标。rollout 失败、取消或轮询到期都不等于成功，即使部分观测值匹配。
 
 ## 边界
 

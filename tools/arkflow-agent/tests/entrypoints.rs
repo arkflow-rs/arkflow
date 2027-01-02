@@ -633,10 +633,33 @@ fn oversized_hub_reply_is_rejected_locally() {
 #[test]
 fn stdio_call_budget_is_bounded() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let exchanges: Vec<Exchange> = (0..30)
-        .map(|_| Exchange("GET /api/v1/status", None, 200, json!({"state":"running"})))
-        .collect();
-    let (url, s) = fixture(exchanges);
+    // The number of legitimate refills depends on elapsed time. Serve status
+    // requests until the agent actually reports exhaustion, counting Hub hits.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (stop, stopped) = std::sync::mpsc::channel();
+    listener.set_nonblocking(true).unwrap();
+    let s = thread::spawn(move || {
+        let mut served = 0;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    expect_request(&stream, "GET /api/v1/status", None);
+                    respond(stream, 200, json!({"state":"running"}));
+                    served += 1;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if stopped.recv_timeout(Duration::from_millis(1))
+                        != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        return served;
+                    }
+                }
+                Err(e) => panic!("accept status request: {e}"),
+            }
+        }
+    });
     let mut child = Command::new(env!("CARGO_BIN_EXE_arkflow-agent"))
         .arg("stdio")
         .env_clear()
@@ -676,37 +699,35 @@ fn stdio_call_budget_is_bounded() {
         "capabilities":{},"clientInfo":{"name":"budget-test","version":"1"}}}),
     );
     send(json!({"method":"notifications/initialized"}));
-    // Pipeline 31 calls in one burst: budget tokens are consumed at
-    // admission, before a call reaches the serial Hub turn, so wall-clock
-    // refill between burst admissions stays far below one token. Exactly
-    // one of the 31 calls must come back rate_limited; response order is
-    // not guaranteed because the SDK services frames concurrently.
-    for id in 2..33 {
-        let mut msg = json!({"id":id,"method":"tools/call","params":{"name":"fleet_status"}});
-        msg["jsonrpc"] = json!("2.0");
-        writeln!(input, "{msg}").unwrap();
-    }
-    input.flush().unwrap();
-    let mut limited = Vec::new();
-    let mut succeeded = Vec::new();
-    for _ in 2..33 {
-        let line = rx
-            .recv_timeout(Duration::from_secs(10))
-            .expect("missing MCP response");
-        let response: Value = serde_json::from_str(&line).unwrap();
-        let id = response["id"].as_u64().unwrap();
+    // Wait for each reply before the next call: the 30-slot pending queue
+    // cannot be full. Only the per-session token bucket can reject this
+    // bounded sequence. Allow refills on a loaded runner.
+    let mut succeeded = 0;
+    let mut limited = false;
+    let started = Instant::now();
+    for id in 2..122 {
+        let response =
+            send(json!({"id":id,"method":"tools/call","params":{"name":"fleet_status"}}));
         if response["result"]["structuredContent"]["error"]["code"] == "rate_limited" {
-            limited.push(id);
-        } else {
-            assert_eq!(response["result"]["isError"], false, "{response}");
-            succeeded.push(id);
+            assert_eq!(response["result"]["isError"], true);
+            limited = true;
+            break;
         }
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        succeeded += 1;
     }
-    assert_eq!(limited.len(), 1, "exactly one call must be rate-limited");
-    assert_eq!(succeeded.len(), 30, "the other 30 calls must succeed");
+    assert!(
+        limited && (30..=30 + started.elapsed().as_secs()).contains(&succeeded),
+        "expected the initial 30 calls before exhaustion; successful calls: {succeeded}"
+    );
+    stop.send(()).unwrap();
+    assert_eq!(
+        s.join().unwrap(),
+        succeeded,
+        "a rejected call reached the Hub"
+    );
     drop(input);
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     reader.join().unwrap();
-    s.join().unwrap();
 }

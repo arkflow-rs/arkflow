@@ -26,12 +26,12 @@ ArkFlow Agent（`arkflow-agent` CLI 与 `stdio` MCP Server）SHALL 只暴露显�
 
 ### Requirement: 受控审批请求治理边界
 
-`request_config_approval` SHALL 仅在启动进程环境显式设置 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` 时可用；未设置时 tools/list 不列出该工具且 CLI `call` 返回 `approval_requests_disabled` 错误。该工具 SHALL 只向 Hub 提交一份审批请求：参数为已存在的 Hub 配置版本 ID、显式目标节点 ID 列表（1–256、无重复）与批大小（1–256）；提交前调用方（Skill/文档指引）SHALL 向操作员展示并取得对完整三元组的明确确认。批准、拒绝与发布 SHALL 由另一授权主体在 ArkFlow 内完成——Agent SHALL NOT 具备或尝试调用审批决定、直接发布或直接回滚能力。
+`request_config_approval` SHALL 仅在启动进程环境显式设置 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` 时可用；未设置时 tools/list 不列出该工具且 CLI `call` 返回 `unknown_tool` 错误。该工具 SHALL 只向 Hub 提交一份审批请求：参数为已存在的 Hub 配置版本 ID、显式目标节点 ID 列表（1–256、无重复）与批大小（1–256）；提交前调用方（Skill/文档指引）SHALL 向操作员展示并取得对完整三元组的明确确认。批准、拒绝与发布 SHALL 由另一授权主体在 ArkFlow 内完成——Agent SHALL NOT 具备或尝试调用审批决定、直接发布或直接回滚能力。
 
 #### Scenario: 未启用时拒绝提交
 
 - **WHEN** 启动环境未设置 `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` 时调用 `call request_config_approval`
-- **THEN** 返回 `approval_requests_disabled` 错误，不向 Hub 发起任何请求
+- **THEN** CLI 返回 `unknown_tool` 错误，不向 Hub 发起任何请求
 
 #### Scenario: 参数非法本地拒绝
 
@@ -45,17 +45,17 @@ ArkFlow Agent（`arkflow-agent` CLI 与 `stdio` MCP Server）SHALL 只暴露显�
 
 ### Requirement: 超时、模糊失败与对账幂等
 
-Agent 的 Hub 调用 SHALL 单次尝试：不自动重试、不跟随重定向、HTTP/1.1 连接不复用；请求超时 SHALL 可配置（`ARKFLOW_TIMEOUT_SECONDS`，域 0.1–30，默认 10）。传输失败或超时 SHALL 返回 `transport_error` 并携带 `correlation_id`；任何工具 SHALL NOT 自动重发请求。对 `request_config_approval` 的模糊失败（超时、断连、回执丢失）SHALL NOT 重试，只允许通过只读工具对账：`list_approvals`（按 status 与分页过滤）→ 按已知 `config_version`、目标与时间匹配请求 → `get_approval` 读取请求与关联 `rollout_id`。Hub 返回的 4xx/5xx SHALL 保持为错误（不透传用户可读的内部错误正文，仅回传受限的 `code` 与状态码）。
+Agent 的 Hub 调用 SHALL 单次尝试：不自动重试、不跟随重定向、HTTP/1.1 连接不复用；请求超时 SHALL 可配置（`ARKFLOW_TIMEOUT_SECONDS`，域 0.1–30，默认 10）。传输失败或超时 SHALL 返回 `transport_error` 并携带 `correlation_id`；任何工具 SHALL NOT 自动重发请求。对 `request_config_approval` 的模糊失败（超时、断连、回执丢失）SHALL NOT 重试，只允许通过只读工具对账：`list_approvals`（不传 status，按 page/page_size/total 翻页）→ 核对 config_version_id、完整目标集合、batch_size、requester_id 与 created_at_ms → 仅在唯一确定时用 `get_approval` 读取请求与关联 rollout_id。客户端错误 correlation_id 不能与 Hub 审批标识等同；未查完、证据不足或多个候选匹配时须报告不确定，不得任选或重发。Hub 返回的 4xx/5xx SHALL 保持为错误（不透传用户可读的内部错误正文，仅回传受限的 `code` 与状态码）。
 
 #### Scenario: 超时后不重发
 
 - **WHEN** `request_config_approval` 请求超时
 - **THEN** 调用返回 `transport_error` 与 `correlation_id`；Hub 侧只收到一次提交，Agent 不发起第二次请求
 
-#### Scenario: 按状态对账
+#### Scenario: 跨状态对账
 
-- **WHEN** 模糊失败后调用 `list_approvals`（`status="pending"`）
-- **THEN** 返回分页审批请求投影列表（含 request_id/status/targets/config_version_id/batch_size/requester_id/rollout_id/timestamps/correlation_id），可按已知三元组定位请求
+- **WHEN** 模糊失败后调用 `list_approvals`（不传 `status`，按需翻页）
+- **THEN** 返回分页审批请求投影列表（含 request_id/status/targets/config_version_id/batch_size/requester_id/rollout_id/timestamps/correlation_id），可核对已获批、被拒或仍待审的请求；不能唯一辨认时报告未确认，不重发
 
 #### Scenario: 非法状态被拒绝
 

@@ -38,6 +38,7 @@ description: 汇总的已知限制，含版本边界与替代方案。
 | 防御恶意 admin 自批（admin 持有 `ManageUsers`） | current（设计如此） | 对审计链做外部复核/告警 |
 | 单 Hub 最多 256 个 Agent | current | 多 Hub + Agent 多 Hub 发现 |
 | 中心化 secret 存储 | 计划中（引用在分派时按节点解析 `${secret:}`） | 分派时解析的 `${secret:}`/`${env:}` 引用 |
+| Agentic Ops 仅支持 stdio，不能直接部署、回滚或决定审批 | 节点诊断会排队；显式开启后可创建审批请求，两者都不应用配置 | 见[外部 Agent 操作指南](../operate/control-plane/agentic-ops.md)，由独立授权主体决定 |
 
 ## Python SDK
 

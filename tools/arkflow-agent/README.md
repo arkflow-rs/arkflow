@@ -58,8 +58,7 @@ adapter lists the enabled tools and returns the same JSON in
 protocol messages. Hub calls run serially with bounded admission; the server does not
 offer resources, prompts, long-running MCP tasks, or background polling. A
 cancelled queued call is not dispatched; cancellation after dispatch begins
-does not undo a Hub operation. Reconcile any ambiguous submission before
-retrying.
+does not undo a Hub operation. Do not retry an ambiguous submission; reconcile it using read-only tools.
 
 ## Validate, request approval, observe
 
@@ -72,7 +71,7 @@ retrying.
 | `get_operation(operation_id)` | For these two diagnostics, only a terminal `succeeded` plus its `result` is a report. A successful validation operation can still have `result.valid:false`; `errors[].path` is shown without raw messages. |
 | `request_config_approval(config_version,node_ids,batch_size)` | **Opt-in only**. Creates a request pinned to one preexisting **Hub** version, an explicit list of nodes and batch size. A 201/pending request is not approval, publication or rollout success. |
 | `get_approval(request_id)`, `get_rollout(rollout_id)` | Follow the Hub’s request status. If the Hub supplies a rollout ID, read its state and each target’s **observed_config_version**. A requested version, or `approved` on its own, does not confirm the nodes applied it. |
-| `list_approvals(status?,page?,page_size?)` | Read one page of approval-request **metadata** (`pending`/`approving`/`approved`/`rejected`/`expired`) after an ambiguous submission: match the known `config_version_id`, targets and submission time, then read the matched request with `get_approval`. Metadata only; never a submission entry point. |
+| `list_approvals(status?,page?,page_size?)` | Read one page of approval-request **metadata** (`pending`/`approving`/`approved`/`rejected`/`expired`); omit the status filter when reconciling a lost receipt (see below). Metadata only; never a submission entry point. |
 
 Example: with a synthetic YAML candidate, validate first and read the
 diagnostic receipt, then request *separate human approval* for a **known,
@@ -98,7 +97,7 @@ printf '%s\n' '{"rollout_id":"rollout-example"}' | arkflow-agent call get_rollou
 validation/diff can still queue a diagnostic; they and Job validation require
 `configure`, even though they do not change deployed configuration. Approval
 submission requires `ARKFLOW_ALLOW_APPROVAL_REQUESTS=1` at launcher startup,
-Hub `manage_rollouts`, and the Hub approval policy enabled. Have the MCP host
+Hub `manage_rollouts` on the `config_approval` collection, and the Hub approval policy enabled. Have the MCP host
 prompt a human for the exact version, targets and batch before invoking it.
 The opt-in enables *requesting*, never *deciding*. A separate authorized
 principal must decide in ArkFlow. No execute, direct publish, rollback,
@@ -113,10 +112,13 @@ and warning text are still operational data intended for a trusted local
 operator. Requests have a 10-second request timeout (configure
 `ARKFLOW_TIMEOUT_SECONDS=0.1..30`), a 2 MiB request and 4 MiB response limit,
 and exactly one attempt. No redirected requests are followed. If submission
-times out or returns an ambiguous failure, **do not resubmit blindly**:
-reconcile read-only with `list_approvals` (filter by `status`, match the
-known version, targets and time) and `get_approval`; use the returned
-correlation ID where available.
+times out or returns an ambiguous failure, **do not resubmit**.
+Page through `list_approvals` without `status`. Compare `config_version_id`,
+the exact target set, `batch_size`, `requester_id` and submission time
+(`created_at_ms`). The transport error’s correlation ID is not a Hub approval
+ID. Use `get_approval` only for a uniquely identified request. If evidence is
+insufficient or several candidates match, report the ambiguity; do not pick
+one or retry.
 
 Run the native entrypoint tests from this directory: `cargo test --locked`.
 They start only a loopback HTTP fixture, invoke separate CLI and MCP
