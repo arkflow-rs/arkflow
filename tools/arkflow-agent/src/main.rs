@@ -6,6 +6,12 @@ use std::{
     process::ExitCode,
 };
 fn run(args: &[String]) -> Result<()> {
+    // Version stays answerable with no launcher environment at all: install
+    // scripts and archive smoke tests run before any Hub is configured.
+    if matches!(args, [flag] if flag == "--version" || flag == "-V") {
+        println!("arkflow-agent {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let hub = HubClient::from_env()?;
     match args {
         [mode] if mode == "stdio" => stdio::serve(hub),

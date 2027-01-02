@@ -228,6 +228,7 @@ impl HubClient {
             Command::FleetStatus {} => |v| parse(v).map(Reply::Fleet),
             Command::ListNodes { .. } => |v| parse(v).map(Reply::Nodes),
             Command::ListJobs { .. } => |v| parse(v).map(Reply::Jobs),
+            Command::ListApprovals { .. } => |v| parse(v).map(Reply::Approvals),
             Command::ValidateJob { .. } => |v| parse(v).map(Reply::Validation),
             Command::ValidateNodeConfig { .. }
             | Command::DiffNodeConfig { .. }
@@ -260,6 +261,31 @@ impl HubClient {
             }
             ListJobs { page, page_size } => {
                 model::page::<model::Job>(list("/jobs", page, page_size)?)?
+            }
+            ListApprovals {
+                status,
+                page: list_page,
+                page_size,
+            } => {
+                page(list_page, page_size)?;
+                let page_s = list_page.to_string();
+                let size_s = page_size.to_string();
+                let mut query: Vec<(&str, String)> = vec![("page", page_s), ("page_size", size_s)];
+                // Status leads the query string to mirror the documented
+                // reconciliation shape: /config-approvals?status=...&page=...
+                if let Some(status) = status {
+                    query.insert(0, ("status", status.as_str().to_owned()));
+                }
+                let refs: Vec<(&str, &str)> = query
+                    .iter()
+                    .map(|(key, value)| (*key, value.as_str()))
+                    .collect();
+                model::page::<model::Approval>(self.exchange(
+                    Method::GET,
+                    "/config-approvals",
+                    &refs,
+                    None,
+                )?)?
             }
             ValidateNodeConfig {
                 node_id,

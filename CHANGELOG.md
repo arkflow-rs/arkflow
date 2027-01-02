@@ -7,6 +7,19 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- External agents can operate the Hub through a bounded MCP server: the
+  `arkflow-agent` binary now ships as its own release archive for the four
+  supported platforms, with an install script and a Homebrew tap formula,
+  and its version follows the workspace release version (#MCP-PRODUCTIZE).
+- `arkflow-agent` gains a read-only `list_approvals` tool to reconcile
+  ambiguous approval submissions, and a `--version` flag for install-time
+  smoke checks.
+- New Agentic Ops documentation (EN + zh-Hans) covering installation, MCP
+  host wiring for Claude Code/Cursor/Codex, the tool catalogue, the safety
+  model, and three end-to-end runbooks.
+
 ## [0.7.0] — 2027-01-01
 
 ### Highlights

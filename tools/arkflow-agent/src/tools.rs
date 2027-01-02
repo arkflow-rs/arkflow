@@ -5,6 +5,29 @@ use serde_json::{json, Value};
 pub(crate) const WRITE: &str = "request_config_approval";
 const PATTERN: &str = r"^[A-Za-z0-9_:@-][A-Za-z0-9._:@-]{0,255}$";
 
+/// Statuses the Hub accepts on `GET /api/v1/config-approvals`. A value
+/// outside this set is rejected locally before any Hub round-trip.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalStatus {
+    Pending,
+    Approving,
+    Approved,
+    Rejected,
+    Expired,
+}
+impl ApprovalStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approving => "approving",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+            Self::Expired => "expired",
+        }
+    }
+}
+
 /// Only these named commands can be dispatched. No arbitrary path or HTTP method.
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -22,6 +45,14 @@ pub enum Command {
         page_size: u32,
     },
     ListJobs {
+        #[serde(default = "one")]
+        page: u32,
+        #[serde(default = "page_size")]
+        page_size: u32,
+    },
+    ListApprovals {
+        #[serde(default)]
+        status: Option<ApprovalStatus>,
         #[serde(default = "one")]
         page: u32,
         #[serde(default = "page_size")]
@@ -106,6 +137,7 @@ pub fn catalogue(allow: bool) -> Vec<Value> {
         ("fleet_status","Read the Hub's fleet status.",json!({})),
         ("list_nodes","Read one page of registered nodes.",page.clone()),
         ("list_jobs","Read one page of job desired and observed states, without raw specs.",page),
+        ("list_approvals","Reconcile after an ambiguous submission: read one page of approval-request metadata, filtered by status. Read-only observation; never a submission entry point.",json!({"status":{"type":"string","enum":["pending","approving","approved","rejected","expired"],"default":null},"page":{"type":"integer","minimum":1,"maximum":2147483647,"default":1},"page_size":{"type":"integer","minimum":1,"maximum":100,"default":25}})),
         ("validate_node_config","Submit a diagnostic to one node without applying the candidate. Look up the returned operation id with get_operation.",json!({"node_id":id,"format":{"type":"string","enum":["yaml","json","toml"]},"content":{"type":"string","minLength":1}})),
         ("validate_job","Validate a Job spec on explicit targets without starting it. Inspect all_requested_compatible rather than valid alone.",json!({"spec":{"type":"object"},"node_ids":ids})),
         ("diff_node_config","Ask one node to compare two node-local versions without applying changes. Follow the returned operation id.",json!({"node_id":id,"from_version":id,"to_version":id})),

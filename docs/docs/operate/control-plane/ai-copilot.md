@@ -16,6 +16,12 @@ natural-language entry point into fleet diagnostics. Skip it when your policy
 forbids sending fleet metadata to an external LLM — it is disabled by default
 and only runs when configured.
 
+**External agents are a separate surface:** the [Agentic Ops MCP server](/docs/operate/control-plane/agentic-ops)
+lets tools like Claude Code, Cursor or Codex read the fleet, validate drafts
+and request approvals through their own least-privileged credential — read-only
+by default and unable to deploy anything. The Copilot does not grant them
+anything; configure the agent separately.
+
 ## Safety model
 
 - **Proposal-only.** Tool calls that produce configuration return a validated

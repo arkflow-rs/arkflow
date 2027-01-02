@@ -1,0 +1,104 @@
+# Gate for the standalone ArkFlow Agent workspace (tools/arkflow-agent).
+# The agent is an independent Cargo workspace, so the root-workspace Rust CI
+# never compiles it; these jobs run its own fmt/clippy/test suite and, on
+# every change, the real same-version Hub end-to-end acceptance. Branch
+# protection requires both jobs (see the ci-hygiene-gates and
+# agentic-ops-mcp specs).
+name: Agent (arkflow-agent)
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "tools/arkflow-agent/**"
+      - "ci/release/**"
+      - ".github/workflows/agent.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "tools/arkflow-agent/**"
+      - "ci/release/**"
+      - ".github/workflows/agent.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  agent-checks:
+    name: fmt / clippy / test (agent workspace)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/arkflow-agent
+          prefix-key: agent
+
+      - name: Rustfmt
+        working-directory: tools/arkflow-agent
+        run: cargo fmt --check
+
+      - name: Clippy (deny warnings)
+        working-directory: tools/arkflow-agent
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The real-Hub e2e target skips itself when ARKFLOW_SERVER_BIN is
+      # unset; the dedicated e2e job below always runs it.
+      - name: Test (agent workspace)
+        working-directory: tools/arkflow-agent
+        run: cargo test --locked
+
+      # ci/release carries the release version policy (check-version.py)
+      # that the release pipeline runs before any build.
+      - name: Test (release version policy)
+        run: python3 -m unittest discover -s ci/release
+
+  agent-real-hub-e2e:
+    name: Real same-version Hub e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: agent-e2e
+
+      # protoc is required by the root workspace build (arkflow-server).
+      - name: Install system dependencies (protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libcurl4-openssl-dev
+
+      # The e2e launches the same-commit Hub binary, so "agent 0.8.0 ↔ Hub
+      # 0.8.0" is exercised against the exact code under test.
+      - name: Build arkflow-server (same commit)
+        run: cargo build --locked -p arkflow-server --no-default-features
+
+      - name: Build arkflow-agent
+        working-directory: tools/arkflow-agent
+        run: cargo build --locked
+
+      - name: Run real-Hub e2e
+        working-directory: tools/arkflow-agent
+        env:
+          ARKFLOW_SERVER_BIN: ${{ github.workspace }}/target/debug/arkflow-server
+        run: cargo test --locked --test real_hub -- --nocapture

@@ -55,8 +55,15 @@ or ask for a token in chat. No model API key is required by this client.
    requested node's** state and `observed_config_version` against the pinned
    version. List missing or mismatched targets; do not report convergence.
 4. After a timeout, cancellation or lost receipt, do not resubmit. Reconcile
-   by known IDs or ask the operator to check the Hub console. If observation
-   isn't complete, report the last known state and ID rather than looping.
+   read-only instead: `list_approvals` with `{"status":"pending"}` (add
+   `page`/`page_size` as needed) to page through pending requests, match the
+   known `config_version_id`, targets and submission time, then read the
+   matching request with `get_approval` and its `rollout_id` through
+   `get_rollout`. Resubmitting is prohibited even when the list looks empty:
+   a submission the Hub accepted before the timeout can still be pending,
+   approving or already rolling out. Report the matched `request_id` and
+   state, or say that no matching request is visible, and let the operator
+   decide any next step.
 
 ## Read-only example
 

@@ -116,6 +116,7 @@ const sidebars: SidebarsConfig = {
       'operate/control-plane/node-labels-and-targeting',
       'operate/control-plane/secrets-and-approvals',
       'operate/control-plane/ai-copilot',
+      'operate/control-plane/agentic-ops',
     ]},
   ],
 
